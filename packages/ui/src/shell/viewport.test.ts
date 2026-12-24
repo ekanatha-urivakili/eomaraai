@@ -13,9 +13,10 @@ describe('trackKeyboard', () => {
       addEventListener: (ev: string, fn: () => void) => { listeners[ev] = fn; },
     };
 
-    vi.stubGlobal('window', { innerHeight: 844, visualViewport: view });
+    vi.stubGlobal('window', { get innerHeight() { return view.height; }, visualViewport: view });
     vi.stubGlobal('document', {
       documentElement: {
+        offsetHeight: 844, // as tall as the screen, while innerHeight of an iOS app on the Home Screen shrinks with the keyboard
         toggleAttribute: (name: string, force: boolean) => {
           if (force) attrs.add(name);
           else attrs.delete(name);
@@ -31,7 +32,7 @@ describe('trackKeyboard', () => {
     const flush = () => { const fn = queued; queued = null; fn?.(); };
 
     trackKeyboard();
-    // Closed keyboard (even if visualViewport is 34px shorter than innerHeight on iOS PWA)
+    // Closed keyboard (even if visualViewport is 34px shorter than the page on iOS PWA)
     expect(attrs.has('data-keyboard')).toBe(false);
     expect(style.has('--app-h')).toBe(false);
     expect(style.has('--app-top')).toBe(false);

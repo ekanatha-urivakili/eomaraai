@@ -1,7 +1,9 @@
 // Runs inside a real VS Code, against the real engine with a fake model.
 const assert = require('node:assert/strict');
 const { existsSync, readFileSync, writeFileSync } = require('node:fs');
+const { Script } = require('node:vm');
 const vscode = require('vscode');
+const { page } = require('../out/page.js');
 
 exports.run = async () => {
   let result = 'ok';
@@ -84,6 +86,31 @@ async function all() {
   await chat.ask('check attached file', false);
   assert.deepEqual(chat.messages.at(-2).files.map((f) => f.name), ['extra.ts']);
   assert.equal(chat.attachments.length, 0, 'attachments clear after send');
+
+  // Deleting a message: only that one goes, a reply that is still written stops, and the agent does not go on from a deleted task.
+  const middle = chat.messages.at(-2), rest = chat.messages.filter((m) => m !== middle);
+  await chat.remove(middle.id);
+  assert.deepEqual(chat.messages, rest, 'only that message goes');
+  const slow = chat.ask('a slow one', false);
+  await until(() => chat.messages.at(-1).role === 'assistant' && chat.messages.at(-1).content, 'the reply begins');
+  await chat.remove(chat.messages.at(-1).id);
+  await slow;
+  assert.equal(chat.messages.at(-1).content, 'a slow one', 'the reply is gone and does not come back');
+  await chat.remove(chat.messages.at(-1).id);
+  assert.deepEqual(chat.messages, rest);
+  assert.equal(chat.error, '');
+  chat.agent.forget();
+  await chat.task('write gone.txt: x', 'edits');
+  assert.equal(chat.messages.at(-1).run, chat.agent.run.id);
+  await chat.remove(chat.messages.at(-1).id);
+  assert.equal(chat.agent.run, undefined, 'the next task begins anew');
+
+  // The page: its script is valid, and nothing in it needs more than the policy allows.
+  const html = page('n');
+  new Script(html.match(/<script nonce="n">([^]*?)<\/script>/)[1]);
+  assert.doesNotMatch(html, / on[a-z]+=| style="|https?:\/\/(?!www\.w3\.org)/);
+  assert.doesNotMatch(html, /\$\('ic\w+'\)\.hidden/, 'an SVG has no property “hidden”, so the stop button kept its arrow');
+  for (const id of ['add', 'mode', 'model', 'more']) assert.match(html, new RegExp(`<button id="${id}"[^>]*aria-haspopup="menu"`));
 
   await vscode.commands.executeCommand('eomara.app');
   const tabs = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs).map((t) => t.label);

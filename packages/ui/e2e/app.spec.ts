@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { ask, box, narrow, reply, signUp, watch } from './kit';
 
 const problems = watch();
@@ -106,6 +106,34 @@ test('answers again, switches versions, edits and deletes', async ({ page }) => 
   await expect(reply(page)).toHaveCount(0);
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(reply(page)).toContainText('Reply from');
+});
+
+test('any message can be deleted for good, also while a reply is written', async ({ page }) => {
+  await signUp(page);
+  const you = page.getByRole('article', { name: 'You' });
+  const remove = async (message: Locator) => {
+    await message.getByRole('button', { name: 'Delete message' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  };
+  await ask(page, 'alpha');
+  await expect(reply(page)).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+  await ask(page, 'slow beta');
+  await expect(page.getByText('Line 2 of the reply.')).toBeVisible();
+
+  await remove(you.first()); // an earlier one: the reply goes on, and nothing else is lost
+  await expect(you).toHaveText([/slow beta/]);
+  await expect(page.getByText('Line 6 of the reply.')).toBeVisible();
+  await expect(reply(page)).toHaveText([/Reply from/]); // the one being written is not called that yet
+
+  await remove(you.last()); // the one that is being answered: its reply stops
+  await expect(you).toHaveCount(0);
+  await expect(reply(page)).toHaveText([/Reply from/]);
+  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+  await page.reload();
+  await expect(reply(page)).toHaveText([/Reply from/]);
+  await expect(you).toHaveCount(0);
 });
 
 test('a reply goes on after a reload, and can be stopped', async ({ page }) => {
@@ -392,6 +420,43 @@ test('fits a phone: nothing covers the message box, targets are large, nothing s
     expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(43.9);
   }
   expect(await box(page).evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16); // or iOS zooms
+});
+
+test('the bar goes down to the edge of the screen where iOS makes the page too short', async ({ page }) => {
+  test.skip(!narrow(page), 'phones only');
+  await signUp(page);
+  const low = async () => { const b = (await page.locator('.tabbar').boundingBox())!; return b.y + b.height; };
+  const before = await low();
+  // On the Home Screen of iOS the page can end 62 pt above the edge. Chrome cannot do that, so the taller screen is set here.
+  await page.evaluate(() => document.documentElement.style.setProperty('--screen', innerHeight + 62 + 'px'));
+  expect(await low() - before).toBeCloseTo(62, 0);
+  expect(await page.evaluate(() => document.documentElement.offsetHeight - innerHeight)).toBe(62); // or iOS cuts the bar off
+});
+
+test('every dropdown has its arrow inside the edge', async ({ page }) => {
+  await signUp(page);
+  for (const [path, dropdowns] of [['/app/agents', 'select.input'], ['/app/settings', 'select.access']] as const) {
+    await page.goto(path);
+    await expect(page.locator(dropdowns).filter({ visible: true }).first()).toBeVisible();
+    for (const select of await page.locator('select.input, select.access').filter({ visible: true }).all()) {
+      const style = await select.evaluate((el) => { const s = getComputedStyle(el); return { appearance: s.appearance, image: s.backgroundImage, room: parseFloat(s.paddingRight) }; });
+      expect(style.appearance).toBe('none');
+      expect(style.image).toContain('svg');
+      expect(style.room).toBeGreaterThanOrEqual(24);
+    }
+  }
+});
+
+test('an empty chat has no arrow to the newest message', async ({ page }) => {
+  await signUp(page);
+  await ask(page, 'long');
+  await expect(page.getByText('Line 60 of the reply.')).toBeVisible();
+  await page.getByText('Line 1 of the reply.', { exact: true }).evaluate((el) => el.scrollIntoView());
+  const arrow = page.getByRole('button', { name: 'Go to the newest message' });
+  await expect(arrow).toBeVisible();
+  await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
+  await expect(page.getByRole('heading', { name: /What can I help with/ })).toBeVisible();
+  await expect(arrow).toHaveCount(0);
 });
 
 test('opens without the Mac, keeps no private data, and comes back', async ({ page, context, browserName }) => {

@@ -118,7 +118,7 @@ pub async fn conv_patch(State(app): State<S>, u: User, Path(id): Path<String>, b
 }
 /// Uploaded pictures belong to messages. Those that no message names any more go away with the chats.
 fn sweep_uploads(app: &S, user: &str) -> R<()> {
-    app.db.exec("DELETE FROM uploads WHERE user_id=?1 AND created_at<?2 AND NOT EXISTS(SELECT 1 FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.user_id=?1 AND m.content LIKE '%/api/uploads/'||uploads.id||'%')", (user, crate::db::after(-3600)))?;
+    app.db.exec("DELETE FROM uploads WHERE user_id=?1 AND created_at<?2 AND NOT EXISTS(SELECT 1 FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.user_id=?1 AND m.content LIKE '%/api/uploads/'||uploads.id||'%') AND NOT EXISTS(SELECT 1 FROM shares s JOIN conversations c ON c.id=s.conversation_id WHERE c.user_id=?1 AND s.messages LIKE '%/uploads/'||uploads.id||'%')", (user, crate::db::after(-3600)))?;
     Ok(())
 }
 pub async fn conv_delete(State(app): State<S>, u: User, Path(id): Path<String>) -> J {

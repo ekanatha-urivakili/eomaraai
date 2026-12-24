@@ -36,6 +36,7 @@ function Action({ icon, label, onClick, pressed, disabled }: { icon: IconName; l
 
 function Actions({ m, question, edit }: { m: Message; question?: string; edit(): void }) {
   const busy = useStore(chat, (s) => s.busy);
+  const sending = useStore(chat, (s) => s.busy && !s.replyId); // for a moment the server and the page do not agree on the messages
   const models = useStore(app, (s) => s.models);
   const temporary = useStore(chat, (s) => s.temporary);
   const speaking = useStore(voice, (s) => s.speaking === m.id);
@@ -63,7 +64,7 @@ function Actions({ m, question, edit }: { m: Message; question?: string; edit():
         { label: 'Try again', icon: 'refresh', run: () => void answerAgain(m) },
         ...others.map((name) => ({ label: 'Use ' + labelOf(name), icon: 'cpu' as const, run: () => void answerAgain(m, name) })),
       ]} /> : <Action icon="refresh" label="Answer again" onClick={() => void answerAgain(m)} />)}
-      <Action icon="trash" label="Delete message" disabled={busy} onClick={() => deleteMessage(m)} />
+      <Action icon="trash" label="Delete message" disabled={sending} onClick={() => deleteMessage(m)} />
       {!user && meta && <span className="meta">{meta}</span>}
     </div>
   );

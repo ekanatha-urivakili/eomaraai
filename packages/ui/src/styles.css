@@ -57,13 +57,14 @@ html[data-family="mono"] { --ff: ui-monospace, SFMono-Regular, Menlo, monospace;
 
 :root {
   --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
+  --screen: 100%; /* the height of what is as tall as the screen, see “Frame” */
   --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);
   --bar: 0px; /* the space that the tab bar takes from the content */
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { height: 100%; -webkit-text-size-adjust: 100%; background: var(--bg); }
+html { height: var(--screen); -webkit-text-size-adjust: 100%; background: var(--bg); }
 body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); color-scheme: var(--scheme); font: var(--fs)/1.6 var(--ff); -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
@@ -102,8 +103,12 @@ main:focus, h1:focus { outline: none; }
 .spinner { display: inline-block; width: 20px; height: 20px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
 
 /* ---- Frame ---- */
+/* On the Home Screen of an iPhone, 100% and 100dvh can be too short by the height of the status bar, and not at every start.
+   100vh is always the whole screen. So whatever reaches the bottom is measured from the top with it, and the page itself
+   has to be as tall, or iOS does not draw the part below. */
+@supports (-webkit-touch-callout: none) { @media (display-mode: standalone) { :root { --screen: 100vh; } } }
 /* The part of the page that the keyboard leaves free; see viewport.ts. */
-.app { position: fixed; inset: 0; display: grid; grid-template-columns: 300px minmax(0, 1fr); }
+.app { position: fixed; inset: 0 0 auto; height: var(--screen); display: grid; grid-template-columns: 300px minmax(0, 1fr); }
 html[data-keyboard] .app { top: var(--app-top, 0px); bottom: auto; height: var(--app-h, 100dvh); }
 #main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 #main > div { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -353,6 +358,7 @@ html[data-keyboard] .welcome { padding-top: 5vh; }
 .model { position: relative; min-width: 0; height: 36px; padding: 0 12px; border: 0; border-radius: 18px; background: transparent; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; font-size: .86rem; font-weight: 550; }
 .model span { min-width: 0; max-width: 34vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model select { position: absolute; inset: 0; width: 100%; opacity: 0; font-size: 16px; cursor: pointer; }
+.model > .ic { flex: none; } .model > .ic.xs { margin-right: -2px; }
 .model:has(select:focus-visible) { outline: 2px solid var(--accent); }
 .model[aria-pressed="true"] { color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
 .send { width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; flex: none; }
@@ -397,7 +403,7 @@ html[data-keyboard] .welcome { padding-top: 5vh; }
 
 /* ---- Dialogs ---- */
 dialog { width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); padding: 0; border: 1px solid var(--line); border-radius: 22px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
-dialog::backdrop { background: rgba(0, 0, 0, .42); }
+dialog::backdrop { inset: 0 0 auto; height: var(--screen, 100%); background: rgba(0, 0, 0, .42); }
 .dlg { padding: 20px; display: grid; gap: 14px; } .dlg h2 { font-size: 1.15rem; }
 .dlg-foot { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .sheet { width: min(320px, calc(100vw - 24px)); padding: 8px; }
@@ -405,16 +411,16 @@ dialog::backdrop { background: rgba(0, 0, 0, .42); }
 .sheet button.danger { color: var(--danger); }
 .sheet .cancel { justify-content: center; margin-top: 4px; font-weight: 600; background: var(--hover); }
 @media (hover: hover) { .sheet button:hover { background: var(--hover); } }
-@media (max-width: 860px) { .sheet { width: auto; max-width: none; margin: auto 10px max(10px, var(--safe-b)); } }
-.viewer { width: 100vw; max-width: none; height: 100dvh; max-height: none; border: 0; border-radius: 0; background: #000; color: #fff; } .viewer[open] { display: flex; flex-direction: column; }
+@media (max-width: 860px) { .sheet { width: auto; max-width: none; margin: 0 10px; inset-block: calc(var(--screen) - max(10px, var(--safe-b))) auto; translate: 0 -100%; } }
+.viewer { width: 100vw; max-width: none; margin: 0; height: var(--screen); max-height: none; border: 0; border-radius: 0; background: #000; color: #fff; } .viewer[open] { display: flex; flex-direction: column; }
 .viewer-bar { display: flex; justify-content: space-between; padding: calc(6px + var(--safe-t)) 10px 6px; } .viewer .icon-btn { color: #fff; }
 .viewer-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding-bottom: var(--safe-b); touch-action: pinch-zoom; } .viewer-stage img { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; }
-.toast { position: fixed; z-index: 90; inset: auto; margin: 0; border: 0; left: 50%; bottom: calc(150px + var(--safe-b)); max-width: min(520px, 90vw); padding: 10px 16px; border-radius: 14px; background: var(--text); color: var(--bg); font-size: .92rem; opacity: 0; transform: translate(-50%, 10px); pointer-events: none; transition: opacity .2s, transform .2s; }
-.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast { position: fixed; z-index: 90; inset: auto; margin: 0; border: 0; left: 50%; top: calc(var(--screen) - 150px - var(--safe-b)); max-width: min(520px, 90vw); padding: 10px 16px; border-radius: 14px; background: var(--text); color: var(--bg); font-size: .92rem; opacity: 0; transform: translate(-50%, calc(-100% + 10px)); pointer-events: none; transition: opacity .2s, transform .2s; }
+.toast.show { opacity: 1; transform: translate(-50%, -100%); }
 
 /* ---- Before the app ---- */
 .waiting { min-height: 100dvh; padding: 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; } .waiting p { max-width: 420px; color: var(--muted); } .waiting h1 { font-size: 1.4rem; }
-.auth { position: fixed; inset: 0; overflow-y: auto; display: grid; padding: calc(20px + var(--safe-t)) 20px calc(20px + var(--safe-b)); background: var(--side); }
+.auth { position: fixed; inset: 0 0 auto; height: var(--screen); overflow-y: auto; display: grid; padding: calc(20px + var(--safe-t)) 20px calc(20px + var(--safe-b)); background: var(--side); }
 .auth-card { width: min(400px, 100%); margin: auto; padding: 28px 24px; border-radius: 26px; background: var(--surface); box-shadow: var(--shadow); }
 .auth-card .logo { width: 252px; margin: 0 auto; } .auth-card h1, .auth-card h1 + p { text-align: center; }
 .auth-card h1 { margin-top: 22px; font-size: 1.55rem; letter-spacing: -.02em; } .auth-card form { display: grid; gap: 14px; margin: 20px 0 10px; } .auth-card form p:empty { display: none; }
@@ -456,7 +462,7 @@ kbd { padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px; backg
 .tool-rule { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 14px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); } .tool-rule:first-child { border-top: 0; }
 .tool-rule code, .found code { overflow-wrap: anywhere; } .tool-rule .access { width: auto; min-height: 44px; } .catalog-find { margin: 10px 0 12px; } .found { margin-top: 14px; } .found .card > div { min-width: 0; }
 @media (max-width: 860px) { .tool-rule { grid-template-columns: minmax(0, 1fr); } }
-.shared { position: fixed; inset: 0; overflow-y: auto; padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
+.shared { position: fixed; inset: 0 0 auto; height: var(--screen); overflow-y: auto; padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
 .shared-head .logo { width: 138px; margin-bottom: 16px; }
 .shared-head { padding: 24px 0 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } .shared-head p { padding: 4px 0 12px; }
 
@@ -491,3 +497,13 @@ kbd { padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px; backg
 progress { width: 100%; height: 8px; accent-color: var(--accent); }
 button.chip { cursor: pointer; border: 1px solid var(--line); min-height: 32px; }
 @media (min-width: 861px) { .page-head-row > .row { flex: none; flex-wrap: nowrap; } }
+
+/* Dropdowns: each browser draws its own arrow, and some put it on the edge. This one is the same everywhere.
+   :root, so that the rules of rows and cards above do not take it away. */
+:root select.input, :root select.access {
+  -webkit-appearance: none; appearance: none; padding-right: 38px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center; background-size: 16px 16px;
+}
+:root select.access { padding-left: 12px; padding-right: 34px; background-position: right 10px center; }
+:root select:disabled { opacity: .55; cursor: default; }

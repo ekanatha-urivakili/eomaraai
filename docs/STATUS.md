@@ -172,7 +172,7 @@ bash scripts/engines.sh
 | Mail in the app, digests of the job search, SMTP | Automated with a stand-in mail server |
 | Posting to Buffer | Automated, browser, with a stand-in. The real Buffer was not called, so the first connection is the real test |
 | Search by meaning in code and in long attached files | Automated with a stand-in embedding model |
-| VS Code extension: agent with modes, changes as a diff, review comments, fixes, chat, choice of the model, and the whole app in an editor tab | Automated in VS Code 1.151 with a separate profile. The test saw the tab and its title, not every page in it |
+| VS Code extension: agent with modes, changes as a diff, review comments, fixes, chat, delete a message, dropdowns for mode, model and files, and the whole app in an editor tab | Automated in VS Code 1.151 with a separate profile. The test saw the tab and its title, not every page in it. Its microphone button cannot record: VS Code refuses the microphone to every side bar, and the button says so |
 | Traces for OpenTelemetry, off by default | Automated and with real runs, with a stand-in collector |
 | Pictures of readable text: checklists, notes, lists | Automated, browser, real `qwen3.5:4b` |
 | Desktop app: starts the engine, loads the app, ends with it | By hand on this Mac. The window itself was not looked at, and its shortcut was not pressed, because both need your permission |
