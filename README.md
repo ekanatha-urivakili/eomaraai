@@ -1,6 +1,6 @@
 <div align="center">
 
-# EminentAI
+# Eomara AI
 
 **Local-first AI chat, autonomous coding agents, code review, and creative studio — powered by a single Rust daemon.**
 
