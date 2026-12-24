@@ -45,8 +45,8 @@ function You() {
       <h2>You</h2>
       <form className="card stack" onSubmit={submit}>
         <label className="field">Display name<input className="input" value={form.name} maxLength={80} autoComplete="nickname" onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-        <label className="field">What should EminentAI know about you?<textarea className="input area" rows={3} maxLength={1500} value={form.about} placeholder="I am a developer who works mostly in Go and PostgreSQL." onChange={(e) => setForm({ ...form, about: e.target.value })} /></label>
-        <label className="field">How should EminentAI answer?<textarea className="input area" rows={3} maxLength={1500} value={form.style} placeholder="Be brief. Show code first, then explain." onChange={(e) => setForm({ ...form, style: e.target.value })} /></label>
+        <label className="field">What should Eomara AI know about you?<textarea className="input area" rows={3} maxLength={1500} value={form.about} placeholder="I am a developer who works mostly in Go and PostgreSQL." onChange={(e) => setForm({ ...form, about: e.target.value })} /></label>
+        <label className="field">How should Eomara AI answer?<textarea className="input area" rows={3} maxLength={1500} value={form.style} placeholder="Be brief. Show code first, then explain." onChange={(e) => setForm({ ...form, style: e.target.value })} /></label>
         <label className="row space-between"><span className="cell-main"><b>Use these instructions</b><small>With every message from now on, also in temporary chats</small></span>
           <input className="toggle" type="checkbox" role="switch" aria-label="Use these instructions" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} /></label>
         {error && <p className="error" role="alert">{error}</p>}
@@ -66,7 +66,7 @@ function Appearance() {
         <div className="segments" role="radiogroup" aria-label="Color mode">
           {MODES.map(([mode, label]) => <label key={mode}><input type="radio" name="mode" checked={prefs.color_mode === mode} onChange={() => chooseMode(mode)} /><span>{label}</span></label>)}
         </div>
-        <Pick label="Theme" hint="In place of light and dark" value={prefs.theme} options={[['default', 'EminentAI'], ['midnight', 'Midnight'], ['sepia', 'Sepia']]} change={(theme) => setPrefs({ theme, bg_color: '', fg_color: '' })} />
+        <Pick label="Theme" hint="In place of light and dark" value={prefs.theme} options={[['default', 'Eomara AI'], ['midnight', 'Midnight'], ['sepia', 'Sepia']]} change={(theme) => setPrefs({ theme, bg_color: '', fg_color: '' })} />
         <Pick label="High contrast" hint="Makes quiet text and controls easier to see" value={prefs.high_contrast} options={[['system', 'System'], ['on', 'On'], ['off', 'Off']]} change={(high_contrast) => setPrefs({ high_contrast })} />
         <Pick label="Accent" hint="For links, buttons and what is selected" value={prefs.accent} options={[['default', 'Default'], ['blue', 'Blue'], ['violet', 'Violet'], ['emerald', 'Emerald'], ['rose', 'Rose'], ['amber', 'Amber']]} change={(accent) => setPrefs({ accent })} />
         <Color label="Background" value={prefs.bg_color} variable="--bg" change={(bg_color) => setPrefs({ bg_color })} />
@@ -77,7 +77,7 @@ function Appearance() {
       <div className="row wrap below-group">
         <button className="btn sm" type="button" onClick={() => { setPrefs(LOOK); toast('The look is as it was at first'); }}>Reset the look</button>
         <button className="btn sm" type="button" onClick={async () => { toast(await copyText(theme()) ? 'Theme copied' : 'Could not copy'); }}>Copy theme</button>
-        <button className="btn sm" type="button" onClick={() => saveFile(new Blob([theme()], { type: 'application/json' }), 'eminentai-theme.json').catch(() => toast('Could not save the theme.'))}>Export theme</button>
+        <button className="btn sm" type="button" onClick={() => saveFile(new Blob([theme()], { type: 'application/json' }), 'eomara-theme.json').catch(() => toast('Could not save the theme.'))}>Export theme</button>
       </div>
     </section>
   );

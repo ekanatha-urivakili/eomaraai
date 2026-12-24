@@ -3,14 +3,14 @@ import { isAbsolute, relative } from 'node:path';
 import * as vscode from 'vscode';
 import { api, model } from './engine';
 
-interface Folder { id: string; path: string; access: 'read' | 'write' }
+export interface Folder { id: string; path: string; access: 'read' | 'write' }
 interface Finding { id: string; path: string; line: number; end_line: number; severity: string; category: string; title: string; body: string; original: string | null; replacement: string | null; state: string }
 interface Review { id: string; status: string; summary: string; error: string | null; findings: Finding[] }
 interface Thread extends vscode.CommentThread { review: string; finding: Finding; folder: Folder }
 
 export class Reviews implements vscode.Disposable {
-  private controller = vscode.comments.createCommentController('eminent', 'EminentAI review');
-  private marks = vscode.languages.createDiagnosticCollection('eminent');
+  private controller = vscode.comments.createCommentController('eomara', 'Eomara AI review');
+  private marks = vscode.languages.createDiagnosticCollection('eomara');
   threads: Thread[] = [];
   private running = false;
 
@@ -25,12 +25,13 @@ export class Reviews implements vscode.Disposable {
     const find = async () => {
       const { folders } = await api<{ folders: Folder[] }>('/api/workspace');
       const real = vscode.Uri.file(await import('node:fs/promises').then((fs) => fs.realpath(at.fsPath))).fsPath;
-      return folders.find((f) => f.path === real);
+      const same = (a: string, b: string) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+      return folders.find((f) => same(f.path, real));
     };
     const known = await find();
     if (known) return known;
     const yes = 'Allow Reading';
-    if (await vscode.window.showInformationMessage(`May EminentAI read the folder ${at.fsPath}?`, { modal: true, detail: 'You can take this back in the app, under Folders.' }, yes) !== yes) return;
+    if (await vscode.window.showInformationMessage(`May Eomara AI read the folder ${at.fsPath}?`, { modal: true, detail: 'You can take this back in the app, under Folders.' }, yes) !== yes) return;
     await api('/api/workspace/folders', 'POST', { path: at.fsPath, access: 'read' });
     return find();
   }
@@ -43,7 +44,7 @@ export class Reviews implements vscode.Disposable {
       if (!folder) return;
       await vscode.workspace.saveAll(false);
       const { id } = await api<Review>('/api/reviews', 'POST', { folder_id: folder.id, mode, base, model: model() });
-      const done = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'EminentAI reads your changes', cancellable: true }, async (_, stop) => {
+      const done = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Eomara AI reads your changes', cancellable: true }, async (_, stop) => {
         stop.onCancellationRequested(() => void api(`/api/reviews/${id}/cancel`, 'POST', {}).catch(() => {}));
         for (;;) {
           const r = await api<Review>(`/api/reviews/${id}`);
@@ -68,7 +69,7 @@ export class Reviews implements vscode.Disposable {
       const text = new vscode.MarkdownString(); // not trusted: a finding cannot run commands or load pictures
       text.appendText(finding.body);
       if (finding.replacement !== null) text.appendMarkdown('\n\nSuggested change:\n').appendCodeblock(finding.replacement);
-      const thread = this.controller.createCommentThread(uri, range, [{ author: { name: 'EminentAI' }, label: `${finding.severity} · ${finding.category}`, body: text, mode: vscode.CommentMode.Preview }]) as Thread;
+      const thread = this.controller.createCommentThread(uri, range, [{ author: { name: 'Eomara AI' }, label: `${finding.severity} · ${finding.category}`, body: text, mode: vscode.CommentMode.Preview }]) as Thread;
       Object.assign(thread, { review: review.id, finding, folder });
       thread.label = finding.title;
       thread.canReply = false;
@@ -83,25 +84,28 @@ export class Reviews implements vscode.Disposable {
     const kind = (s: string) => s === 'critical' || s === 'high' ? vscode.DiagnosticSeverity.Error : s === 'medium' ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Information;
     for (const t of this.threads) {
       const d = new vscode.Diagnostic(t.range!, t.finding.title, kind(t.finding.severity));
-      d.source = 'EminentAI';
+      d.source = 'Eomara AI';
       this.marks.set(t.uri, [...(this.marks.get(t.uri) ?? []), d]);
     }
   }
   private drop(t: Thread) { t.dispose(); this.threads = this.threads.filter((x) => x !== t); this.mark(); }
 
+  async allowChanges(folder: Folder): Promise<boolean> {
+    if (folder.access === 'write') return true;
+    const yes = 'Allow Changes';
+    if (await vscode.window.showInformationMessage('Eomara AI may only read this folder. Allow it to change files here too?', { modal: true }, yes) !== yes) return false;
+    await api('/api/workspace/folders', 'POST', { path: folder.path, access: 'write' });
+    folder.access = 'write';
+    return true;
+  }
   /** The engine makes the change, so that it checks the text once more and keeps the old one for an undo. */
   async apply(t: Thread) {
     const open = vscode.workspace.textDocuments.find((d) => d.uri.fsPath === t.uri.fsPath);
     if (open?.isDirty) throw new Error('Save the file first.');
-    if (t.folder.access !== 'write') {
-      const yes = 'Allow Changes';
-      if (await vscode.window.showInformationMessage('EminentAI may only read this folder. Allow it to change files here too?', { modal: true }, yes) !== yes) return;
-      await api('/api/workspace/folders', 'POST', { path: t.folder.path, access: 'write' });
-      t.folder.access = 'write';
-    }
+    if (!(await this.allowChanges(t.folder))) return;
     await api(`/api/reviews/${t.review}/findings/${t.finding.id}/apply`, 'POST', {});
     this.drop(t);
-    vscode.window.setStatusBarMessage('The change is applied. `eminent undo` takes it back.', 6000);
+    vscode.window.setStatusBarMessage('The change is applied. `eomara undo` takes it back.', 6000);
   }
   async dismiss(t: Thread) {
     await api(`/api/reviews/${t.review}/findings/${t.finding.id}/dismiss`, 'POST', {});

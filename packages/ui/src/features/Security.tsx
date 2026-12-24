@@ -161,7 +161,7 @@ function Codes({ codes, onClose }: { codes: string[]; onClose(): void }) {
         <ul className="codes">{codes.map((c) => <li key={c}>{c}</li>)}</ul>
         <div className="dlg-foot">
           <button className="btn" type="button" onClick={async () => { toast(await copyText(text) ? 'Copied' : 'Could not copy'); }}>Copy</button>
-          <button className="btn" type="button" onClick={() => saveFile(new Blob([text], { type: 'text/plain' }), 'eminentai-recovery-codes.txt').catch(() => toast('Could not save the codes.'))}>Save</button>
+          <button className="btn" type="button" onClick={() => saveFile(new Blob([text], { type: 'text/plain' }), 'eomara-recovery-codes.txt').catch(() => toast('Could not save the codes.'))}>Save</button>
           <button className="btn primary" type="button" onClick={onClose}>I have them</button>
         </div>
       </div>

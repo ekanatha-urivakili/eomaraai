@@ -4,22 +4,24 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { workspace } from 'vscode';
 
-const setting = <T>(name: string) => workspace.getConfiguration('eminent').get<T>(name);
+const setting = <T>(name: string) => workspace.getConfiguration('eomara').get<T>(name);
 export const port = () => setting<number>('port') || 5310;
 export const model = () => setting<string>('model') || undefined;
 const base = () => `http://127.0.0.1:${port()}`;
 
+const home = () => (process.platform === 'win32' && process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'EomaraAI', 'data') : join(homedir(), '.local/share/eomara'));
+
 async function send(path: string, method: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
   let token: string;
   try {
-    token = (await readFile(join(setting<string>('dataFolder') || join(homedir(), '.local/share/eminent'), 'cli.token'), 'utf8')).trim();
-  } catch { throw new Error('The engine was never started on this computer. Run ./start.sh in the folder of EminentAI first.'); }
+    token = (await readFile(join(setting<string>('dataFolder') || home(), 'cli.token'), 'utf8')).trim();
+  } catch { throw new Error('The engine was never started on this computer. Open the Eomara AI app, or run ./start.sh in its folder.'); }
   let answer: Response;
   try {
     answer = await fetch(base() + path, { method, signal, headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
   } catch (err) {
     if (signal?.aborted) throw err;
-    throw new Error('The engine does not answer. Start it with ./start.sh.');
+    throw new Error('The engine does not answer. Open the Eomara AI app, or run ./start.sh in its folder.');
   }
   if (!answer.ok) {
     const said = await answer.json().catch(() => null) as { error?: string } | null;

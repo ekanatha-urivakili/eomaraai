@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 export const narrow = (page: Page) => (page.viewportSize()?.width ?? 0) <= 860;
 export const box = (page: Page) => page.getByRole('combobox', { name: 'Message' });
-export const reply = (page: Page) => page.getByRole('article', { name: 'EminentAI', exact: true });
+export const reply = (page: Page) => page.getByRole('article', { name: 'Eomara AI', exact: true });
 
 export async function signUp(page: Page) {
   const email = `t${Date.now()}${Math.random().toString(36).slice(2, 7)}@example.com`;

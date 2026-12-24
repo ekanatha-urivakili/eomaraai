@@ -1,6 +1,6 @@
-# EminentAI (Rust edition)
+# Eomara AI (Rust edition)
 
-Local-first AI chat and coding agent. One Rust daemon (`eminentd`) serves the web app and PWA, the API, and the agents. Models: Ollama by default, Claude, OpenAI and Gemini with an API key.
+Local-first AI chat and coding agent. One Rust daemon (`eomarad`) serves the web app and PWA, the API, and the agents. Models: Ollama by default, Claude, OpenAI and Gemini with an API key.
 
 ## Commands
 
@@ -12,15 +12,16 @@ npm run e2e           # in packages/ui: the whole app in Chrome, with its own da
 cd ../.. && ./start.sh # builds what changed and serves http://localhost:5310/app/
 ```
 
-Never test against the data in `~/.local/share/eminent`. Set `EMINENT_DATA` to a temporary folder and `EMINENT_PORT` to another port.
+Never test against the data in `~/.local/share/eomara`. Set `EOMARA_DATA` to a temporary folder and `EOMARA_PORT` to another port.
 
 ## Layout
 
-- `crates/eminent-core`: storage, models, prompts, agents, tools, reviews, MCP, HTTP API
-- `crates/eminent-daemon`: the binaries `eminentd` (server) and `eminent` (command line, with the terminal app in `tui.rs`)
+- `crates/eomara-core`: storage, models, prompts, agents, tools, reviews, MCP, HTTP API
+- `crates/eomara-daemon`: the binaries `eomarad` (server) and `eomara` (command line, with the terminal app in `tui.rs`)
 - `packages/ui`: React app and service worker, served at `/app/`
 - `apps/vscode`: extension for VS Code. `npm test` runs it in a real VS Code with its own profile
-- `apps/desktop`: Tauri window around the engine, with a Cargo workspace of its own
+- `apps/desktop`: Tauri window around the engine, with a Cargo workspace of its own. `build.sh` makes the installers, and `.github/workflows/installers.yml` builds and tries them on macOS and Windows
+- The engine must compile and pass its tests on Windows too: no `std::os::unix` without `#[cfg(unix)]`, and paths through `tools::real`
 - `ARCHITECTURE.md` describes the earlier Go app. `local_ai_coding_mcp_agent_architecture_rust_edition.md` is the target. `docs/STATUS.md` says what is built.
 
 ## Rules for code
@@ -44,7 +45,7 @@ Never test against the data in `~/.local/share/eminent`. Set `EMINENT_DATA` to a
 ## Tests
 
 - Each bug fix gets a test that fails without the fix.
-- Unit tests sit beside the code. API tests in `crates/eminent-core/tests` start the real router on a temporary database, with fake model servers.
+- Unit tests sit beside the code. API tests in `crates/eomara-core/tests` start the real router on a temporary database, with fake model servers.
 - Tests never call a real cloud API and need no key.
 - A prompt change is also tried with a real Ollama model, because a fake one cannot show a wrong answer.
 

@@ -5,15 +5,15 @@
 #   sh scripts/mail.sh status
 set -eu
 cd "$(dirname "$0")/.."
-data="${EMINENT_DATA:-$HOME/.local/share/eminent}"; keys="$data/keys.env"
-smtp="${EMINENT_MAIL_PORT:-5325}"; web="${EMINENT_MAIL_WEB_PORT:-5326}"
+data="${EOMARA_DATA:-$HOME/.local/share/eomara}"; keys="$data/keys.env"
+smtp="${EOMARA_MAIL_PORT:-5325}"; web="${EOMARA_MAIL_WEB_PORT:-5326}"
 address="smtp://127.0.0.1:$smtp"
 
-current() { [ -f "$keys" ] && sed -n 's/^EMINENT_SMTP_URL=//p' "$keys" | tail -n 1 || true; }
+current() { [ -f "$keys" ] && sed -n 's/^EOMARA_SMTP_URL=//p' "$keys" | tail -n 1 || true; }
 # Writes the file again without the two lines of this script, and with the lines that are given.
 write() {
   umask 077; mkdir -p "$data"; new="$keys.new"
-  { [ ! -f "$keys" ] || grep -v -e '^EMINENT_SMTP_URL=' -e '^EMINENT_MAILBOX_URL=' "$keys" || true; [ $# -eq 0 ] || printf '%s\n' "$@"; } > "$new"
+  { [ ! -f "$keys" ] || grep -v -e '^EOMARA_SMTP_URL=' -e '^EOMARA_MAILBOX_URL=' "$keys" || true; [ $# -eq 0 ] || printf '%s\n' "$@"; } > "$new"
   mv "$new" "$keys"
 }
 ours() { case "$(current)" in ""|smtp://127.0.0.1:*) return 0;; *) return 1;; esac; }
@@ -22,9 +22,9 @@ ready() { curl -fs -o /dev/null "http://127.0.0.1:$web/readyz"; }
 case "${1:-}" in
   on)
     docker info >/dev/null 2>&1 || { echo "Docker does not run. Open Docker Desktop, then run this again." >&2; exit 1; }
-    ours || { echo "Another mail server is set in $keys. Remove its EMINENT_SMTP_URL line first." >&2; exit 1; }
+    ours || { echo "Another mail server is set in $keys. Remove its EOMARA_SMTP_URL line first." >&2; exit 1; }
     docker compose up -d --wait mailpit
-    write "EMINENT_SMTP_URL=$address" "EMINENT_MAILBOX_URL=http://localhost:$web"
+    write "EOMARA_SMTP_URL=$address" "EOMARA_MAILBOX_URL=http://localhost:$web"
     echo "Mailpit runs. Read the mail at http://localhost:$web"
     echo "Restart the app, so that it uses it." ;;
   off)

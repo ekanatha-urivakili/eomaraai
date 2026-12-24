@@ -1,7 +1,7 @@
 # A workspace of its own, so that the engine builds without the parts of the desktop app.
 [workspace]
 [package]
-name = "eminent-desktop"
+name = "eomara-desktop"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
@@ -11,6 +11,9 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon"] }
 serde_json = "1"
 tauri-plugin-global-shortcut = "2"
+# One window for each person. macOS has this built in.
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = "2"
 [profile.release]
 strip = true
 lto = "thin"

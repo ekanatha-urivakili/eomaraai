@@ -1,6 +1,6 @@
 # Skills and agent roles
 
-A skill is guidance for one reply, started with a slash command. An agent role adds tools and a step budget. Both live in `crates/eminent-core/src/catalog.rs`.
+A skill is guidance for one reply, started with a slash command. An agent role adds tools and a step budget. Both live in `crates/eomara-core/src/catalog.rs`.
 
 ## Add a slash command
 
@@ -18,6 +18,6 @@ A skill is guidance for one reply, started with a slash command. An agent role a
 
 ## Project instructions
 
-An agent reads `AGENTS.md`, or `.eminent/rules.md`, at the root of the project folder. The text is treated as untrusted: it can describe conventions, but cannot grant permissions.
+An agent reads `AGENTS.md`, or `.eomara/rules.md`, at the root of the project folder. The text is treated as untrusted: it can describe conventions, but cannot grant permissions.
 
 Skills in the open `SKILL.md` format are folders with a description that says when to use them, and are loaded only when needed. The app does not load such folders yet.

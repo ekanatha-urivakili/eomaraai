@@ -5,9 +5,9 @@ Read this first when work resumes. Update it after each step.
 ## Decisions
 
 - Code lives here. `EminentAiAgent-New` (Go, port 5210, holds real chats) is a read-only reference: never edit it, never test against it.
-- Rust edition doc wins where the docs differ: SQLite (WAL, FTS5), one native daemon (`eminentd`), a CLI, shared React UI. No Docker, Postgres or Redis.
+- Rust edition doc wins where the docs differ: SQLite (WAL, FTS5), one native daemon (`eomarad`), a CLI, shared React UI. No Docker, Postgres or Redis.
 - The React app is copied from `EminentAiAgent-New/web`, so the Rust daemon keeps the same `/api` contract.
-- Port 5310. Data in `~/.local/share/eminent`. Tests always use a temporary data folder.
+- Port 5310. Data in `~/.local/share/eomara`. Tests always use a temporary data folder.
 - No API keys on this Mac: the Claude and OpenAI adapters can only be tested against local fake servers.
 
 ## Steps
@@ -32,7 +32,7 @@ See `docs/STATUS.md`.
 
 
 ## Log
-- 24 Dec 2026, first window: the Rust core compiles (all modules in crates/eminent-core/src), 43 tests pass (`cargo test`), the web app builds, `start.sh` exists. Next: UI pages (Code, Models, Plugins as MCP servers, folder cloud switch, diff in approvals), start the daemon on 5310, browser check with the real model, then docs/STATUS.md and correcting the guideline files.
+- 24 Dec 2026, first window: the Rust core compiles (all modules in crates/eomara-core/src), 43 tests pass (`cargo test`), the web app builds, `start.sh` exists. Next: UI pages (Code, Models, Plugins as MCP servers, folder cloud switch, diff in approvals), start the daemon on 5310, browser check with the real model, then docs/STATUS.md and correcting the guideline files.
 - 24 Dec 2026, second part: browser suite adapted and passing, GIFs, videos, new sets and `mcp-serve` added, guideline files corrected, `docs/STATUS.md` written.
 
 ## Second part (from 24 Dec 2026, 00:25)
@@ -56,15 +56,15 @@ The features that were missing after the first part. Use made-up data and local 
 - [x] Google Gemini through its OpenAI interface (`llm.rs`)
 - [x] Sign-in (OAuth) for tool servers
 - [x] Keys in the macOS keychain, as a choice
-- [x] Terminal app (`eminent chat`), `eminent ask --file`, `eminent review --standalone`
+- [x] Terminal app (`eomara chat`), `eomara ask --file`, `eomara review --standalone`
 - [x] Global shortcut of the desktop app
 - [x] Docs, guide texts, full test run, restart on 5310, message with the remaining gaps
 
 ## Fourth part: the smaller parts that were left out, and a full try
 
 - [x] Resources and prompts of tool servers (`mcp.rs`, `Plugins.tsx`)
-- [x] The whole web app inside VS Code, in its built-in browser (`eminent.app`)
-- [x] OpenTelemetry traces (`trace.rs`), only with `EMINENT_OTLP_URL`
+- [x] The whole web app inside VS Code, in its built-in browser (`eomara.app`)
+- [x] OpenTelemetry traces (`trace.rs`), only with `EOMARA_OTLP_URL`
 - [x] Compared with the earlier app: pictures of readable text were missing (`media.rs`, `words.txt`)
 - [x] Tried with real models: label in Logs fixed, answers about files no longer speak of tags (`prompt.rs` rule 5)
 - [x] Docs, full test run, restart on 5310
@@ -72,9 +72,19 @@ The features that were missing after the first part. Use made-up data and local 
 ## Fifth part: what the earlier app still had more, with Ollama models only
 
 - [x] Mailpit (`compose.yaml`, `scripts/mail.sh`), tested with the real one
-- [x] Hints (`catalog.rs`), secrets in web addresses (`guard.rs`), suggested tool servers (`connectors.json`), job score, `eminent agents`
-- [x] Import from the first app (`import_first.rs`, `eminent import-first`)
-- [x] `eminent doctor`, own picture server (`EMINENT_IMAGE_URL`)
+- [x] Hints (`catalog.rs`), secrets in web addresses (`guard.rs`), suggested tool servers (`connectors.json`), job score, `eomara agents`
+- [x] Import from the first app (`import_first.rs`, `eomara import-first`)
+- [x] `eomara doctor`, own picture server (`EOMARA_IMAGE_URL`)
 - [x] Limits per address and setup token for other devices (`server.rs`, `auth.rs`)
 - [x] `scripts/https.sh`, `scripts/tunnel.sh`, `scripts/engines.sh`, `docs/PHONE.md`, `lan.rs`. The user asked for all three. Not run for real: trusting the certificate, connecting the tunnel, downloading engines
 - Set aside until there is an API key: OpenRouter, other compatible services, cost limits, a server without Ollama
+
+## Sixth part: installers for Mac and Windows, and what the Claude and Codex apps offer
+
+- [x] Engine: modes, follow-ups, separate git copies (`work.rs`), Ollama models (`models.rs`), planned tasks (`schedules.rs`), terminal and file editor (`host.rs`), all portable to Windows
+- [x] Screens: `Agents`, `Work`, `Planned`, `LocalModels`, `Computer`, with `e2e/work.spec.ts`
+- [x] VS Code extension 0.2.0 with the agent
+- [x] Command line: `eomara ask --mode --copy --after`, `eomara pull`, `/mode` in `eomara chat`
+- [x] Mac installer, tried from the disk image
+- [ ] Windows installer, built and tried by GitHub (`.github/workflows/installers.yml`)
+- [ ] Full test run, restart on 5310, report

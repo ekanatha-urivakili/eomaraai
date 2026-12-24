@@ -79,7 +79,7 @@ async function draw(code) {
     clean(svg);
     return {
       svg: lightOnly(mxUtils.getXml(svg)),
-      file: '<mxfile host="EminentAI"><diagram name="Page-1">' + mxUtils.getXml(new mxCodec().encode(graph.getModel())) + '</diagram></mxfile>',
+      file: '<mxfile host="Eomara AI"><diagram name="Page-1">' + mxUtils.getXml(new mxCodec().encode(graph.getModel())) + '</diagram></mxfile>',
     };
   } finally {
     graph.destroy();

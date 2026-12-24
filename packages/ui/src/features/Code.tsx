@@ -78,7 +78,7 @@ export function Code() {
         <label className="field">Folder<select className="input" value={folder} onChange={(e) => set({ folder_id: e.target.value })}>{folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
         <label className="field">What to review<select className="input" value={form.mode} onChange={(e) => set({ mode: e.target.value })}>{MODES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
         {form.mode === 'branch' && <label className="field">Compare with<input className="input" value={form.base} required autoCapitalize="none" spellCheck={false} onChange={(e) => set({ base: e.target.value })} /></label>}
-        <label className="field">Model<select className="input" value={form.model} onChange={(e) => set({ model: e.target.value })}><option value="">Default ({models?.default})</option>{models?.models.map((m) => <option key={m} value={m}>{m}</option>)}</select></label>
+        <label className="field">Model<select className="input" value={form.model} onChange={(e) => set({ model: e.target.value })}><option value="">Automatic</option>{models?.models.map((m) => <option key={m} value={m}>{m}</option>)}</select></label>
         <div><button className="btn sm primary" type="submit" disabled={busy || active?.status === 'running'}>Review</button></div>
       </form>}
 

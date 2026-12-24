@@ -34,7 +34,7 @@ export function Data() {
         const thread = c.active_branch_id ? await api<Thread>(`/api/branches/${c.active_branch_id}/messages`) : null;
         all.push({ title: c.title, created_at: c.created_at, updated_at: c.updated_at, archived: c.archived, messages: (thread?.messages ?? []).map((m) => ({ role: m.role, content: m.content, created_at: m.created_at })) });
       }
-      await saveFile(new Blob([JSON.stringify({ exported_at: new Date().toISOString(), conversations: all }, null, 2)], { type: 'application/json' }), 'eminentai-chats.json');
+      await saveFile(new Blob([JSON.stringify({ exported_at: new Date().toISOString(), conversations: all }, null, 2)], { type: 'application/json' }), 'eomara-chats.json');
     } catch (err) { toast('Could not export: ' + messageOf(err)); }
     setExporting('');
   };

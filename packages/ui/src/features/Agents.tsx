@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, api, messageOf } from '../api/client';
-import type { AgentDef, AgentRun } from '../api/types';
+import type { AgentDef, AgentMode, AgentRun } from '../api/types';
 import { Markdown } from '../markdown/Markdown';
 import { Icon } from '../shell/Icon';
 import { app, ask, currentModel, groupModels, labelOf, navigate, providerOf, toast } from '../state/app';
 import { useStore } from '../state/store';
 import { refreshWorkspace, setAccess, workspace } from '../state/workspace';
 import { AddFolder, WorkspaceNotice } from './Folders';
+import { Changes } from './Changes';
+import { GoalBox } from './Mention';
 import { AGENT_EXAMPLES } from './guideData';
 
 const STATE_LABEL: Record<AgentRun['state'], string> = {
@@ -16,6 +18,12 @@ const STATE_LABEL: Record<AgentRun['state'], string> = {
   done: 'Completed',
   halted: 'Stopped',
 };
+
+const MODES: [AgentMode, string, string][] = [
+  ['ask', 'Ask first', 'You approve each change before it is written.'],
+  ['edits', 'Accept edits', 'Changes to files are written at once, and you can undo them. Commands, web pages and files that start programs still ask, and everything asks again once text from outside was read.'],
+  ['plan', 'Plan first', 'The agent only reads, and writes a plan. You can edit it and then let it be carried out.'],
+];
 
 const isActive = (run: AgentRun | null) => !!run && run.state !== 'done' && run.state !== 'halted';
 
@@ -34,6 +42,8 @@ export function Agents() {
   const info = useStore(workspace, (s) => s.info);
   const [folderId, setFolderId] = useState('');
   const [adding, setAdding] = useState(false);
+  const [mode, setMode] = useState<AgentMode>('ask');
+  const [isolated, setIsolated] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [deciding, setDeciding] = useState(false);
   const pollRef = useRef<number>(0);
@@ -63,10 +73,6 @@ export function Agents() {
   }, []);
 
   useEffect(() => {
-    if (!model && defaultModel) setModel(defaultModel);
-  }, [defaultModel, model]);
-
-  useEffect(() => {
     if (!preset) return;
     setAgentId(preset.agent);
     setGoal(preset.goal);
@@ -76,6 +82,13 @@ export function Agents() {
 
   const activeId = active?.id ?? '';
   const activeRunning = isActive(active);
+  // Other tasks that go on side by side are looked at less often than the open one.
+  const others = runs.some((r) => r.id !== activeId && isActive(r));
+  useEffect(() => {
+    if (!others) return;
+    const t = setInterval(() => { void api<{ runs: AgentRun[] }>('/api/agent/runs').then((d) => setRuns(d.runs ?? []), () => undefined); }, 3000);
+    return () => clearInterval(t);
+  }, [others]);
 
   useEffect(() => {
     clearTimeout(pollRef.current);
@@ -99,7 +112,9 @@ export function Agents() {
   }, [activeId, activeRunning]);
 
   const selected = catalog.find((a) => a.id === agentId);
-  const chosenModel = model || defaultModel;
+  const perWork = useStore(app, (s) => s.prefs.work_models) as Record<string, string> | undefined;
+  const automatic = perWork?.[selected?.work ?? ''] || defaultModel;
+  const chosenModel = model || automatic;
   const provider = providerOf(chosenModel);
   const example = AGENT_EXAMPLES[agentId] ?? '';
 
@@ -110,7 +125,7 @@ export function Agents() {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!goal.trim() || !selected || !folder) return;
-    if (!writes || folder.access === 'write') { void startRun(); return; }
+    if (!writes || mode === 'plan' || folder.access === 'write') { void startRun(); return; }
     ask({
       title: `Allow changes in “${folder.name}”?`, ok: 'Allow and run',
       text: `${selected.name} changes files, and this folder is read only for agents. If you allow it, you still see and approve every change before it is written.`,
@@ -128,6 +143,7 @@ export function Agents() {
         goal: trimmed,
         model: chosenModel || undefined,
         folder: folder.id,
+        mode, isolated: isolated && writes && mode !== 'plan',
       });
       setActive(started);
       setRuns((prev) => [started, ...prev.filter((r) => r.id !== started.id)]);
@@ -137,6 +153,21 @@ export function Agents() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  // The next task knows the goals and answers before it, and works in the same place.
+  const goOn = async (run: AgentRun, text: string, how: AgentMode) => {
+    try {
+      const next = await api<AgentRun>('/api/agent/runs', 'POST', { agent: run.agent, goal: text, model: run.model, mode: how, parent: run.id });
+      setActive(next);
+      setRuns((prev) => [next, ...prev]);
+    } catch (err) { toast('Could not go on: ' + messageOf(err)); }
+  };
+  const inTree = async (run: AgentRun, what: 'bring' | 'discard') => {
+    const next = what === 'bring' ? await api<AgentRun>(`/api/agent/runs/${run.id}/bring`, 'POST', {}) : await api<AgentRun>(`/api/agent/runs/${run.id}/worktree`, 'DELETE');
+    setActive(next);
+    setRuns((prev) => prev.map((r) => (r.id === next.id ? next : r)));
+    toast(what === 'bring' ? 'The changes are in your folder now. Look at them under Project, and commit them there.' : 'The copy is gone');
   };
 
   const stopRun = async () => {
@@ -173,9 +204,11 @@ export function Agents() {
       <div className="page-head-row">
         <div>
           <h1>Agents</h1>
-          <p className="muted">Agents work in one project folder that you allow, with Ollama, Claude, OpenAI or Gemini. Writes and web fetches always ask for your approval.</p>
+          <p className="muted">Agents work in one project folder that you allow, with Ollama, Claude, OpenAI or Gemini. You choose how much they ask you. Up to four tasks can go on side by side.</p>
         </div>
-        <button className="btn sm" type="button" onClick={() => navigate('/app/guide')}><Icon name="book" size="sm" />Guide</button>
+        <div className="row wrap"><button className="btn sm" type="button" onClick={() => navigate('/app/work')}><Icon name="folder" size="sm" />Project</button>
+          <button className="btn sm" type="button" onClick={() => navigate('/app/planned')}><Icon name="refresh" size="sm" />Planned</button>
+          <button className="btn sm" type="button" onClick={() => navigate('/app/guide')}><Icon name="book" size="sm" />Guide</button></div>
       </div>
 
       <WorkspaceNotice />
@@ -201,7 +234,8 @@ export function Agents() {
           </div>
           <label className="field">
             <span>Model (Ollama or Cloud API)</span>
-            <select className="input" aria-label="Agent model" value={chosenModel} onChange={(e) => setModel(e.target.value)} disabled={!models?.models.length}>
+            <select className="input" aria-label="Agent model" value={model} onChange={(e) => setModel(e.target.value)} disabled={!models?.models.length}>
+              <option value="">Automatic{automatic ? ` (${labelOf(automatic)})` : ''}</option>
               {groups.length > 1
                 ? groups.map((g) => <optgroup key={g.provider} label={g.provider}>{g.models.map((name) => <option key={name} value={name}>{labelOf(name)}</option>)}</optgroup>)
                 : (models?.models ?? []).map((name) => <option key={name} value={name}>{labelOf(name)}</option>)}
@@ -219,11 +253,12 @@ export function Agents() {
           </div>
         )}
 
-        <label className="field">
-          <span>Goal</span>
-          <textarea className="input area" rows={3} maxLength={4096} placeholder="Describe what the agent should inspect, explain, or change…"
-            value={goal} onChange={(e) => setGoal(e.target.value)} required />
-        </label>
+        <GoalBox label="Goal" value={goal} change={setGoal} folder={folder?.id ?? ''} placeholder="Describe what the agent should inspect, explain, or change… Type @ to name a file." />
+        <div className="stack-sm">
+          <div className="segments" role="radiogroup" aria-label="How much it asks">{MODES.map(([id, label]) => <label key={id}><input type="radio" name="agent-mode" checked={mode === id} onChange={() => setMode(id)} /><span>{label}</span></label>)}</div>
+          <p className="small muted">{MODES.find((m) => m[0] === mode)![2]}</p>
+          {writes && mode !== 'plan' && <label className="small"><input type="checkbox" checked={isolated} onChange={(e) => setIsolated(e.target.checked)} /> Work in a separate copy (a git worktree), so that your folder stays as it is until you take the changes</label>}
+        </div>
 
         <div className="row wrap space-between">
           <p className="small muted">
@@ -233,9 +268,8 @@ export function Agents() {
           </p>
           <div className="row">
             {example && <button className="btn sm" type="button" onClick={() => setGoal(example)}>Use example</button>}
-            {activeRunning
-              ? <button className="btn sm danger" type="button" onClick={() => void stopRun()}><Icon name="stop" size="sm" />Stop</button>
-              : <button className="btn sm primary" type="submit" disabled={submitting || !goal.trim() || !agentId || !folder || info?.status !== 'ready'}>Run agent</button>}
+            {activeRunning && <button className="btn sm danger" type="button" onClick={() => void stopRun()}><Icon name="stop" size="sm" />Stop</button>}
+            <button className="btn sm primary" type="submit" disabled={submitting || !goal.trim() || !agentId || !folder || info?.status !== 'ready'}>Run agent</button>
           </div>
         </div>
       </form>
@@ -246,8 +280,10 @@ export function Agents() {
             <div className="chips">
               <span className={'pill ' + active.state}>{STATE_LABEL[active.state]}</span>
               <span className="chip">{active.agent}</span>
-              {active.folder && <span className="chip" title={active.folder}>{active.folder.split('/').pop()}</span>}
+              {active.folder && <span className="chip" title={active.folder}>{active.folder.split(/[\\/]/).pop()}</span>}
               <span className="chip mono">{labelOf(active.model)}{providerOf(active.model) ? ` · ${providerOf(active.model)}` : ' · Local'}</span>
+              {active.mode !== 'ask' && <span className="chip">{MODES.find((m) => m[0] === active.mode)?.[1]}</span>}
+              {active.branch && <span className="chip mono">{active.branch}</span>}
               {active.tainted && <span className="pill warn">Tainted: external data read</span>}
             </div>
             <span className="small muted">{active.steps.length} {active.steps.length === 1 ? 'step' : 'steps'}</span>
@@ -289,7 +325,7 @@ export function Agents() {
 
           {active.state === 'done' && active.final_answer && (
             <div className="agent-answer">
-              <h2>Result</h2>
+              <h2>{active.mode === 'plan' ? 'Plan' : 'Result'}</h2>
               <Markdown text={active.final_answer} />
             </div>
           )}
@@ -302,6 +338,8 @@ export function Agents() {
               </div>
             </div>
           )}
+          {!activeRunning && active.worktree && <TaskCopy key={"copy-" + active.id} run={active} act={inTree} />}
+          {!activeRunning && <GoOn key={"on-" + active.id} run={active} start={goOn} />}
         </section>
       )}
 
@@ -322,6 +360,43 @@ export function Agents() {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** The changes of a task that worked in its own copy. */
+function TaskCopy({ run, act }: { run: AgentRun; act(run: AgentRun, what: 'bring' | 'discard'): Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const bring = async () => { setBusy(true); try { await act(run, 'bring'); } catch (err) { toast(messageOf(err)); } finally { setBusy(false); } };
+  return (
+    <section className="stack" aria-label="Separate copy">
+      <Changes run={run.id} />
+      <div className="row wrap"><button className="btn sm primary" type="button" disabled={busy} onClick={() => void bring()}>{run.brought_at ? 'Take the changes again' : 'Take the changes into my folder'}</button>
+        <button className="btn sm danger" type="button" onClick={() => ask({ title: 'Delete the copy?', text: `The copy and its branch ${run.branch} are deleted, with all changes in them that you did not take.`, ok: 'Delete', danger: true, run: () => act(run, 'discard') })}>Delete the copy</button></div>
+    </section>
+  );
+}
+/** Carries out a plan, after changes to it, or asks for more. */
+function GoOn({ run, start }: { run: AgentRun; start(run: AgentRun, text: string, mode: AgentMode): Promise<void> }) {
+  const plan = run.mode === 'plan' && run.state === 'done' ? run.final_answer ?? '' : '';
+  const [text, setText] = useState(plan);
+  const [editing, setEditing] = useState(false);
+  const [more, setMore] = useState('');
+  const [mode, setMode] = useState<AgentMode>(run.mode === 'plan' ? 'ask' : run.mode);
+  const [busy, setBusy] = useState(false);
+  const go = async (goal: string) => { if (busy) return; setBusy(true); await start(run, goal, mode); setBusy(false); };
+  return (
+    <div className="stack-sm">
+      {editing && <textarea className="input area" rows={12} maxLength={7800} aria-label="Your version of the plan" value={text} onChange={(e) => setText(e.target.value)} />}
+      <div className="row wrap">
+        <select className="input access" aria-label="How much the next step asks" value={mode} onChange={(e) => setMode(e.target.value as AgentMode)}>{MODES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
+        {plan && <button className="btn sm primary" type="button" disabled={busy || mode === 'plan' || (editing && !text.trim())} onClick={() => void go(editing ? 'Carry out this plan:\n\n' + text : 'Carry out the plan.')}>Carry out this plan</button>}
+        {plan && !editing && <button className="btn sm" type="button" onClick={() => setEditing(true)}><Icon name="pencil" size="sm" />Edit the plan</button>}
+      </div>
+      <form className="row" onSubmit={(e) => { e.preventDefault(); if (more.trim()) void go(more.trim()); }}>
+        <input className="input grow" aria-label="Next step" placeholder={plan ? 'Or say what the plan should do differently' : 'Go on from here…'} maxLength={8000} value={more} onChange={(e) => setMore(e.target.value)} />
+        <button className="btn sm" type="submit" disabled={busy || !more.trim()}>Send</button>
+      </form>
     </div>
   );
 }
