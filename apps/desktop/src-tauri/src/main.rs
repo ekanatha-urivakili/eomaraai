@@ -377,8 +377,7 @@ fn main() {
             } else {
                 icon.icon(app.default_window_icon().expect("icon").clone())
             };
-            icon
-                .tooltip("Eomara AI")
+            icon.tooltip("Eomara AI")
                 .menu(&Menu::with_items(h, &[&open, &quit])?)
                 .on_menu_event(|app, e| match e.id().as_ref() {
                     "open" => show(app),
