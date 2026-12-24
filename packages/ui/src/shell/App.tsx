@@ -22,6 +22,9 @@ import { Sidebar, TabBar } from './Navigation';
 // Seldom opened, so they do not make the start slower.
 const Code = later(() => import('../features/Code').then((m) => m.Code));
 const Models = later(() => import('../features/Models').then((m) => m.Models));
+const Work = later(() => import('../features/Work').then((m) => m.Work));
+const Planned = later(() => import('../features/Planned').then((m) => m.Planned));
+const Computer = later(() => import('../features/Computer').then((m) => m.Computer));
 const Data = later(() => import('../features/Data').then((m) => m.Data));
 const Inbox = later(() => import('../features/Inbox').then((m) => m.Inbox));
 const Jobs = later(() => import('../features/Jobs').then((m) => m.Jobs));
@@ -31,7 +34,7 @@ const Security = later(() => import('../features/Security').then((m) => m.Securi
 const Settings = later(() => import('../features/Settings').then((m) => m.Settings));
 const Shared = later<{ token: string }>(() => import('../features/Shared').then((m) => m.Shared));
 
-const PAGES: Partial<Record<NonNullable<Route['page']>, ComponentType>> = { guide: Guide, code: Code, models: Models, dot: Dot, plugins: Plugins, logs: Logs, settings: Settings, security: Security, data: Data, inbox: Inbox, jobs: Jobs };
+const PAGES: Partial<Record<NonNullable<Route['page']>, ComponentType>> = { guide: Guide, code: Code, models: Models, dot: Dot, plugins: Plugins, logs: Logs, settings: Settings, security: Security, data: Data, inbox: Inbox, jobs: Jobs, work: Work, planned: Planned, computer: Computer };
 
 export function App() {
   const phase = useStore(app, (s) => s.phase);

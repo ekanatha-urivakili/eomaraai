@@ -12,7 +12,8 @@
           "search_content",
           "search_files",
           "write_file"
-        ]
+        ],
+        "work": "coding"
       },
       {
         "description": "Finds correctness bugs, races, missed errors and edge cases.",
@@ -24,7 +25,8 @@
           "read_file",
           "search_content",
           "search_files"
-        ]
+        ],
+        "work": "review"
       },
       {
         "description": "Audits for injection, broken access control, SSRF, path traversal and leaked secrets.",
@@ -36,7 +38,8 @@
           "read_file",
           "search_content",
           "search_files"
-        ]
+        ],
+        "work": "review"
       },
       {
         "description": "Traces an error or symptom to its root cause.",
@@ -48,7 +51,8 @@
           "read_file",
           "search_content",
           "search_files"
-        ]
+        ],
+        "work": "thinking"
       },
       {
         "description": "Writes focused tests in the project's existing test style.",
@@ -61,7 +65,8 @@
           "search_content",
           "search_files",
           "write_file"
-        ]
+        ],
+        "work": "coding"
       },
       {
         "description": "Simplifies code without changing its behavior.",
@@ -74,7 +79,8 @@
           "search_content",
           "search_files",
           "write_file"
-        ]
+        ],
+        "work": "coding"
       },
       {
         "description": "Explains the design of a codebase and weighs options for a change.",
@@ -86,7 +92,8 @@
           "read_file",
           "search_content",
           "search_files"
-        ]
+        ],
+        "work": "design"
       },
       {
         "description": "Answers questions about where things are and how they work.",
@@ -98,7 +105,8 @@
           "read_file",
           "search_content",
           "search_files"
-        ]
+        ],
+        "work": "thinking"
       },
       {
         "description": "Writes README, API and runbook documentation from the code.",
@@ -111,7 +119,8 @@
           "search_content",
           "search_files",
           "write_file"
-        ]
+        ],
+        "work": "thinking"
       },
       {
         "description": "Reviews schemas, migrations and queries for correctness and speed.",
@@ -123,7 +132,8 @@
           "read_file",
           "search_content",
           "search_files"
-        ]
+        ],
+        "work": "thinking"
       },
       {
         "description": "Reviews Dockerfiles, Compose files and scripts for safety and reliability.",
@@ -135,7 +145,8 @@
           "read_file",
           "search_content",
           "search_files"
-        ]
+        ],
+        "work": "thinking"
       },
       {
         "description": "Reads public web pages you point it to. Every fetch needs approval.",
@@ -148,7 +159,8 @@
           "search_content",
           "search_files",
           "web.fetch"
-        ]
+        ],
+        "work": "thinking"
       }
     ]
   },

@@ -21,6 +21,8 @@ export function More() {
       <div className="group">
         <button className="cell" type="button" onClick={() => navigate('/app/dot')}><Icon name="dot" /><span className="cell-main"><b>Dot</b><small>Notes to yourself, and from the app</small></span>{unread > 0 && <b className="badge">{unread}</b>}<Icon name="chevron-r" size="sm" /></button>
         <Go page="code" icon="check" label="Code review" hint="Review git changes, apply fixes, and undo changes of agents" />
+        <Go page="work" icon="folder" label="Project" hint="Changes to commit, files, and a terminal" />
+        <Go page="planned" icon="refresh" label="Planned tasks" hint="Agents that start at a time you choose" />
         <Go page="jobs" icon="work" label="Jobs" hint="Search job boards every day, by your rules" />
         <Go page="guide" icon="book" label="Guide &amp; FAQs" hint="Every feature, Ollama / OpenAI / Claude setup, and examples" />
       </div>
@@ -45,6 +47,7 @@ export function More() {
         <Go page="security" icon="shield" label="Security" hint="Password, two-step verification, devices" />
         <Go page="data" icon="archive" label="Your data" hint="Usage, files, export and delete" />
         <Go page="models" icon="cpu" label="Models and keys" hint="Ollama, Claude, OpenAI and Gemini" />
+        <Go page="computer" icon="download" label="Editor and command line" hint="The VS Code extension and the eminent command" />
         <Go page="plugins" icon="plugin" label="Tool servers" hint="Buffer, and tools for agents over MCP" />
         <Go page="inbox" icon="mail" label="Mail" hint="What the app sent to your address" />
         <Go page="logs" icon="logs" label="Logs" hint="Problems, state, and your sign-ins" />

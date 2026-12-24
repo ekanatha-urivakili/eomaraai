@@ -69,7 +69,7 @@ export const TABS = ['chats', 'create', 'agents', 'space', 'more'] as const;
 export type Tab = (typeof TABS)[number];
 export const tabRoot = (tab: Tab) => (tab === 'chats' ? '/app/' : `/app/${tab}`);
 
-const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code', 'models'] as const; // pages behind More
+const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code', 'models', 'work', 'planned', 'computer'] as const; // pages behind More
 export type Route = { tab: Tab; chat?: string; project?: string; page?: 'archive' | (typeof MORE)[number] }; // chat: an id, 'new' or 'temporary'
 const ID = /^[0-9A-Za-z-]{1,64}$/;
 export function routeOf(path: string): Route {

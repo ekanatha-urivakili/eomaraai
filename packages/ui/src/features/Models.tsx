@@ -4,6 +4,7 @@ import type { Provider, Providers } from '../api/types';
 import { Icon } from '../shell/Icon';
 import { app, ask, refreshModels, toast } from '../state/app';
 import { useStore } from '../state/store';
+import { LocalModels } from './LocalModels';
 import { Failure, SubPage } from './parts';
 import { saysNothing, useSecured } from './Security';
 
@@ -22,18 +23,17 @@ export function Models() {
     try { setInfo(await api<Providers>('/api/providers')); setError(''); } catch (err) { setError(messageOf(err)); }
   }, [admin]);
   useEffect(() => { void load(); }, [load]);
-  const local = models?.models.filter((name) => !/^(anthropic|openai|gemini)\//.test(name)) ?? [];
   const cloud = models?.models.filter((name) => /^(anthropic|openai|gemini)\//.test(name)) ?? [];
   return (
     <SubPage title="Models and keys" note="Local models keep every word on this Mac. Cloud models need your own key, and see what you send them."
       action={<button className="btn sm" type="button" onClick={() => void load()}><Icon name="refresh" size="sm" />Refresh</button>}>
       {error && <Failure text={error} retry={() => void load()} />}
       <section aria-label="Ollama">
-        <h2>On this Mac</h2>
+        <h2>On this computer</h2>
         <div className="card stack">
           <div className="row space-between wrap"><div><h3 className="card-title">Ollama</h3>{info && <p className="muted small">{info.ollama.url}</p>}</div>
             {info && <span className={'pill ' + (info.ollama.up ? 'done' : 'halted')}>{info.ollama.up ? 'Running' : 'Not running'}</span>}</div>
-          {local.length ? <ul className="plain">{local.map((name) => <li key={name}><code>{name}</code>{name === models?.default ? ' (default)' : ''}</li>)}</ul> : <p className="muted">No model yet. In the Terminal, run <code>ollama pull qwen3.5:4b</code>.</p>}
+          <LocalModels />
         </div>
       </section>
       <section aria-label="Cloud models">

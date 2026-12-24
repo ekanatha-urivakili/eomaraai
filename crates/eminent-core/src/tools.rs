@@ -962,10 +962,26 @@ mod tests {
     #[test]
     fn paths_stay_inside() {
         let d = dir();
+        #[cfg(unix)]
         std::os::unix::fs::symlink("/etc", d.join("out")).unwrap();
+        #[cfg(windows)]
+        for p in [
+            "C:\\Windows\\win.ini",
+            ".env.",
+            ".env ",
+            "a.txt:x",
+            ".env::$DATA",
+            "..\\x",
+            "src\\..\\..\\x",
+        ] {
+            assert!(resolve(&d, p).is_err(), "{p}");
+        }
+        #[cfg(windows)]
+        std::fs::create_dir_all(d.join("out")).unwrap();
         for p in [
             "../x",
             "/etc/passwd",
+            #[cfg(unix)]
             "out/passwd",
             "src/../../x",
             ".env",
@@ -1013,23 +1029,35 @@ mod tests {
             async move { run_command(&d, &d.join("none"), &v).await }
         };
         assert!(
-            run(json!({ "program": "/bin/echo", "args": ["hi; ls"] }))
-                .await
-                .unwrap()
-                .contains("hi; ls")
+            run(if cfg!(windows) {
+                json!({ "program": "cmd", "args": ["/C", "echo", "hi; ls"] })
+            } else {
+                json!({ "program": "/bin/echo", "args": ["hi; ls"] })
+            })
+            .await
+            .unwrap()
+            .contains("hi; ls")
         );
         assert!(
-            run(json!({ "program": "/bin/sleep", "args": ["5"], "timeout_seconds": 1 }))
-                .await
-                .unwrap_err()
-                .msg
-                .contains("stopped")
+            run(if cfg!(windows) {
+                json!({ "program": "ping", "args": ["-n", "6", "127.0.0.1"], "timeout_seconds": 1 })
+            } else {
+                json!({ "program": "/bin/sleep", "args": ["5"], "timeout_seconds": 1 })
+            })
+            .await
+            .unwrap_err()
+            .msg
+            .contains("stopped")
         );
         assert!(
-            !run(json!({ "program": "/usr/bin/env", "args": [] }))
-                .await
-                .unwrap()
-                .contains("CARGO")
+            !run(if cfg!(windows) {
+                json!({ "program": "cmd", "args": ["/C", "set"] })
+            } else {
+                json!({ "program": "/usr/bin/env", "args": [] })
+            })
+            .await
+            .unwrap()
+            .contains("CARGO")
         );
         if Path::new("/usr/bin/sandbox-exec").exists() {
             let home = std::env::var("HOME").unwrap();

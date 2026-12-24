@@ -82,6 +82,7 @@ export function ProjectFolders() {
 /** Choose a folder, then say what agents may do there. Nothing is open to them before that. */
 export function AddFolder({ onClose, onAdded }: { onClose(): void; onAdded?(folder: Folder): void }) {
   const root = useStore(workspace, (s) => s.info?.root ?? '');
+  const whole = (p: string) => /^(\/|[A-Za-z]:|\\\\)/.test(p); // chosen in the window of the system
   const [list, setList] = useState<FolderList | null>(null);
   const [at, setAt] = useState('.');
   const [filter, setFilter] = useState('');
@@ -91,10 +92,15 @@ export function AddFolder({ onClose, onAdded }: { onClose(): void; onAdded?(fold
   useEffect(() => {
     let live = true;
     setError('');
+    if (whole(at)) { setList({ path: at, folders: [], truncated: false }); return; }
     api<FolderList>('/api/workspace/browse?path=' + encodeURIComponent(at))
       .then((l) => { if (live) { setList(l); setFilter(''); } }, (err) => { if (live) setError(messageOf(err)); });
     return () => { live = false; };
   }, [at]);
+  const system = async () => {
+    try { const { path } = await api<{ path: string }>('/api/host/pick-folder', 'POST', {}); if (path) setAt(path.replace(/(.)[\\/]$/, '$1')); }
+    catch (err) { toast(messageOf(err)); }
+  };
   const open = (name: string) => setAt(at === '.' ? name : `${at}/${name}`);
   const allow = async () => {
     setBusy(true);
@@ -102,20 +108,21 @@ export function AddFolder({ onClose, onAdded }: { onClose(): void; onAdded?(fold
     catch (err) { setError(messageOf(err)); setBusy(false); }
   };
   const shown = list?.folders.filter((n) => n.toLowerCase().includes(filter.trim().toLowerCase())) ?? [];
-  const here = at === '.' ? root.split('/').pop() || 'Workspace' : at.split('/').pop()!;
+  const here = at === '.' ? root.split(/[\\/]/).pop() || 'Workspace' : at.split(/[\\/]/).filter(Boolean).pop()!;
   return (
     <Modal title="Add a project folder" onClose={onClose}>
       <div className="dlg">
         <h2>Add a project folder</h2>
-        <p className="path muted">{at === '.' ? root : `${root}/${at}`}</p>
+        <p className="path muted">{at === '.' ? root : whole(at) ? at : `${root}/${at}`}</p>
+        {['localhost', '127.0.0.1'].includes(location.hostname) && <div><button className="btn sm" type="button" onClick={() => void system()}><Icon name="folder" size="sm" />Choose in a window</button></div>}
         {(list?.folders.length ?? 0) > 8 && <input className="input" type="search" placeholder="Find a folder" aria-label="Find a folder" value={filter} onChange={(e) => setFilter(e.target.value)} />}
         <div className="group folder-list">
-          {at !== '.' && <button className="cell" type="button" onClick={() => setAt(at.includes('/') ? at.slice(0, at.lastIndexOf('/')) : '.')}><Icon name="arrow-left" size="sm" /><span className="cell-main"><b>Up</b></span></button>}
+          {at !== '.' && <button className="cell" type="button" onClick={() => setAt(at.includes('/') && !whole(at) ? at.slice(0, at.lastIndexOf('/')) : '.')}><Icon name="arrow-left" size="sm" /><span className="cell-main"><b>Up</b></span></button>}
           {shown.map((name) => <button key={name} className="cell" type="button" onClick={() => open(name)}><Icon name="folder" size="sm" /><span className="cell-main"><b>{name}</b></span><Icon name="chevron-r" size="sm" /></button>)}
           {list && !shown.length && <div className="cell muted">No folders in here.</div>}
         </div>
         {list?.truncated && <p className="muted small">Only the first {list.folders.length} folders are shown.</p>}
-        {at === '.' && <p className="muted small">Your project is outside your home folder? On the Mac, run <code>eminent folder add</code> in it.</p>}
+        {at === '.' && <p className="muted small">Is your project outside your home folder? Choose it in a window, or run <code>eminent folder add</code> in it.</p>}
         <fieldset className="choices" aria-label="What agents may do there">
           <label><input type="radio" name="access" checked={access === 'read'} onChange={() => setLevel('read')} /><span>Read only, for reviews and questions</span></label>
           <label><input type="radio" name="access" checked={access === 'write'} onChange={() => setLevel('write')} /><span>Read and change; you approve every change</span></label>

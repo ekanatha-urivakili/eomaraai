@@ -12,9 +12,10 @@ pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "${work:?}"' EXIT
 export E2E_HOME="$work/home" E2E_MCP="$PWD/packages/ui/e2e/fake-mcp.mjs" E2E_MODEL="http://127.0.0.1:$model" BASE_URL="http://localhost:$port"
 for project in phone desktop; do # folders for each browser
-  mkdir -p "$E2E_HOME/demo-$project/src" "$E2E_HOME/review-$project"
+  mkdir -p "$E2E_HOME/demo-$project/src" "$E2E_HOME/review-$project" "$E2E_HOME/work-$project"
   echo 'The demo code is 4711.' > "$E2E_HOME/demo-$project/notes.txt"
   (cd "$E2E_HOME/review-$project"; echo start > notes.txt; git init -q; git add .; git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm first; echo 'teh end' >> notes.txt)
+  (cd "$E2E_HOME/work-$project"; echo start > notes.txt; git init -q -b main; git config user.name t; git config user.email t@example.com; git config commit.gpgsign false; git add .; git commit -qm first)
 done
 # A picture engine that only looks like one.
 engine="$work/engine"; mkdir -p "$engine/bin"

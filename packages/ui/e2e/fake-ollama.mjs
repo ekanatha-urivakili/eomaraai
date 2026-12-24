@@ -40,6 +40,10 @@ createServer(async (req, res) => {
   if (req.url.startsWith('/tools') || req.url.startsWith('/.well-known/')) return tools(req, res, raw, json);
   if (req.url === '/api/version') return json({ version: '0.0.0-fake' });
   if (req.url === '/api/tags') return json({ models: [{ name: 'fake:1b', capabilities: ['completion', 'thinking', 'vision', 'tools'] }, { name: 'other:1b', capabilities: ['completion'] }] });
+  if (req.url === '/api/pull') { // half of it, a moment, the rest
+    res.write('{"status":"pulling a","digest":"a","total":1000000000,"completed":500000000}\n'); await pause(1500);
+    return res.end('{"status":"pulling a","digest":"a","total":1000000000,"completed":1000000000}\n{"status":"success"}\n');
+  }
   if (req.url === '/api/ps') return json({ models: [{ name: 'fake:1b', context_length: 8192 }] });
   if (req.url === '/api/show') return json({ capabilities: /other:1b/.test(raw) ? ['completion'] : ['completion', 'thinking', 'vision', 'tools'], model_info: {} });
   // The picture engine: every picture is this one, and a prompt with "slow" takes a while, and "endless" longer than a test.

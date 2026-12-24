@@ -465,3 +465,12 @@ kbd { padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px; backg
 
 /* Titles inside cards */
 .card h3.card-title, .card h2.card-title { margin: 0; } .card ul.plain { margin: 0; }
+
+/* Agents: plans, copies, project */
+.agent-answer + .row, .days { border: 0; padding: 0; margin: 0; }
+.input.mono, .area.mono { font-family: var(--mono); font-size: .86rem; line-height: 1.5; }
+.row > .input.grow { min-width: 0; }
+.card > .stack-sm > .segments { margin: 0; }
+progress { width: 100%; height: 8px; accent-color: var(--accent); }
+button.chip { cursor: pointer; border: 1px solid var(--line); min-height: 32px; }
+@media (min-width: 861px) { .page-head-row > .row { flex: none; flex-wrap: nowrap; } }

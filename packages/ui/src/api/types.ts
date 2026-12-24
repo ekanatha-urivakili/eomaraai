@@ -39,7 +39,7 @@ export interface Skill { id: string; name: string; hint: string; input: string }
 export interface SearchHit { id: string; conversation_id: string; content: string }
 
 export interface AgentDef {
-  id: string; name: string; description: string; tools: string[]; step_budget: number;
+  id: string; name: string; description: string; tools: string[]; step_budget: number; work: string;
 }
 
 export interface AgentStep {
@@ -56,6 +56,18 @@ export interface AgentRun {
   state: 'thinking' | 'awaiting_approval' | 'executing' | 'done' | 'halted';
   tainted: boolean; final_answer?: string; halt_reason?: string;
   pending_approval?: PendingApproval; steps: AgentStep[];
+  mode: AgentMode; parent_id?: string; worktree?: string; branch?: string; brought_at?: string;
+}
+/** ask: every change waits. edits: changes to files are written at once. plan: only a plan is made. */
+export type AgentMode = 'ask' | 'edits' | 'plan';
+
+export interface Changes { branch: string; diff: string; truncated: boolean; writable: boolean; files: { path: string; state: string; staged: boolean }[] }
+export interface PlannedTask { id: string; name: string; agent: string; model: string; folder: string; folder_id: string; goal: string; days: string; at: string; zone: string; enabled: boolean; last_error?: string }
+export interface HostInfo { os: string; editors: { id: string; name: string; installed: string | null }[]; extension: boolean; cli: { installed: boolean; path: string; on_path: boolean }; sandbox: boolean }
+export interface LocalModels {
+  up: boolean; memory_gb: number; can_manage: boolean; work: string[]; installed: { name: string; size: number }[];
+  pulls: { name: string; status: string; done: number; total: number; error: string | null; ended: boolean }[];
+  suggested: { name: string; gb: number; needs_gb: number; fits: boolean; good_for: string[]; about: string; installed: boolean }[];
 }
 
 /** What agents may do in a folder: read it, or also propose changes that a person approves. */
