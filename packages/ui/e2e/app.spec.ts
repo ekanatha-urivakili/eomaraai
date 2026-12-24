@@ -450,7 +450,8 @@ test('every dropdown has its arrow inside the edge', async ({ page }) => {
 test('an empty chat has no arrow to the newest message', async ({ page }) => {
   await signUp(page);
   await ask(page, 'long');
-  await expect(page.getByText('Line 60 of the reply.')).toBeVisible();
+  await expect(reply(page)).toContainText('Line 60 of the reply.'); // the saved reply, which takes the place of the one that is written
+  await expect(page.getByRole('button', { name: 'Stop' })).toHaveCount(0);
   await page.getByText('Line 1 of the reply.', { exact: true }).evaluate((el) => el.scrollIntoView());
   const arrow = page.getByRole('button', { name: 'Go to the newest message' });
   await expect(arrow).toBeVisible();

@@ -29,13 +29,14 @@ const Computer = later(() => import('../features/Computer').then((m) => m.Comput
 const Data = later(() => import('../features/Data').then((m) => m.Data));
 const Inbox = later(() => import('../features/Inbox').then((m) => m.Inbox));
 const Jobs = later(() => import('../features/Jobs').then((m) => m.Jobs));
+const Memory = later(() => import('../features/Memory').then((m) => m.MemoryPage));
 const Logs = later(() => import('../features/Logs').then((m) => m.Logs));
 const Plugins = later(() => import('../features/Plugins').then((m) => m.Plugins));
 const Security = later(() => import('../features/Security').then((m) => m.Security));
 const Settings = later(() => import('../features/Settings').then((m) => m.Settings));
 const Shared = later<{ token: string }>(() => import('../features/Shared').then((m) => m.Shared));
 
-const PAGES: Partial<Record<NonNullable<Route['page']>, ComponentType>> = { guide: Guide, code: Code, models: Models, dot: Dot, plugins: Plugins, logs: Logs, settings: Settings, security: Security, data: Data, inbox: Inbox, jobs: Jobs, work: Work, planned: Planned, computer: Computer, github: GitHub };
+const PAGES: Partial<Record<NonNullable<Route['page']>, ComponentType>> = { guide: Guide, code: Code, models: Models, dot: Dot, plugins: Plugins, logs: Logs, settings: Settings, security: Security, data: Data, inbox: Inbox, jobs: Jobs, work: Work, planned: Planned, computer: Computer, github: GitHub, memory: Memory };
 
 export function App() {
   const phase = useStore(app, (s) => s.phase);

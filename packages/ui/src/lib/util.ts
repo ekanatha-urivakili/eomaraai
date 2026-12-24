@@ -3,9 +3,9 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 /** Hands a file to the share sheet, which is the way to Photos and Files on an iPhone, or downloads it. */
-export async function saveFile(blob: Blob, name: string): Promise<void> {
+export async function saveFile(blob: Blob, name: string, share = true): Promise<void> {
   const file = new File([blob], name, { type: blob.type });
-  if (navigator.canShare?.({ files: [file] })) {
+  if (share && navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); } catch (err) { if ((err as Error).name !== 'AbortError') throw err; }
     return;
   }

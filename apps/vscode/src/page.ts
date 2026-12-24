@@ -151,6 +151,7 @@ const MODES=[
 const nameOf=(m)=>(MODES.find((x)=>x[0]===m)||['','Agent'])[1];
 const svg=(d,cls)=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 16 16');if(cls)s.setAttribute('class',cls);const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',d);s.append(p);return s;};
 const ICON={
+  save:'M8 2.2v7.6M4.8 6.8L8 10l3.2-3.2M2.8 13.2h10.4',
   file:'M9 1.8H4.5A1.2 1.2 0 0 0 3.3 3v10a1.2 1.2 0 0 0 1.2 1.2h7a1.2 1.2 0 0 0 1.2-1.2V5.5zM9 1.8v3.7h3.7',
   clip:'M13 7.5l-5.2 5.2a3.2 3.2 0 0 1-4.5-4.5l5.5-5.5a2.1 2.1 0 0 1 3 3l-5.5 5.5a1 1 0 0 1-1.5-1.5l5-5',
   bulb:'M6 12.2h4M6.7 14.2h2.6M8 1.8a4.3 4.3 0 0 0-2.5 7.8c.4.3.6.7.6 1.2h3.8c0-.5.2-.9.6-1.2A4.3 4.3 0 0 0 8 1.8z',
@@ -222,6 +223,7 @@ $('add').onclick=()=>openMenu($('add'),[
 ]);
 $('more').onclick=()=>openMenu($('more'),[
   {label:'Review my changes',icon:'list',run:()=>post('review')},
+  {label:'Write an architecture document',icon:'file',run:()=>{setMode('chat');$('text').value='/design-doc ';ready();$('text').focus();}},
   {label:'Open the whole app',icon:'panel',run:()=>post('openApp')},
 ],true);
 document.querySelectorAll('.chip-btn').forEach((b)=>b.onclick=()=>{setMode(b.dataset.mode);$('text').value=b.dataset.prompt;ready();$('text').focus();});
@@ -266,6 +268,10 @@ const add=(m)=>{
     const acts=document.createElement('div');acts.className='acts';
     const act=(icon,label,cls,run)=>{const b=document.createElement('button');b.type='button';b.className='icon-btn '+cls;b.title=label;b.setAttribute('aria-label',label);b.append(svg(ICON[icon]));b.onclick=run;acts.append(b);};
     act('copy','Copy','',()=>post('copy',{text:m.content}));
+    if(m.role==='assistant'&&(m.content.length>800||/^# /.test(m.content))){
+      act('file','Open as a Markdown file with its preview','',()=>post('document',{id:m.id}));
+      act('save','Save as PDF','',()=>post('pdf',{id:m.id}));
+    }
     act('trash','Delete message','del',()=>post('delete',{id:m.id}));
     e.append(acts);
   }
@@ -324,7 +330,9 @@ addEventListener('message',({data:m})=>{
   if(m.type==='part'){
     const l=$('list');let e=l.lastElementChild;
     if(!e||!e.classList.contains('assistant'))e=add({role:'assistant',content:''});
-    fill(e,m.content,m.thinking);down();
+    fill(e,m.content,m.thinking);
+    if(m.step){const s=document.createElement('div');s.className='m-meta';s.setAttribute('role','status');s.textContent=m.step;e.append(s);}
+    down();
   }
   if(m.type==='open'){openFile=m.name;chips();}
   if(m.type==='error')$('error').textContent=m.text;

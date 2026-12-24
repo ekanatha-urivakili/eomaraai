@@ -15,12 +15,14 @@ const DEFAULT_PREFS: Prefs = {
 
 export interface Instructions { enabled: boolean; about: string; style: string }
 export interface Voice { voice_name: string; rate: number; auto_send: boolean; read_replies: boolean }
+/** facts: keep and use facts. chats: look into earlier chats. cloud: also for models in a cloud. */
+export interface Remember { facts: boolean; chats: boolean; cloud: boolean }
 export interface Alerts { agent_approvals: boolean; completion_toasts: boolean }
 /** The settings besides the preferences. Each is one document at the gateway, and is saved as a whole. */
-interface Docs { instructions: Instructions; voice: Voice; notifications: Alerts }
+interface Docs { instructions: Instructions; voice: Voice; notifications: Alerts; memory: Remember }
 const DEFAULT_DOCS: Docs = {
   instructions: { enabled: false, about: '', style: '' }, voice: { voice_name: '', rate: 1, auto_send: false, read_replies: false },
-  notifications: { agent_approvals: true, completion_toasts: true },
+  notifications: { agent_approvals: true, completion_toasts: true }, memory: { facts: true, chats: true, cloud: false },
 };
 
 export interface Ask { title: string; text: string; ok: string; danger?: boolean; input?: string; run(value: string): Promise<void> | void }
@@ -70,7 +72,7 @@ export const TABS = ['chats', 'create', 'agents', 'space', 'more'] as const;
 export type Tab = (typeof TABS)[number];
 export const tabRoot = (tab: Tab) => (tab === 'chats' ? '/app/' : `/app/${tab}`);
 
-const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code', 'models', 'work', 'planned', 'computer', 'github'] as const; // pages behind More
+const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code', 'models', 'work', 'planned', 'computer', 'github', 'memory'] as const; // pages behind More
 export type Route = { tab: Tab; chat?: string; project?: string; page?: 'archive' | (typeof MORE)[number] }; // chat: an id, 'new' or 'temporary'
 const ID = /^[0-9A-Za-z-]{1,64}$/;
 export function routeOf(path: string): Route {
@@ -143,6 +145,7 @@ export async function loadSettings(): Promise<boolean> {
     instructions: { ...DEFAULT_DOCS.instructions, ...saved?.instructions },
     voice: { ...DEFAULT_DOCS.voice, ...saved?.voice },
     notifications: { ...DEFAULT_DOCS.notifications, ...saved?.notifications },
+    memory: { ...DEFAULT_DOCS.memory, ...saved?.memory },
   });
   applyPrefs();
   keep('eai.prefs', app.get().prefs);

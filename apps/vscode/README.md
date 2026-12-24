@@ -4,6 +4,8 @@ Works with the engine of Eomara AI on this computer. Open the Eomara AI app firs
 
 - **Agent** in the side bar: choose *Ask first*, *Accept edits*, *Plan*, *Auto* or *Turbo* in the dropdown below the message box, and describe a task. A change that waits opens as a diff, and you approve or reject it. The next task goes on from the last one until you press *New chat*. `@` names a file.
 - **Chat** in the same dropdown: asks about the open file or the selection. Nothing of this chat is stored.
+- **Documents:** *More*, *Write an architecture document*, or `/design-doc` in the chat. Below a long answer, one button opens it as a Markdown file with its preview, and another saves it as PDF. Whether the preview draws Mermaid depends on your VS Code and its extensions. The whole app always draws it.
+- **Memory:** `/remember` keeps a fact. The chat uses what the app remembers about you, as the app does. Switch it off in the app under More, Memory.
 - **`+`** below the message box: upload files or images, mention a file of the project, send the open file along or not, and think longer.
 - **Copy and Delete** below each message. A deleted message is gone for good. What an agent did stays in its history in the app, and its changes stay in your files.
 - **Model** in the dropdown beside the mode, or *Choose the Model* in the Command Palette: an Ollama model on this computer, or a model of Claude, OpenAI or Gemini if you stored a key in the app.

@@ -119,6 +119,20 @@ Tailscale works too: `tailscale serve --bg 5310`, and its name in `EOMARA_HOSTS`
 bash scripts/engines.sh
 ```
 
+**Gemma and MedGemma:** `gemma4:12b`, `gemma4:26b`, `medgemma2:e4b` and `medgemma2:26b` are used when Ollama has them. More, Models and keys has a switch for each. The two 26b models are larger than what 16 GB can hold well, so they start switched off. A large model leaves the memory two minutes after its last answer, and “Free memory” does it at once.
+
+```bash
+./target/release/eomara models off gemma4:12b
+```
+
+**Memory:** `/remember` in a chat, or More, Memory. Three switches: facts about you, earlier chats, and whether cloud models get any of it (off).
+
+**Architecture documents:** ask in a chat for an architecture with HLD, LLD and phases, or use `/design-doc`. The document opens at the side, and is saved as .md or PDF. In the terminal the diagrams of a PDF stay text, because only the app can draw them.
+
+```bash
+./target/release/eomara design "an e-commerce platform" --save design.md
+```
+
 **GitHub:** More, GitHub. Connect with a [fine-grained token](https://github.com/settings/personal-access-tokens/new) (Contents and Pull requests: read and write) or the sign-in of `gh`, and choose how long. Open a repository, or link a folder that you have. Then start an agent there, or review a pull request with any model.
 
 **A folder for a limited time:** `eomara folder add --hours 2 .`, or choose the time in Space.
@@ -153,7 +167,10 @@ bash scripts/engines.sh
 | Pictures, photo changes, styles, GIFs, videos, new sets | Browser with a stand-in engine, and the engines on this Mac |
 | Voice input, replies read aloud | Whisper on this Mac for input |
 | Job search with rules, CV and a daily plan | Automated, browser. Reed itself was not called |
-| Diagrams (Mermaid, draw.io) | Browser |
+| Diagrams (Mermaid, draw.io), and changing them in the chat | Automated, browser |
+| Architecture documents with preview, .md and PDF | Automated, browser, real `qwen3.5:4b`: about five minutes for one document |
+| Memory: facts, earlier chats, switches | Automated, browser, real `qwen3.5:4b` |
+| Models that are switched off, or taken out of memory | Automated, browser, by command, with a stand-in for Ollama |
 | Passkeys, alone or as the second step | Automated, Chrome with a virtual passkey device. Not with a real Touch ID |
 | Carousel Studio | Browser with a fake model, real `qwen3.5:4b` for a brief. Google Trends and X were not called |
 | Hints for the form of an answer to code, design and photo questions | Automated, real `qwen3.5:4b` |
@@ -197,6 +214,9 @@ bash scripts/engines.sh
 ## Known limits
 
 - The 4B model on this Mac handles small changes. In one test it explained code wrongly, and in one it claimed a change that had been refused. Read the change and the result, or use a larger model for real work.
+- With 16 GB, `gemma4:12b` makes macOS move other apps out of memory while it works. `gemma4:26b` (16 GB) and `medgemma2:26b` (18 GB) are switched off for that reason and were not tried.
+- An architecture document by a small local model is a draft. In a test it gave a date that did not match its own schedule, and other databases for the tables than in the plan. Read it before you build on it.
+- A PDF has only the letters of western Europe. The app says so when others are missing, and Markdown keeps all of them. A PDF from the terminal or from VS Code has the diagrams as text.
 - Pictures, chats and agents take turns, because they do not fit into 16 GB together. In tests a picture took about 22 seconds, a GIF about one minute, and a video about seven minutes. The rest of the app waits during that time.
 - On an iPhone, only that the app loads was tried, not each feature. Safari on a Mac was not tested. Windows was tested only by GitHub, on a server without a person in front of it: the tests, the installer, and that the installed app answers.
 - Windows has no sandbox for commands. An approved command there can do all that you can do, and the app says so before you approve it.

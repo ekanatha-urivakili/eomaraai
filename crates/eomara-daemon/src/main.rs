@@ -1,4 +1,5 @@
 //! `eomara`: the command line. It talks to the running engine, so it sees the same folders, models and history as the web app.
+mod design;
 mod doctor;
 mod mcp_serve;
 mod serve;
@@ -40,8 +41,26 @@ enum Cmd {
     Status,
     /// Look at every part of the app, and say what to do about a problem. It changes nothing
     Doctor,
-    /// List the models that can be used
-    Models,
+    /// List the models that can be used, or switch one off without deleting it
+    Models {
+        #[command(subcommand)]
+        cmd: Option<ModelCmd>,
+    },
+    /// Write an architecture document: high-level and low-level design, sequence diagrams, data, APIs and phases
+    Design {
+        /// What the system is for
+        goal: String,
+        /// Where to save it. A name that ends with .pdf becomes a PDF, anything else Markdown
+        #[arg(long)]
+        save: Option<PathBuf>,
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// What the app remembers about you
+    Memory {
+        #[command(subcommand)]
+        cmd: Option<MemoryCmd>,
+    },
     /// List the agents that `ask` can start
     Agents,
     /// Give an agent a goal in a folder. It asks you before it changes anything
@@ -166,6 +185,32 @@ enum Format {
     Text,
     Json,
     Sarif,
+}
+#[derive(Subcommand)]
+enum ModelCmd {
+    /// Use a model again
+    On { name: String },
+    /// Keep a model on the disk, but use it nowhere
+    Off { name: String },
+    /// Take the models out of the memory of this computer now
+    Free,
+}
+#[derive(Subcommand)]
+enum MemoryCmd {
+    List,
+    Add {
+        text: String,
+    },
+    /// Forget one entry, by the id that `list` shows
+    Remove {
+        id: String,
+    },
+    /// Forget everything
+    Clear {
+        /// Do not ask first
+        #[arg(long)]
+        yes: bool,
+    },
 }
 #[derive(Subcommand)]
 enum FolderCmd {
@@ -393,7 +438,21 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
                 println!("{:<24} {}", t(&a["id"]), t(&a["description"]));
             }
         }
-        Cmd::Models => {
+        Cmd::Models {
+            cmd: Some(ModelCmd::Free),
+        } => {
+            api.post("/api/models/free", json!({})).await?;
+            println!("The memory is free again.");
+        }
+        Cmd::Models {
+            cmd: Some(ModelCmd::On { name }),
+        } => switch(&api, &name, true).await?,
+        Cmd::Models {
+            cmd: Some(ModelCmd::Off { name }),
+        } => switch(&api, &name, false).await?,
+        Cmd::Design { goal, save, model } => design::run(&api, &goal, save, model).await?,
+        Cmd::Memory { cmd } => memory(&api, cmd.unwrap_or(MemoryCmd::List)).await?,
+        Cmd::Models { cmd: None } => {
             let m = api.get("/api/models").await?;
             for x in m["installed"].as_array().into_iter().flatten() {
                 println!(
@@ -412,6 +471,15 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
                         .collect::<Vec<_>>()
                         .join(", ")
                 );
+            }
+            // Which are off is for the one who manages the models. For others there is nothing to see here.
+            let local = api.get("/api/models/local").await.unwrap_or_default();
+            for x in local["installed"].as_array().into_iter().flatten() {
+                if x["on"] == false {
+                    println!("{}  [off]", t(&x["name"]));
+                } else if x["loaded"] == true {
+                    println!("{} is in memory now", t(&x["name"]));
+                }
             }
         }
         Cmd::Ask {
@@ -793,6 +861,99 @@ async fn review(
     }
     Ok(())
 }
+async fn switch(api: &Api, name: &str, on: bool) -> Res<()> {
+    let ask = json!({ "model": name, "on": on });
+    api.call(Method::PUT, "/api/models/switch", Some(ask))
+        .await?;
+    if !on {
+        println!("{} is off. It stays on the disk.", safe(name));
+        return Ok(());
+    }
+    let local = api.get("/api/models/local").await?;
+    let large = local["installed"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|m| m["name"] == name && m["fits"] == false);
+    println!(
+        "{} is on.{}",
+        safe(name),
+        if large {
+            " It is larger than what this computer can hold well, so it may answer very slowly."
+        } else {
+            ""
+        }
+    );
+    Ok(())
+}
+/// The end of an id. The start of it is a time, which entries can share.
+fn short(id: &str) -> &str {
+    id.get(id.len().saturating_sub(8)..).unwrap_or(id)
+}
+async fn memory(api: &Api, cmd: MemoryCmd) -> Res<()> {
+    let all = || async {
+        let v = api.get("/api/memories").await?;
+        Ok::<_, String>(v["memories"].as_array().cloned().unwrap_or_default())
+    };
+    match cmd {
+        MemoryCmd::List => {
+            let list = all().await?;
+            for m in &list {
+                let id = short(t(&m["id"]));
+                let from = if m["learned"] == true {
+                    "  (from a chat)"
+                } else {
+                    ""
+                };
+                println!("{id}  {}{from}", safe(t(&m["text"])));
+            }
+            if list.is_empty() {
+                println!("Nothing yet. Add something with: eomara memory add \"...\"");
+            }
+        }
+        MemoryCmd::Add { text } => {
+            api.post("/api/memories", json!({ "text": text })).await?;
+            println!("Saved.");
+        }
+        MemoryCmd::Remove { id } => {
+            let list = all().await?;
+            let mut found = list
+                .iter()
+                .filter(|m| t(&m["id"]) == id || short(t(&m["id"])) == id);
+            let (Some(m), None) = (found.next(), found.next()) else {
+                return Err("Give the id of one entry, as `eomara memory list` shows it.".into());
+            };
+            api.call(
+                Method::DELETE,
+                &format!("/api/memories/{}", t(&m["id"])),
+                None,
+            )
+            .await?;
+            println!("Forgotten: {}", safe(t(&m["text"])));
+        }
+        MemoryCmd::Clear { yes } => {
+            let n = all().await?.len();
+            if !yes {
+                if !std::io::stdin().is_terminal() {
+                    return Err("Add --yes to forget everything.".into());
+                }
+                eprint!("Forget all {n} entries for good? [y/N] ");
+                let _ = std::io::stderr().flush();
+                let mut l = String::new();
+                std::io::stdin()
+                    .read_line(&mut l)
+                    .map_err(|e| e.to_string())?;
+                if !matches!(l.trim().to_lowercase().as_str(), "y" | "yes") {
+                    println!("Nothing was changed.");
+                    return Ok(());
+                }
+            }
+            let r = api.call(Method::DELETE, "/api/memories", None).await?;
+            println!("{} entries are forgotten.", r["deleted"]);
+        }
+    }
+    Ok(())
+}
 async fn pull(api: &Api, name: &str) -> Res<()> {
     api.post("/api/models/pulls", json!({ "model": name }))
         .await?;
@@ -998,6 +1159,9 @@ async fn setup_cli(cfg: &Config, folder: Option<PathBuf>, write: bool) -> Res<()
     );
     println!("  eomara ask --agent engineer --mode auto \"...\"   # autonomous coding agent");
     println!("  eomara ask --agent engineer --mode turbo \"...\"  # fast autonomous mode");
+    println!(
+        "  eomara design \"...\" --save design.md            # architecture document (.md or .pdf)"
+    );
     println!("  eomara review                                   # AI code review on git diff");
     println!("  eomara undo                                     # roll back the last agent edit");
     Ok(())

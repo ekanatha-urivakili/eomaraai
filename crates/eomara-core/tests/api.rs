@@ -199,6 +199,12 @@ impl T {
             .await
             .unwrap()
     }
+    /// Every event of a reply, also those before now.
+    async fn every_event(&self, g: &Value) -> String {
+        let url = format!("{}{}", self.base, g["events_url"].as_str().unwrap());
+        let r = self.http.get(url).header("last-event-id", "0");
+        r.send().await.unwrap().text().await.unwrap()
+    }
     async fn say(&self, c: &str, text: &str, more: Value) -> (Value, String) {
         let mut b = json!({ "content": text });
         for (k, v) in more.as_object().into_iter().flatten() {
@@ -4120,4 +4126,458 @@ async fn web_pages_are_offered_only_when_the_person_allowed_it() {
             .contains("licence")
     );
     t.answer(&path, &r, false).await;
+}
+
+/// The newest message that the model got in its last request that holds `words`.
+fn told(t: &T, words: &str) -> String {
+    t.f.asked
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .filter_map(|a| a["messages"].as_array()?.last()?["content"].as_str())
+        .find(|c| c.contains(words))
+        .unwrap_or_default()
+        .to_string()
+}
+#[tokio::test]
+async fn memories_and_earlier_chats_help_in_other_chats() {
+    let t = T::new().await;
+    let a = t.chat().await;
+    t.say(&a, "/remember I always deploy on Hetzner", json!({}))
+        .await;
+    let m = t.ok("GET", "/api/memories", Value::Null).await;
+    assert_eq!(m["memories"][0]["text"], "I always deploy on Hetzner");
+    assert_eq!(m["memories"][0]["learned"], false);
+    // A fact that the person mentions is learned, but not what the model makes up.
+    t.f.replies.lock().unwrap().extend([
+        json!({ "content": "Nice to meet you." }),
+        json!({ "content": "{\"facts\":[\"The user is a Rust developer.\",\"The user has seven cats in Oslo.\"]}" }),
+    ]);
+    t.say(&a, "Hi, I'm a Rust developer and new here", json!({}))
+        .await;
+    let m = t
+        .until("/api/memories", |m| {
+            m["memories"].as_array().unwrap().len() == 2
+        })
+        .await;
+    assert_eq!(m["memories"][0]["text"], "The user is a Rust developer.");
+    assert_eq!(m["memories"][0]["learned"], true);
+    t.f.replies.lock().unwrap().push_back(
+        json!({ "content": "Use the port 7443 for the marigold gateway of the greenhouse." }),
+    );
+    t.say(
+        &a,
+        "Which port has the marigold gateway of the greenhouse?",
+        json!({}),
+    )
+    .await;
+
+    let b = t.chat().await;
+    let (g, _) = t
+        .say(
+            &b,
+            "Remind me about the marigold greenhouse gateway settings",
+            json!({}),
+        )
+        .await;
+    let e = t.every_event(&g).await;
+    let sent = told(&t, "Remind me");
+    assert!(
+        sent.contains("Rust developer") && sent.contains("Hetzner") && sent.contains("7443"),
+        "{sent}"
+    );
+    assert!(sent.contains("<untrusted_data source=\"your memory\">"));
+    assert!(e.contains("\"memories\":2") && e.contains(&format!("\"id\":\"{a}\"")));
+    // An unrelated question gets nothing of that chat.
+    t.say(&b, "What is the capital of France?", json!({})).await;
+    assert!(!told(&t, "France").contains("7443"));
+    // A temporary chat neither reads nor writes any of it.
+    let g = t.ok("POST", "/api/chat/generations", json!({ "messages": [{ "role": "user", "content": "The marigold greenhouse gateway once more. I am a baker" }] })).await;
+    t.events(g["events_url"].as_str().unwrap()).await;
+    let sent = told(&t, "once more");
+    assert!(!sent.contains("7443") && !sent.contains("Hetzner"));
+    // The chat of VS Code asks for it, and is not stored either.
+    let g = t.ok("POST", "/api/chat/generations", json!({ "memory": true, "messages": [{ "role": "user", "content": "The marigold greenhouse gateway from the editor" }] })).await;
+    t.events(g["events_url"].as_str().unwrap()).await;
+    let sent = told(&t, "from the editor");
+    assert!(sent.contains("7443") && sent.contains("Hetzner"));
+    assert_eq!(
+        t.call(
+            "POST",
+            "/api/chat/generations",
+            json!({ "messages": [{ "role": "user", "content": "/remember x y" }] })
+        )
+        .await
+        .0,
+        400
+    );
+
+    // Nothing goes to a cloud before the person allows it.
+    t.ok(
+        "PUT",
+        "/api/providers/anthropic",
+        json!({ "key": "test-key-anthropic-0001", "base_url": t.model_url }),
+    )
+    .await;
+    let cloud = json!({ "model": "anthropic/claude-test" });
+    t.say(
+        &b,
+        "Tell the cloud about the marigold greenhouse gateway",
+        cloud.clone(),
+    )
+    .await;
+    let all = json!(t.f.asked.lock().unwrap().last()).to_string();
+    assert!(
+        all.contains("Tell the cloud") && !all.contains("Hetzner") && !all.contains("your memory")
+    );
+    t.ok(
+        "PUT",
+        "/api/settings",
+        json!({ "memory": { "cloud": true } }),
+    )
+    .await;
+    t.say(&b, "Tell it again about hosting", cloud).await;
+    assert!(
+        json!(t.f.asked.lock().unwrap().last())
+            .to_string()
+            .contains("Hetzner")
+    );
+
+    // Someone else sees none of it, and what was learned goes with its message.
+    let other = client();
+    t.as_(
+        &other,
+        "POST",
+        "/api/auth/register",
+        json!({ "email": "b@example.test", "password": "test-password-2" }),
+    )
+    .await;
+    assert_eq!(
+        t.as_(&other, "GET", "/api/memories", Value::Null).await.1["memories"],
+        json!([])
+    );
+    let id = m["memories"][1]["id"].as_str().unwrap();
+    for (how, body) in [("PATCH", json!({ "text": "x" })), ("DELETE", Value::Null)] {
+        assert_eq!(
+            t.as_(&other, how, &format!("/api/memories/{id}"), body)
+                .await
+                .0,
+            404
+        );
+    }
+    t.ok("DELETE", &format!("/api/conversations/{a}"), Value::Null)
+        .await;
+    let left = t.ok("GET", "/api/memories", Value::Null).await;
+    assert_eq!(left["memories"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        t.ok(
+            "PATCH",
+            &format!("/api/memories/{id}"),
+            json!({ "text": "I deploy on Fly" })
+        )
+        .await["memory"]["text"],
+        "I deploy on Fly"
+    );
+    assert_eq!(
+        t.call(
+            "POST",
+            "/api/memories",
+            json!({ "text": "my key is AKIAIOSFODNN7EXAMPLE" })
+        )
+        .await
+        .0,
+        400
+    );
+    // Switched off, it is neither used nor added to.
+    t.ok(
+        "PUT",
+        "/api/settings",
+        json!({ "memory": { "facts": false, "chats": false } }),
+    )
+    .await;
+    t.say(&b, "Hosting without memory, I am a pilot", json!({}))
+        .await;
+    assert!(!told(&t, "Hosting without").contains("Fly"));
+    assert_eq!(
+        t.call(
+            "POST",
+            &format!("/api/branches/{b}/generations"),
+            json!({ "content": "/remember tea" })
+        )
+        .await
+        .0,
+        409
+    );
+    assert_eq!(
+        t.ok("DELETE", "/api/memories", Value::Null).await["deleted"],
+        1
+    );
+}
+#[tokio::test]
+async fn an_architecture_document_is_written_part_by_part() {
+    let t = T::new().await;
+    let c = t.chat().await;
+    let plan = json!({ "title": "Shop platform", "summary": "Small services.",
+        "clients": [{ "name": "Web App", "purpose": "Shows the shop", "technology": "React" }], "services": [{ "name": "Order API", "purpose": "Takes orders", "technology": "Rust" }], "data": [{ "name": "Orders DB", "purpose": "Keeps orders", "technology": "PostgreSQL" }],
+        "flows": [{ "name": "Checkout", "about": "Buy a cart" }, { "name": "Refund", "about": "Give money back" }],
+        "phases": [{ "name": "Base", "goal": "It runs", "weeks": 2 }, { "name": "Launch", "goal": "It sells", "weeks": 3 }] });
+    t.f.replies.lock().unwrap().extend([
+        json!({ "content": plan.to_string() }),
+        json!({ "content": "## Overview and requirements\nIt sells things." }),
+        json!({ "content": json!({ "links": [{ "from": "Web App", "to": "Order API", "label": "orders" }, { "from": "Order API", "to": "Orders DB", "label": "SQL" }] }).to_string() }),
+        json!({ "content": "The order travels." }),
+        json!({ "content": "```mermaid\nsequenceDiagram\n  U->>A: buy\n```\nStep 1." }),
+        json!({ "content": "```mermaid\nsequenceDiagram\n  autonumber\n  U->>A: refund" }),
+        json!({ "content": json!({ "tables": [{ "name": "Customer", "columns": ["id uuid primary"] }, { "name": "Order", "columns": ["customer_id uuid foreign"] }], "relations": [{ "from": "Customer", "to": "Order", "kind": "one to many", "label": "places" }] }).to_string() }),
+        json!({ "content": "Orders are split by month." }),
+    ]);
+    let (g, _) = t.say(&c, "Create the architecture for an e-commerce platform with HLD, LLD in sequence diagrams and phasewise implementation details, save it as .md", json!({})).await;
+    let e = t.every_event(&g).await;
+    let th = t.thread(&c).await;
+    let doc = th["messages"][1]["content"].as_str().unwrap();
+    assert_eq!(th["messages"][1]["intent"], "design-doc");
+    assert_eq!(th["messages"][1]["status"], "complete");
+    let mut at = 0;
+    for part in [
+        "# Shop platform\n",
+        "\n## 1. Overview and requirements\n\nIt sells things.",
+        "\n## 2. High-level design (HLD)\n",
+        "c3[(\"Orders DB\")]",
+        "c1 -->|\"orders\"| c2\n  c2 -->|\"SQL\"| c3\n```\n",
+        "The order travels.",
+        "| Order API | Takes orders | Rust |",
+        "\n## 3. Low-level design (LLD)\n",
+        "### 3.1 Checkout",
+        "sequenceDiagram\n  autonumber\n  U->>A: buy",
+        "### 3.2 Refund",
+        "autonumber\n  U->>A: refund\n```\n",
+        "## 4. Data model",
+        "erDiagram\n  CUSTOMER ||--o{ ORDER : \"places\"\n",
+        "Orders are split by month.",
+        "## 5. APIs and events",
+        "## 6. Implementation phases",
+        "gantt\n",
+        "### Phase 1: Base",
+        "### Phase 2: Launch",
+    ] {
+        let found = doc[at..].find(part);
+        assert!(
+            found.is_some(),
+            "{part} is missing or out of order in\n{doc}"
+        );
+        at += found.unwrap();
+    }
+    assert!(!doc.contains("Decisions and risks"), "nobody asked for it");
+    assert_eq!(doc.matches("autonumber").count(), 2);
+    let asked = t.f.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 11);
+    // The task stands outside of what is marked as untrusted.
+    let high = asked[3]["messages"].as_array().unwrap().last().unwrap()["content"].to_string();
+    let (_, after) = high.split_once("Web App to Order API: orders").unwrap();
+    let (_, after) = after.split_once("</untrusted").unwrap();
+    assert!(after.contains("Describe step by step"), "{high}");
+    // The rules for diagrams go only to the parts that draw, or their signs end up in the text.
+    let rules: Vec<bool> = asked
+        .iter()
+        .map(|a| a["messages"].to_string().contains("Mermaid rules"))
+        .collect();
+    assert_eq!(
+        rules,
+        [
+            false, false, false, false, true, true, false, false, false, false, false
+        ]
+    );
+    assert!(asked[0]["format"]["properties"]["phases"].is_object());
+    assert!(
+        asked
+            .iter()
+            .all(|a| a["options"]["num_predict"].is_number() && a["options"]["num_ctx"].is_null())
+    );
+    assert!(
+        asked[3]["messages"].as_array().unwrap().last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("source=\"your plan\"")
+    );
+    assert!(
+        e.contains("event: document")
+            && e.contains("\"label\":\"3.1 Checkout\"")
+            && e.contains("\"of\":9")
+    );
+    // A cloud model writes it at once, and gets the outline.
+    t.ok(
+        "PUT",
+        "/api/providers/anthropic",
+        json!({ "key": "test-key-anthropic-0001", "base_url": t.model_url }),
+    )
+    .await;
+    let (g, _) = t
+        .say(
+            &c,
+            "/design-doc a parking app",
+            json!({ "model": "anthropic/claude-test" }),
+        )
+        .await;
+    let e = t.every_event(&g).await;
+    assert_eq!(t.f.asked.lock().unwrap().len(), 12);
+    assert!(
+        told(&t, "parking").contains("8. Decisions and risks")
+            || json!(t.f.asked.lock().unwrap().last())
+                .to_string()
+                .contains("8. Decisions and risks")
+    );
+    assert!(e.contains("event: document"));
+}
+#[tokio::test]
+async fn a_diagram_is_changed_in_the_chat() {
+    let t = T::new().await;
+    let c = t.chat().await;
+    t.f.replies
+        .lock()
+        .unwrap()
+        .push_back(json!({ "content": "Here:\n```mermaid\nflowchart TB\n  a --> b\n```\nDone." }));
+    t.say(&c, "/diagram a and b", json!({})).await;
+    let th = t.thread(&c).await;
+    let path = format!(
+        "/api/messages/{}/diagram",
+        th["messages"][1]["id"].as_str().unwrap()
+    );
+    let file = r#"<mxfile><diagram><mxGraphModel><root><mxCell id="0"/><mxCell id="x" value="Ledger" vertex="1" parent="0"/></root></mxGraphModel></diagram></mxfile>"#;
+    let change = json!({ "before": "flowchart TB\n  a --> b", "after": file });
+    let other = client();
+    t.as_(
+        &other,
+        "POST",
+        "/api/auth/register",
+        json!({ "email": "b@example.test", "password": "test-password-2" }),
+    )
+    .await;
+    assert_eq!(t.as_(&other, "PUT", &path, change.clone()).await.0, 404);
+    assert_eq!(
+        t.call(
+            "PUT",
+            &path,
+            json!({ "before": "flowchart TB\n  a --> b", "after": "<script>" })
+        )
+        .await
+        .0,
+        400
+    );
+    let r = t.ok("PUT", &path, change.clone()).await;
+    assert!(r["revision"].as_i64() > th["revision"].as_i64());
+    let now = t.thread(&c).await;
+    assert_eq!(
+        now["messages"][1]["content"],
+        format!("Here:\n```drawio\n{file}\n```\nDone.")
+    );
+    assert_eq!(
+        t.call("PUT", &path, change).await.1["code"],
+        "stale_diagram"
+    );
+    // The model reads what is in it, and not the file.
+    t.say(&c, "What is in it?", json!({})).await;
+    let sent = json!(t.f.asked.lock().unwrap().last()).to_string();
+    assert!(sent.contains("Ledger") && !sent.contains("mxCell"));
+}
+#[tokio::test]
+async fn a_document_becomes_a_pdf() {
+    let t = T::new().await;
+    let r = t
+        .http
+        .post(format!("{}/api/documents/pdf", t.base))
+        .json(&json!({ "title": "Shop", "markdown": "# Shop\n\nHello 😀" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.headers()["content-type"], "application/pdf");
+    assert_eq!(r.headers()["x-left-out"], "1");
+    assert!(r.bytes().await.unwrap().starts_with(b"%PDF-1.4"));
+    for b in [
+        json!({ "markdown": " " }),
+        json!({ "markdown": "x", "pictures": ["bm8="] }),
+        json!({ "markdown": "x", "pictures": ["%"] }),
+    ] {
+        assert_eq!(t.call("POST", "/api/documents/pdf", b).await.0, 400);
+    }
+    assert_eq!(
+        t.as_(
+            &client(),
+            "POST",
+            "/api/documents/pdf",
+            json!({ "markdown": "x" })
+        )
+        .await
+        .0,
+        401
+    );
+}
+#[tokio::test]
+async fn a_model_is_switched_off_without_deleting_it() {
+    let t = T::new().await;
+    let c = t.chat().await;
+    let named = |v: &Value| v["models"].to_string().contains("test:1b");
+    assert!(named(&t.ok("GET", "/api/models", Value::Null).await));
+    t.ok(
+        "PUT",
+        "/api/models/switch",
+        json!({ "model": "test:1b", "on": false }),
+    )
+    .await;
+    assert!(!named(&t.ok("GET", "/api/models", Value::Null).await));
+    let l = t.ok("GET", "/api/models/local", Value::Null).await;
+    let m = l["installed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "test:1b")
+        .unwrap();
+    assert_eq!((&m["on"], &m["loaded"]), (&json!(false), &json!(true)));
+    let (s, v) = t
+        .call(
+            "POST",
+            &format!("/api/branches/{c}/generations"),
+            json!({ "content": "hi", "model": "test:1b" }),
+        )
+        .await;
+    assert!(
+        s == 400
+            && v["code"] == "model_off"
+            && v["error"].as_str().unwrap().contains("switched off"),
+        "{v}"
+    );
+    let other = client();
+    t.as_(
+        &other,
+        "POST",
+        "/api/auth/register",
+        json!({ "email": "b@example.test", "password": "test-password-2" }),
+    )
+    .await;
+    for (how, path) in [("PUT", "/api/models/switch"), ("POST", "/api/models/free")] {
+        assert_eq!(
+            t.as_(&other, how, path, json!({ "model": "test:1b", "on": true }))
+                .await
+                .0,
+            403
+        );
+    }
+    assert_eq!(
+        t.call(
+            "PUT",
+            "/api/models/switch",
+            json!({ "model": "none:1b", "on": true })
+        )
+        .await
+        .0,
+        404
+    );
+    t.ok(
+        "PUT",
+        "/api/models/switch",
+        json!({ "model": "test:1b", "on": true }),
+    )
+    .await;
+    t.say(&c, "hi", json!({ "model": "test:1b" })).await;
+    t.ok("POST", "/api/models/free", json!({})).await;
 }

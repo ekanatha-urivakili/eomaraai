@@ -45,6 +45,7 @@ export function More() {
       <h2>Account and app</h2>
       <div className="group">
         <Go page="settings" icon="gear" label="Settings" hint="Your instructions, look, voice, notifications" />
+        <Go page="memory" icon="bulb" label="Memory" hint="What the app remembers about you, and your earlier chats" />
         <Go page="security" icon="shield" label="Security" hint="Password, two-step verification, devices" />
         <Go page="data" icon="archive" label="Your data" hint="Usage, files, export and delete" />
         <Go page="models" icon="cpu" label="Models and keys" hint="Ollama, Claude, OpenAI and Gemini" />

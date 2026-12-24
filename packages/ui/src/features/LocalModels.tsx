@@ -31,14 +31,25 @@ export function LocalModels() {
   const submit = (e: FormEvent) => { e.preventDefault(); if (name.trim()) void pull(name.trim()); };
   const remove = (model: string) => ask({ title: 'Remove model?', text: `${model} is deleted from this computer. You can download it again.`, ok: 'Remove', danger: true,
     run: async () => { await api('/api/models/local/' + model, 'DELETE'); await load(); await refreshModels(); toast('Removed'); } });
+  const turn = async (model: string, on: boolean) => { try { await api('/api/models/switch', 'PUT', { model, on }); await load(); await refreshModels(); } catch (err) { toast(messageOf(err)); } };
+  const free = async () => { try { await api('/api/models/free', 'POST', {}); await load(); toast('The memory is free again'); } catch (err) { toast(messageOf(err)); } };
+  const toggle = (m: Info['installed'][number]) => {
+    if (m.on || m.fits) { void turn(m.name, !m.on); return; }
+    ask({ title: `Switch on ${m.name}?`, ok: 'Switch on', run: () => turn(m.name, true),
+      text: `It has ${gb(m.size)}, and this computer has ${info?.memory_gb} GB of memory. It may answer very slowly, and everything else can become slow while it works. You can switch it off again at any time.` });
+  };
+  const busy = info?.installed.filter((m) => m.loaded) ?? [];
   if (error) return <Failure text={error} retry={() => void load()} />;
   if (!info) return null;
   return <>
     <div className="group">
-      {info.installed.map((m) => <div key={m.name} className="cell"><span className="cell-main"><b>{m.name}</b><small>{gb(m.size)}{m.name === models?.default ? ', the default' : ''}</small></span>
+      {info.installed.map((m) => <div key={m.name} className="cell"><span className="cell-main"><b>{m.name}</b><small>{gb(m.size)}{m.name === models?.default ? ', the default' : ''}{m.loaded ? ', in memory now' : ''}.{m.about && ` ${m.about}`}{!m.fits && ' Larger than what this computer can hold well.'}</small></span>
+        {info.can_manage && <input className="toggle" type="checkbox" role="switch" aria-label={'Use ' + m.name} checked={m.on} onChange={() => toggle(m)} />}
         {info.can_manage && <button className="icon-btn" type="button" aria-label={'Remove ' + m.name} onClick={() => remove(m.name)}><Icon name="trash" size="sm" /></button>}</div>)}
       {!info.installed.length && <div className="cell muted">{info.up ? 'No model yet. Get one below.' : 'Ollama does not run. Get it from ollama.com, start it, and refresh.'}</div>}
     </div>
+    {info.can_manage && <div className="row wrap"><p className="muted small grow">A model that is off stays on the disk, and nothing uses it. {busy.length ? `${busy.map((m) => m.name).join(', ')} ${busy.length > 1 ? 'take' : 'takes'} memory now, until some minutes after the last answer.` : 'No model takes memory now.'}</p>
+      {busy.length > 0 && <button className="btn sm" type="button" onClick={() => void free()}>Free memory</button>}</div>}
     {info.pulls.map((p) => <div key={p.name} className="card stack-sm" role="group" aria-label={'Download of ' + p.name}>
       <div className="row space-between"><b>{p.name}</b>{p.ended ? <span className={'pill ' + (p.error ? 'halted' : 'done')}>{p.error ? 'Not downloaded' : 'Ready'}</span> : <button className="btn sm danger" type="button" onClick={() => void api('/api/models/pulls/stop', 'POST', { model: p.name }).then(load, (err) => toast(messageOf(err)))}>Stop</button>}</div>
       {!p.ended && <progress max={p.total || undefined} value={p.total ? p.done : undefined} aria-label="Progress" />}

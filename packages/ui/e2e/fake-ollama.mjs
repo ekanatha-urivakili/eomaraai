@@ -62,10 +62,28 @@ createServer(async (req, res) => {
   const line = (message, more = {}) => res.write(JSON.stringify({ model: body.model, message: { role: 'assistant', content: '', ...message }, done: false, ...more }) + '\n');
   if (body.format?.properties?.pictures) { line({ content: JSON.stringify({ content: 'Eat well', style: 'Ink', description: 'Three ideas. #food', pictures: [1, 2].map((n) => ({ title: `Idea ${n}`, scene: `A bowl ${n}`, words: '', caption: `Point ${n}` })) }) }); line({}, { done: true, done_reason: 'stop' }); return res.end(); } // a new set
   if (body.format?.properties?.pages) { line({ content: JSON.stringify({ pages: Array.from({ length: Number(asked.match(/exactly (\d)/)[1]) }, (_, i) => ({ title: `Slide idea ${i + 1}`, lines: ['One line', 'Two'] })) }) }); line({}, { done: true, done_reason: 'stop' }); return res.end(); } // a carousel
+  if (body.format?.properties?.facts) { line({ content: JSON.stringify({ facts: [] }) }); line({}, { done: true, done_reason: 'stop' }); return res.end(); } // what to remember
+  if (body.format?.properties?.phases) { // the plan of a document
+    line({ content: JSON.stringify({ title: 'Shop platform', summary: 'Small services around one order log.', clients: [{ name: 'Web app', purpose: 'Shows the shop', technology: 'React' }], services: [{ name: 'Order API', purpose: 'Takes orders', technology: 'Rust' }], data: [{ name: 'Orders', purpose: 'Keeps orders', technology: 'PostgreSQL' }],
+      flows: [{ name: 'Checkout', about: 'Buy a cart' }], phases: [{ name: 'Base', goal: 'It runs', weeks: 2 }, { name: 'Launch', goal: 'It sells', weeks: 3 }] }) });
+    line({}, { done: true, done_reason: 'stop' }); return res.end();
+  }
+  if (body.format?.properties?.links) { // how the parts of the plan are connected
+    line({ content: JSON.stringify({ links: [{ from: 'Web app', to: 'Order API', label: 'orders' }, { from: 'Order API', to: 'Orders', label: 'SQL' }] }) });
+    line({}, { done: true, done_reason: 'stop' }); return res.end();
+  }
+  if (body.format?.properties?.relations) { // the tables of the data model
+    const id = 'id uuid primary';
+    line({ content: JSON.stringify({ tables: [{ name: 'Customer', columns: [id] }, { name: 'Order', columns: [id, 'customer_id uuid foreign'] }], relations: [{ from: 'Customer', to: 'Order', kind: 'one to many', label: 'places' }] }) });
+    line({}, { done: true, done_reason: 'stop' }); return res.end();
+  }
   if (body.format) { line({ content: JSON.stringify({ findings: [{ line: 2, end_line: 2, severity: 'medium', category: 'correctness', title: 'Wrong word', explanation: 'It says teh.', original: 'teh end', replacement: 'the end' }] }) }); line({}, { done: true, done_reason: 'stop' }); return res.end(); } // a code review
   if (!body.stream) return json({ model: body.model, message: { role: 'assistant', content: 'Fake title' }, done: true });
+  const part = JSON.stringify(body.messages).match(/write only (?:the part \\"([^"\\]+)|about the flow \\"([^"\\]+))/i);
   const slow = /slow/.test(asked);
-  const text = /what do you know/.test(asked) ? 'All I got: ' + body.messages.map((m) => m.content + (m.images ? ` (${m.images.length} picture)` : '')).join(' / ').replace(/[<>*`]/g, '')
+  const text = part ? (/Checkout/.test(part[0]) ? '```mermaid\nsequenceDiagram\n  actor U as Customer\n  participant A as Order API\n  U->>A: POST /orders\n  A-->>U: 201\n```\n\nStep 1 creates the order.' : `About ${part[1]}.`)
+    : /what do you know/.test(asked) ? 'All I got: ' + body.messages.map((m) => m.content + (m.images ? ` (${m.images.length} picture)` : '')).join(' / ').replace(/[<>*`]/g, '')
+    : /sketch/.test(asked) ? '```mermaid\nflowchart TB\n  api[API] --> db[(Orders)]\n```'
     : /drawing/.test(asked) ? 'Here:\n\n```mermaid\nflowchart TB\n  subgraph data["Data"]\n    db[("Orders")]\n  end\n  api["API (v2)"] -->|"SQL"| db\n  x["<img src=x onerror=alert(1)>"] --> api\n```\n\nAnd:\n\n```mermaid\nnothing known\n```\n\nDone.'
     : /markup/.test(asked) ? 'Before <img src=x onerror="document.title=\'hacked\'"> and [link](javascript:alert`1`) after'
     : /long|slow/.test(asked) ? Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the reply.`).join('\n\n') : `Reply from **${body.model}** with \`code\`.`;

@@ -47,19 +47,41 @@ function openFrame(): Promise<Frame> {
 /** The picture of a diagram that was drawn before. */
 export const drawnBefore = (code: string) => drawn.get(code);
 
-export async function drawDiagram(code: string): Promise<Drawing> {
-  const known = drawn.get(code);
-  if (known) return known;
+async function request(code: string, plain: boolean): Promise<Drawing> {
   const { to, close } = await (frame ??= openFrame());
   const id = ++last;
   const answer = await Promise.race([
-    new Promise<Answer>((resolve) => { waiting.set(id, resolve); to.postMessage({ id, code }, '*'); }), // a page without an origin cannot be named
+    new Promise<Answer>((resolve) => { waiting.set(id, resolve); to.postMessage({ id, code, plain }, '*'); }), // a page without an origin cannot be named
     late('drawing took too long'),
   ]).catch((err) => { close(); throw err; }).finally(() => waiting.delete(id));
   if (!answer.svg) throw new Error(answer.error || 'the diagram could not be read');
   const bytes = new TextEncoder().encode(answer.svg);
-  const drawing = { src: 'data:image/svg+xml;base64,' + btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')), file: answer.file ?? '' };
+  return { src: 'data:image/svg+xml;base64,' + btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join('')), file: answer.file ?? '' };
+}
+
+export async function drawDiagram(code: string): Promise<Drawing> {
+  const known = drawn.get(code);
+  if (known) return known;
+  const drawing = await request(code, false);
   drawn.set(code, drawing);
   if (drawn.size > KEEP) drawn.delete(drawn.keys().next().value!);
   return drawing;
+}
+
+const JPEG = 0.9;
+/** The same picture as a JPEG, for a PDF. Its text is plain SVG text, because Safari does not hand out a picture with HTML in it. */
+export async function diagramAsJpeg(code: string): Promise<string> {
+  const { src } = await request(code, true);
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  const scale = Math.min(2, 4000 / Math.max(img.naturalWidth, img.naturalHeight, 1)); // twice the size, so that it is sharp in print
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+  const g = canvas.getContext('2d')!;
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', JPEG);
 }

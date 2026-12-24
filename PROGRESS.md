@@ -124,3 +124,19 @@ The features that were missing after the first part. Use made-up data and local 
 - [ ] Dictation in VS Code. The page can never record, because VS Code grants a side bar no microphone. It would need a recorder outside the page
 - [x] The engine on 5310 runs the new build since 24 December 2026, 17:08
 - [ ] Install the new extension in VS Code. Not done unasked
+
+## Tenth part: optional Gemma models, memory, draw.io editor, architecture documents
+
+Branch `feat/gemma-memory-architecture`.
+
+- [x] `gemma4:12b`, `gemma4:26b`, `medgemma2:e4b`, `medgemma2:26b` with a switch for each (`schema_6.sql`, `models.rs`, `LocalModels.tsx`). Models larger than the memory start switched off, large ones leave after two minutes, and Free memory does it at once
+- [x] Memory (`memory.rs`, `Memory.tsx`): facts, parts of earlier chats, three switches. Only words of the person are kept, passwords are refused, cloud models get nothing by default
+- [x] Diagram editor (`public/diagrams/edit.*`, `DiagramEditor.tsx`, `diagrams.rs`): the drawing surface of draw.io in the frame without an origin or a network. The bundled viewer has all of it, so nothing new is downloaded
+- [x] Architecture documents (`design.rs`, `Document.tsx`, `lib/document.ts`). A local model writes a plan first and then one part for each call, because its context is 4096 tokens. Rust makes the headings, the component table, the schedule, and also draws the overview and the data model from checked JSON, because `qwen3.5:4b` drew boxes without connections and made up signs for relations. The rules for Mermaid go only to parts that draw: before, `{{Name}}` showed up in the text. The least number of tables, services and phases is in the JSON schema, because the model stops early when it is only asked. Relations also come from columns that end in `_id`
+- [x] PDF without a new dependency (`pdf.rs`). The page draws the diagrams as JPEG, so a PDF from the terminal or VS Code has them as text. Letters outside Latin are not supported and are reported
+- [x] Terminal: `eomara design`, `memory`, `models on|off|free`, and `/design`, `/save`, `/remember`, `/memory` in `eomara chat`. VS Code: `/design-doc`, `/remember`, open as Markdown, save as PDF
+- [x] The snapshot of a running answer carries the last `context` and `progress` event. Before, a page that began to listen a moment late lost the note about what did not fit
+- [x] Tried with a real `qwen3.5:4b`: whole documents (about five minutes each), their PDF, facts and recall between chats. One run failed in its last part, because another program loaded `gemma4:12b` at the same time and 16 GB were not enough. The finished parts were kept and the error was shown
+- [ ] One more whole document with the last change, relations from `_id` columns, which has only an automated test
+- [ ] New GIFs for the README (`scripts/record-gifs.mjs`)
+- [x] A new `eomara.vsix`. It is not installed, and the app on port 5310 was not started again, because both are for the owner

@@ -20,7 +20,7 @@ export interface FileRef { id: string; name: string; text?: string }
 export interface Message {
   id: string; role: string; content: string; thinking?: string; model?: string; status: string;
   feedback?: number; output_tokens?: number; total_ms?: number; created_at: string;
-  siblings?: string[]; files?: FileRef[];
+  siblings?: string[]; files?: FileRef[]; intent?: string;
 }
 
 export interface Thread { messages: Message[]; revision: number; generation_id?: string }
@@ -67,7 +67,7 @@ export interface Changes { branch: string; diff: string; truncated: boolean; wri
 export interface PlannedTask { id: string; name: string; agent: string; model: string; folder: string; folder_id: string; goal: string; days: string; at: string; zone: string; enabled: boolean; last_error?: string }
 export interface HostInfo { os: string; editors: { id: string; name: string; installed: string | null }[]; extension: boolean; cli: { installed: boolean; path: string; on_path: boolean }; sandbox: boolean }
 export interface LocalModels {
-  up: boolean; memory_gb: number; can_manage: boolean; work: string[]; installed: { name: string; size: number }[];
+  up: boolean; memory_gb: number; can_manage: boolean; work: string[]; installed: { name: string; size: number; on: boolean; fits: boolean; loaded: boolean; about: string | null }[];
   pulls: { name: string; status: string; done: number; total: number; error: string | null; ended: boolean }[];
   suggested: { name: string; gb: number; needs_gb: number; fits: boolean; good_for: string[]; about: string; installed: boolean }[];
 }
@@ -143,7 +143,11 @@ export interface Channel { id: string; name: string; service: string; usable: bo
 export interface Fit {
   excerpts?: { name: string; pages?: number[] }[]; unread_files?: string[];
   dropped_messages?: number; recalled_messages?: number; shortened_messages?: number;
+  memories?: number; past_chats?: { id: string; title: string }[];
 }
+
+/** Something the app remembers about the person. learned: found in a message of a chat, and not saved on purpose. */
+export interface Memory { id: string; text: string; learned: boolean; conversation_id?: string; created_at: string; updated_at: string }
 
 /** A key for a cloud provider. The key itself never comes back, only its last characters. */
 export interface Provider { name: 'anthropic' | 'openai' | 'gemini'; has_key: boolean; tail: string; from_env: boolean; base_url: string | null; default_base_url: string }

@@ -21,7 +21,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 use unicode_width::UnicodeWidthChar;
 
-const HELP: &str = "Write and press Return to chat. Esc stops an answer, Page Up/Down scroll, Ctrl-C ends.\n/auto GOAL        run the coding agent in Auto mode (edits + safe sandboxed commands)\n/turbo GOAL       run the coding agent in Turbo mode (fastest autonomous execution)\n/agent NAME GOAL  let a specific agent work in the folder\n/agents           list the agents\n/mode ask|edits|plan|auto|turbo  choose how agents work\n/attach PATH      attach a file to your next message or agent task\n/think            toggle extended thinking for chat replies\n/review           review the git changes of the folder\n/model NAME       use another model (/models lists them)\n/new              start a new chat\n/quit             end";
+const HELP: &str = "Write and press Return to chat. Esc stops an answer, Page Up/Down scroll, Ctrl-C ends.\n/auto GOAL        run the coding agent in Auto mode (edits + safe sandboxed commands)\n/turbo GOAL       run the coding agent in Turbo mode (fastest autonomous execution)\n/agent NAME GOAL  let a specific agent work in the folder\n/agents           list the agents\n/mode ask|edits|plan|auto|turbo  choose how agents work\n/attach PATH      attach a file to your next message or agent task\n/think            toggle extended thinking for chat replies\n/review           review the git changes of the folder\n/design GOAL      write an architecture document with diagrams and phases\n/save PATH        save the last answer, as Markdown or, with .pdf, as a PDF\n/remember TEXT    keep something about you for later chats (/memory lists it)\n/model NAME       use another model (/models lists them)\n/new              start a new chat\n/quit             end";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Who {
@@ -43,6 +43,8 @@ enum Ev {
     Say(Who, String),
     Ask(Wait, String),
     Chat(String),
+    /// Which part of a document is being written.
+    Step(String),
     Done,
 }
 #[derive(Default)]
@@ -58,6 +60,7 @@ struct View {
     wait: Option<Wait>,
     /// Lines above the end. 0 follows the newest text.
     up: usize,
+    step: String,
 }
 enum Do {
     Nothing,
@@ -180,7 +183,11 @@ impl View {
             )
         } else if self.busy {
             (
-                "Working …  Esc stops",
+                if self.step.is_empty() {
+                    "Working …  Esc stops"
+                } else {
+                    &self.step
+                },
                 Style::new().add_modifier(Modifier::DIM),
             )
         } else {
@@ -221,13 +228,48 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
     out
 }
 
-/// Follows one answer until it ends.
+/// The part of a document that a progress event is about.
+pub fn step(d: &Value) -> Option<String> {
+    (d["stage"] == "writing").then(|| {
+        format!(
+            "Writing part {} of {}: {}",
+            d["at"],
+            d["of"],
+            t(&d["label"])
+        )
+    })
+}
 async fn follow(
     api: &Api,
     id: &str,
     to: &UnboundedSender<Ev>,
     stop: &CancellationToken,
 ) -> Res<()> {
+    let whole = events(api, id, stop, &mut |name, v| {
+        let e = match name {
+            "snapshot" => Ev::Answer(t(&v["content"]).into(), true),
+            "token" => Ev::Answer(t(&v["data"]["delta"]).into(), false),
+            "progress" => match step(&v["data"]) {
+                Some(s) => Ev::Step(format!("{s}  Esc stops")),
+                None => return,
+            },
+            _ => return,
+        };
+        let _ = to.send(e);
+    })
+    .await?;
+    if !whole {
+        let _ = to.send(Ev::Say(Who::Note, "Stopped.".into()));
+    }
+    Ok(())
+}
+/// Reads the events of one answer until it ends. Returns whether it came to its own end.
+pub async fn events(
+    api: &Api,
+    id: &str,
+    stop: &CancellationToken,
+    on: &mut (dyn FnMut(&str, &Value) + Send),
+) -> Res<bool> {
     let r = api
         .http
         .get(format!("{}/api/generations/{id}/events", api.base))
@@ -241,8 +283,7 @@ async fn follow(
             p = body.next() => p,
             () = stop.cancelled() => {
                 api.post(&format!("/api/generations/{id}/cancel"), json!({})).await?;
-                let _ = to.send(Ev::Say(Who::Note, "Stopped.".into()));
-                return Ok(());
+                return Ok(false);
             }
         };
         let Some(part) = part else {
@@ -261,20 +302,15 @@ async fn follow(
             };
             let v: Value = serde_json::from_str(of("data:")).unwrap_or_default();
             match of("event:") {
-                "snapshot" => {
-                    let _ = to.send(Ev::Answer(t(&v["content"]).into(), true));
-                }
-                "token" => {
-                    let _ = to.send(Ev::Answer(t(&v["data"]["delta"]).into(), false));
-                }
                 "error" => {
                     return Err(v["data"]["error"]
                         .as_str()
                         .unwrap_or("The model gave no answer.")
                         .into());
                 }
-                "done" | "cancelled" => return Ok(()),
-                _ => {}
+                "done" => return Ok(true),
+                "cancelled" => return Ok(false),
+                name => on(name, &v),
             }
         }
     }
@@ -558,6 +594,41 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
                             }
                             Err(e) => v.say(Who::Problem, format!("Could not read {rest}: {e}")),
                         },
+                        "/save" => match v.said.iter().rfind(|x| x.0 == Who::Model) {
+                            _ if rest.is_empty() => {
+                                v.say(Who::Problem, "Write /save notes.md or /save notes.pdf")
+                            }
+                            None => v.say(Who::Problem, "There is no answer to save yet."),
+                            Some((_, text)) => {
+                                let r = crate::design::save(&api, text, rest.as_ref()).await;
+                                match r {
+                                    Ok(m) => v.say(Who::Note, m),
+                                    Err(e) => v.say(Who::Problem, e),
+                                }
+                            }
+                        },
+                        "/memory" => match api.get("/api/memories").await {
+                            Ok(m) => {
+                                let l: Vec<String> = m["memories"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|m| format!("· {}", t(&m["text"])))
+                                    .collect();
+                                v.say(
+                                    Who::Note,
+                                    if l.is_empty() {
+                                        "Nothing yet. Write /remember and what to keep.".into()
+                                    } else {
+                                        l.join("\n")
+                                    },
+                                );
+                            }
+                            Err(e) => v.say(Who::Problem, e),
+                        },
+                        "/design" | "/remember" if rest.is_empty() => {
+                            v.say(Who::Problem, format!("Write what it is about after {cmd}."))
+                        }
                         "/agent" | "/auto" | "/turbo" | "/review" if id.is_none() => {
                             v.say(Who::Problem, need)
                         }
@@ -605,6 +676,10 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
                                             .await
                                     }
                                     _ => {
+                                        let text = match cmd.as_str() {
+                                            "/design" => format!("/design-doc {rest}"),
+                                            _ => text.clone(),
+                                        };
                                         chat(
                                             &api,
                                             ChatReq {
@@ -645,7 +720,9 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
                 v.wait = Some(w);
             }
             Ev::Chat(id) => here = Some(id),
+            Ev::Step(s) => v.step = safe(&s),
             Ev::Done => {
+                v.step.clear();
                 v.busy = false;
                 v.wait = None;
             }

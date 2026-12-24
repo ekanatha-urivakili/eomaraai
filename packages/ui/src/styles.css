@@ -205,6 +205,16 @@ html[data-contrast="on"] .tabbar { background: var(--surface); -webkit-backdrop-
 .chat-title button::after { content: ""; position: absolute; inset: -12px -8px -10px; } /* larger for a finger */
 .chat-title button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-head h1 { max-width: 100%; line-height: 1.35; font-size: 1rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-split { flex: 1; min-height: 0; min-width: 0; display: flex; } .chat-split > .chat { min-width: 0; }
+.doc-panel { flex: none; width: min(54%, 860px); min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--bg); outline: none; }
+.doc-head, .doc-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border-bottom: 1px solid var(--line); } .doc-head { padding-top: calc(6px + var(--safe-t)); }
+.doc-foot { border: 0; border-top: 1px solid var(--line); padding: 10px 14px calc(10px + var(--safe-b)); }
+.doc-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .doc-head .grow, .doc-foot .grow, .editor-bar .grow { flex: 1; }
+.doc-view { flex: none; } .doc-view span { padding: 0 12px; } .doc-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 26px 40px; }
+.doc-source { margin: 0; font: 13px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.doc-card { display: grid; gap: 10px; } .doc-card .row { gap: 8px; } .doc-card .grow { flex: 1; min-width: 0; } .doc-card progress { width: 100%; }
+.memory-add { margin-bottom: 12px; } .memory b { font-weight: 500; overflow-wrap: anywhere; } .text-btn { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; }
+@media (max-width: 1100px) { .doc-panel { position: fixed; z-index: 20; inset: 0 0 auto; width: auto; height: var(--screen); border: 0; } .doc-body { padding: 14px 18px 32px; } }
 .scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .thread { max-width: 760px; margin: 0 auto; padding: 12px 18px 24px; display: flex; flex-direction: column; gap: 22px; }
 .welcome { padding: 16vh 12px 0; text-align: center; } .welcome h2 { font-size: 1.6rem; line-height: 1.25; letter-spacing: -.02em; margin-bottom: 8px; }
@@ -415,6 +425,11 @@ dialog::backdrop { inset: 0 0 auto; height: var(--screen, 100%); background: rgb
 .viewer { width: 100vw; max-width: none; margin: 0; height: var(--screen); max-height: none; border: 0; border-radius: 0; background: #000; color: #fff; } .viewer[open] { display: flex; flex-direction: column; }
 .viewer-bar { display: flex; justify-content: space-between; padding: calc(6px + var(--safe-t)) 10px 6px; } .viewer .icon-btn { color: #fff; }
 .viewer-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding-bottom: var(--safe-b); touch-action: pinch-zoom; } .viewer-stage img { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; }
+.editor { width: 100vw; max-width: none; height: var(--screen); max-height: none; margin: 0; border: 0; border-radius: 0; } .editor[open] { display: flex; flex-direction: column; }
+.editor-bar { flex: none; display: flex; align-items: center; gap: 10px; padding: calc(8px + var(--safe-t)) 12px 8px; } .editor-bar b { text-align: center; }
+.editor-tools { flex: none; display: flex; align-items: center; gap: 6px; padding: 0 12px 8px; overflow-x: auto; } .editor-tools .btn { flex: none; } .editor-gap { flex: none; width: 1px; height: 22px; margin: 0 4px; background: var(--line); }
+.editor-stage { flex: 1; min-height: 0; width: 100%; border: 0; border-block: 1px solid var(--line); background: #fff; }
+.editor-help { flex: none; margin: 0; padding: 8px 14px calc(8px + var(--safe-b)); color: var(--muted); font-size: 12px; }
 .toast { position: fixed; z-index: 90; inset: auto; margin: 0; border: 0; left: 50%; top: calc(var(--screen) - 150px - var(--safe-b)); max-width: min(520px, 90vw); padding: 10px 16px; border-radius: 14px; background: var(--text); color: var(--bg); font-size: .92rem; opacity: 0; transform: translate(-50%, calc(-100% + 10px)); pointer-events: none; transition: opacity .2s, transform .2s; }
 .toast.show { opacity: 1; transform: translate(-50%, -100%); }
 

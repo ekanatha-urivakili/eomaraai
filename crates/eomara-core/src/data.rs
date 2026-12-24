@@ -490,6 +490,7 @@ pub async fn settings_put(State(app): State<S>, u: User, b: Body) -> J {
             "instructions",
             "voice",
             "notifications",
+            "memory",
         ]
         .contains(&k.as_str())
         {
@@ -644,6 +645,7 @@ pub async fn export(State(app): State<S>, u: User) -> R<Response> {
             "files",
             "SELECT id,project_id,name,kind,media_type,bytes,text,created_at FROM files WHERE user_id=?1",
         ),
+        ("memories", "SELECT * FROM memories WHERE user_id=?1"),
         ("folders", "SELECT * FROM folders WHERE user_id=?1"),
         ("agent_runs", "SELECT * FROM runs WHERE user_id=?1"),
         (

@@ -3,6 +3,7 @@
 // diagram, draws it with the viewer of draw.io, and sends back a picture and a file that draw.io can open.
 
 const MAX_CODE = 50000;
+const MAX_FILE = 500000; // a draw.io file says the same in many more words
 
 // The usual colors of draw.io in place of Mermaid's. Colors that the diagram sets itself stay.
 const COLORS = [
@@ -63,8 +64,22 @@ function arrange(graph, code) {
   });
 }
 
-async function draw(code) {
-  if (code.length > MAX_CODE) throw new Error('the diagram is too long');
+function result(graph, plain = false) {
+  const had = mxSvgCanvas2D.prototype.foEnabled;
+  mxSvgCanvas2D.prototype.foEnabled = had && !plain;
+  try {
+    const svg = graph.getSvg('#ffffff', 1, 10, false, null, true, null, null, null, null, null, 'light');
+    clean(svg);
+    return {
+      svg: lightOnly(mxUtils.getXml(svg)),
+      file: '<mxfile host="Eomara AI"><diagram name="Page-1">' + mxUtils.getXml(new mxCodec().encode(graph.getModel())) + '</diagram></mxfile>',
+    };
+  } finally { mxSvgCanvas2D.prototype.foEnabled = had; }
+}
+
+// plain: text as plain SVG text. A browser may refuse to turn a picture with HTML inside into a JPEG.
+async function draw(code, plain) {
+  if (code.length > (code.startsWith('<') ? MAX_FILE : MAX_CODE)) throw new Error('the diagram is too long');
   const doc = mxUtils.parseXml(toXml(code));
   if (doc.getElementsByTagName('parsererror').length || doc.documentElement.nodeName !== 'mxGraphModel') throw new Error('this is not a draw.io diagram');
   const holder = document.createElement('div');
@@ -75,12 +90,7 @@ async function draw(code) {
     new mxCodec(doc).decode(doc.documentElement, graph.getModel());
     if (!Object.values(graph.getModel().cells).some((cell) => cell.vertex)) throw new Error('there is nothing to draw');
     await arrange(graph, code);
-    const svg = graph.getSvg('#ffffff', 1, 10, false, null, true, null, null, null, null, null, 'light');
-    clean(svg);
-    return {
-      svg: lightOnly(mxUtils.getXml(svg)),
-      file: '<mxfile host="Eomara AI"><diagram name="Page-1">' + mxUtils.getXml(new mxCodec().encode(graph.getModel())) + '</diagram></mxfile>',
-    };
+    return result(graph, plain);
   } finally {
     graph.destroy();
     holder.remove();
@@ -91,7 +101,7 @@ async function draw(code) {
 const send = (message) => parent.postMessage(message, '*');
 addEventListener('message', async (event) => {
   if (event.source !== parent || typeof event.data?.code !== 'string') return;
-  const { id, code } = event.data;
-  try { send({ id, ...await draw(code.trim()) }); } catch (err) { send({ id, error: String(err?.message ?? err).slice(0, 300) }); }
+  const { id, code, plain } = event.data;
+  try { send({ id, ...await draw(code.trim(), plain === true) }); } catch (err) { send({ id, error: String(err?.message ?? err).slice(0, 300) }); }
 });
 send({ ready: typeof Graph === 'function' && typeof mxMermaidToDrawio === 'function' });

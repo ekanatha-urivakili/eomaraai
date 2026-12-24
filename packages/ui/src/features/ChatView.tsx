@@ -7,6 +7,7 @@ import { answerAgain, chat, live, openChat } from '../state/chat';
 import { useStore } from '../state/store';
 import { convMenu } from './ChatList';
 import { Composer } from './Composer';
+import { DocumentPanel } from './Document';
 import { LiveMessage, MessageView } from './Message';
 
 export function ChatView({ id, project = '', temporary = false }: { id: string; project?: string; temporary?: boolean }) {
@@ -19,7 +20,7 @@ export function ChatView({ id, project = '', temporary = false }: { id: string; 
   const group = useStore(app, (s) => s.projects?.find((p) => p.id === (shown ? shown.project_id : project)));
   const title = temporary ? 'Temporary chat' : shown?.title || 'New chat';
   const { scroller, content, away, toEnd } = useFollow(id, messages.length + (writing ? 1 : 0));
-  return (
+  return (<div className="chat-split">
     <section className="chat" aria-label={title}>
       <header className="chat-head">
         <button className="icon-btn only-narrow" type="button" aria-label="Back to chats" onClick={() => navigate('/app/')}><Icon name="arrow-left" /></button>
@@ -44,7 +45,8 @@ export function ChatView({ id, project = '', temporary = false }: { id: string; 
       {away && <button className="jump" type="button" aria-label="Go to the newest message" onClick={toEnd}><Icon name="chevron" /></button>}
       {!missing && <Composer onSend={toEnd} />}
     </section>
-  );
+    <DocumentPanel />
+  </div>);
 }
 
 function Welcome({ project, temporary }: { project?: Project; temporary: boolean }) {

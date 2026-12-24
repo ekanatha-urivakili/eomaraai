@@ -1,19 +1,22 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import type { Message } from '../api/types';
 import { isMediaRequest } from '../lib/media';
 import { copyText, withoutPictures } from '../lib/util';
+import { SaveDiagram } from '../markdown/Diagram';
 import { Markdown } from '../markdown/Markdown';
 import { MenuButton } from '../shell/Dialogs';
 import { Icon, type IconName } from '../shell/Icon';
 import { app, currentModel, labelOf, toast } from '../state/app';
-import { answerAgain, chat, deleteMessage, editMessage, live, rate, showVersion, type JobState } from '../state/chat';
+import { answerAgain, chat, deleteMessage, editMessage, live, panel, rate, saveDiagram, showVersion, type JobState } from '../state/chat';
 import { useStore } from '../state/store';
 import { speak, voice } from '../state/voice';
+import { canBeDocument, DocumentCard, isDocument } from './Document';
 
 export const MessageView = memo(function MessageView({ m, question }: { m: Message; question?: string }) {
   const [editing, setEditing] = useState(false);
   const notice = useStore(chat, (s) => s.notices[m.id]);
   const expand = useStore(app, (s) => s.prefs.expand_thinking);
+  const save = useCallback((before: string, after: string) => saveDiagram(m.id, before, after), [m.id]);
   if (editing) return <EditBox m={m} close={() => setEditing(false)} />;
   const user = m.role === 'user';
   const stopped = m.status === 'interrupted' ? 'Stopped before finishing.' : m.status === 'failed' ? 'Failed before finishing.' : '';
@@ -23,7 +26,7 @@ export const MessageView = memo(function MessageView({ m, question }: { m: Messa
       {!!m.files?.length && <div className="files">{m.files.map((f, i) => (f.id ? <a key={f.id} className="file" href={'/api/files/' + f.id} target="_blank" rel="noopener"><Icon name="file" /><span>{f.name}</span></a>
         : <div key={i} className="file"><Icon name="file" /><span>{f.name}</span></div>))}</div>}
       {!user && m.thinking && <details className="thinking" open={expand}><summary>Thinking</summary><div>{m.thinking}</div></details>}
-      {m.content && (user ? <div className="bubble"><Markdown text={m.content} /></div> : <Markdown text={m.content} />)}
+      {m.content && <SaveDiagram value={save}>{user ? <div className="bubble"><Markdown text={m.content} /></div> : isDocument(m) ? <DocumentCard id={m.id} text={m.content} question={question} /> : <Markdown text={m.content} />}</SaveDiagram>}
       {note && <p className="muted small">{note}</p>}
       <Actions m={m} question={question} edit={() => setEditing(true)} />
     </article>
@@ -54,6 +57,7 @@ function Actions({ m, question, edit }: { m: Message; question?: string; edit():
         <button className="icon-btn next" type="button" aria-label="Next version" disabled={busy || at >= versions.length - 1} onClick={() => void showVersion(versions[at + 1]!)}><Icon name="chevron" size="sm" /></button>
       </span>}
       <Action icon="copy" label="Copy" onClick={async () => { toast(await copyText(m.content) ? 'Copied' : 'Could not copy'); }} />
+      {!isDocument(m) && canBeDocument(m) && <Action icon="file" label="Open as a document" onClick={() => panel.set({ open: m.id })} />}
       {user && <Action icon="pencil" label="Edit" disabled={busy} onClick={edit} />}
       {!user && 'speechSynthesis' in window && <Action icon="speaker" label={speaking ? 'Stop reading' : 'Read aloud'} pressed={speaking} onClick={() => speak(m.id, m.content)} />}
       {!user && !temporary && <>
@@ -83,14 +87,14 @@ function EditBox({ m, close }: { m: Message; close(): void }) {
 }
 
 export function LiveMessage() {
-  const { text, thinking, hint, job } = useStore(live, (s) => s);
+  const { text, thinking, hint, job, document: long } = useStore(live, (s) => s);
   const expand = useStore(app, (s) => s.prefs.expand_thinking);
   return (
     <article className="msg assistant live" aria-label="Eomara AI is replying" aria-busy="true">
       {thinking && <details className="thinking" open={expand}><summary>Thinking</summary><div>{thinking}</div></details>}
-      {text ? <Markdown text={text} /> : !job && <span className="typing" role="status" aria-label="Replying"><i /><i /><i /></span>}
+      {long ? <DocumentCard id="live" text={text} /> : text ? <Markdown text={text} /> : !job && <span className="typing" role="status" aria-label="Replying"><i /><i /><i /></span>}
       {job && <JobProgress job={job} />}
-      {hint && <p className="muted small" role="status">{hint}</p>}
+      {hint && !long && <p className="muted small" role="status">{hint}</p>}
     </article>
   );
 }

@@ -120,7 +120,7 @@ fn office(ext: &str, data: Vec<u8>) -> R<(String, &'static str)> {
     }
     Ok((out, media))
 }
-fn strip_xml(xml: &str) -> String {
+pub fn strip_xml(xml: &str) -> String {
     let mut out = String::new();
     let mut rest = xml;
     while let Some(i) = rest.find('<') {

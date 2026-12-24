@@ -77,6 +77,24 @@ export const GUIDE_ITEMS: GuideItem[] = [
     ],
   },
   {
+    id: 'optional-models',
+    category: 'models',
+    title: 'Gemma and MedGemma as optional models, and what to do when the Mac gets slow',
+    summary: 'gemma4:12b, gemma4:26b, medgemma2:e4b and medgemma2:26b appear by themselves once Ollama has them. Each can be switched off without deleting it.',
+    where: 'More, Models and keys',
+    steps: [
+      'Pull a model with Ollama, or download it in the app. A model that is larger than your memory starts switched off.',
+      'Use the switch beside a model to turn it on or off. A model that is off stays on the disk, and nothing uses it.',
+      'Press Free memory to take models out of memory at once. A large model leaves by itself two minutes after its last answer.',
+      'Delete a model with the button in the same list when you no longer want it.',
+    ],
+    examples: [
+      { label: 'Switch a model off', kind: 'shell', text: 'eomara models off gemma4:12b' },
+      { label: 'Free the memory now', kind: 'shell', text: 'eomara models free' },
+    ],
+    note: 'With 16 GB, qwen3.5:4b is the comfortable choice and gemma4:12b works when other large apps are closed. The 26b models need more memory than that. MedGemma does not replace a doctor.',
+  },
+  {
     id: 'cloud-keys',
     category: 'models',
     title: 'Claude (Anthropic), OpenAI and Gemini with your API keys',
@@ -161,6 +179,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     steps: [
       'Type /architecture and describe the system: who uses it, and what it has to do.',
       'Ask for changes in plain words, such as "add a cache in front of the database". You get the complete new diagram.',
+      'Press Edit above a diagram to move, rename, add and connect shapes with the drawing surface of draw.io. Save puts it back into the chat.',
       'Click the picture to enlarge it. Show text shows the source, and draw.io saves a file that draw.io can open and edit.',
       'Use /diagram for a flowchart, sequence, data model, states, classes, Gantt chart or mind map.',
     ],
@@ -175,6 +194,42 @@ export const GUIDE_ITEMS: GuideItem[] = [
     note: 'Diagrams are drawn on your own machine, by the open source viewer of draw.io. A small local model can place an arrow wrongly, so read a diagram before you rely on it.',
   },
   {
+    id: 'design-doc',
+    category: 'skills',
+    title: 'A whole architecture document: HLD, LLD, phases (/design-doc)',
+    summary: 'Ask for the architecture of a system and get a document with numbered sequence diagrams, data model, APIs and phases in detail. It opens beside the chat and can be saved as .md or PDF.',
+    where: 'Chat composer',
+    steps: [
+      'Type /design-doc and describe the system, or ask in your own words for an architecture with HLD, LLD and phases.',
+      'Read along in the preview at the side. On a phone, press Preview in the card. Markdown shows the source.',
+      'Press Edit above a diagram to change it. The document keeps the change.',
+      'Press Save .md or Save PDF. The diagrams are pictures in the PDF.',
+    ],
+    examples: [
+      { label: 'Design an e-commerce platform', kind: 'chat', text: 'Create the architecture for an e-commerce platform with HLD, LLD in sequence diagrams with mermaid numbering, and phasewise implementation details in depth' },
+      { label: '/design-doc example', kind: 'chat', text: '/design-doc a clinic booking system with reminders and payments' },
+      { label: 'In the terminal', kind: 'shell', text: 'eomara design "a clinic booking system" --save design.md' },
+    ],
+    note: 'With a model on this computer it is written part by part and takes some minutes. Dates and numbers in it are suggestions, so check them.',
+  },
+  {
+    id: 'memory',
+    category: 'chat',
+    title: 'Memory: facts about you, and your earlier chats (/remember)',
+    summary: 'Tell the app something once. It uses it in later chats, and looks into earlier chats when a question is about them.',
+    where: 'More, Memory',
+    steps: [
+      'Type /remember and what to keep, or say "remember that ...". Things you say about yourself are kept, too.',
+      'Ask about something from another chat, for example: what did we decide about the staging server? The note below the reply names the chats that were used.',
+      'More, Memory lists every entry. Change or delete one there, or switch it all off.',
+    ],
+    examples: [
+      { label: '/remember example', kind: 'chat', text: '/remember I work with Rust and PostgreSQL, and I like answers with code first' },
+      { label: 'In the terminal', kind: 'shell', text: 'eomara memory list' },
+    ],
+    note: 'It stays on your Mac. Cloud models get nothing of it until you allow that. Temporary chats neither read nor save it.',
+  },
+  {
     id: 'recall',
     category: 'chat',
     title: 'Look up earlier messages in a long chat (/recall)',
@@ -186,7 +241,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
       'The note below a reply says how many earlier messages were looked up, and how many were left out.',
     ],
     examples: [{ label: '/recall example', kind: 'chat', text: '/recall which port did we choose for the staging server?' }],
-    note: 'Only the open chat is searched. For other chats, use the search box in Chats.',
+    note: '/recall searches the open chat. Other chats are looked at when More, Memory allows it.',
   },
   {
     id: 'skills-code',

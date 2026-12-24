@@ -30,7 +30,7 @@ struct Known {
     good_for: &'static [&'static str],
     about: &'static str,
 }
-const KNOWN: [Known; 7] = [
+const KNOWN: [Known; 11] = [
     Known {
         name: "qwen3.5:4b",
         gb: 3.3,
@@ -44,6 +44,34 @@ const KNOWN: [Known; 7] = [
         needs: 16,
         good_for: &["coding", "review", "thinking", "design"],
         about: "The best all-round choice for 16 GB of memory.",
+    },
+    Known {
+        name: "gemma4:12b",
+        gb: 8.0,
+        needs: 16,
+        good_for: &["design", "thinking", "review"],
+        about: "Writes well and reads pictures, from Google. With 16 GB of memory, close other large apps.",
+    },
+    Known {
+        name: "gemma4:26b",
+        gb: 18.7,
+        needs: 32,
+        good_for: &["design", "thinking", "review"],
+        about: "The larger Gemma, for long designs and hard questions.",
+    },
+    Known {
+        name: "medgemma2:e4b",
+        gb: 6.6,
+        needs: 16,
+        good_for: &["medical questions"],
+        about: "Trained on medical texts and pictures. It does not replace a doctor.",
+    },
+    Known {
+        name: "medgemma2:26b",
+        gb: 18.7,
+        needs: 32,
+        good_for: &["medical questions"],
+        about: "The larger medical Gemma. It does not replace a doctor.",
     },
     Known {
         name: "gpt-oss:20b",
@@ -110,8 +138,16 @@ pub fn for_work(app: &S, user: &str, work: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Whether a model of this size leaves enough memory for the system and other apps. It needs some more than its file has.
+pub fn fits(bytes: u64, memory_gb: u64) -> bool {
+    memory_gb == 0 || bytes as f64 * 1.2 / 1e9 <= memory_gb as f64 * 0.75
+}
+/// Whether it takes so much that it should not stay in memory for long.
+pub fn heavy(bytes: u64, memory_gb: u64) -> bool {
+    memory_gb > 0 && bytes as f64 * 1.2 / 1e9 > memory_gb as f64 * 0.4
+}
 /// The memory of this computer in GB. 0 when it cannot be told.
-fn memory() -> u64 {
+pub fn memory() -> u64 {
     static GB: LazyLock<u64> = LazyLock::new(|| {
         #[cfg(target_os = "macos")]
         let bytes = std::process::Command::new("/usr/sbin/sysctl")
@@ -173,9 +209,17 @@ fn check(name: &str) -> R<()> {
 }
 
 pub async fn local(State(app): State<S>, u: User) -> R<Json<Value>> {
-    let have = app.llm.sizes().await;
+    let (have, loaded) = tokio::join!(app.llm.sizes(), app.llm.loaded());
     let up = have.is_ok();
-    let have = have.unwrap_or_default();
+    let mut have = have.unwrap_or_default();
+    let chosen = app.llm.switches();
+    for m in &mut have {
+        let (name, size) = (s(&m["name"]), m["size"].as_u64().unwrap_or(0));
+        m["on"] = json!(app.llm.is_on(&name, size, &chosen));
+        m["fits"] = json!(fits(size, memory()));
+        m["loaded"] = json!(loaded.iter().any(|l| l.0 == name));
+        m["about"] = json!(KNOWN.iter().find(|k| k.name == name).map(|k| k.about));
+    }
     let gb = memory();
     let full = |n: &str| {
         if n.contains(':') {
@@ -316,6 +360,45 @@ async fn fetch(app: &S, name: &str) -> R<()> {
         ))
     }
 }
+/// Switches a model on or off without deleting it. Off, no chat, agent or review can use it.
+pub async fn switch(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
+    u.admin()?;
+    let name = b.str("model");
+    let on = b.0["on"].as_bool().ok_or_else(|| bad("Say on or off."))?;
+    if !app
+        .llm
+        .sizes()
+        .await?
+        .iter()
+        .any(|m| m["name"] == name.as_str())
+    {
+        return Err(gone("model"));
+    }
+    app.llm.switch(&name, on)?;
+    app.audit(
+        &u.id,
+        if on { "model.on" } else { "model.off" },
+        None,
+        None,
+        Some(&name),
+    );
+    if !on && !app.llm.lane_busy() && app.llm.loaded().await.iter().any(|l| l.0 == name) {
+        app.llm.unload().await;
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+/// Takes every model out of memory now, in place of some minutes after its last answer.
+pub async fn free(State(app): State<S>, u: User) -> R<Json<Value>> {
+    u.admin()?;
+    if app.llm.lane_busy() {
+        return Err(ApiError::new(
+            409,
+            "A model is working right now. Try again when it is done.",
+        ));
+    }
+    app.llm.unload().await;
+    Ok(Json(json!({ "ok": true })))
+}
 pub async fn stop(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     u.admin()?;
     match app.pulls.0.lock().unwrap().get(&b.str("model")) {
@@ -358,6 +441,17 @@ mod tests {
             "openai/gpt-5",
         ] {
             assert!(check(n).is_err(), "{n}");
+        }
+    }
+    #[test]
+    fn only_what_fits_is_on_by_itself() {
+        let gb = |n: f64| (n * 1e9) as u64;
+        assert!(fits(gb(8.0), 16) && heavy(gb(8.0), 16));
+        assert!(!fits(gb(18.7), 16) && fits(gb(18.7), 32));
+        assert!(!heavy(gb(4.1), 16));
+        assert!(fits(gb(99.0), 0) && !heavy(gb(99.0), 0), "unknown memory");
+        for k in KNOWN.iter() {
+            assert!(fits(gb(k.gb), k.needs), "{}", k.name);
         }
     }
     #[test]

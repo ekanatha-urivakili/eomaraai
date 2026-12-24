@@ -5,10 +5,13 @@ use crate::{
     auth::User,
     catalog,
     db::{new_id, now, rows},
+    design::{self, Out, Part, Tidy},
+    diagrams,
     err::{ApiError, R, bad, gone},
     http::Body,
     keys::sha,
     llm::{Delta, Image, Installed, Msg, Req, s},
+    memory::{self, Recall},
     prompt::{self, Fit, Turn},
 };
 use axum::{
@@ -40,6 +43,11 @@ struct Live {
     events: Vec<(&'static str, String)>,
     content: String,
     thinking: String,
+    /// A long architecture document, which the page shows beside the chat.
+    document: bool,
+    /// The last of these events, for a page that starts to listen after them.
+    context: Value,
+    progress: Value,
     status: &'static str,
 }
 pub struct Gen {
@@ -61,6 +69,9 @@ impl Gen {
         match name {
             "token" => l.content.push_str(data["delta"].as_str().unwrap_or("")),
             "thinking" => l.thinking.push_str(data["delta"].as_str().unwrap_or("")),
+            "document" => l.document = true,
+            "context" => l.context = data.clone(),
+            "progress" => l.progress = data.clone(),
             "done" | "cancelled" | "error" => l.status = name,
             _ => {}
         }
@@ -74,7 +85,7 @@ impl Gen {
         let l = self.live.lock().unwrap();
         (
             l.events.len(),
-            json!({ "id": self.id, "content": l.content, "thinking": l.thinking, "status": l.status }),
+            json!({ "id": self.id, "content": l.content, "thinking": l.thinking, "document": l.document, "context": l.context, "progress": l.progress, "status": l.status }),
         )
     }
     fn ended(&self) -> bool {
@@ -395,6 +406,26 @@ pub async fn feedback(
     )?;
     Ok(Json(json!({ "ok": true })))
 }
+/// Saves a diagram that the person changed in the chat, in place of the old one.
+pub async fn redraw(
+    State(app): State<S>,
+    u: User,
+    Path(id): Path<String>,
+    b: Body,
+) -> R<Json<Value>> {
+    let m = owned(&app, &u.id, &id)?;
+    let c = s(&m["conversation_id"]);
+    idle(&app, &c)?;
+    let content = diagrams::replace(&s(&m["content"]), &b.str("before"), &b.str("after"))?;
+    let rev = app.db.tx(|t| {
+        t.execute(
+            "UPDATE messages SET content=?2 WHERE id=?1",
+            (&id, &content),
+        )?;
+        Ok(t.query_row("UPDATE conversations SET revision=revision+1, updated_at=?2 WHERE id=?1 RETURNING revision", (&c, now()), |r| r.get::<_, i64>(0))?)
+    })?;
+    Ok(Json(json!({ "content": content, "revision": rev })))
+}
 /// Deletes one message for good, and nothing else: what follows it moves to its other version, or to the message before it.
 pub async fn remove(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
     let m = owned(&app, &u.id, &id)?;
@@ -485,12 +516,20 @@ fn picture(data: &str) -> R<Image> {
 }
 struct Asked {
     user: String,
+    /// The chat, which is not searched for what was said in other chats. Empty in a temporary one.
+    conv: String,
+    /// Whether it may look at what is remembered. A temporary chat may not, unless the app that asks says so.
+    recalls: bool,
     turns: Vec<Turn>,
     images: Vec<Image>,
     system: String,
     guidance: Option<String>,
     model: Installed,
     think: bool,
+    /// The parts of a document to write, instead of a short answer.
+    document: Option<Vec<Part>>,
+    /// The words of the person alone.
+    words: String,
 }
 
 /// The rules, who the person is, their instructions, and those of the project.
@@ -572,7 +611,7 @@ fn gather(
             }
         }
         let content = IMAGE
-            .replace_all(&raw, |c: &regex::Captures| {
+            .replace_all(&diagrams::for_model(&raw), |c: &regex::Captures| {
                 if send {
                     String::new()
                 } else {
@@ -616,18 +655,29 @@ fn gather(
         .find(|m| m["role"] == "user")
         .map(|m| s(&m["content"]))
         .unwrap_or_default();
-    let guidance = catalog::skill_of(&last).map(catalog::guidance).or_else(|| {
-        let shown = Some(last_user) == last_images && !images.is_empty();
-        catalog::hint(&last, shown).map(str::to_string)
-    });
+    let document = design::wanted(&last);
+    let long = document
+        .as_deref()
+        .filter(|_| model.provider.is_some())
+        .map(design::outline);
+    let guidance = long
+        .or_else(|| catalog::skill_of(&last).map(catalog::guidance))
+        .or_else(|| {
+            let shown = Some(last_user) == last_images && !images.is_empty();
+            catalog::hint(&last, shown).map(str::to_string)
+        });
     Ok(Asked {
         user: user.to_string(),
+        conv: String::new(),
+        recalls: false,
         turns,
         images,
         system: system_for(app, user, project),
         guidance,
         model,
         think,
+        document,
+        words: IMAGE.replace_all(&last, "").into_owned(),
     })
 }
 fn check_sight(content: &str, m: &Installed) -> R<usize> {
@@ -710,6 +760,7 @@ pub async fn generate(
         );
     }
     idle(&app, &id)?;
+    memory::keep_told(&app, &u.id, &content)?;
     let intent = catalog::skill_of(&content).map(|k| k.id.clone());
     let (mid, rev, title) = app.db.tx(|t| {
         let leaf = expect(t, &id, &b)?;
@@ -802,9 +853,19 @@ pub async fn temporary(State(app): State<S>, u: User, b: Body) -> R<Response> {
     if list.len() > 500 {
         return Err(bad("This chat is too long."));
     }
+    if s(&list[list.len() - 1]["content"])
+        .trim_start()
+        .starts_with("/remember")
+    {
+        return Err(bad(
+            "A temporary chat is not remembered. Use /remember in another chat.",
+        ));
+    }
     let model = app.llm.pick(b.0["model"].as_str()).await?;
     check_sight(&s(&list[list.len() - 1]["content"]), &model)?;
-    let asked = gather(&app, &u.id, None, &list, model, b.0["think"] == true)?;
+    let mut asked = gather(&app, &u.id, None, &list, model, b.0["think"] == true)?;
+    // VS Code keeps its chats to itself, but they are not meant to be private from the same person.
+    asked.recalls = b.0["memory"] == true;
     let g = app.gens.add(&u.id, "", "");
     tokio::spawn(write(app.clone(), g.clone(), asked, None));
     Ok((
@@ -826,7 +887,9 @@ fn begin(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let asked = gather(app, user, c["project_id"].as_str(), &list, model, think)?;
+    let mut asked = gather(app, user, c["project_id"].as_str(), &list, model, think)?;
+    asked.conv = id.clone();
+    asked.recalls = true;
     let g = app.gens.add(user, &id, parent);
     tokio::spawn(write(
         app.clone(),
@@ -841,6 +904,9 @@ fn begin(
 async fn write(app: S, g: Arc<Gen>, asked: Asked, save: Option<(String, String)>) {
     let started = Instant::now();
     let model = asked.model.name.clone();
+    let user = asked.user.clone();
+    let intent = asked.document.is_some().then_some(design::ID);
+    let mut learn_from = None;
     let result = tokio::select! {
         biased;
         _ = g.cancel.cancelled() => None,
@@ -881,7 +947,7 @@ async fn write(app: S, g: Arc<Gen>, asked: Asked, save: Option<(String, String)>
                 thinking: Some(&thinking),
                 model: Some(&model),
                 status,
-                intent: None,
+                intent,
                 tokens,
                 ms: Some(ms),
                 files: json!([]),
@@ -894,6 +960,7 @@ async fn write(app: S, g: Arc<Gen>, asked: Asked, save: Option<(String, String)>
         });
         match saved {
             Ok((id, rev)) => {
+                learn_from = (status == "complete").then_some(parent);
                 data["saved"] = json!({ "message_id": id, "revision": rev, "total_ms": ms })
             }
             Err(e) => tracing::warn!(event = "reply_not_saved", detail = %e.msg, "reply not saved"),
@@ -906,15 +973,57 @@ async fn write(app: S, g: Arc<Gen>, asked: Asked, save: Option<(String, String)>
         tracing::info!(event = "reply", model, ms, status, "reply");
     }
     g.emit(event, data);
+    if let Some(m) = learn_from {
+        memory::learn(&app, &user, &m, &model).await;
+    }
     tokio::time::sleep(Duration::from_secs(600)).await;
     app.gens.0.lock().unwrap().remove(&g.id);
 }
+/// Small parts of an answer are sent together, about thirty times a second.
+struct Sender<'a> {
+    g: &'a Gen,
+    think: bool,
+    held: String,
+    last: Instant,
+}
+impl<'a> Sender<'a> {
+    fn new(g: &'a Gen) -> Self {
+        Self {
+            g,
+            think: false,
+            held: String::new(),
+            last: Instant::now(),
+        }
+    }
+    fn push(&mut self, think: bool, t: &str) {
+        if think != self.think {
+            self.flush();
+            self.think = think;
+        }
+        self.held.push_str(t);
+        if self.last.elapsed() > Duration::from_millis(33) {
+            self.flush();
+        }
+    }
+    fn flush(&mut self) {
+        if !self.held.is_empty() {
+            self.g.emit(
+                if self.think { "thinking" } else { "token" },
+                json!({ "delta": std::mem::take(&mut self.held) }),
+            );
+        }
+        self.last = Instant::now();
+    }
+}
 async fn answer(app: &S, g: &Arc<Gen>, a: Asked) -> R<i64> {
     let local = a.model.provider.is_none();
+    if a.document.is_some() {
+        g.emit("document", json!({}));
+    }
     if local && app.llm.lane_busy() {
         g.emit("progress", json!({ "stage": "queued" }));
     }
-    let _lane = if local {
+    let lane = if local {
         Some(app.llm.take_lane().await)
     } else {
         None
@@ -931,9 +1040,52 @@ async fn answer(app: &S, g: &Arc<Gen>, a: Asked) -> R<i64> {
         question,
     )
     .await;
-    let (turns, fit): (Vec<Turn>, Fit) =
-        prompt::fit(&a.system, &a.turns, a.guidance.as_deref(), budget, &near);
-    g.emit("context", json!(fit));
+    // A temporary chat knows nothing of the others.
+    let known = if !a.recalls {
+        Recall::default()
+    } else {
+        let room = (budget / 5).min(4000);
+        memory::recall(app, &a.user, &a.conv, &a.words, !local, room)
+    };
+    let report = |fit: &Fit| {
+        let mut fit = fit.clone();
+        fit.memories = known.facts;
+        fit.past_chats = known.chats.clone();
+        g.emit("context", json!(fit));
+    };
+    let mut out = Sender::new(g);
+    if let (Some(parts), true) = (&a.document, local) {
+        drop(lane); // it is taken again for each part
+        let job = design::Job {
+            model: &a.model.name,
+            system: &a.system,
+            turns: &a.turns,
+            near: &near,
+            extra: &known.text,
+            parts,
+            context,
+        };
+        let r = design::write(app, job, &mut |o| match o {
+            Out::Text(t) => out.push(false, t),
+            Out::At(at) => {
+                out.flush();
+                g.emit("progress", at);
+            }
+            Out::Fit(f) => report(f),
+        })
+        .await;
+        out.flush();
+        return r;
+    }
+    let (turns, fit): (Vec<Turn>, Fit) = prompt::fit(
+        &a.system,
+        &a.turns,
+        a.guidance.as_deref(),
+        &known.text,
+        budget,
+        &near,
+    );
+    report(&fit);
     let mut messages: Vec<Msg> = turns
         .into_iter()
         .map(|t| Msg {
@@ -952,35 +1104,19 @@ async fn answer(app: &S, g: &Arc<Gen>, a: Asked) -> R<i64> {
         think: a.think,
         ..Default::default()
     };
-    // Small parts are sent together, about thirty times a second.
-    let mut held: (bool, String, Instant) = (false, String::new(), Instant::now());
-    let flush = |h: &mut (bool, String, Instant)| {
-        if !h.1.is_empty() {
-            g.emit(
-                if h.0 { "thinking" } else { "token" },
-                json!({ "delta": std::mem::take(&mut h.1) }),
-            );
-        }
-        h.2 = Instant::now();
-    };
+    let mut tidy = a.document.is_some().then(Tidy::whole);
     let r = app
         .llm
-        .run(&req, &mut |d| {
-            let (think, t) = match d {
-                Delta::Think(t) => (true, t),
-                Delta::Text(t) => (false, t),
-            };
-            if think != held.0 {
-                flush(&mut held);
-                held.0 = think;
-            }
-            held.1.push_str(t);
-            if held.2.elapsed() > Duration::from_millis(33) {
-                flush(&mut held);
-            }
+        .run(&req, &mut |d| match (d, &mut tidy) {
+            (Delta::Think(t), _) => out.push(true, t),
+            (Delta::Text(t), None) => out.push(false, t),
+            (Delta::Text(t), Some(tidy)) => out.push(false, &tidy.push(t)),
         })
         .await;
-    flush(&mut held);
+    if let Some(mut t) = tidy {
+        out.push(false, &t.end(false));
+    }
+    out.flush();
     Ok(r?.output_tokens)
 }
 
