@@ -97,7 +97,7 @@ function Job({ job, mark }: { job: JobResult; mark(state: string): void }) {
   const facts = [p.location, span(p.salary_min, p.salary_max, 'a year') || span(p.day_rate_min, p.day_rate_max, 'a day'), p.work_mode, p.employment_type, p.posted && shortDate(p.posted)].filter(Boolean);
   return (
     <li className="card stack-sm">
-      <div className="job-head"><div>{p.url ? <a className="card-title" href={p.url} target="_blank" rel="noopener noreferrer">{p.title}</a> : <b className="card-title">{p.title}</b>}<div>{p.company}</div></div>
+      <div className="job-head"><div>{p.url && /^https?:\/\//i.test(p.url) ? <a className="card-title" href={p.url} target="_blank" rel="noopener noreferrer">{p.title}</a> : <b className="card-title">{p.title}</b>}<div>{p.company}</div></div>
         <span className="job-score" title="Points out of 100">{job.score}</span></div>
       <p className="muted small">{facts.join(' · ')}</p>
       <div className="chips">{job.recommended && <span className="chip good">Recommended</span>}{job.is_new && <span className="chip">New</span>}{job.reasons.map((r) => <span key={r} className="chip">{r}</span>)}{job.risks.map((r) => <span key={r} className="chip warn">{r}</span>)}</div>

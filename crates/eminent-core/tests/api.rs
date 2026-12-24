@@ -250,6 +250,8 @@ fn repo() -> Dir {
             "user.name=t",
             "-c",
             "user.email=t@example.test",
+            "-c",
+            "commit.gpgsign=false",
             "commit",
             "-qm",
             "first",
@@ -2051,6 +2053,80 @@ async fn pictures_can_come_from_an_own_server() {
     );
 }
 #[tokio::test]
+async fn phones_get_https_with_the_made_certificate() {
+    let d = Dir(std::env::temp_dir().join(eminent_core::db::new_id()));
+    std::fs::create_dir(&d.0).unwrap();
+    let made = std::process::Command::new("bash")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/https.sh"),
+            "files",
+        ])
+        .env("EMINENT_DATA", &d.0)
+        .output()
+        .unwrap();
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    assert!(!d.0.join("keys.env").exists(), "nothing is switched on");
+    let tls = d.0.join("tls");
+    let name = std::fs::read_to_string(tls.join("name")).unwrap();
+    let on = name.clone();
+    let t = T::with(move |c| {
+        c.lan = Some(eminent_core::app::LanAt {
+            name: on,
+            port: 1,
+            bind: std::net::Ipv4Addr::LOCALHOST.into(),
+        });
+    })
+    .await;
+    let lan = eminent_core::lan::Lan::open(([127, 0, 0, 1], 0).into(), &tls)
+        .await
+        .unwrap();
+    let at = axum::serve::Listener::local_addr(&lan).unwrap();
+    let r = server::router(t.app.clone())
+        .into_make_service_with_connect_info::<eminent_core::lan::Peer>();
+    tokio::spawn(async move { axum::serve(lan, r).await.unwrap() });
+    let _silent = tokio::net::TcpStream::connect(at).await.unwrap(); // must not hold up the others
+    let ca = reqwest::Certificate::from_pem(&std::fs::read(tls.join("ca.crt")).unwrap()).unwrap();
+    let c = reqwest::Client::builder()
+        .tls_certs_only([ca])
+        .resolve(&name, at)
+        .build()
+        .unwrap();
+    let base = format!("https://{name}:{}", at.port());
+    let ok = c.get(format!("{base}/api/health")).send().await.unwrap();
+    assert_eq!(ok.status().as_u16(), 200);
+    let who = json!({ "email": "a@example.test", "password": "test-password-1" });
+    let r = c
+        .post(format!("{base}/api/auth/login"))
+        .header("origin", &base)
+        .json(&who)
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        r.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .ends_with("; Secure")
+    );
+    assert_eq!(r.status().as_u16(), 200);
+    // a device that does not trust the authority refuses the certificate
+    let stranger = reqwest::Client::builder()
+        .resolve(&name, at)
+        .build()
+        .unwrap();
+    assert!(
+        stranger
+            .get(format!("{base}/api/health"))
+            .send()
+            .await
+            .is_err()
+    );
+}
+#[tokio::test]
 async fn small_things_of_the_earlier_app() {
     let t = T::new().await;
     let l = t.ok("GET", "/api/connectors/catalog", Value::Null).await;
@@ -2232,4 +2308,21 @@ async fn a_picture_of_words_is_written_by_the_chat_model() {
         )
         .await;
     assert_eq!(code, 400);
+}
+#[tokio::test]
+async fn default_model_pick_never_leaks_to_cloud() {
+    let t = T::with(|c| {
+        c.ollama = "http://127.0.0.1:1".into(); // unreachable local Ollama
+    })
+    .await;
+    t.ok(
+        "PUT",
+        "/api/providers/openai",
+        json!({ "key": "test-key-openai-0002", "base_url": format!("{}/v1", t.model_url) }),
+    )
+    .await;
+    // Cloud model is listed, yet pick(None) must refuse rather than silently leaving the machine.
+    assert!(!t.app.llm.models().await.is_empty());
+    let err = t.app.llm.pick(None).await.unwrap_err();
+    assert_eq!(err.status.as_u16(), 503);
 }

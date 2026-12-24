@@ -1,4 +1,4 @@
-//! The app over https on the own network, for phones. It is off unless `EMINENT_LAN_URL` is set and there is a certificate.
+//! The app over https on the own network, for phones. It is off until `scripts/https.sh` has made the certificates.
 use crate::err::{ApiError, R};
 use axum::{extract::connect_info::Connected, serve::IncomingStream};
 use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};

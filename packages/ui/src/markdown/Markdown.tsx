@@ -26,7 +26,9 @@ const INLINE = [
 
 // "\" counts as "/" for browsers, so /\host would leave this site like //host does.
 const allowedHref = (u: string) => /^(https?:\/\/|mailto:)/i.test(u) || /^\/(?![/\\])/.test(u);
-const allowedImage = (u: string) => /^\/api\/(uploads|shared)\//.test(u) || /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(u);
+const allowedImage = (u: string) =>
+  (/^\/api\/(uploads|shared)\/[0-9A-Za-z._-]+(?:\?type=video)?$/.test(u) && !u.includes('..'))
+  || /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(u);
 export const isVideo = (u: string) => u.endsWith('?type=video');
 
 function plain(text: string): ReactNode[] {

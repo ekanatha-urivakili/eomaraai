@@ -85,8 +85,16 @@ function selectSlide(index) {
   if (s) {
     $('title').value = s.title;
     $('body').value = s.lines.join('\n');
-    $('source-link').hidden = !s.url;
-    if (s.url) $('source-link').href = s.url;
+    let safeUrl = '';
+    if (s.url) {
+      try {
+        const u = new URL(s.url);
+        if ((u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password) safeUrl = u.href;
+      } catch { /* ignore invalid URL */ }
+    }
+    $('source-link').hidden = !safeUrl;
+    if (safeUrl) $('source-link').href = safeUrl;
+    else $('source-link').removeAttribute('href');
   }
   $('slides').replaceChildren(...slides.map((_, i) => {
     const b = document.createElement('button');

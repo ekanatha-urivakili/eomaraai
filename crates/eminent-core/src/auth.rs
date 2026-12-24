@@ -153,9 +153,14 @@ impl Limits {
         let (t, challenge) = (token(), random::<32>().to_vec());
         let mut list = self.tickets.lock().unwrap();
         list.retain(|_, x| x.until > Instant::now());
-        // Anyone can start a sign-in, so the number of open ones has an end.
-        if list.len() >= 1000 {
-            list.clear();
+        // Anyone can start a sign-in, so cap open tickets by evicting only the oldest entry.
+        if list.len() >= 1000
+            && let Some(oldest) = list
+                .iter()
+                .min_by_key(|(_, x)| x.until)
+                .map(|(k, _)| k.clone())
+        {
+            list.remove(&oldest);
         }
         list.insert(
             sha(&t),
@@ -689,5 +694,18 @@ mod tests {
         let h = hash_password("a long password").unwrap();
         assert!(h.starts_with("$argon2id$"));
         assert!(verify("a long password", &h) && !verify("another", &h));
+    }
+    #[test]
+    fn ticket_cap_evicts_oldest_instead_of_clearing_all() {
+        let lim = Limits::default();
+        let (first, _) = lim.ticket(Some("u1".into()), Kind::Code);
+        let mut last = String::new();
+        for i in 0..1005 {
+            let (t, _) = lim.ticket(Some(format!("u{i}")), Kind::Passkey);
+            last = t;
+        }
+        assert!(lim.look(&last, &[Kind::Passkey]).is_ok());
+        assert!(lim.tickets.lock().unwrap().len() == 1000);
+        let _ = first;
     }
 }

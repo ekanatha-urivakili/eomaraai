@@ -45,7 +45,7 @@ describe('text of a model or a person cannot become markup', () => {
     expect(html(`[x](${href})`)).toBe('<p><span>x</span></p>'));
 
   // A picture from another site would tell that site who reads the chat, and when.
-  it.each(['https://evil.example/p.png', '//evil.example/p.png', 'data:image/svg+xml;base64,AAAA', '/api/files/1'])('picture from %s', (src) =>
+  it.each(['https://evil.example/p.png', '//evil.example/p.png', 'data:image/svg+xml;base64,AAAA', '/api/files/1', '/api/uploads/../../api/files/1'])('picture from %s', (src) =>
     expect(html(`![alt](${src})`)).toBe('<p>alt</p>'));
   it('shows pictures of this app', () => expect(html('![cat](/api/uploads/1)')).toContain('<img src="/api/uploads/1" alt="cat"'));
 });

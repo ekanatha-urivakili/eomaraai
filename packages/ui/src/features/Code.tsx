@@ -32,11 +32,19 @@ export function Code() {
   const open = async (id: string) => { try { setActive(await api<Review>('/api/reviews/' + id)); } catch (err) { toast(messageOf(err)); } };
   useEffect(() => {
     if (active?.status !== 'running') return;
+    let cancelled = false;
+    const id = active.id;
     const timer = setTimeout(async () => {
-      try { const next = await api<Review>('/api/reviews/' + active.id); setActive(next); if (next.status !== 'running') await load(); }
-      catch { setActive({ ...active }); } // asks again
+      try {
+        const next = await api<Review>('/api/reviews/' + id);
+        if (cancelled) return;
+        setActive(next);
+        if (next.status !== 'running') await load();
+      } catch (err) {
+        if (!cancelled) toast('Could not refresh review: ' + messageOf(err));
+      }
     }, 1500);
-    return () => clearTimeout(timer);
+    return () => { cancelled = true; clearTimeout(timer); };
   }, [active, load]);
   const start = async (e: FormEvent) => {
     e.preventDefault();

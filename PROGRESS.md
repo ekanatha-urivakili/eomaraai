@@ -72,5 +72,5 @@ The features that were missing after the first part. Use made-up data and local 
 - [x] Import from the first app (`import_first.rs`, `eminent import-first`)
 - [x] `eminent doctor`, own picture server (`EMINENT_IMAGE_URL`)
 - [x] Limits per address and setup token for other devices (`server.rs`, `auth.rs`)
-- [ ] `scripts/https.sh`, `scripts/tunnel.sh`, `scripts/engines.sh` and `docs/PHONE.md`: not written, a permission check of the coding tool stopped it twice. Ask the user first. `lan.rs` waits for them and is untested.
+- [x] `scripts/https.sh`, `scripts/tunnel.sh`, `scripts/engines.sh`, `docs/PHONE.md`, `lan.rs`. The user asked for all three. Not run for real: trusting the certificate, connecting the tunnel, downloading engines
 - Set aside until there is an API key: OpenRouter, other compatible services, cost limits, a server without Ollama

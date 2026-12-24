@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { Agents } from '../features/Agents';
 import { Archive } from '../features/Archive';
 import { Auth } from '../features/Auth';
@@ -35,13 +35,22 @@ const PAGES: Partial<Record<NonNullable<Route['page']>, ComponentType>> = { guid
 
 export function App() {
   const phase = useStore(app, (s) => s.phase);
-  const theme = useStore(app, (s) => s.toast);
+  const toastText = useStore(app, (s) => s.toast);
+  const toastRef = useRef<HTMLDivElement>(null);
   const [token] = useState(sharedToken);
+  useEffect(() => {
+    const el = toastRef.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null;
+    if (!el || typeof el.showPopover !== 'function') return;
+    try {
+      if (toastText) el.showPopover();
+      else if (el.matches(':popover-open')) el.hidePopover?.();
+    } catch { /* ignore unsupported or state errors */ }
+  }, [toastText]);
   return (
     <>
       {token ? <Shared token={token} /> : phase === 'ready' ? <Shell /> : phase === 'signed-out' ? <Auth /> : <Waiting phase={phase} />}
       <Dialogs />
-      <div className={'toast' + (theme ? ' show' : '')} role="status">{theme}</div>
+      <div ref={toastRef} popover="manual" className={'toast' + (toastText ? ' show' : '')} role="status">{toastText}</div>
     </>
   );
 }

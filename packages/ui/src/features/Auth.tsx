@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { ApiError, api, messageOf } from '../api/client';
 import type { PasskeyOptions, SecondStep, User } from '../api/types';
 import { passkeysHere, usePasskey } from '../lib/passkeys';
+import { isIOS } from '../pwa';
 import { Icon } from '../shell/Icon';
 import { enter } from '../state/app';
 
@@ -119,4 +120,4 @@ export function Auth() {
     </main>
   );
 }
-const isPhone = () => /iPhone|iPad/.test(navigator.userAgent);
+const isPhone = isIOS;

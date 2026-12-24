@@ -75,14 +75,25 @@ open apps/desktop/src-tauri/target/release/bundle/macos/EminentAI.app
 
 **Install the web app:** in Chrome or Edge, use the install button in the address bar. In Safari, use File, Add to Dock.
 
-**On a phone:** the engine listens only on this Mac. A phone needs an https address that leads to it, for example with Tailscale:
+**On your phone:** [PHONE.md](PHONE.md) has every step. At home, this makes a certificate that your Mac and your phone trust. macOS asks for your password. After the restart, every device on your Wi-Fi can open the sign-in page.
 
 ```bash
-tailscale serve --bg 5310
-EMINENT_HOSTS=your-mac.your-tailnet.ts.net ./start.sh
+bash scripts/https.sh
 ```
 
-Tailscale is not on this Mac, so this way was not tried.
+Away from home, a Cloudflare Tunnel leads to the app. It needs a Cloudflare account and a domain there. Put your own address in place of the example:
+
+```bash
+bash scripts/tunnel.sh https://chat.example.com
+```
+
+Tailscale works too: `tailscale serve --bg 5310`, and its name in `EMINENT_HOSTS`. It is not on this Mac, so it was not tried.
+
+**Picture and voice engines on another Mac:** they are on this one already. The script shows the sizes with `--help`, and checks every download against a fixed checksum.
+
+```bash
+bash scripts/engines.sh
+```
 
 **In other editors:** any app that speaks MCP can use this agent's search, reading and code review of one folder, with the command `eminent mcp-serve --folder /path/to/project`.
 
@@ -115,6 +126,9 @@ Tailscale is not on this Mac, so this way was not tried.
 | Mailpit: test mail, new password, digest | The real Mailpit in Docker, browser |
 | Import of chats, pictures and documents from the first EminentAiAgent | Automated and by command, with a made-up database |
 | Health check, `eminent doctor` | By command on this Mac |
+| Https at home for a phone | The script, the certificate and the app on this Mac, with a stand-in for the keychain. No phone was connected |
+| Cloudflare Tunnel | The script with a made-up token, and that a container reaches the app. It was never connected to Cloudflare |
+| Installer for the engines | Checksums compared with the publisher's for nine of eleven files, a wrong download is refused, and files that are here are kept. No file was downloaded |
 | Own picture server | Automated with a stand-in |
 | Sign-in from other devices: a limit for each address, and new accounts only at localhost or with `EMINENT_SETUP_TOKEN` | Automated |
 | Import of chats from the earlier app | Automated, browser, with made-up chats |
@@ -130,7 +144,6 @@ Tailscale is not on this Mac, so this way was not tried.
 ## What is not built
 
 - **Updates of the desktop app by itself, and an installer for others:** both need a paid Apple Developer account and a place to publish.
-- **Setup scripts that the earlier app has:** the ones for an https address at home, for a Cloudflare Tunnel, and for downloading the picture and voice engines. The engine has a listener for https at home (`EMINENT_LAN_URL`), but it is off, it was never tried, and nothing here makes its certificate.
 - **Set aside until there is an API key:** OpenRouter and other cloud services, cost limits for cloud models, and running on a server without Ollama.
 - **Windows and Linux builds:** they need such a computer to build and test on.
 - **The rest of MCP:** a tool server cannot ask the person a question or use the model of this app. Tool servers that do not let an app register itself need an access token instead of the sign-in.

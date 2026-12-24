@@ -208,15 +208,12 @@ async fn write_pages(app: &S, model: &str, wish: &str, n: usize) -> R<Vec<Page>>
     let text = json!({ "type": "string" });
     let page = json!({ "type": "object", "additionalProperties": false, "required": ["title", "lines"], "properties": { "title": text, "lines": { "type": "array", "items": text } } });
     let schema = json!({ "type": "object", "additionalProperties": false, "required": ["pages"], "properties": { "pages": { "type": "array", "items": page } } });
-    let rules = Msg {
-        role: "system",
-        content: WORDS.replace("{count}", &n.to_string()),
-        ..Default::default()
-    };
-    let mut messages = vec![rules, Msg::user(wish)];
+    let system = WORDS.replace("{count}", &n.to_string());
+    let mut messages = vec![Msg::user(wish)];
     for _ in 0..2 {
         let req = Req {
             model: model.into(),
+            system: system.clone(),
             messages: messages.clone(),
             schema: Some(schema.clone()),
             max_tokens: Some(if is_cloud(model) { 8000 } else { 3200 }),

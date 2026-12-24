@@ -101,7 +101,14 @@ function Share({ id }: { id: string }) {
   const [link, setLink] = useState('');
   const [error, setError] = useState('');
   const path = `/api/conversations/${id}/share`;
-  useEffect(() => { api<{ shared: boolean }>(path).then((s) => setShared(s.shared), (err) => setError(messageOf(err))); }, [path]);
+  useEffect(() => {
+    let cancelled = false;
+    api<{ shared: boolean }>(path).then(
+      (s) => { if (!cancelled) setShared(s.shared); },
+      (err) => { if (!cancelled) setError(messageOf(err)); },
+    );
+    return () => { cancelled = true; };
+  }, [path]);
   const run = (fn: () => Promise<void>) => async () => { setError(''); try { await fn(); } catch (err) { setError(messageOf(err)); } };
   const create = run(async () => { setLink(location.origin + (await api<{ path: string }>(path, 'POST')).path); setShared(true); });
   const stop = run(async () => { await api(path, 'DELETE'); setLink(''); setShared(false); toast('Sharing stopped.'); });

@@ -99,7 +99,7 @@ export function Composer({ onSend }: { onSend(): void }) {
       ))}</ul>}
       <textarea ref={box} rows={1} value={draft} placeholder="Ask EminentAI" aria-label="Message" enterKeyHint="enter" onChange={(e) => change(e.target.value)} onKeyDown={onKeyDown}
         onBlur={() => setClosed(true)} onFocus={() => setClosed(false)} onPaste={(e) => take(e, e.clipboardData.files)}
-        role="combobox" aria-expanded={commands.length > 0} aria-controls="commands" aria-autocomplete="list" aria-activedescendant={commands.length ? 'command-' + at : undefined} />
+        role="combobox" aria-expanded={commands.length > 0} aria-controls={commands.length ? 'commands' : undefined} aria-autocomplete="list" aria-activedescendant={commands.length ? 'command-' + at : undefined} />
       <div className="composer-row">
         <input ref={picker} type="file" multiple hidden accept="image/*,.pdf,.doc,.docx,.txt,.md,.csv,.json,.yaml,.yml,.xml,.log,text/*" onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
         <button className="icon-btn attach" type="button" aria-label="Attach pictures or documents" onClick={() => picker.current?.click()}><Icon name="plus" /></button>

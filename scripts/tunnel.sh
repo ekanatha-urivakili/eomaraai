@@ -37,7 +37,7 @@ esac
 
 # Read without showing it, and never as an argument, where other programs could see it.
 printf 'Paste the token of the tunnel, or the whole install command: ' >&2
-IFS= read -rs answer; echo >&2
+IFS= read -rs answer || true; echo >&2
 token="$(printf '%s' "$answer" | grep -oE 'eyJ[A-Za-z0-9_=-]{40,}' | head -n 1 || true)"
 if [ -z "$token" ]; then echo "That does not contain a tunnel token. It starts with eyJ." >&2; exit 1; fi
 
