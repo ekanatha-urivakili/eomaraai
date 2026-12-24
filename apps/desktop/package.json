@@ -1,0 +1,12 @@
+{
+  "name": "eminent-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "icons": "tauri icon ../../packages/ui/public/icons/icon-512.png",
+    "build": "sh build.sh"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

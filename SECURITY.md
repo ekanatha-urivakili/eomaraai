@@ -1,0 +1,62 @@
+# Security
+
+## What is protected
+
+Chats, files, API keys, project folders, and the ability to run commands on this Mac.
+
+## Boundaries
+
+| Boundary | Control |
+|---|---|
+| Browser to daemon | Binds to 127.0.0.1. Host and Origin allow-lists stop DNS rebinding and cross-site requests. Session cookie is HttpOnly and SameSite=Strict |
+| Accounts | Argon2id passwords, hashed session tokens, limited sign-in attempts, optional passkeys and authenticator codes. A passkey is bound to the name of the address, such as `localhost` |
+| Agent to files | One allowed folder for each run. Paths are resolved before use, so `..` and symlinks cannot leave it. `.env`, keys and `.ssh` are refused |
+| Agent to shell | Asks every time. Program and arguments, no shell string. Clean environment, time limit, whole process group ended on stop. On macOS a sandbox lets it write only in the project and temporary folders, hides `.ssh`, `.aws`, the keychain and the data of this app, and blocks the network unless the request asks for it |
+| Agent to web | Asks every time. Private and local addresses are refused, also after a redirect |
+| MCP servers | Untrusted until you approve the exact command or address. Their results count as untrusted |
+| Sign-in to MCP servers | OAuth 2.1 with PKCE. A server on the internet cannot name addresses inside this Mac or your network. The access is stored encrypted, belongs to one address, and is dropped when that address changes |
+| Helper agents | Another agent can ask them, but they get only the tools that read, in the same folder, with a step limit. They cannot ask others |
+| Model to page | Markdown is rendered without raw HTML. Diagrams are drawn in a sandboxed frame without a session or a network |
+| Posting to Buffer | Only the person can post: no model and no agent reaches it. The sign-in uses OAuth with PKCE, and the grant is stored encrypted. Each post goes to a channel that the grant holds, and pictures go only to the upload service of Buffer |
+| Mail | Only to the address of an account of this app. A mail server needs an encrypted connection, unless it is on this Mac. Reading the mailbox asks for the password |
+| Desktop app | A window around the web app without access to the system. Its shortcut only shows and hides the window. Other websites open in your browser |
+| VS Code extension | Talks to 127.0.0.1 with the token file `cli.token`, which only you can read. It asks before the engine may read or change a folder, and leaves files with secrets out of the chat |
+| Cloud models | Used only when a `provider/model` name is chosen, and blocked for folders that are locked to local models |
+
+## OWASP Top 10 for Agentic Applications (2026)
+
+| Risk | What this app does |
+|---|---|
+| ASI01 Goal hijack | Untrusted text is wrapped. Changes and commands always ask. After a run has read outside text, tools of read-only MCP servers ask too |
+| ASI02 Tool misuse | Fewest tools for each role, checked arguments, approval bound to a digest of the exact action |
+| ASI03 Identity and privilege abuse | Folder permission is read again for every call, so taking it back stops a running agent |
+| ASI04 Supply chain | `Cargo.lock` and `package-lock.json`, npm scripts off, MCP servers need trust |
+| ASI05 Unexpected code execution | No shell strings, approval for each command, sandbox, time limit |
+| ASI06 Memory and context poisoning | No memory shared between chats. Recalled text is marked as untrusted |
+| ASI07 Communication between agents | Agents do not talk to each other |
+| ASI08 Cascading failures | Step, time and output limits. The same call three times ends the run |
+| ASI09 Misplaced trust | The exact change is shown before approval, and AI output is labelled |
+| ASI10 Rogue agents | Stop button, audit log, checkpoints with undo |
+
+## Secrets
+
+Provider keys come from the environment, from `~/.local/share/eminent/keys.env`, or from More, Models and keys. Keys that you type into the app are stored encrypted (AES-GCM). The key for that is the file `secret.key` in the same folder, readable only by you, so a copy of the whole folder contains both. On a Mac, `eminent keychain on` moves that key into the keychain, and `eminent keychain off` moves it back. If the keychain does not give the key, the engine does not start, and it never makes a new one in its place. A backup then needs the keychain too. Keys are never logged, never sent back to the page and never put in a prompt.
+
+## Known limits
+
+- Mailpit has no password. Only this computer can open it, but every program here can read the mail in it, and that includes links for a new password.
+- `EMINENT_LAN_URL` opens the app to the whole network over https. It is off, and it was never tried.
+- `CF-Connecting-IP` is trusted only for the host in `EMINENT_TUNNEL_URL`. Do not set that name without a tunnel in front.
+- An approved command can still read most of your files. The sandbox uses `sandbox-exec`, which Apple calls deprecated, and there is none on other systems.
+- Tool servers that you add run with your rights, without the sandbox.
+- Agents read the resources of a server that is set to read only without asking, until text from outside is in the run. A prompt of a server only fills in the form for agents. You read it before you start.
+- Traces leave the engine only when `EMINENT_OTLP_URL` is set, and hold names, times and counts.
+- Chats are not encrypted on disk. Use FileVault.
+- The numbers for the search by meaning are stored in the database. They can reveal roughly what a text was about.
+- Plain http is safe only on this Mac. For other devices use https, as `docs/STATUS.md` describes.
+
+## Report a problem
+
+Tell the owner of this repository privately. Do not open a public issue with details.
+
+Sources: [OWASP agentic list](https://genai.owasp.org/2025-12-09/owasp-top-10-for-agentic-applications-the-benchmark-for-agentic-security-in-the-age-of-autonomous-ai/), [OWASP LLM Top 10](https://genai.owasp.org/llm-top-10/)

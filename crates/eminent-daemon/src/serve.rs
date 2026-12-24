@@ -1,0 +1,124 @@
+//! Starts the engine and stops it in order.
+use eminent_core::{
+    app::{App, Config},
+    jobs,
+    logs::LogRing,
+    server,
+};
+use std::{net::SocketAddr, sync::atomic::Ordering, time::Duration};
+use tracing_subscriber::{EnvFilter, Layer, layer::SubscriberExt, util::SubscriberInitExt};
+
+/// Reads `keys.env` of the data folder into the environment. Lines look like NAME=value.
+pub fn load_keys(cfg: &Config) {
+    let p = cfg.data.join("keys.env");
+    let Ok(text) = std::fs::read_to_string(&p) else {
+        return;
+    };
+    use std::os::unix::fs::PermissionsExt;
+    if std::fs::metadata(&p).is_ok_and(|m| m.permissions().mode() & 0o077 != 0) {
+        eprintln!(
+            "{} can be read by other users of this computer. Run: chmod 600 {}",
+            p.display(),
+            p.display()
+        );
+    }
+    for (k, v) in text
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .filter_map(|l| l.trim().trim_start_matches("export ").split_once('='))
+    {
+        // SAFETY: this runs before any thread starts.
+        if std::env::var_os(k.trim()).is_none() {
+            unsafe {
+                std::env::set_var(k.trim(), v.trim().trim_matches(['"', '\'']));
+            }
+        }
+    }
+}
+pub fn run() -> Result<(), String> {
+    load_keys(&Config::from_env());
+    tokio::runtime::Runtime::new()
+        .map_err(|e| e.to_string())?
+        .block_on(serve())
+}
+async fn serve() -> Result<(), String> {
+    let cfg = Config::from_env();
+    let logs = LogRing::default();
+    let filter = EnvFilter::try_from_env("EMINENT_LOG")
+        .unwrap_or_else(|_| "eminent_core=info,eminent=info,eminentd=info".into());
+    tracing_subscriber::registry()
+        .with(logs.clone())
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_target(false)
+                .with_filter(filter),
+        )
+        .init();
+    let port = cfg.port;
+    // Only this computer can connect. A tunnel or a proxy has to be set up on purpose.
+    let listen = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port)))
+        .await
+        .map_err(|e| {
+            format!("Port {port} cannot be used: {e}. Set EMINENT_PORT to another one.")
+        })?;
+    let app = App::start(cfg, logs).map_err(|e| e.msg)?;
+    tokio::spawn(jobs::clock(app.clone()));
+    tracing::info!(
+        event = "started",
+        "EminentAI runs at http://localhost:{port}/app/"
+    );
+    if !app.llm.up().await {
+        tracing::warn!(
+            event = "ollama_down",
+            "Ollama does not answer at {}",
+            app.llm.ollama
+        );
+    }
+    if let Some(at) = app.cfg.lan.clone() {
+        // The app on this computer has to work also when the network part does not.
+        match eminent_core::lan::Lan::open((at.bind, at.port).into(), &app.cfg.data.join("tls"))
+            .await
+        {
+            Ok(l) => {
+                tracing::info!(
+                    event = "lan_open",
+                    "Phones on this network can use https://{}:{}/app/",
+                    at.name,
+                    at.port
+                );
+                let r = server::router(app.clone())
+                    .into_make_service_with_connect_info::<eminent_core::lan::Peer>();
+                tokio::spawn(async move { axum::serve(l, r).await });
+            }
+            Err(e) => tracing::warn!(event = "lan_failed", "{}", e.msg),
+        }
+    }
+    let stop = app.clone();
+    axum::serve(listen, server::router(app.clone()))
+        .with_graceful_shutdown(async move {
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                    .expect("signals");
+            // The desktop app holds the other end of a pipe. It closes when that app ends, also when it crashes.
+            let owner = async {
+                if std::env::var_os("EMINENT_OWNED").is_none() {
+                    return std::future::pending().await;
+                }
+                let mut nothing = [0; 1];
+                while matches!(tokio::io::AsyncReadExt::read(&mut tokio::io::stdin(), &mut nothing).await, Ok(n) if n > 0) {}
+            };
+            tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {}, () = owner => {} }
+            tracing::info!(event = "stopping", "stopping");
+            stop.stopping.store(true, Ordering::Relaxed);
+            stop.gens.cancel_all(); // what was written so far is saved
+            stop.runs.cancel_all();
+            tokio::spawn(async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                std::process::exit(0);
+            });
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    app.llm.trace.flush().await;
+    Ok(())
+}

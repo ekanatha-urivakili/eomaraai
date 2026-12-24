@@ -1,0 +1,187 @@
+{
+  "name": "eminent",
+  "displayName": "EminentAI Local",
+  "description": "Code review as comments in the editor, and a chat about your code, with the engine on this computer.",
+  "version": "0.1.0",
+  "publisher": "eminent-local",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Linters"
+  ],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "A review shows and changes the code of the folder."
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "eminent.review",
+        "title": "Review My Changes",
+        "category": "EminentAI",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "eminent.reviewStaged",
+        "title": "Review Staged Changes",
+        "category": "EminentAI"
+      },
+      {
+        "command": "eminent.reviewBranch",
+        "title": "Review Against a Branch…",
+        "category": "EminentAI"
+      },
+      {
+        "command": "eminent.clear",
+        "title": "Clear the Findings",
+        "category": "EminentAI"
+      },
+      {
+        "command": "eminent.ask",
+        "title": "Ask About the Selection",
+        "category": "EminentAI"
+      },
+      {
+        "command": "eminent.app",
+        "title": "Open the Whole App in the Editor",
+        "category": "EminentAI",
+        "icon": "$(window)"
+      },
+      {
+        "command": "eminent.open",
+        "title": "Open the App in the Browser",
+        "category": "EminentAI"
+      },
+      {
+        "command": "eminent.apply",
+        "title": "Apply Suggested Fix",
+        "icon": "$(check)"
+      },
+      {
+        "command": "eminent.dismiss",
+        "title": "Dismiss",
+        "icon": "$(close)"
+      },
+      {
+        "command": "eminent.followUp",
+        "title": "Ask a Follow-up",
+        "icon": "$(comment-discussion)"
+      }
+    ],
+    "configuration": {
+      "title": "EminentAI Local",
+      "properties": {
+        "eminent.port": {
+          "type": "number",
+          "default": 5310,
+          "scope": "machine",
+          "description": "The port of the engine on this computer."
+        },
+        "eminent.dataFolder": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "The data folder of the engine. Empty means ~/.local/share/eminent."
+        },
+        "eminent.model": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "The model to use, such as qwen3.5:4b. Empty means the default model. A model that begins with anthropic/, openai/ or gemini/ sends code to that company."
+        }
+      }
+    },
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "eminent.apply",
+          "when": "false"
+        },
+        {
+          "command": "eminent.dismiss",
+          "when": "false"
+        },
+        {
+          "command": "eminent.followUp",
+          "when": "false"
+        }
+      ],
+      "comments/commentThread/title": [
+        {
+          "command": "eminent.apply",
+          "group": "navigation@1",
+          "when": "commentController == eminent && commentThread =~ /fix/"
+        },
+        {
+          "command": "eminent.followUp",
+          "group": "navigation@2",
+          "when": "commentController == eminent"
+        },
+        {
+          "command": "eminent.dismiss",
+          "group": "navigation@3",
+          "when": "commentController == eminent"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "eminent.app",
+          "group": "navigation",
+          "when": "view == eminent.chat"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "eminent.ask",
+          "group": "9_eminent",
+          "when": "editorHasSelection"
+        }
+      ],
+      "scm/title": [
+        {
+          "command": "eminent.review",
+          "group": "navigation",
+          "when": "scmProvider == git"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "eminent",
+          "title": "EminentAI",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "eminent": [
+        {
+          "type": "webview",
+          "id": "eminent.chat",
+          "name": "Chat"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "npm run build && node test/run.mjs",
+    "package": "npm run build && node pack.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/vscode": "^1.100.0",
+    "typescript": "^7.1.2"
+  }
+}

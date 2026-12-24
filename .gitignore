@@ -1,0 +1,18 @@
+target/
+node_modules/
+packages/ui/dist/
+test-results/
+.env
+*.db*
+.DS_Store
+secrets/
+
+# The diagram viewer, which scripts/fetch-diagrams.sh gets
+packages/ui/public/diagrams/*.min.js
+packages/ui/public/diagrams/LICENSE
+packages/ui/test-results/
+
+# Built parts of the editor extension and the desktop app
+apps/vscode/out/
+*.vsix
+apps/desktop/src-tauri/gen/

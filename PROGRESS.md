@@ -1,0 +1,76 @@
+# Progress and resume notes
+
+Read this first when work resumes. Update it after each step.
+
+## Decisions
+
+- Code lives here. `EminentAiAgent-New` (Go, port 5210, holds real chats) is a read-only reference: never edit it, never test against it.
+- Rust edition doc wins where the docs differ: SQLite (WAL, FTS5), one native daemon (`eminentd`), a CLI, shared React UI. No Docker, Postgres or Redis.
+- The React app is copied from `EminentAiAgent-New/web`, so the Rust daemon keeps the same `/api` contract.
+- Port 5310. Data in `~/.local/share/eminent`. Tests always use a temporary data folder.
+- No API keys on this Mac: the Claude and OpenAI adapters can only be tested against local fake servers.
+
+## Steps
+
+- [x] 1 Toolchain (rustup through Homebrew, Node 22 through fnm)
+- [x] 2 Guideline docs from web research
+- [x] 3 Core: storage, auth, chats, branches, streaming, Ollama, Claude, OpenAI
+- [x] 4 Files, projects, search, settings, sharing, notifications
+- [x] 5 Agents: tools, approvals, checkpoints and undo, MCP, code review
+- [x] 6 Web app and PWA served by the daemon
+- [x] 7 Pictures and voice through the engines already on this Mac
+- [x] 8 Job search, documents (PDF, Word), CLI
+- [x] 9 Tests, browser check, report
+
+## Not done or not testable
+
+See `docs/STATUS.md`.
+
+
+## Log
+- 24 Dec 2026, first window: the Rust core compiles (all modules in crates/eminent-core/src), 43 tests pass (`cargo test`), the web app builds, `start.sh` exists. Next: UI pages (Code, Models, Plugins as MCP servers, folder cloud switch, diff in approvals), start the daemon on 5310, browser check with the real model, then docs/STATUS.md and correcting the guideline files.
+- 24 Dec 2026, second part: browser suite adapted and passing, GIFs, videos, new sets and `mcp-serve` added, guideline files corrected, `docs/STATUS.md` written.
+
+## Second part (from 24 Dec 2026, 00:25)
+
+The features that were missing after the first part. Use made-up data and local stand-ins only: no real chats, mail or posts. Schema changes go into a new migration, because the app on port 5310 has a database already.
+
+- [x] Passkeys
+- [x] Carousel Studio
+- [x] Import of old chats
+- [x] Mail inbox
+- [x] Buffer posting
+- [x] Search by meaning
+- [x] VS Code extension
+- [x] Tauri desktop app
+- [x] Full test run, STATUS.md, restart the app on 5310, report
+
+## Third part: gaps from the two architecture documents
+
+- [x] Symbols with tree-sitter (`symbols.rs`): `repo_map`, `find_symbol`, pieces at definitions, syntax warning after an edit, heads and callers in reviews
+- [x] Helper agents (`ask_agents` in `agents.rs`), read-only
+- [x] Google Gemini through its OpenAI interface (`llm.rs`)
+- [x] Sign-in (OAuth) for tool servers
+- [x] Keys in the macOS keychain, as a choice
+- [x] Terminal app (`eminent chat`), `eminent ask --file`, `eminent review --standalone`
+- [x] Global shortcut of the desktop app
+- [x] Docs, guide texts, full test run, restart on 5310, message with the remaining gaps
+
+## Fourth part: the smaller parts that were left out, and a full try
+
+- [x] Resources and prompts of tool servers (`mcp.rs`, `Plugins.tsx`)
+- [x] The whole web app inside VS Code, in its built-in browser (`eminent.app`)
+- [x] OpenTelemetry traces (`trace.rs`), only with `EMINENT_OTLP_URL`
+- [x] Compared with the earlier app: pictures of readable text were missing (`media.rs`, `words.txt`)
+- [x] Tried with real models: label in Logs fixed, answers about files no longer speak of tags (`prompt.rs` rule 5)
+- [x] Docs, full test run, restart on 5310
+
+## Fifth part: what the earlier app still had more, with Ollama models only
+
+- [x] Mailpit (`compose.yaml`, `scripts/mail.sh`), tested with the real one
+- [x] Hints (`catalog.rs`), secrets in web addresses (`guard.rs`), suggested tool servers (`connectors.json`), job score, `eminent agents`
+- [x] Import from the first app (`import_first.rs`, `eminent import-first`)
+- [x] `eminent doctor`, own picture server (`EMINENT_IMAGE_URL`)
+- [x] Limits per address and setup token for other devices (`server.rs`, `auth.rs`)
+- [ ] `scripts/https.sh`, `scripts/tunnel.sh`, `scripts/engines.sh` and `docs/PHONE.md`: not written, a permission check of the coding tool stopped it twice. Ask the user first. `lan.rs` waits for them and is untested.
+- Set aside until there is an API key: OpenRouter, other compatible services, cost limits, a server without Ollama

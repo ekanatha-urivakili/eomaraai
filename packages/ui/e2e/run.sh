@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Tests the web app in Chrome against the real engine with a fake model. It has its own home folder, data and ports,
+# and does not touch the data of the app. Arguments go to Playwright, for example: -g "two people"
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+[ -d /opt/homebrew/opt/rustup/bin ] && PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+if ! command -v node >/dev/null && command -v fnm >/dev/null; then eval "$(fnm env --shell bash)"; fi
+[ -n "${SKIP_BUILD:-}" ] || { cargo build --release; (cd packages/ui && npm run build); }
+port="${E2E_PORT:-5410}"; model=$((port + 1)) # and the picture engine is on port + 2
+work="$(cd "$(mktemp -d)" && pwd -P)"
+pids=()
+trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "${work:?}"' EXIT
+export E2E_HOME="$work/home" E2E_MCP="$PWD/packages/ui/e2e/fake-mcp.mjs" E2E_MODEL="http://127.0.0.1:$model" BASE_URL="http://localhost:$port"
+for project in phone desktop; do # folders for each browser
+  mkdir -p "$E2E_HOME/demo-$project/src" "$E2E_HOME/review-$project"
+  echo 'The demo code is 4711.' > "$E2E_HOME/demo-$project/notes.txt"
+  (cd "$E2E_HOME/review-$project"; echo start > notes.txt; git init -q; git add .; git -c user.name=t -c user.email=t@example.com commit -qm first; echo 'teh end' >> notes.txt)
+done
+# A picture engine that only looks like one.
+engine="$work/engine"; mkdir -p "$engine/bin"
+printf '#!/bin/sh\nwhile [ "$1" != "--listen-port" ]; do shift; done\nexec "%s" "%s" "$2"\n' "$(command -v node)" "$PWD/packages/ui/e2e/fake-ollama.mjs" > "$engine/bin/sd-server"; chmod +x "$engine/bin/sd-server"
+for f in $(grep -oE '"[a-z_0-9]+/[^" ]+\.(gguf|safetensors)"' crates/eminent-core/src/media.rs | tr -d '"'); do mkdir -p "$engine/models/$(dirname "$f")"; echo x > "$engine/models/$f"; done
+node packages/ui/e2e/fake-ollama.mjs "$model" & pids+=($!)
+HOME="$E2E_HOME" EMINENT_DATA="$work/data" EMINENT_PORT="$port" OLLAMA_URL="$E2E_MODEL" EMINENT_MODEL=fake:1b EMINENT_BUFFER_URL="$E2E_MODEL/buffer" EMINENT_ENGINE="$engine" EMINENT_WEB="$PWD/packages/ui/dist" ./target/release/eminentd > "$work/log" 2>&1 & pids+=($!)
+for _ in $(seq 1 50); do curl -fs "$BASE_URL/readyz" >/dev/null && break; sleep 0.1; done
+for project in phone desktop; do curl -fs -o /dev/null -H 'content-type: application/json' "$BASE_URL/api/auth/register" -d "{\"email\":\"admin-$project@example.com\",\"password\":\"password1\"}"; done
+sqlite3 "$work/data/eminent.db" "UPDATE users SET is_admin=1 WHERE email LIKE 'admin-%'"
+code=0; (cd packages/ui && npx playwright test "$@") || code=$?
+grep -E 'ERROR|panicked' "$work/log" | head -20 || true
+exit $code

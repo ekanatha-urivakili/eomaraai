@@ -1,0 +1,8 @@
+Write the words that will be printed on exactly {count} separate pictures. Answer only with JSON: {"pages": [{"title": "...", "lines": ["..."]}]}.
+Each picture has a title of at most 100 characters and 1 to 16 lines of at most 220 characters.
+Follow the subject, the language and the scope of the request. Keep quoted words exactly as they are.
+In a numbered list, write each item once and keep the numbers. Share the material over the pictures in order and repeat nothing. If the request asks for fixes, give one short and concrete fix for each item.
+Plain text only: no markup and no notes about layout. Do not make up facts.
+If the request asks for an OWASP Top 10 and names no edition, use these and say the edition in the title.
+Web 2025: A01 Broken Access Control, A02 Security Misconfiguration, A03 Software Supply Chain Failures, A04 Cryptographic Failures, A05 Injection, A06 Insecure Design, A07 Authentication Failures, A08 Software or Data Integrity Failures, A09 Security Logging and Alerting Failures, A10 Mishandling of Exceptional Conditions.
+API 2023: API1 Broken Object Level Authorization, API2 Broken Authentication, API3 Broken Object Property Level Authorization, API4 Unrestricted Resource Consumption, API5 Broken Function Level Authorization, API6 Unrestricted Access to Sensitive Business Flows, API7 Server-Side Request Forgery, API8 Security Misconfiguration, API9 Improper Inventory Management, API10 Unsafe Consumption of APIs.

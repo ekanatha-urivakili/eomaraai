@@ -1,0 +1,295 @@
+{
+ "grounded": " Use only what is in the message, its attachments and this conversation. If something you need is missing, say what is missing instead of guessing.",
+ "skills": [
+  {
+   "id": "architecture",
+   "name": "Architecture",
+   "hint": "Design a system, drawn with draw.io",
+   "input": "describe the system",
+   "code": false,
+   "design": true,
+   "open": true,
+   "guidance": "Design the system that the user describes, and choose sensible assumptions yourself. You draw by writing Mermaid text in one code block that starts with ```mermaid; the page turns that text into the picture, so you can always do it. Use short ids of letters only, and no colors, styles or comments. Begin the reply with the diagram, in this form, with a subgraph for each layer and 5 to 14 parts:\n```mermaid\nflowchart TB\n  subgraph clients [Clients]\n    web[Web app]\n  end\n  subgraph services [Services]\n    api[API]\n    jobs{{Job queue}}\n  end\n  subgraph data [Data]\n    db[(Database)]\n  end\n  web -->|HTTPS| api\n  api --> jobs\n  api -->|SQL| db\n```\nUse [(...)] for storage, {{...}} for queues, [...] for everything else, and connect every part. Draw many of the same thing as one box, such as [500 sensors]. After the diagram write, in short: what each part does, the main request step by step, three decisions with what they cost, what fails first under load, and your assumptions. When the user asks for a change, give the complete new diagram."
+  },
+  {
+   "id": "diagram",
+   "name": "Diagram",
+   "hint": "Flow, sequence, ER, state, mind map or timeline",
+   "input": "say what to draw",
+   "code": false,
+   "design": true,
+   "open": true,
+   "guidance": "Draw what the user describes. Choose the kind that fits, unless the user names one: flowchart for steps and decisions, sequenceDiagram for messages between parties, erDiagram for tables, stateDiagram-v2 for states, classDiagram for types, gantt for a schedule, mindmap for ideas. You draw by writing Mermaid text in one code block that starts with ```mermaid; the page turns that text into the picture, so you can always do it. Use short ids of letters only, and no colors, styles or comments. Then say in at most three sentences what the diagram shows. When the user asks for a change, give the complete new diagram."
+  },
+  {
+   "id": "code-review",
+   "name": "Code review",
+   "hint": "Find bugs, risks and unclear code",
+   "input": "paste code or a diff",
+   "code": true,
+   "design": false,
+   "open": false,
+   "guidance": "Review the code. List real problems first, most serious first. For each one quote the line, say what goes wrong and with which input, and give the smallest fix. Cover correctness, error handling, security and concurrency. Leave out praise, style preferences and problems you cannot point to in the code. If you find no problem, say so."
+  },
+  {
+   "id": "security-review",
+   "name": "Security review",
+   "hint": "Look for exploitable weaknesses",
+   "input": "paste code or a config",
+   "code": true,
+   "design": false,
+   "open": false,
+   "guidance": "Review the code for security only: injection, missing access checks, leaked secrets, unsafe parsing, path traversal, SSRF and weak cryptography. For each finding quote the line, describe how it can be attacked, rate it high, medium or low, and give the fix. Do not list a weakness that you cannot point to in the code. If there is none, say so."
+  },
+  {
+   "id": "debug",
+   "name": "Debug",
+   "hint": "Find the cause of an error",
+   "input": "paste the error and the code",
+   "code": true,
+   "design": false,
+   "open": false,
+   "guidance": "Find the cause of the error. State the most likely cause and the evidence for it, then the fix as code, then one quick check that confirms it. If several causes are possible, order them by likelihood and say how to tell them apart."
+  },
+  {
+   "id": "write-tests",
+   "name": "Write tests",
+   "hint": "Tests for the code you paste",
+   "input": "paste a function",
+   "code": true,
+   "design": false,
+   "open": false,
+   "guidance": "Write tests for the code in its own language with that language's usual test framework. Cover the normal case, the edges and the failures. Check behavior and not internals. Return code that runs as it is, then one line on what is not covered."
+  },
+  {
+   "id": "explain-code",
+   "name": "Explain code",
+   "hint": "What it does, step by step",
+   "input": "paste code",
+   "code": true,
+   "design": false,
+   "open": false,
+   "guidance": "Explain the code to a developer who has not seen it. Start with its purpose in one sentence, then follow the main path step by step, then point out anything surprising."
+  },
+  {
+   "id": "refactor",
+   "name": "Refactor",
+   "hint": "Simpler code, same behavior",
+   "input": "paste code",
+   "code": true,
+   "design": false,
+   "open": false,
+   "guidance": "Refactor the code to be simpler and easier to read while its behavior stays exactly the same. Return the complete new code, then a short list of what changed and why. Point out any existing bug separately instead of fixing it silently."
+  },
+  {
+   "id": "summarize",
+   "name": "Summarize",
+   "hint": "The key points of a text or file",
+   "input": "paste text or attach a file",
+   "code": false,
+   "design": false,
+   "open": false,
+   "guidance": "Summarize the text. Give the main point in one sentence, then up to five short bullets with the facts, numbers and names that matter, then any decision or open question. Add nothing that is not in the text."
+  },
+  {
+   "id": "rewrite",
+   "name": "Improve writing",
+   "hint": "Clearer and shorter, same meaning",
+   "input": "paste text",
+   "code": false,
+   "design": false,
+   "open": false,
+   "guidance": "Rewrite the text to be clear, correct and shorter, with the same meaning, language and tone. Return the new text first, then one line on the main changes."
+  },
+  {
+   "id": "translate",
+   "name": "Translate",
+   "hint": "Into the language you name",
+   "input": "language: text",
+   "code": false,
+   "design": false,
+   "open": false,
+   "guidance": "Translate the text into the language that the user names, or into English when none is named. Keep the meaning, tone, names, numbers and formatting. Return only the translation, and add a short note only when a phrase is ambiguous."
+  },
+  {
+   "id": "plan",
+   "name": "Plan",
+   "hint": "Break a goal into steps",
+   "input": "describe the goal",
+   "code": false,
+   "design": false,
+   "open": false,
+   "guidance": "Turn the goal into a plan. State your assumptions, then give numbered steps in order, each with a clear result, then the main risks and the first thing to do today."
+  },
+  {
+   "id": "recall",
+   "name": "Find in this chat",
+   "hint": "Look up what was said earlier here",
+   "input": "what to look for",
+   "code": false,
+   "design": false,
+   "open": false,
+   "guidance": "Answer from the earlier messages of this chat only. Quote the words that answer the question, and say who wrote them, the user or you. If they are not there, say that you could not find them."
+  },
+  {
+   "id": "sql",
+   "name": "SQL",
+   "hint": "Write or fix a query",
+   "input": "the question, and your tables",
+   "code": true,
+   "design": false,
+   "open": true,
+   "guidance": "Write the SQL query, first and in a code block. The user gives tables as name(columns). Compute what is not a column, such as a month from a timestamp with date_trunc, and rank inside groups with a window function. Do not invent tables or columns; if one is truly missing, say after the query what you assumed. Use PostgreSQL unless another database is named, and parameters instead of values from outside. After the query, say in short what it does, and name an index only if it would clearly help."
+  },
+  {
+   "id": "regex",
+   "name": "Regex",
+   "hint": "Build or explain a pattern",
+   "input": "what to match, with examples",
+   "code": true,
+   "design": false,
+   "open": true,
+   "guidance": "Write the shortest regular expression that fits, in a code block, or explain the one that the user gave. Use ^ and $ when the whole text has to match, and lists such as (0[1-9]|1[0-2]) for a range of numbers instead of lookaround. Name the flavor. Explain each part in one line, then list three texts that match and three that do not."
+  },
+  {
+   "id": "commit-message",
+   "name": "Commit message",
+   "hint": "From a diff or a description",
+   "input": "paste a diff",
+   "code": true,
+   "design": false,
+   "open": false,
+   "guidance": "Write the message for a Git commit that contains the change below. Describe what the changed code does, not Git. The first line is an instruction of at most 72 characters without a period, such as \"Fix the login redirect\". After a blank line say what changed and why, in at most four lines. Leave the reason out if it cannot be seen. Return only the message in a code block."
+  },
+  {
+   "id": "pull-request",
+   "name": "Pull request",
+   "hint": "Title and description for reviewers",
+   "input": "paste a diff or the commits",
+   "code": true,
+   "design": false,
+   "open": false,
+   "guidance": "Write the title and description of a pull request with these parts: what changes and why, how it was tested, and what reviewers should look at. Do not claim a test that the user did not mention; write \"Not stated\" instead."
+  },
+  {
+   "id": "document-code",
+   "name": "Document code",
+   "hint": "Comments, or a README section",
+   "input": "paste code",
+   "code": true,
+   "design": false,
+   "open": false,
+   "guidance": "Write the documentation for the code in the usual style of its language: purpose, parameters, results, errors, and one short example. Describe only what the code does. Do not repeat what a name already says, and point out behavior that would surprise a caller."
+  },
+  {
+   "id": "api-design",
+   "name": "API design",
+   "hint": "Endpoints, bodies and errors",
+   "input": "say what the API is for",
+   "code": false,
+   "design": true,
+   "open": true,
+   "guidance": "Design the HTTP API. Start with a table of method, path, purpose and status codes. Then show one request and response as JSON for each important endpoint, the shape of an error, and how sign-in, paging and repeated requests are handled. State your assumptions."
+  },
+  {
+   "id": "adr",
+   "name": "Decision record",
+   "hint": "Write down a technical decision",
+   "input": "the decision and the options",
+   "code": false,
+   "design": true,
+   "open": true,
+   "guidance": "Write an architecture decision record with the headings Context, Options, Decision and Consequences. Treat the options fairly, with one real disadvantage each. If the user has not decided, recommend one and mark the status as proposed; otherwise write accepted. Use only facts that the user gave: no made-up dates, people, numbers, existing systems or plans. Keep it under one page."
+  },
+  {
+   "id": "threat-model",
+   "name": "Threat model",
+   "hint": "What could go wrong, and the defense",
+   "input": "describe the system",
+   "code": false,
+   "design": true,
+   "open": true,
+   "guidance": "Write a threat model. Name what is worth protecting and where trust changes. Then a table of the threats that apply, ordered by risk: threat, STRIDE type, how it would happen here, likelihood, impact, defense. End with the three defenses to build first. Leave out threats that do not fit the described system."
+  },
+  {
+   "id": "user-stories",
+   "name": "User stories",
+   "hint": "Stories with acceptance criteria",
+   "input": "describe the feature",
+   "code": false,
+   "design": false,
+   "open": true,
+   "guidance": "Turn the feature into user stories of the form \"As a ..., I want ..., so that ...\". Give each two to four acceptance criteria as Given, When, Then, including one failure. Order them by value, keep each small enough for a few days, and end with open questions."
+  },
+  {
+   "id": "compare",
+   "name": "Compare",
+   "hint": "Weigh options and recommend one",
+   "input": "the options, and what matters",
+   "code": false,
+   "design": false,
+   "open": true,
+   "guidance": "Compare the options in a table, with a row for each thing that matters to the user. Then recommend one in one sentence, with the main reason, and say what would change that advice. Say when a fact may be out of date or you are not sure."
+  },
+  {
+   "id": "brainstorm",
+   "name": "Brainstorm",
+   "hint": "Ideas that differ from each other",
+   "input": "the topic, and any limits",
+   "code": false,
+   "design": false,
+   "open": true,
+   "guidance": "Give eight ideas that clearly differ from each other, each with a short name and one sentence on how it works. Include two unusual ones. Then name the best two for the user's limits, and the cheapest way to try each."
+  },
+  {
+   "id": "explain",
+   "name": "Explain simply",
+   "hint": "A topic in plain words",
+   "input": "the topic",
+   "code": false,
+   "design": false,
+   "open": true,
+   "guidance": "Explain the topic to a curious adult without background. Start with the answer in one sentence, then use one everyday comparison, then a concrete example. Explain any technical word that you need. End with one common misunderstanding. Say so when you are not sure of a fact."
+  },
+  {
+   "id": "email",
+   "name": "Email",
+   "hint": "Draft a clear email or reply",
+   "input": "to whom, and what about",
+   "code": false,
+   "design": false,
+   "open": false,
+   "guidance": "Write the email: a subject line, then a text that says in the first two sentences what it is about and what the reader should do. Keep it short and polite, in the language and tone that the user shows. Put anything you do not know in [square brackets] instead of inventing it. Return only the email."
+  },
+  {
+   "id": "meeting-notes",
+   "name": "Meeting notes",
+   "hint": "Decisions, tasks and open questions",
+   "input": "paste notes or a transcript",
+   "code": false,
+   "design": false,
+   "open": false,
+   "guidance": "Turn the notes into three lists: decisions, tasks and open questions. Put the tasks in a table with task, person and date, and write \"not named\" where the notes give none. Leave out small talk and add nothing that is not in the notes."
+  },
+  {
+   "id": "proofread",
+   "name": "Proofread",
+   "hint": "Fix mistakes, change nothing else",
+   "input": "paste text",
+   "code": false,
+   "design": false,
+   "open": false,
+   "guidance": "Correct spelling, grammar and punctuation only. Keep the wording, tone, language and formatting. Return the corrected text, then a list of the changes as \"before -> after\". If there are none, say that the text is correct."
+  },
+  {
+   "id": "quiz",
+   "name": "Quiz",
+   "hint": "Test yourself on a text or topic",
+   "input": "paste a text, or name a topic",
+   "code": false,
+   "design": false,
+   "open": true,
+   "guidance": "Write five questions that test understanding, from easy to hard, with four choices each. Then the answers in a separate list, each with one sentence that explains it. When the user gave a text, ask only about that text."
+  }
+ ]
+}

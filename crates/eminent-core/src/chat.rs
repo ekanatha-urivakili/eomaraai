@@ -1,0 +1,997 @@
+//! Chats. Messages form a tree: editing a message or asking for another answer adds a sibling, and `leaf` names the end of the
+//! path that is shown. An answer is written by a task of its own, so closing the page does not stop it.
+use crate::{
+    app::S,
+    auth::User,
+    catalog,
+    db::{new_id, now, rows},
+    err::{ApiError, R, bad, gone},
+    http::Body,
+    keys::sha,
+    llm::{Delta, Image, Installed, Msg, Req, s},
+    prompt::{self, Fit, Turn},
+};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    response::{
+        IntoResponse, Response, Sse,
+        sse::{Event, KeepAlive},
+    },
+};
+use regex::Regex;
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    convert::Infallible,
+    sync::{Arc, LazyLock, Mutex},
+    time::{Duration, Instant},
+};
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
+
+pub static IMAGE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"!\[([^\]]*)\]\(/api/uploads/([0-9a-fA-F-]{36})[^)]*\)").unwrap());
+
+// ---- running answers ----
+#[derive(Default)]
+struct Live {
+    events: Vec<(&'static str, String)>,
+    content: String,
+    thinking: String,
+    status: &'static str,
+}
+pub struct Gen {
+    pub id: String,
+    user: String,
+    conv: String,
+    live: Mutex<Live>,
+    seen: watch::Sender<usize>,
+    pub cancel: CancellationToken,
+}
+#[derive(Default)]
+pub struct Gens(Mutex<HashMap<String, Arc<Gen>>>);
+
+impl Gen {
+    fn emit(&self, name: &'static str, data: Value) {
+        let mut l = self.live.lock().unwrap();
+        match name {
+            "token" => l.content.push_str(data["delta"].as_str().unwrap_or("")),
+            "thinking" => l.thinking.push_str(data["delta"].as_str().unwrap_or("")),
+            "done" | "cancelled" | "error" => l.status = name,
+            _ => {}
+        }
+        l.events
+            .push((name, json!({ "type": name, "data": data }).to_string()));
+        let n = l.events.len();
+        drop(l);
+        self.seen.send_replace(n);
+    }
+    fn snapshot(&self) -> (usize, Value) {
+        let l = self.live.lock().unwrap();
+        (
+            l.events.len(),
+            json!({ "id": self.id, "content": l.content, "thinking": l.thinking, "status": l.status }),
+        )
+    }
+    fn ended(&self) -> bool {
+        self.live.lock().unwrap().status != "running"
+    }
+}
+impl Gens {
+    fn add(&self, user: &str, conv: &str) -> Arc<Gen> {
+        let g = Arc::new(Gen {
+            id: new_id(),
+            user: user.into(),
+            conv: conv.into(),
+            live: Mutex::new(Live {
+                status: "running",
+                ..Default::default()
+            }),
+            seen: watch::channel(0).0,
+            cancel: CancellationToken::new(),
+        });
+        self.0.lock().unwrap().insert(g.id.clone(), g.clone());
+        g
+    }
+    fn get(&self, id: &str, user: &str) -> R<Arc<Gen>> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(id)
+            .filter(|g| g.user == user)
+            .cloned()
+            .ok_or_else(|| gone("reply"))
+    }
+    pub fn of_conv(&self, conv: &str) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .values()
+            .find(|g| g.conv == conv && !g.ended())
+            .map(|g| g.id.clone())
+    }
+    pub fn running(&self) -> usize {
+        self.0
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|g| !g.ended())
+            .count()
+    }
+    pub fn cancel_all(&self) {
+        for g in self.0.lock().unwrap().values() {
+            g.cancel.cancel();
+        }
+    }
+    pub fn cancel_conv(&self, conv: &str) {
+        for g in self.0.lock().unwrap().values().filter(|g| g.conv == conv) {
+            g.cancel.cancel();
+        }
+    }
+}
+
+// ---- reading a chat ----
+const CONV: &str = "SELECT id,user_id,title,archived AS \"archived!b\",id AS active_branch_id,project_id AS \"project_id!o\",created_at,updated_at,pinned_at,revision FROM conversations";
+pub fn conv(app: &S, user: &str, id: &str) -> R<Value> {
+    let mut c = app
+        .db
+        .row(&format!("{CONV} WHERE id=?1 AND user_id=?2"), (id, user))?
+        .ok_or_else(|| gone("chat"))?;
+    c["generating"] = json!(app.gens.of_conv(id).is_some());
+    Ok(c)
+}
+const MSG: &str = "SELECT id,conversation_id,parent_id,role,content,thinking AS \"thinking!o\",model AS \"model!o\",status,intent AS \"intent!o\",feedback AS \"feedback!o\",output_tokens AS \"output_tokens!o\",total_ms AS \"total_ms!o\",files AS \"files!j\",created_at FROM messages";
+/// The path from the first message to the leaf, with the siblings of each message.
+fn path_of(all: Vec<Value>, leaf: &str) -> Vec<Value> {
+    let mut kin: HashMap<(String, String), Vec<String>> = HashMap::new();
+    for m in &all {
+        kin.entry((s(&m["parent_id"]), s(&m["role"])))
+            .or_default()
+            .push(s(&m["id"]));
+    }
+    let mut by: HashMap<String, Value> = all.into_iter().map(|m| (s(&m["id"]), m)).collect();
+    let (mut out, mut at) = (vec![], leaf.to_string());
+    while let Some(mut m) = by.remove(&at) {
+        at = s(&m["parent_id"]);
+        let sib = &kin[&(at.clone(), s(&m["role"]))];
+        if sib.len() > 1 {
+            m["siblings"] = json!(sib);
+        }
+        if m["files"].as_array().is_none_or(Vec::is_empty) {
+            m.as_object_mut().unwrap().remove("files");
+        }
+        out.push(m);
+    }
+    out.reverse();
+    out
+}
+pub fn thread(app: &S, id: &str) -> R<Value> {
+    let c = app
+        .db
+        .row("SELECT leaf,revision FROM conversations WHERE id=?1", [id])?
+        .ok_or_else(|| gone("chat"))?;
+    let all = app.db.rows(
+        &format!("{MSG} WHERE conversation_id=?1 ORDER BY created_at, id"),
+        [id],
+    )?;
+    let mut t = json!({ "messages": path_of(all, &s(&c["leaf"])), "revision": c["revision"] });
+    if let Some(g) = app.gens.of_conv(id) {
+        t["generation_id"] = json!(g);
+    }
+    Ok(t)
+}
+pub async fn messages(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
+    conv(&app, &u.id, &id)?;
+    Ok(Json(thread(&app, &id)?))
+}
+
+// ---- changing a chat ----
+struct New<'a> {
+    conv: &'a str,
+    parent: Option<&'a str>,
+    role: &'a str,
+    content: &'a str,
+    thinking: Option<&'a str>,
+    model: Option<&'a str>,
+    status: &'a str,
+    intent: Option<&'a str>,
+    tokens: Option<i64>,
+    ms: Option<i64>,
+    files: Value,
+}
+fn add(t: &rusqlite::Transaction, n: New) -> R<(String, i64)> {
+    let id = new_id();
+    t.execute("INSERT INTO messages(id,conversation_id,parent_id,role,content,thinking,model,status,intent,output_tokens,total_ms,files,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+        rusqlite::params![id, n.conv, n.parent, n.role, n.content, n.thinking.filter(|x| !x.is_empty()), n.model, n.status, n.intent, n.tokens, n.ms, n.files.to_string(), now()])?;
+    Ok((id.clone(), move_leaf(t, n.conv, Some(&id))?))
+}
+fn move_leaf(t: &rusqlite::Transaction, conv: &str, leaf: Option<&str>) -> R<i64> {
+    Ok(t.query_row("UPDATE conversations SET leaf=?2, revision=revision+1, updated_at=?3 WHERE id=?1 RETURNING revision", (conv, leaf, now()), |r| r.get(0))?)
+}
+fn expect(t: &rusqlite::Transaction, conv: &str, b: &Body) -> R<Option<String>> {
+    let c = rows(
+        t,
+        "SELECT leaf,revision FROM conversations WHERE id=?1",
+        [conv],
+    )?
+    .pop()
+    .ok_or_else(|| gone("chat"))?;
+    if let Some(want) = b.0["expected_revision"].as_i64()
+        && want != c["revision"]
+    {
+        return Err(ApiError::new(409, "This chat was changed on another page.")
+            .code("stale_revision")
+            .extra(json!({ "current_revision": c["revision"] })));
+    }
+    Ok(c["leaf"].as_str().map(str::to_string))
+}
+pub fn title_from(text: &str) -> String {
+    let plain = IMAGE.replace_all(text, "");
+    let one = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let t: String = one.chars().take(60).collect();
+    if t.trim().is_empty() {
+        "New chat".into()
+    } else if one.chars().count() > 60 {
+        format!("{}…", t.trim_end())
+    } else {
+        t
+    }
+}
+/// Names a chat after its first message, unless the person named it.
+fn autotitle(
+    t: &rusqlite::Transaction,
+    conv: &str,
+    content: &str,
+    first: bool,
+) -> R<Option<String>> {
+    if !first {
+        return Ok(None);
+    }
+    let title = title_from(content);
+    let n = t.execute("UPDATE conversations SET title=?2 WHERE id=?1 AND title IN ('New chat','New conversation','')", (conv, &title))?;
+    Ok((n == 1).then_some(title))
+}
+/// Adds a message without asking a model, for pictures that the page made.
+pub async fn append(State(app): State<S>, u: User, Path(id): Path<String>, b: Body) -> R<Response> {
+    conv(&app, &u.id, &id)?;
+    let (role, content) = (b.str("role"), b.str("content"));
+    if !["user", "assistant"].contains(&role.as_str()) {
+        return Err(bad("The role must be user or assistant."));
+    }
+    if content.trim().is_empty() || content.len() > 200_000 {
+        return Err(bad("The message is empty or too long."));
+    }
+    let (mid, rev) = app.db.tx(|t| {
+        let leaf = expect(t, &id, &b)?;
+        autotitle(t, &id, &content, leaf.is_none())?;
+        add(
+            t,
+            New {
+                conv: &id,
+                parent: leaf.as_deref(),
+                role: &role,
+                content: &content,
+                thinking: None,
+                model: None,
+                status: "complete",
+                intent: None,
+                tokens: None,
+                ms: None,
+                files: json!([]),
+            },
+        )
+    })?;
+    let m = app.db.row(&format!("{MSG} WHERE id=?1"), [&mid])?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "message": m, "revision": rev })),
+    )
+        .into_response())
+}
+fn idle(app: &S, id: &str) -> R<()> {
+    if app.gens.of_conv(id).is_some() {
+        Err(ApiError::new(409, "A reply is still being written in this chat.").code("busy"))
+    } else {
+        Ok(())
+    }
+}
+
+/// Shows another version of a message, down to the newest end below it.
+pub async fn select(
+    State(app): State<S>,
+    u: User,
+    Path(id): Path<String>,
+    b: Body,
+) -> R<Json<Value>> {
+    conv(&app, &u.id, &id)?;
+    idle(&app, &id)?;
+    let mut at = b.str("message_id");
+    if app.db.int(
+        "SELECT COUNT(*) FROM messages WHERE id=?1 AND conversation_id=?2",
+        (&at, &id),
+    )? == 0
+    {
+        return Err(gone("message"));
+    }
+    while let Some(next) = app.db.text(
+        "SELECT id FROM messages WHERE parent_id=?1 ORDER BY created_at DESC, id DESC LIMIT 1",
+        [&at],
+    )? {
+        at = next;
+    }
+    app.db.tx(|t| move_leaf(t, &id, Some(&at)))?;
+    Ok(Json(thread(&app, &id)?))
+}
+/// Copies the chat up to a message into a new chat.
+pub async fn fork(State(app): State<S>, u: User, Path(id): Path<String>, b: Body) -> R<Response> {
+    let c = conv(&app, &u.id, &id)?;
+    let list = thread(&app, &id)?["messages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let upto = b.str("message_id");
+    let n = if upto.is_empty() {
+        list.len()
+    } else {
+        1 + list
+            .iter()
+            .position(|m| m["id"] == upto.as_str())
+            .ok_or_else(|| gone("message"))?
+    };
+    let new = new_id();
+    app.db.tx(|t| {
+        t.execute("INSERT INTO conversations(id,user_id,project_id,title,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?5)", (&new, &u.id, c["project_id"].as_str(), format!("{} (copy)", s(&c["title"])), now()))?;
+        let mut parent: Option<String> = None;
+        for m in &list[..n] {
+            parent = Some(add(t, New { conv: &new, parent: parent.as_deref(), role: &s(&m["role"]), content: &s(&m["content"]), thinking: m["thinking"].as_str(), model: m["model"].as_str(), status: &s(&m["status"]), intent: None, tokens: m["output_tokens"].as_i64(), ms: m["total_ms"].as_i64(), files: m.get("files").cloned().unwrap_or(json!([])) })?.0);
+        }
+        Ok(())
+    })?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "conversation": conv(&app, &u.id, &new)? })),
+    )
+        .into_response())
+}
+fn owned(app: &S, user: &str, id: &str) -> R<Value> {
+    app.db.row(&format!("{MSG} WHERE id=?1 AND conversation_id IN (SELECT id FROM conversations WHERE user_id=?2)"), (id, user))?.ok_or_else(|| gone("message"))
+}
+pub async fn feedback(
+    State(app): State<S>,
+    u: User,
+    Path(id): Path<String>,
+    b: Body,
+) -> R<Json<Value>> {
+    owned(&app, &u.id, &id)?;
+    let v = b.0["value"].as_i64().unwrap_or(0).clamp(-1, 1);
+    app.db.exec(
+        "UPDATE messages SET feedback=?2 WHERE id=?1",
+        (&id, (v != 0).then_some(v)),
+    )?;
+    Ok(Json(json!({ "ok": true })))
+}
+pub async fn remove(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
+    let m = owned(&app, &u.id, &id)?;
+    let c = s(&m["conversation_id"]);
+    idle(&app, &c)?;
+    app.db.tx(|t| {
+        t.execute("WITH RECURSIVE d(id) AS (SELECT ?1 UNION SELECT m.id FROM messages m JOIN d ON m.parent_id=d.id) DELETE FROM messages WHERE id IN (SELECT id FROM d)", [&id])?;
+        let lost = t.query_row("SELECT COUNT(*) FROM conversations c WHERE c.id=?1 AND c.leaf IS NOT NULL AND NOT EXISTS(SELECT 1 FROM messages WHERE id=c.leaf)", [&c], |r| r.get::<_, i64>(0))? > 0;
+        if lost { move_leaf(t, &c, m["parent_id"].as_str())?; }
+        Ok(())
+    })?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---- asking a model ----
+fn load_image(app: &S, user: &str, id: &str) -> R<Option<Image>> {
+    use base64::Engine;
+    let found = app.db.lock().query_row(
+        "SELECT media_type,data FROM uploads WHERE id=?1 AND user_id=?2",
+        (id, user),
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
+    );
+    match found {
+        Ok((media_type, data)) => Ok(Some(Image {
+            media_type,
+            data: base64::engine::general_purpose::STANDARD.encode(data),
+        })),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+/// A picture that a temporary chat sends along. Only its first bytes say what it is.
+fn picture(data: &str) -> R<Image> {
+    use base64::Engine;
+    let data = data.split_once("base64,").map_or(data, |x| x.1);
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| bad("The picture is damaged."))?;
+    if raw.len() > 8 << 20 {
+        return Err(bad("The picture is too large."));
+    }
+    Ok(Image {
+        media_type: crate::data::sniff(&raw)
+            .ok_or_else(|| bad("Only PNG, JPEG, WebP and GIF pictures can be used."))?
+            .into(),
+        data: data.to_string(),
+    })
+}
+struct Asked {
+    user: String,
+    turns: Vec<Turn>,
+    images: Vec<Image>,
+    system: String,
+    guidance: Option<String>,
+    model: Installed,
+    think: bool,
+}
+
+/// The rules, who the person is, their instructions, and those of the project.
+pub fn system_for(app: &S, user: &str, project: Option<&str>) -> String {
+    let set = app.settings(user);
+    let mut out = prompt::PREAMBLE.to_string();
+    out.push_str(&format!(
+        "\n\nToday is {}.",
+        chrono::Local::now().format("%A, %-d %B %Y")
+    ));
+    if let Some(n) = set["profile"]["display_name"]
+        .as_str()
+        .filter(|n| !n.trim().is_empty())
+    {
+        out.push_str(&format!("\nThe user's name is {}.", n.trim()));
+    }
+    let i = &set["instructions"];
+    if i["enabled"] == true {
+        if let Some(a) = i["about"].as_str().filter(|a| !a.trim().is_empty()) {
+            out.push_str(&format!("\n\nAbout the user:\n{}", a.trim()));
+        }
+        if let Some(a) = i["style"].as_str().filter(|a| !a.trim().is_empty()) {
+            out.push_str(&format!(
+                "\n\nHow the user wants you to answer:\n{}",
+                a.trim()
+            ));
+        }
+    }
+    if let Some(p) = project.and_then(|p| {
+        app.db
+            .row(
+                "SELECT name,instructions FROM projects WHERE id=?1 AND user_id=?2",
+                (p, user),
+            )
+            .ok()
+            .flatten()
+    }) && !s(&p["instructions"]).trim().is_empty()
+    {
+        out.push_str(&format!(
+            "\n\nInstructions of the project \"{}\":\n{}",
+            s(&p["name"]),
+            s(&p["instructions"]).trim()
+        ));
+    }
+    out
+}
+fn role(r: &str) -> &'static str {
+    if r == "assistant" {
+        "assistant"
+    } else {
+        "user"
+    }
+}
+
+/// Takes the shown path of a chat and prepares it for a model.
+fn gather(
+    app: &S,
+    user: &str,
+    project: Option<&str>,
+    list: &[Value],
+    model: Installed,
+    think: bool,
+) -> R<Asked> {
+    let last_images = list.iter().rposition(|m| {
+        m["role"] == "user"
+            && (m["images"].as_array().is_some_and(|i| !i.is_empty())
+                || IMAGE.is_match(m["content"].as_str().unwrap_or("")))
+    });
+    let sees = model.capabilities.iter().any(|c| c == "vision");
+    let (mut turns, mut images) = (vec![], vec![]);
+    for (i, m) in list.iter().enumerate() {
+        let raw = s(&m["content"]);
+        let send = sees && Some(i) == last_images;
+        if send {
+            for c in IMAGE.captures_iter(&raw).take(4) {
+                if let Some(img) = load_image(app, user, &c[2])? {
+                    images.push(img);
+                }
+            }
+        }
+        let content = IMAGE
+            .replace_all(&raw, |c: &regex::Captures| {
+                if send {
+                    String::new()
+                } else {
+                    format!("[image: {}]", &c[1])
+                }
+            })
+            .trim()
+            .to_string();
+        let mut files = vec![];
+        if send {
+            for d in m["images"].as_array().into_iter().flatten().take(4) {
+                images.push(picture(d.as_str().unwrap_or(""))?);
+            }
+        }
+        for f in m["documents"].as_array().into_iter().flatten().take(5) {
+            files.push((s(&f["name"]), s(&f["text"])));
+        } // of a temporary chat
+        for f in m["files"].as_array().into_iter().flatten() {
+            if let Some(t) = f["text"].as_str() {
+                files.push((s(&f["name"]), t.to_string()));
+            } else if let Some(t) = app.db.text(
+                "SELECT text FROM files WHERE id=?1 AND user_id=?2",
+                (s(&f["id"]), user),
+            )? {
+                files.push((s(&f["name"]), t));
+            }
+        }
+        if content.is_empty() && files.is_empty() && !send {
+            continue;
+        }
+        turns.push(Turn {
+            role: role(&s(&m["role"])),
+            content,
+            files,
+        });
+    }
+    let last_user = list.iter().rposition(|m| m["role"] == "user").unwrap_or(0);
+    let last = list
+        .iter()
+        .rev()
+        .find(|m| m["role"] == "user")
+        .map(|m| s(&m["content"]))
+        .unwrap_or_default();
+    let guidance = catalog::skill_of(&last).map(catalog::guidance).or_else(|| {
+        let shown = Some(last_user) == last_images && !images.is_empty();
+        catalog::hint(&last, shown).map(str::to_string)
+    });
+    Ok(Asked {
+        user: user.to_string(),
+        turns,
+        images,
+        system: system_for(app, user, project),
+        guidance,
+        model,
+        think,
+    })
+}
+fn check_sight(content: &str, m: &Installed) -> R<usize> {
+    let n = IMAGE.captures_iter(content).count();
+    if n > 4 {
+        return Err(bad("At most 4 pictures in one message."));
+    }
+    if n > 0 && !m.capabilities.iter().any(|c| c == "vision") {
+        return Err(bad(format!(
+            "{} cannot read images. Choose a model with vision.",
+            m.name
+        )));
+    }
+    Ok(n)
+}
+
+/// Answers a repeated request with the first answer to it, so a lost reply never sends a message twice.
+fn seen_before(app: &S, user: &str, h: &HeaderMap, b: &Body) -> R<(Option<String>, Option<Value>)> {
+    let Some(key) = h
+        .get("idempotency-key")
+        .and_then(|v| v.to_str().ok())
+        .filter(|k| !k.is_empty() && k.len() <= 100)
+    else {
+        return Ok((None, None));
+    };
+    let Some(old) = app.db.row(
+        "SELECT body_hash,reply AS \"reply!j\" FROM idempotency WHERE user_id=?1 AND key=?2",
+        (user, key),
+    )?
+    else {
+        return Ok((Some(key.into()), None));
+    };
+    if old["body_hash"] != sha(b.0.to_string()).as_str() {
+        return Err(ApiError::new(409, "This key was used for another message.")
+            .code("idempotency_mismatch"));
+    }
+    Ok((Some(key.into()), Some(old["reply"].clone())))
+}
+fn remember(app: &S, user: &str, key: Option<String>, b: &Body, reply: &Value) -> R<()> {
+    if let Some(k) = key {
+        app.db.exec("INSERT OR REPLACE INTO idempotency(user_id,key,body_hash,reply,created_at) VALUES(?1,?2,?3,?4,?5)", (user, k, sha(b.0.to_string()), reply.to_string(), now()))?;
+    }
+    Ok(())
+}
+
+pub async fn generate(
+    State(app): State<S>,
+    u: User,
+    Path(id): Path<String>,
+    h: HeaderMap,
+    b: Body,
+) -> R<Response> {
+    let c = conv(&app, &u.id, &id)?;
+    let (key, old) = seen_before(&app, &u.id, &h, &b)?;
+    if let Some(r) = old {
+        return Ok((StatusCode::ACCEPTED, Json(r)).into_response());
+    }
+    let content = b.str("content").trim().to_string();
+    let ids: Vec<String> = b.list("file_ids");
+    if content.is_empty() && ids.is_empty() {
+        return Err(bad("Write a message first."));
+    }
+    if content.len() > 200_000 {
+        return Err(bad("The message is too long. Attach it as a file."));
+    }
+    if ids.len() > 5 {
+        return Err(bad("At most 5 files in one message."));
+    }
+    let model = app.llm.pick(b.0["model"].as_str()).await?;
+    check_sight(&content, &model)?;
+    let mut files = vec![];
+    for f in &ids {
+        files.push(
+            app.db
+                .row(
+                    "SELECT id,name,bytes FROM files WHERE id=?1 AND user_id=?2",
+                    (f, &u.id),
+                )?
+                .ok_or_else(|| gone("file"))?,
+        );
+    }
+    idle(&app, &id)?;
+    let intent = catalog::skill_of(&content).map(|k| k.id.clone());
+    let (mid, rev, title) = app.db.tx(|t| {
+        let leaf = expect(t, &id, &b)?;
+        let parent = match b.0["replace_message_id"].as_str() {
+            Some(r) => rows(
+                t,
+                "SELECT parent_id FROM messages WHERE id=?1 AND conversation_id=?2 AND role='user'",
+                (r, &id),
+            )?
+            .pop()
+            .ok_or_else(|| gone("message"))?["parent_id"]
+                .as_str()
+                .map(str::to_string),
+            None => leaf.clone(),
+        };
+        let title = autotitle(
+            t,
+            &id,
+            if content.is_empty() {
+                files[0]["name"].as_str().unwrap_or("")
+            } else {
+                &content
+            },
+            leaf.is_none(),
+        )?;
+        let (mid, rev) = add(
+            t,
+            New {
+                conv: &id,
+                parent: parent.as_deref(),
+                role: "user",
+                content: &content,
+                thinking: None,
+                model: None,
+                status: "complete",
+                intent: intent.as_deref(),
+                tokens: None,
+                ms: None,
+                files: json!(files),
+            },
+        )?;
+        Ok((mid, rev, title))
+    })?;
+    let g = begin(&app, &u.id, &c, model, b.0["think"] == true, &mid)?;
+    let mut reply = json!({ "id": g.id, "events_url": format!("/api/generations/{}/events", g.id), "route": { "intent": intent, "route_source": if intent.is_some() { "command" } else { "default" } }, "user_message_id": mid, "revision": rev });
+    if let Some(t) = title {
+        reply["title"] = json!(t);
+    }
+    remember(&app, &u.id, key, &b, &reply)?;
+    Ok((StatusCode::ACCEPTED, Json(reply)).into_response())
+}
+pub async fn regenerate(
+    State(app): State<S>,
+    u: User,
+    Path(mid): Path<String>,
+    h: HeaderMap,
+    b: Body,
+) -> R<Response> {
+    let m = owned(&app, &u.id, &mid)?;
+    let id = s(&m["conversation_id"]);
+    let c = conv(&app, &u.id, &id)?;
+    let (key, old) = seen_before(&app, &u.id, &h, &b)?;
+    if let Some(r) = old {
+        return Ok((StatusCode::ACCEPTED, Json(r)).into_response());
+    }
+    let asked = if m["role"] == "assistant" {
+        s(&m["parent_id"])
+    } else {
+        mid
+    };
+    let question = owned(&app, &u.id, &asked)?;
+    let model = app.llm.pick(b.0["model"].as_str()).await?;
+    check_sight(&s(&question["content"]), &model)?;
+    idle(&app, &id)?;
+    let rev = app.db.tx(|t| {
+        expect(t, &id, &b)?;
+        move_leaf(t, &id, Some(&asked))
+    })?;
+    let g = begin(&app, &u.id, &c, model, b.0["think"] == true, &asked)?;
+    let reply = json!({ "id": g.id, "events_url": format!("/api/generations/{}/events", g.id), "user_message_id": asked, "revision": rev });
+    remember(&app, &u.id, key, &b, &reply)?;
+    Ok((StatusCode::ACCEPTED, Json(reply)).into_response())
+}
+/// A temporary chat: the page sends all of it each time, and nothing of it is stored.
+pub async fn temporary(State(app): State<S>, u: User, b: Body) -> R<Response> {
+    let list = b.0["messages"].as_array().cloned().unwrap_or_default();
+    if list.is_empty() || list.last().is_none_or(|m| m["role"] != "user") {
+        return Err(bad("The last message must be yours."));
+    }
+    if list.len() > 500 {
+        return Err(bad("This chat is too long."));
+    }
+    let model = app.llm.pick(b.0["model"].as_str()).await?;
+    check_sight(&s(&list[list.len() - 1]["content"]), &model)?;
+    let asked = gather(&app, &u.id, None, &list, model, b.0["think"] == true)?;
+    let g = app.gens.add(&u.id, "");
+    tokio::spawn(write(app.clone(), g.clone(), asked, None));
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({ "id": g.id, "events_url": format!("/api/generations/{}/events", g.id) })),
+    )
+        .into_response())
+}
+fn begin(
+    app: &S,
+    user: &str,
+    c: &Value,
+    model: Installed,
+    think: bool,
+    parent: &str,
+) -> R<Arc<Gen>> {
+    let id = s(&c["id"]);
+    let list = thread(app, &id)?["messages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let asked = gather(app, user, c["project_id"].as_str(), &list, model, think)?;
+    let g = app.gens.add(user, &id);
+    tokio::spawn(write(
+        app.clone(),
+        g.clone(),
+        asked,
+        Some((id, parent.to_string())),
+    ));
+    Ok(g)
+}
+
+/// Writes one answer. What was written is kept also when it is stopped or fails.
+async fn write(app: S, g: Arc<Gen>, asked: Asked, save: Option<(String, String)>) {
+    let started = Instant::now();
+    let model = asked.model.name.clone();
+    let result = tokio::select! {
+        biased;
+        _ = g.cancel.cancelled() => None,
+        r = answer(&app, &g, asked) => Some(r),
+    };
+    let (_, snap) = g.snapshot();
+    let (text, thinking) = (s(&snap["content"]), s(&snap["thinking"]));
+    let (event, status, tokens, error) = match &result {
+        None => ("cancelled", "interrupted", None, None),
+        Some(Ok(n)) if !text.trim().is_empty() => ("done", "complete", Some(*n), None),
+        Some(Ok(_)) => (
+            "error",
+            "failed",
+            None,
+            Some("The model gave no answer. Try again, or switch thinking off.".to_string()),
+        ),
+        Some(Err(e)) => ("error", "failed", None, Some(e.msg.clone())),
+    };
+    let ms = started.elapsed().as_millis() as i64;
+    let mut data = json!({});
+    if let Some((conv, parent)) = save
+        && !text.trim().is_empty()
+    {
+        let saved = app.db.tx(|t| {
+            // The chat may have been deleted or moved on meanwhile.
+            let leaf = rows(t, "SELECT leaf FROM conversations WHERE id=?1", [&conv])?
+                .pop()
+                .ok_or_else(|| gone("chat"))?;
+            let n = New {
+                conv: &conv,
+                parent: Some(&parent),
+                role: "assistant",
+                content: text.trim_end(),
+                thinking: Some(&thinking),
+                model: Some(&model),
+                status,
+                intent: None,
+                tokens,
+                ms: Some(ms),
+                files: json!([]),
+            };
+            let (id, rev) = add(t, n)?;
+            if leaf["leaf"] != parent.as_str() {
+                move_leaf(t, &conv, leaf["leaf"].as_str())?;
+            }
+            Ok((id, rev))
+        });
+        match saved {
+            Ok((id, rev)) => {
+                data["saved"] = json!({ "message_id": id, "revision": rev, "total_ms": ms })
+            }
+            Err(e) => tracing::warn!(event = "reply_not_saved", detail = %e.msg, "reply not saved"),
+        }
+    }
+    if let Some(e) = error {
+        tracing::warn!(event = "reply_failed", detail = %e, model, "reply failed");
+        data["error"] = json!(e);
+    } else {
+        tracing::info!(event = "reply", model, ms, status, "reply");
+    }
+    g.emit(event, data);
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    app.gens.0.lock().unwrap().remove(&g.id);
+}
+async fn answer(app: &S, g: &Arc<Gen>, a: Asked) -> R<i64> {
+    let local = a.model.provider.is_none();
+    if local && app.llm.lane_busy() {
+        g.emit("progress", json!({ "stage": "queued" }));
+    }
+    let _lane = if local {
+        Some(app.llm.take_lane().await)
+    } else {
+        None
+    };
+    g.emit("progress", json!({ "stage": "loading" }));
+    let context = app.llm.context_of(&a.model).await;
+    let reserve = (context / 4).clamp(256, 8192) + a.images.len() * 1000;
+    let budget = context.saturating_sub(reserve);
+    let question = a.turns.last().map_or("", |t| t.content.as_str());
+    let near = crate::meaning::near(
+        app,
+        &a.user,
+        &prompt::to_compare(&a.turns, budget),
+        question,
+    )
+    .await;
+    let (turns, fit): (Vec<Turn>, Fit) =
+        prompt::fit(&a.system, &a.turns, a.guidance.as_deref(), budget, &near);
+    g.emit("context", json!(fit));
+    let mut messages: Vec<Msg> = turns
+        .into_iter()
+        .map(|t| Msg {
+            role: t.role,
+            content: t.content,
+            ..Default::default()
+        })
+        .collect();
+    if let Some(last) = messages.last_mut() {
+        last.images = a.images;
+    }
+    let req = Req {
+        model: a.model.name.clone(),
+        system: a.system,
+        messages,
+        think: a.think,
+        ..Default::default()
+    };
+    // Small parts are sent together, about thirty times a second.
+    let mut held: (bool, String, Instant) = (false, String::new(), Instant::now());
+    let flush = |h: &mut (bool, String, Instant)| {
+        if !h.1.is_empty() {
+            g.emit(
+                if h.0 { "thinking" } else { "token" },
+                json!({ "delta": std::mem::take(&mut h.1) }),
+            );
+        }
+        h.2 = Instant::now();
+    };
+    let r = app
+        .llm
+        .run(&req, &mut |d| {
+            let (think, t) = match d {
+                Delta::Think(t) => (true, t),
+                Delta::Text(t) => (false, t),
+            };
+            if think != held.0 {
+                flush(&mut held);
+                held.0 = think;
+            }
+            held.1.push_str(t);
+            if held.2.elapsed() > Duration::from_millis(33) {
+                flush(&mut held);
+            }
+        })
+        .await;
+    flush(&mut held);
+    Ok(r?.output_tokens)
+}
+
+// ---- following an answer ----
+pub async fn events(
+    State(app): State<S>,
+    u: User,
+    Path(id): Path<String>,
+    h: HeaderMap,
+) -> R<Response> {
+    let g = app.gens.get(&id, &u.id)?;
+    let after = h
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<usize>().ok());
+    let stream = async_stream::stream! {
+        let mut rx = g.seen.subscribe();
+        let mut at = match after {
+            Some(n) if n <= g.live.lock().unwrap().events.len() => n,
+            _ => {
+                let (n, snap) = g.snapshot();
+                // The end is sent as an event of its own, because the page waits for it.
+                let n = if g.ended() { n - 1 } else { n };
+                yield Ok::<_, Infallible>(Event::default().id(n.to_string()).event("snapshot").data(snap.to_string()));
+                n
+            }
+        };
+        loop {
+            rx.borrow_and_update();
+            let next: Vec<(&'static str, String)> = g.live.lock().unwrap().events[at..].to_vec();
+            for (name, data) in next {
+                at += 1;
+                yield Ok(Event::default().id(at.to_string()).event(name).data(data));
+                if matches!(name, "done" | "cancelled" | "error") { return; }
+            }
+            if rx.changed().await.is_err() { return; }
+        }
+    };
+    Ok((
+        [("cache-control", "no-store"), ("x-accel-buffering", "no")],
+        Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(15))),
+    )
+        .into_response())
+}
+pub async fn snapshot(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
+    Ok(Json(app.gens.get(&id, &u.id)?.snapshot().1))
+}
+pub async fn cancel(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
+    app.gens.get(&id, &u.id)?.cancel.cancel();
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn titles() {
+        assert_eq!(title_from("  hello\n world "), "hello world");
+        assert_eq!(
+            title_from("![cat](/api/uploads/00000000-0000-0000-0000-000000000000)"),
+            "New chat"
+        );
+        assert_eq!(title_from(&"word ".repeat(40)).chars().count(), 60);
+    }
+    #[test]
+    fn a_path_has_its_siblings() {
+        let m = |id: &str, p: Value, r: &str| json!({ "id": id, "parent_id": p, "role": r, "content": "", "files": [] });
+        let all = vec![
+            m("1", Value::Null, "user"),
+            m("2", json!("1"), "assistant"),
+            m("3", json!("1"), "assistant"),
+            m("4", json!("3"), "user"),
+        ];
+        let p = path_of(all, "4");
+        assert_eq!(
+            p.iter().map(|m| s(&m["id"])).collect::<Vec<_>>(),
+            ["1", "3", "4"]
+        );
+        assert_eq!(p[1]["siblings"], json!(["2", "3"]));
+        assert!(p[0].get("siblings").is_none());
+    }
+}

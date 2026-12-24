@@ -1,0 +1,131 @@
+//! SQLite storage: one connection behind a lock, in WAL mode. Queries are short, so the lock is held briefly.
+//!
+//! `rows` turns a row into JSON by its column names. A suffix on the name says how:
+//! `x!b` is a boolean, `x!j` holds JSON, and `x!o` is left out when it is null.
+use crate::err::R;
+use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, types::ValueRef};
+use serde_json::{Map, Value, json};
+use std::{
+    path::Path,
+    sync::{Mutex, MutexGuard},
+};
+
+pub struct Db {
+    conn: Mutex<Connection>,
+}
+
+/// Each entry runs once, in order. Never change an entry that has shipped: add another one.
+const MIGRATIONS: &[&str] = &[
+    include_str!("../data/schema_1.sql"),
+    include_str!("../data/schema_2.sql"),
+];
+
+/// Whether the pages of a database file fit together. The file is only read.
+pub fn healthy(file: &std::path::Path) -> bool {
+    Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|c| c.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0)))
+        .is_ok_and(|x| x == "ok")
+}
+
+pub fn now() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+pub fn after(seconds: i64) -> String {
+    (chrono::Utc::now() + chrono::Duration::seconds(seconds))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+pub fn new_id() -> String {
+    uuid::Uuid::now_v7().to_string()
+}
+
+pub fn to_json(row: &Row) -> rusqlite::Result<Value> {
+    let mut out = Map::new();
+    for i in 0..row.as_ref().column_count() {
+        let full = row.as_ref().column_name(i)?;
+        let (name, kind) = full.split_once('!').unwrap_or((full, ""));
+        let v = match row.get_ref(i)? {
+            ValueRef::Null => Value::Null,
+            ValueRef::Integer(n) if kind == "b" => json!(n != 0),
+            ValueRef::Integer(n) => json!(n),
+            ValueRef::Real(n) => json!(n),
+            ValueRef::Text(t) => {
+                let t = String::from_utf8_lossy(t);
+                if kind == "j" {
+                    serde_json::from_str(&t).unwrap_or(Value::Null)
+                } else {
+                    json!(t)
+                }
+            }
+            ValueRef::Blob(_) => Value::Null,
+        };
+        if v.is_null() && kind == "o" {
+            continue;
+        }
+        out.insert(name.to_string(), v);
+    }
+    Ok(Value::Object(out))
+}
+
+impl Db {
+    pub fn open(path: &Path) -> R<Self> {
+        Self::prepare(Connection::open(path)?)
+    }
+    pub fn memory() -> R<Self> {
+        Self::prepare(Connection::open_in_memory()?)
+    }
+
+    fn prepare(mut conn: Connection) -> R<Self> {
+        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA secure_delete=ON;")?;
+        let done: usize =
+            conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? as usize;
+        for (i, sql) in MIGRATIONS.iter().enumerate().skip(done) {
+            let tx = conn.transaction()?;
+            tx.execute_batch(sql)?;
+            tx.pragma_update(None, "user_version", (i + 1) as i64)?;
+            tx.commit()?;
+        }
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+    pub fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub fn rows(&self, sql: &str, p: impl Params) -> R<Vec<Value>> {
+        rows(&self.lock(), sql, p)
+    }
+    pub fn row(&self, sql: &str, p: impl Params) -> R<Option<Value>> {
+        Ok(self.rows(sql, p)?.into_iter().next())
+    }
+    pub fn exec(&self, sql: &str, p: impl Params) -> R<usize> {
+        Ok(self.lock().prepare_cached(sql)?.execute(p)?)
+    }
+    pub fn int(&self, sql: &str, p: impl Params) -> R<i64> {
+        Ok(self
+            .lock()
+            .query_row(sql, p, |r| r.get::<_, Option<i64>>(0))
+            .optional()?
+            .flatten()
+            .unwrap_or(0))
+    }
+    pub fn text(&self, sql: &str, p: impl Params) -> R<Option<String>> {
+        Ok(self
+            .lock()
+            .query_row(sql, p, |r| r.get::<_, Option<String>>(0))
+            .optional()?
+            .flatten())
+    }
+    /// Runs all of it or none of it.
+    pub fn tx<T>(&self, f: impl FnOnce(&Transaction) -> R<T>) -> R<T> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let out = f(&tx)?;
+        tx.commit()?;
+        Ok(out)
+    }
+}
+pub fn rows(conn: &Connection, sql: &str, p: impl Params) -> R<Vec<Value>> {
+    let mut st = conn.prepare_cached(sql)?;
+    let list = st.query_map(p, to_json)?.collect::<Result<Vec<_>, _>>()?;
+    Ok(list)
+}

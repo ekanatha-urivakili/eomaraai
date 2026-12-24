@@ -1,0 +1,53 @@
+# Mailpit catches the mail that the app sends, on this computer. Nothing reaches a real mailbox.
+# Start it with: sh scripts/mail.sh on
+name: eomaraai
+
+services:
+  mailpit:
+    image: axllent/mailpit:v1.34@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    restart: unless-stopped
+    # Only this computer can connect. The mailbox has no password, and mail in it can hold a link for a new password.
+    ports:
+      - "127.0.0.1:${EMINENT_MAIL_PORT:-5325}:1025"
+      - "127.0.0.1:${EMINENT_MAIL_WEB_PORT:-5326}:8025"
+    environment:
+      MP_MAX_MESSAGES: "500"
+      MP_MAX_AGE: 7d
+      MP_DISABLE_VERSION_CHECK: "true"
+      MP_BLOCK_REMOTE_CSS_AND_FONTS: "true"
+    user: "65534:65534"
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"] # mail is gone when the container is removed or restarted
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+
+  # A Cloudflare Tunnel to the app. It connects outwards, so no port is opened on the Mac or the router.
+  # It runs only after: bash scripts/tunnel.sh https://chat.example.com
+  cloudflared:
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:20241", "run"]
+    environment:
+      TUNNEL_TOKEN_FILE: /run/secrets/tunnel_token
+    secrets: [tunnel_token]
+    networks: [tunnel]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+networks:
+  tunnel: {} # apart from Mailpit
+
+secrets:
+  tunnel_token: { file: "${EMINENT_TUNNEL_TOKEN_FILE:-/dev/null}" }

@@ -1,0 +1,795 @@
+//! `eminent`: the command line. It talks to the running engine, so it sees the same folders, models and history as the web app.
+mod doctor;
+mod mcp_serve;
+mod serve;
+mod tui;
+use clap::{Parser, Subcommand, ValueEnum};
+use eminent_core::app::Config;
+use reqwest::Method;
+use serde_json::{Value, json};
+use std::{
+    io::{IsTerminal, Read, Write},
+    path::PathBuf,
+    time::Duration,
+};
+
+#[derive(Parser)]
+#[command(
+    name = "eminent",
+    version,
+    about = "EminentAI Local: a private AI agent for this computer"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+#[derive(Subcommand)]
+enum Cmd {
+    /// Start the engine and the web app
+    Serve,
+    /// Show whether the engine and the models are ready
+    Status,
+    /// Look at every part of the app, and say what to do about a problem. It changes nothing
+    Doctor,
+    /// List the models that can be used
+    Models,
+    /// List the agents that `ask` can start
+    Agents,
+    /// Give an agent a goal in a folder. It asks you before it changes anything
+    Ask {
+        goal: String,
+        #[arg(long, default_value = ".")]
+        folder: PathBuf,
+        #[arg(long, default_value = "explorer")]
+        agent: String,
+        #[arg(long)]
+        model: Option<String>,
+        /// A file of the folder that the agent should read first. It can be given several times
+        #[arg(long)]
+        file: Vec<String>,
+    },
+    /// Review the changes of a git folder
+    Review {
+        #[arg(long, default_value = ".")]
+        folder: PathBuf,
+        /// Only what is staged
+        #[arg(long, conflicts_with = "base")]
+        staged: bool,
+        /// Compare this branch with another one, such as main
+        #[arg(long)]
+        base: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long, value_enum, default_value = "text")]
+        format: Format,
+        /// End with status 1 when there is a critical or high finding
+        #[arg(long)]
+        strict: bool,
+        /// Work without the running engine: nothing is stored, and cloud keys come from the environment
+        #[arg(long)]
+        standalone: bool,
+    },
+    /// Chat and let agents work, in the terminal
+    Chat {
+        #[arg(long)]
+        folder: Option<PathBuf>,
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Keep the key that protects your stored keys in the macOS keychain, or in a file again
+    Keychain { place: Place },
+    /// Folders that agents may use
+    #[command(subcommand)]
+    Folder(FolderCmd),
+    /// Tool servers (Model Context Protocol)
+    #[command(subcommand)]
+    Mcp(McpCmd),
+    /// Offer search, reading and code review of one folder to another app, as an MCP server on standard input and output
+    McpServe {
+        #[arg(long, default_value = ".")]
+        folder: PathBuf,
+    },
+    /// Take back the last change of an agent, or a named one
+    Undo {
+        id: Option<String>,
+        #[arg(long)]
+        list: bool,
+    },
+    /// Store a key for `anthropic`, `openai` or `gemini`. The key is read from the input, not from the command
+    Key {
+        provider: String,
+        #[arg(long)]
+        base_url: Option<String>,
+    },
+    /// Make a code for a forgotten password
+    ResetCode { email: String },
+    /// Bring chats over from the file that "Export all chats" of the earlier app wrote
+    Import { file: PathBuf },
+    /// Bring chats over from the database of the first EminentAiAgent, `eminentai.db`. It is only read, and without --apply nothing is stored
+    ImportFirst {
+        database: PathBuf,
+        /// The folder with its pictures, `Generated_images`
+        #[arg(long)]
+        images: Option<PathBuf>,
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Write all your data to a file
+    Export { file: PathBuf },
+}
+#[derive(ValueEnum, Clone, Copy, PartialEq)]
+enum Place {
+    On,
+    Off,
+}
+#[derive(ValueEnum, Clone, Copy, PartialEq)]
+enum Format {
+    Text,
+    Json,
+    Sarif,
+}
+#[derive(Subcommand)]
+enum FolderCmd {
+    List,
+    Add {
+        path: PathBuf,
+        /// Agents may propose changes
+        #[arg(long)]
+        write: bool,
+        /// Cloud models (Claude, OpenAI, Gemini) may read it
+        #[arg(long)]
+        cloud: bool,
+    },
+    Remove {
+        path: PathBuf,
+    },
+}
+#[derive(Subcommand)]
+enum McpCmd {
+    List,
+    /// Add a server: a command, or an address that starts with http
+    Add {
+        name: String,
+        #[arg(trailing_var_arg = true, required = true, allow_hyphen_values = true)]
+        target: Vec<String>,
+    },
+    Test {
+        name: String,
+    },
+    On {
+        name: String,
+    },
+    Off {
+        name: String,
+    },
+    Remove {
+        name: String,
+    },
+}
+
+struct Api {
+    http: reqwest::Client,
+    base: String,
+    token: String,
+}
+type Res<T> = Result<T, String>;
+impl Api {
+    fn new(cfg: &Config) -> Res<Self> {
+        let token = std::fs::read_to_string(cfg.data.join("cli.token"))
+            .map_err(|_| "The engine was never started here. Run `eminent serve` first.")?;
+        Ok(Self {
+            http: reqwest::Client::new(),
+            base: format!("http://127.0.0.1:{}", cfg.port),
+            token: token.trim().into(),
+        })
+    }
+    async fn call(&self, m: Method, path: &str, body: Option<Value>) -> Res<Value> {
+        let mut r = self
+            .http
+            .request(m, format!("{}{path}", self.base))
+            .bearer_auth(&self.token);
+        if let Some(b) = body {
+            r = r.json(&b);
+        }
+        let r = r.send().await.map_err(
+            |_| "The engine does not answer. Start it with `eminent serve` or ./start.sh.",
+        )?;
+        let ok = r.status().is_success();
+        let v: Value = r.json().await.unwrap_or_default();
+        if ok {
+            Ok(v)
+        } else {
+            Err(v["error"]
+                .as_str()
+                .unwrap_or("The engine refused the request.")
+                .into())
+        }
+    }
+    async fn get(&self, p: &str) -> Res<Value> {
+        self.call(Method::GET, p, None).await
+    }
+    async fn post(&self, p: &str, b: Value) -> Res<Value> {
+        self.call(Method::POST, p, Some(b)).await
+    }
+    /// The folder as the engine knows it. It is not added silently: that is a decision about privacy.
+    async fn folder(&self, p: &PathBuf) -> Res<Value> {
+        let p = std::fs::canonicalize(p).map_err(|_| "There is no such folder.")?;
+        let w = self.get("/api/workspace").await?;
+        w["folders"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|f| {
+                f["path"]
+                    .as_str()
+                    .is_some_and(|x| std::path::Path::new(x) == p)
+            })
+            .cloned()
+            .ok_or_else(|| {
+                format!(
+                    "Agents may not use this folder yet. Allow it with: eminent folder add '{}'",
+                    p.display()
+                )
+            })
+    }
+    async fn server(&self, name: &str) -> Res<String> {
+        let v = self.get("/api/plugins").await?;
+        v["plugins"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| {
+                p["name"]
+                    .as_str()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            })
+            .map(|p| t(&p["id"]).into())
+            .ok_or_else(|| format!("There is no server named {name}."))
+    }
+}
+/// Text for the terminal, without the control codes that could move the cursor or hide something.
+fn safe(s: &str) -> String {
+    s.chars()
+        .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
+        .collect()
+}
+fn t(v: &Value) -> &str {
+    v.as_str().unwrap_or("")
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let cfg = Config::from_env();
+    let done = match cli.cmd {
+        Cmd::Serve => serve::run(),
+        cmd => {
+            serve::load_keys(&cfg);
+            tokio::runtime::Runtime::new()
+                .expect("runtime")
+                .block_on(run(cmd, cfg))
+        }
+    };
+    if let Err(e) = done {
+        eprintln!("{}", safe(&e));
+        std::process::exit(1);
+    }
+}
+async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
+    if let Cmd::Doctor = cmd {
+        return doctor::run(&Config::from_env()).await;
+    }
+    if let Cmd::ResetCode { email } = &cmd {
+        let db = eminent_core::db::Db::open(&cfg.data.join("eminent.db")).map_err(|e| e.msg)?;
+        println!(
+            "Open this address within 30 minutes and choose a new password:\nhttp://localhost:{}/app/reset#{}",
+            cfg.port,
+            eminent_core::auth::reset_code(&db, email).map_err(|e| e.msg)?
+        );
+        return Ok(());
+    }
+    if let Cmd::Keychain { place } = cmd {
+        let on = place == Place::On;
+        eminent_core::keys::move_key(&cfg.data, on).map_err(|e| e.msg)?;
+        println!(
+            "The key is now {}.",
+            if on {
+                "in the keychain. macOS may ask once for each program of this app that uses it, and again after an update"
+            } else {
+                "in the file secret.key, which only you can read"
+            }
+        );
+        return Ok(());
+    }
+    if let Cmd::Review {
+        folder,
+        staged,
+        base,
+        model,
+        format,
+        strict,
+        standalone: true,
+    } = cmd
+    {
+        let cloud = model
+            .as_deref()
+            .is_some_and(|m| eminent_core::llm::split(m).0 != "ollama");
+        let api = standalone(cfg, &folder, cloud).await?;
+        return review(&api, folder, staged, base, model, format, strict).await;
+    }
+    let api = Api::new(&cfg)?;
+    match cmd {
+        Cmd::Serve | Cmd::ResetCode { .. } | Cmd::Keychain { .. } => unreachable!(),
+        Cmd::Chat { folder, model } => {
+            // Without a folder of agents, the chat itself still works.
+            let f = match &folder {
+                Some(p) => Some(api.folder(p).await?),
+                None => api.folder(&".".into()).await.ok(),
+            };
+            tui::run(api, f, model).await?;
+        }
+        Cmd::Status => {
+            let h = api.get("/api/health").await?;
+            println!(
+                "engine: {} (version {})\nollama: {}\nmodel: {}\nweb app: {}/app/",
+                t(&h["status"]),
+                t(&h["version"]),
+                t(&h["ollama"]),
+                t(&h["default_model"]),
+                api.base.replace("127.0.0.1", "localhost")
+            );
+        }
+        Cmd::Doctor => {}
+        Cmd::Agents => {
+            let v = api.get("/api/agents").await?;
+            for a in v["agents"].as_array().into_iter().flatten() {
+                println!("{:<24} {}", t(&a["id"]), t(&a["description"]));
+            }
+        }
+        Cmd::Models => {
+            let m = api.get("/api/models").await?;
+            for x in m["installed"].as_array().into_iter().flatten() {
+                println!(
+                    "{}{}  [{}]",
+                    t(&x["name"]),
+                    if x["name"] == m["default"] {
+                        " (default)"
+                    } else {
+                        ""
+                    },
+                    x["capabilities"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(t)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+        }
+        Cmd::Ask {
+            goal,
+            folder,
+            agent,
+            model,
+            file,
+        } => {
+            let goal = if file.is_empty() {
+                goal
+            } else {
+                format!("{goal}\n\nRead these files first: {}", file.join(", "))
+            };
+            let f = api.folder(&folder).await?;
+            ask(
+                &api,
+                json!({ "agent": agent, "goal": goal, "folder": f["id"], "model": model }),
+            )
+            .await?;
+        }
+        Cmd::Review {
+            folder,
+            staged,
+            base,
+            model,
+            format,
+            strict,
+            ..
+        } => review(&api, folder, staged, base, model, format, strict).await?,
+        Cmd::McpServe { folder } => mcp_serve::run(&api, &folder).await?,
+        Cmd::Folder(FolderCmd::List) => {
+            for f in api.get("/api/workspace").await?["folders"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                println!(
+                    "{}  [{}{}]",
+                    t(&f["path"]),
+                    t(&f["access"]),
+                    if f["cloud_allowed"] == true {
+                        ", cloud models allowed"
+                    } else {
+                        ""
+                    }
+                );
+            }
+        }
+        Cmd::Folder(FolderCmd::Add { path, write, cloud }) => {
+            let p = std::fs::canonicalize(path).map_err(|_| "There is no such folder.")?;
+            let f = api.post("/api/workspace/folders", json!({ "path": p, "access": if write { "write" } else { "read" }, "cloud_allowed": cloud })).await?;
+            println!(
+                "Agents may now {} {}.",
+                if write {
+                    "read, and propose changes in,"
+                } else {
+                    "read"
+                },
+                t(&f["folder"]["path"])
+            );
+        }
+        Cmd::Folder(FolderCmd::Remove { path }) => {
+            let f = api.folder(&path).await?;
+            api.call(
+                Method::DELETE,
+                &format!("/api/workspace/folders/{}", t(&f["id"])),
+                None,
+            )
+            .await?;
+            println!("Removed. The files themselves are untouched.");
+        }
+        Cmd::Mcp(McpCmd::List) => {
+            for p in api.get("/api/plugins").await?["plugins"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                println!(
+                    "{}  [{}, {}, {}]",
+                    t(&p["name"]),
+                    t(&p["transport"]),
+                    if p["enabled"] == true { "on" } else { "off" },
+                    t(&p["policy_profile"])
+                );
+            }
+        }
+        Cmd::Mcp(McpCmd::Add { name, target }) => {
+            let web = target[0].starts_with("http://") || target[0].starts_with("https://");
+            let config = if web {
+                json!({ "endpoint": target[0] })
+            } else {
+                json!({ "command": target[0], "args": target[1..], "endpoint": target.join(" ") })
+            };
+            api.post("/api/plugins", json!({ "name": name, "transport": if web { "streamable_http" } else { "stdio" }, "config": config })).await?;
+            println!(
+                "Added, and still off. Look at its tools with `eminent mcp test '{name}'`, then `eminent mcp on '{name}'`."
+            );
+        }
+        Cmd::Mcp(McpCmd::Test { name }) => {
+            let id = api.server(&name).await?;
+            for x in api
+                .post(&format!("/api/plugins/{id}/test"), json!({}))
+                .await?["tools"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                println!(
+                    "{}",
+                    safe(&format!(
+                        "{}{}\n  {}",
+                        t(&x["name"]),
+                        if x["read_only"] == true {
+                            " (says it only reads)"
+                        } else {
+                            ""
+                        },
+                        t(&x["description"])
+                    ))
+                );
+            }
+        }
+        Cmd::Mcp(McpCmd::On { name }) => {
+            let id = api.server(&name).await?;
+            api.call(
+                Method::PATCH,
+                &format!("/api/plugins/{id}"),
+                Some(json!({ "enabled": true })),
+            )
+            .await?;
+            println!("On.");
+        }
+        Cmd::Mcp(McpCmd::Off { name }) => {
+            let id = api.server(&name).await?;
+            api.call(
+                Method::PATCH,
+                &format!("/api/plugins/{id}"),
+                Some(json!({ "enabled": false })),
+            )
+            .await?;
+            println!("Off.");
+        }
+        Cmd::Mcp(McpCmd::Remove { name }) => {
+            let id = api.server(&name).await?;
+            api.call(Method::DELETE, &format!("/api/plugins/{id}"), None)
+                .await?;
+            println!("Removed.");
+        }
+        Cmd::Undo { id, list } => {
+            let all = api.get("/api/checkpoints").await?["checkpoints"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            if list {
+                for c in &all {
+                    println!(
+                        "{}  {}  {}/{}{}",
+                        t(&c["id"]),
+                        t(&c["created_at"]),
+                        t(&c["folder"]),
+                        t(&c["path"]),
+                        if c["undone_at"].is_null() {
+                            ""
+                        } else {
+                            "  (taken back)"
+                        }
+                    );
+                }
+                return Ok(());
+            }
+            let id = id
+                .or_else(|| {
+                    all.iter()
+                        .find(|c| c["undone_at"].is_null())
+                        .map(|c| t(&c["id"]).to_string())
+                })
+                .ok_or("There is no change to take back.")?;
+            println!(
+                "Restored {}.",
+                t(&api
+                    .post(&format!("/api/checkpoints/{id}/undo"), json!({}))
+                    .await?["path"])
+            );
+        }
+        Cmd::Key { provider, base_url } => {
+            if std::io::stdin().is_terminal() {
+                eprintln!(
+                    "Paste the key and press Return, then Ctrl-D. It will be visible while you type."
+                );
+            }
+            let mut key = String::new();
+            std::io::stdin()
+                .read_to_string(&mut key)
+                .map_err(|e| e.to_string())?;
+            let r = api
+                .call(
+                    Method::PUT,
+                    &format!("/api/providers/{provider}"),
+                    Some(json!({ "key": key.trim(), "base_url": base_url })),
+                )
+                .await?;
+            println!(
+                "{}",
+                if r["check"]["ok"] == true {
+                    format!("Stored. {} models are available.", r["check"]["models"])
+                } else if r["check"].is_null() {
+                    "The key is removed.".into()
+                } else {
+                    format!("Stored, but the check failed: {}", t(&r["check"]["error"]))
+                }
+            );
+        }
+        Cmd::Import { file } => {
+            let text = std::fs::read_to_string(&file).map_err(|e| e.to_string())?;
+            let v = serde_json::from_str(&text).map_err(|_| "This is not a JSON file.")?;
+            let r = api.post("/api/import/chats", v).await?;
+            println!(
+                "{} chats with {} messages were added. {} were here already, {} had no text.",
+                r["imported"], r["messages"], r["already_there"], r["empty"]
+            );
+        }
+        Cmd::ImportFirst {
+            database,
+            images,
+            apply,
+        } => {
+            let full = |p: &PathBuf| {
+                std::fs::canonicalize(p).map_err(|_| format!("There is no {}.", p.display()))
+            };
+            let images = images.as_ref().map(full).transpose()?;
+            let r = api
+                .post(
+                    "/api/import/first-app",
+                    json!({ "database": full(&database)?, "images": images, "apply": apply }),
+                )
+                .await?;
+            for (k, name) in [
+                ("chats", "Chats"),
+                ("messages", "Messages"),
+                ("pictures", "Pictures"),
+                ("documents", "Documents"),
+                ("already_there", "Chats that are here already"),
+                ("empty", "Chats without messages, left out"),
+                (
+                    "skipped_messages",
+                    "System, tool and empty messages, left out",
+                ),
+                ("missing_pictures", "Pictures that were not found"),
+            ] {
+                if r[k] != 0 || k == "chats" {
+                    println!("{name}: {}", r[k]);
+                }
+            }
+            for p in r["problems"].as_array().into_iter().flatten() {
+                println!("Problem: {}", t(p));
+            }
+            if !apply {
+                println!("Nothing was stored. To store it, run this again with --apply.");
+            }
+        }
+        Cmd::Export { file } => {
+            let v = api.get("/api/export").await?;
+            std::fs::write(&file, format!("{v:#}")).map_err(|e| e.to_string())?;
+            println!("Written to {}.", file.display());
+        }
+    }
+    Ok(())
+}
+/// An engine inside this process, for one review. It keeps nothing, and needs no account and no running engine.
+async fn standalone(cfg: Config, folder: &PathBuf, cloud: bool) -> Res<Api> {
+    let app = eminent_core::app::App::in_memory(cfg).map_err(|e| e.msg)?;
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| e.to_string())?;
+    let api = Api {
+        http: reqwest::Client::new(),
+        base: format!("http://{}", l.local_addr().map_err(|e| e.to_string())?),
+        token: app.cli_token.clone(),
+    };
+    app.db
+        .exec("INSERT INTO users(id,email,password_hash,is_admin,created_at) VALUES('one','standalone','',1,?1)", [eminent_core::db::now()])
+        .map_err(|e| e.msg)?;
+    tokio::spawn(async move { axum::serve(l, eminent_core::server::router(app)).await });
+    let p = std::fs::canonicalize(folder).map_err(|_| "There is no such folder.")?;
+    api.post(
+        "/api/workspace/folders",
+        json!({ "path": p, "access": "read", "cloud_allowed": cloud }),
+    )
+    .await?;
+    Ok(api)
+}
+#[allow(clippy::too_many_arguments)]
+async fn review(
+    api: &Api,
+    folder: PathBuf,
+    staged: bool,
+    base: Option<String>,
+    model: Option<String>,
+    format: Format,
+    strict: bool,
+) -> Res<()> {
+    let f = api.folder(&folder).await?;
+    let mode = if staged {
+        "staged"
+    } else if base.is_some() {
+        "branch"
+    } else {
+        "working"
+    };
+    let r = api
+        .post(
+            "/api/reviews",
+            json!({ "folder_id": f["id"], "mode": mode, "base": base, "model": model }),
+        )
+        .await?;
+    let path = format!("/api/reviews/{}", t(&r["id"]));
+    eprintln!(
+        "Reviewing {} changed file(s) with {} …",
+        r["files"],
+        t(&r["model"])
+    );
+    let r = loop {
+        let r = api.get(&path).await?;
+        if r["status"] != "running" {
+            break r;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    if r["status"] == "failed" {
+        return Err(t(&r["error"]).into());
+    }
+    match format {
+        Format::Json => println!("{r:#}"),
+        Format::Sarif => println!("{:#}", api.get(&format!("{path}/sarif")).await?),
+        Format::Text => {
+            for x in r["findings"].as_array().into_iter().flatten() {
+                println!(
+                    "{}",
+                    safe(&format!(
+                        "{}:{}  {} ({})\n  {}\n  {}\n",
+                        t(&x["path"]),
+                        x["line"],
+                        t(&x["severity"]).to_uppercase(),
+                        t(&x["category"]),
+                        t(&x["title"]),
+                        t(&x["body"]).replace('\n', "\n  ")
+                    ))
+                );
+            }
+            println!("{}", t(&r["summary"]));
+        }
+    }
+    if strict
+        && r["findings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|x| ["critical", "high"].contains(&t(&x["severity"])))
+    {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+async fn ask(api: &Api, body: Value) -> Res<()> {
+    let r = api.post("/api/agent/runs", body).await?;
+    let path = format!("/api/agent/runs/{}", t(&r["id"]));
+    let mut shown = 0;
+    loop {
+        let r = api.get(&path).await?;
+        for x in r["steps"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .skip(shown)
+            .take_while(|x| x["decision"] != "pending")
+        {
+            shown += 1;
+            eprintln!(
+                "{}",
+                safe(&format!(
+                    "· {} {} [{}]",
+                    t(&x["tool"]),
+                    x["args"].to_string().chars().take(140).collect::<String>(),
+                    t(&x["decision"])
+                ))
+            );
+        }
+        match t(&r["state"]) {
+            "done" => {
+                println!("{}", safe(t(&r["final_answer"])));
+                return Ok(());
+            }
+            "halted" => return Err(t(&r["halt_reason"]).into()),
+            "awaiting_approval" => {
+                let p = &r["pending_approval"];
+                eprintln!(
+                    "\n{}",
+                    safe(&format!(
+                        "The agent wants to use {}. {}\n{}",
+                        t(&p["tool"]),
+                        t(&p["reason"]),
+                        p["diff"]
+                            .as_str()
+                            .map_or_else(|| format!("{:#}", p["args"]), str::to_string)
+                    ))
+                );
+                let yes = if std::io::stdin().is_terminal() {
+                    eprint!("Allow this once? [y/N] ");
+                    let _ = std::io::stderr().flush();
+                    let mut l = String::new();
+                    std::io::stdin()
+                        .read_line(&mut l)
+                        .map_err(|e| e.to_string())?;
+                    matches!(l.trim().to_lowercase().as_str(), "y" | "yes")
+                } else {
+                    eprintln!("Refused, because nobody can answer here.");
+                    false
+                };
+                api.post(
+                    &format!("{path}/approvals/{}", t(&p["step_id"])),
+                    json!({ "action_digest": p["action_digest"], "approved": yes }),
+                )
+                .await?;
+            }
+            _ => tokio::time::sleep(Duration::from_millis(400)).await,
+        }
+    }
+}

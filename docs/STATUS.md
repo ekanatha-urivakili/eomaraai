@@ -1,0 +1,150 @@
+# Status, 24 December 2026
+
+## Start
+
+```bash
+./start.sh
+```
+
+Then open <http://localhost:5310/app/>. The first account that you create is the administrator. Data is in `~/.local/share/eminent`. The earlier app on port 5210 is separate and was not touched.
+
+For the command line, use `./target/release/eminent --help`.
+
+**Claude, OpenAI and Gemini:** More, Models and keys, or put `ANTHROPIC_API_KEY=`, `OPENAI_API_KEY=` or `GEMINI_API_KEY=` in `~/.local/share/eminent/keys.env`. Cloud models appear in the model menu. A project folder is locked to local models until you change that in Space.
+
+**Chats of the earlier app:** there, open More, Your data, Export all chats. Here, open More, Your data, Import chats, and choose that file. Pictures are not in the file. The same file twice adds nothing.
+
+**Chats of the first EminentAiAgent:** the first command only counts what it would bring over, and `--apply` stores it. The old database is only read.
+
+```bash
+./target/release/eminent import-first /path/to/eminentai.db --images /path/to/Generated_images
+```
+
+**Is everything all right?** This looks at every part and says what to do about a problem. It changes nothing.
+
+```bash
+./target/release/eminent doctor
+```
+
+**Buffer:** More, Tool servers, Connect. Then open a picture in a chat and press Post with Buffer.
+
+**Search by meaning** needs a small embedding model, and none is installed yet. This downloads one from Ollama (some hundred megabytes), and the engine finds it by itself:
+
+```bash
+ollama pull embeddinggemma
+```
+
+**Mail** stays in the app, under More, Mail. Mailpit in Docker also catches it, at <http://localhost:5326>. Nothing reaches a real mailbox. `sh scripts/mail.sh off` stops it, and this starts it:
+
+```bash
+sh scripts/mail.sh on
+```
+
+To send mail to your real address instead, put these lines in `~/.local/share/eminent/keys.env` and restart:
+
+```
+EMINENT_SMTP_URL=smtps://user:password@smtp.example.com
+EMINENT_MAIL_FROM=EminentAI <you@example.com>
+```
+
+**Desktop app:** `sh apps/desktop/build.sh` builds it, and this opens it. It uses the engine that runs, or starts its own. Control, Option and E show and hide its window from anywhere. For other keys, write for example `Cmd+Shift+E`, or `off`, into `~/.local/share/eminent/desktop.shortcut`.
+
+```bash
+open apps/desktop/src-tauri/target/release/bundle/macos/EminentAI.app
+```
+
+**Terminal:** this opens a chat, in which agents and reviews work too. Start it in a folder that agents may use.
+
+```bash
+./target/release/eminent chat
+```
+
+**Keychain, if you want it:** this moves the key that protects your stored keys from a file into the macOS keychain. macOS may ask you to allow it, and again after each new build, because the app is not signed with a developer account.
+
+```bash
+./target/release/eminent keychain on
+```
+
+**VS Code:** this installs the extension. Then run “EminentAI: Review My Changes” or “EminentAI: Open the Whole App in the Editor” from the Command Palette. In the editor tab you sign in once, as in any browser.
+
+```bash
+"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" --install-extension apps/vscode/eminent-0.1.0.vsix
+```
+
+**Your own picture server:** `EMINENT_IMAGE_URL=http://127.0.0.1:1234` in `keys.env` takes pictures from an `sd-server` that you run. Prompts and photos go to that address.
+
+**Install the web app:** in Chrome or Edge, use the install button in the address bar. In Safari, use File, Add to Dock.
+
+**On a phone:** the engine listens only on this Mac. A phone needs an https address that leads to it, for example with Tailscale:
+
+```bash
+tailscale serve --bg 5310
+EMINENT_HOSTS=your-mac.your-tailnet.ts.net ./start.sh
+```
+
+Tailscale is not on this Mac, so this way was not tried.
+
+**In other editors:** any app that speaks MCP can use this agent's search, reading and code review of one folder, with the command `eminent mcp-serve --folder /path/to/project`.
+
+## What works
+
+| Part | How it was checked |
+|---|---|
+| Accounts, two-step codes, password reset by a code from the Mac | Automated, browser |
+| Chat: streaming, stop, answer again, alternatives, fork, edit, search, projects, archive, sharing, export, temporary chats | Automated, browser, real `qwen3.5:4b` |
+| Claude, OpenAI and Gemini | Automated against stand-in servers only |
+| Files: PDF, Word, text, pictures | Automated, browser |
+| Agents: a step limit for each role, approval with the exact change, undo, folders | Automated, browser, real model |
+| Agents that ask other agents, which only read | Automated |
+| Symbols (Rust, TypeScript, JavaScript, Python, Go): outline, definitions and uses, warning after an edit that breaks the syntax, context for reviews | Automated |
+| Commands of agents: approval each time, macOS sandbox, no network by default | Automated |
+| Code review: findings on real lines only, apply, SARIF, command line | Automated, browser, real model |
+| Tool servers (MCP), as a client and as a server: tools, resources, prompts | Automated, browser, with stand-in servers |
+| Sign-in to tool servers on the web (OAuth) | Automated, browser, with a stand-in |
+| Terminal app, and code review without a running engine | Automated, and by a script with the real `qwen3.5:4b` |
+| Protecting key in the macOS keychain | Automated with a stand-in. The real keychain was not touched |
+| Pictures, photo changes, styles, GIFs, videos, new sets | Browser with a stand-in engine, and the engines on this Mac |
+| Voice input, replies read aloud | Whisper on this Mac for input |
+| Job search with rules, CV and a daily plan | Automated, browser. Reed itself was not called |
+| Diagrams (Mermaid, draw.io) | Browser |
+| Passkeys, alone or as the second step | Automated, Chrome with a virtual passkey device. Not with a real Touch ID |
+| Carousel Studio | Browser with a fake model, real `qwen3.5:4b` for a brief. Google Trends and X were not called |
+| Hints for the form of an answer to code, design and photo questions | Automated, real `qwen3.5:4b` |
+| Web addresses with a key, a card number, a phone number or an email address are refused before an agent asks for them | Automated |
+| Suggested tool servers, which only fill in the form | Automated, browser. No suggested server was connected |
+| Mailpit: test mail, new password, digest | The real Mailpit in Docker, browser |
+| Import of chats, pictures and documents from the first EminentAiAgent | Automated and by command, with a made-up database |
+| Health check, `eminent doctor` | By command on this Mac |
+| Own picture server | Automated with a stand-in |
+| Sign-in from other devices: a limit for each address, and new accounts only at localhost or with `EMINENT_SETUP_TOKEN` | Automated |
+| Import of chats from the earlier app | Automated, browser, with made-up chats |
+| Mail in the app, digests of the job search, SMTP | Automated with a stand-in mail server |
+| Posting to Buffer | Automated, browser, with a stand-in. The real Buffer was not called, so the first connection is the real test |
+| Search by meaning in code and in long attached files | Automated with a stand-in embedding model |
+| VS Code extension: review comments, fixes, chat, and the whole app in an editor tab | Automated in VS Code 1.151 with a separate profile. The test saw the tab and its title, not every page in it |
+| Traces for OpenTelemetry, off by default | Automated and with real runs, with a stand-in collector |
+| Pictures of readable text: checklists, notes, lists | Automated, browser, real `qwen3.5:4b` |
+| Desktop app: starts the engine, loads the app, ends with it | By hand on this Mac. The window itself was not looked at, and its shortcut was not pressed, because both need your permission |
+| PWA: opens without the engine, keeps no private data | Chrome |
+
+## What is not built
+
+- **Updates of the desktop app by itself, and an installer for others:** both need a paid Apple Developer account and a place to publish.
+- **Setup scripts that the earlier app has:** the ones for an https address at home, for a Cloudflare Tunnel, and for downloading the picture and voice engines. The engine has a listener for https at home (`EMINENT_LAN_URL`), but it is off, it was never tried, and nothing here makes its certificate.
+- **Set aside until there is an API key:** OpenRouter and other cloud services, cost limits for cloud models, and running on a server without Ollama.
+- **Windows and Linux builds:** they need such a computer to build and test on.
+- **The rest of MCP:** a tool server cannot ask the person a question or use the model of this app. Tool servers that do not let an app register itself need an access token instead of the sign-in.
+
+## Different from the documents
+
+- `ARCHITECTURE.md` describes PostgreSQL, Redis and Docker. The Rust document replaces them with one program and SQLite, and this follows the Rust document.
+- `rusqlite` instead of `sqlx`, and two crates instead of six, to keep the code small.
+- The command line talks to the engine over localhost with a token file, not a Unix socket.
+
+## Known limits
+
+- The 4B model on this Mac handles small changes. In one test it explained code wrongly, and in one it claimed a change that had been refused. Read the change and the result, or use a larger model for real work.
+- Pictures, chats and agents take turns, because they do not fit into 16 GB together. In tests a picture took about 22 seconds, a GIF about one minute, and a video about seven minutes. The rest of the app waits during that time.
+- Safari, iPhones and Windows were not tested.
+- The desktop app is signed only for this Mac. To give it to others, it needs a paid Apple Developer account for signing and notarization. Passkeys may not work in its window, because Apple ties them to such an account. The password works.
+- The extension is a file on this Mac. The marketplace needs a publisher account.

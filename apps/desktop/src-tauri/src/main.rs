@@ -1,0 +1,275 @@
+//! The desktop app: a window around the engine on this computer. The page in it is the same web app as in the browser,
+//! and it gets no access to Tauri, so it can do nothing here that it could not do in a browser.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use std::{
+    fs::OpenOptions,
+    io::{Read, Write},
+    net::TcpStream,
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use tauri::{
+    AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    menu::{Menu, MenuItem},
+    tray::TrayIconBuilder,
+    webview::{DownloadEvent, NewWindowResponse},
+};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+
+/// The engine, when this app started it. One that ran before stays running after.
+struct Engine(Mutex<Option<Child>>);
+
+fn port() -> u16 {
+    std::env::var("EMINENT_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(5310)
+}
+fn ready() -> bool {
+    let ask = || -> std::io::Result<bool> {
+        let mut c = TcpStream::connect_timeout(
+            &([127, 0, 0, 1], port()).into(),
+            Duration::from_millis(300),
+        )?;
+        c.set_read_timeout(Some(Duration::from_secs(2)))?;
+        write!(
+            c,
+            "GET /readyz HTTP/1.1\r\nHost: localhost:{}\r\nConnection: close\r\n\r\n",
+            port()
+        )?;
+        let mut head = [0; 12];
+        c.read_exact(&mut head)?;
+        Ok(&head == b"HTTP/1.1 200")
+    };
+    ask().unwrap_or(false)
+}
+fn data(app: &AppHandle) -> tauri::Result<PathBuf> {
+    Ok(match std::env::var_os("EMINENT_DATA") {
+        Some(d) => PathBuf::from(d),
+        None => app.path().home_dir()?.join(".local/share/eminent"),
+    })
+}
+fn start(app: &AppHandle) -> Result<Child, Box<dyn std::error::Error>> {
+    let inside = app.path().resource_dir()?;
+    let data = data(app)?;
+    std::fs::create_dir_all(&data)?;
+    let log = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(data.join("engine.log"))?;
+    // A program that starts from the Dock gets a very short PATH. Agents need git and the tools of the person.
+    let path = format!(
+        "/opt/homebrew/bin:/usr/local/bin:{}",
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into())
+    );
+    Ok(Command::new(inside.join("engine/eminent"))
+        .arg("serve")
+        .env("PATH", path)
+        .env("EMINENT_WEB", inside.join("web"))
+        .env("EMINENT_OWNED", "1") // it ends when this pipe closes
+        .stdin(Stdio::piped())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()?)
+}
+fn ours(u: &Url) -> bool {
+    u.scheme() == "http" && u.host_str() == Some("localhost") && u.port() == Some(port())
+}
+/// Other websites open in the browser of the person, not in this window.
+fn outside(u: &Url) {
+    if matches!(u.scheme(), "http" | "https" | "mailto") {
+        let _ = Command::new("open").arg(u.as_str()).spawn();
+    }
+}
+fn window(app: &AppHandle, works: bool) -> tauri::Result<()> {
+    let at = if works {
+        WebviewUrl::External(
+            format!("http://localhost:{}/app/", port())
+                .parse()
+                .expect("address"),
+        )
+    } else {
+        WebviewUrl::App("index.html".into())
+    };
+    WebviewWindowBuilder::new(app, "main", at)
+        .title("EminentAI")
+        .inner_size(1200.0, 820.0)
+        .min_inner_size(380.0, 560.0)
+        .on_navigation(|u| {
+            let inside = ours(u) || matches!(u.scheme(), "tauri" | "about" | "blob");
+            if !inside {
+                outside(u);
+            }
+            inside
+        })
+        .on_new_window(|u, _| {
+            // Buffer and other sign-ins, sources of an answer, and shared links
+            outside(&u);
+            NewWindowResponse::Deny
+        })
+        .on_download(|view, e| {
+            if let DownloadEvent::Requested { destination, .. } = e
+                && let Ok(dir) = view.path().download_dir()
+            {
+                *destination = free(dir, destination);
+            }
+            true
+        })
+        .build()?;
+    Ok(())
+}
+/// A name in the folder that no file has yet.
+fn free(dir: PathBuf, wanted: &std::path::Path) -> PathBuf {
+    let part = |x: Option<&std::ffi::OsStr>, or: &str| {
+        x.map_or(or.to_string(), |x| x.to_string_lossy().into_owned())
+    };
+    let (stem, end) = (
+        part(wanted.file_stem(), "download"),
+        part(wanted.extension(), ""),
+    );
+    let dot = if end.is_empty() { "" } else { "." };
+    (1..)
+        .map(|n| {
+            let n = if n == 1 {
+                String::new()
+            } else {
+                format!(" {n}")
+            };
+            dir.join(format!("{stem}{n}{dot}{end}"))
+        })
+        .find(|p| !p.exists())
+        .expect("a free name")
+}
+fn show(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+/// The keys that show and hide the window from anywhere. The file `desktop.shortcut` in the data folder can hold other
+/// keys, such as `Cmd+Shift+E`, or the word `off`.
+fn shortcut(chosen: Option<&str>) -> Result<Option<Shortcut>, String> {
+    match chosen.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(Some(Shortcut::new(
+            Some(Modifiers::CONTROL | Modifiers::ALT),
+            Code::KeyE,
+        ))),
+        Some(s) if s.eq_ignore_ascii_case("off") => Ok(None),
+        // Keys without a modifier would be taken away from every other program.
+        Some(s) => match s.parse::<Shortcut>() {
+            Ok(k) if !k.mods.is_empty() => Ok(Some(k)),
+            _ => Err(format!("The shortcut {s} is not usable.")),
+        },
+    }
+}
+fn listen(app: &AppHandle) {
+    let chosen = data(app)
+        .ok()
+        .and_then(|d| std::fs::read_to_string(d.join("desktop.shortcut")).ok());
+    let done = shortcut(chosen.as_deref()).and_then(|k| {
+        let Some(k) = k else { return Ok(()) };
+        app.global_shortcut()
+            .on_shortcut(k, |app, _, e| {
+                if e.state != ShortcutState::Pressed {
+                    return;
+                }
+                let front = app
+                    .get_webview_window("main")
+                    .filter(|w| w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false));
+                match front {
+                    Some(w) => {
+                        let _ = w.hide();
+                    }
+                    None => show(app),
+                }
+            })
+            .map_err(|e| e.to_string())
+    });
+    match done {
+        Ok(()) => eprintln!("The shortcut is ready."),
+        Err(e) => eprintln!("The shortcut was not set: {e}"), // another program may use these keys
+    }
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .setup(|app| {
+            let h = app.handle();
+            let mut works = ready();
+            if !works {
+                match start(h) {
+                    Ok(child) => {
+                        app.manage(Engine(Mutex::new(Some(child))));
+                        let begun = Instant::now();
+                        while !works && begun.elapsed() < Duration::from_secs(20) {
+                            std::thread::sleep(Duration::from_millis(100));
+                            works = ready();
+                        }
+                    }
+                    Err(e) => eprintln!("The engine did not start: {e}"),
+                }
+            }
+            window(h, works)?;
+            listen(h);
+            let open = MenuItem::with_id(h, "open", "Open EminentAI", true, None::<&str>)?;
+            let quit = MenuItem::with_id(h, "quit", "Quit", true, None::<&str>)?;
+            TrayIconBuilder::new()
+                .icon(app.default_window_icon().expect("icon").clone())
+                .tooltip("EminentAI")
+                .menu(&Menu::with_items(h, &[&open, &quit])?)
+                .on_menu_event(|app, e| match e.id().as_ref() {
+                    "open" => show(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+            Ok(())
+        })
+        .on_window_event(|w, e| {
+            // Closing the window keeps the engine for jobs, the browser and the editor. Quit ends it.
+            if let WindowEvent::CloseRequested { api, .. } = e {
+                api.prevent_close();
+                let _ = w.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("the app could not start")
+        .run(|app, e| match e {
+            RunEvent::Reopen { .. } => show(app),
+            RunEvent::Exit => {
+                let Some(engine) = app.try_state::<Engine>() else {
+                    return;
+                };
+                let Some(mut child) = engine.0.lock().unwrap().take() else {
+                    return;
+                };
+                // A polite end first, so that running work can stop properly.
+                let _ = Command::new("kill").arg(child.id().to_string()).status();
+                let begun = Instant::now();
+                while begun.elapsed() < Duration::from_secs(5) {
+                    if matches!(child.try_wait(), Ok(Some(_))) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                let _ = child.kill();
+            }
+            _ => {}
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_shortcut_can_be_chosen() {
+        assert!(shortcut(None).unwrap().is_some());
+        assert_eq!(shortcut(Some("off\n")), Ok(None));
+        assert_ne!(shortcut(Some("Cmd+Shift+E")), shortcut(None));
+        assert!(shortcut(Some("E")).is_err() && shortcut(Some("nonsense+")).is_err());
+    }
+}

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Carousel Studio · EminentAI</title>
+<style>
+  :root { color-scheme: light; font: 16px system-ui, sans-serif; color: #182d27; background: #f3f4ee; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; padding: 30px 24px 56px; max-width: 1220px; }
+  header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #cdd4cb; padding-bottom: 18px; }
+  h1 { font: 500 clamp(2rem, 5vw, 3.6rem) Georgia, serif; letter-spacing: -.045em; margin: 0; }
+  h2 { font: 500 1.4rem Georgia, serif; margin: 0 0 12px; }
+  a { color: #265742; }
+  main { display: grid; grid-template-columns: minmax(280px, 390px) minmax(0, 1fr); gap: 32px; margin-top: 24px; align-items: start; }
+  section { background: #fff; border: 1px solid #dce1d8; border-radius: 16px; padding: 20px; }
+  form, #edit { display: grid; gap: 12px; }
+  #edit { margin-top: 20px; border-top: 1px solid #dce1d8; padding-top: 18px; }
+  label { display: grid; gap: 5px; font-size: .87rem; font-weight: 650; }
+  select, textarea, input, button { font: inherit; border: 1px solid #bdc9bf; border-radius: 8px; padding: 8px 10px; color: inherit; background: #fff; }
+  textarea { width: 100%; resize: vertical; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .55; cursor: default; }
+  input[type=color] { width: 56px; height: 40px; padding: 4px; }
+  button[type=submit] { background: #265742; color: #fff; border-color: #265742; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .row > label { flex: 1; }
+  .help, #status { font-size: .86rem; margin: 0; }
+  #status { min-height: 1.4em; }
+  #preview { display: block; width: min(100%, 440px); height: auto; margin: 18px auto; border: 1px solid #dce1d8; }
+  #slides button[aria-current=true] { background: #265742; color: #fff; border-color: #265742; }
+  #downloads { margin-bottom: 0; }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; gap: 16px; } }
+</style>
+</head>
+<body>
+<header><h1>Carousel Studio</h1><a href="/app/create">Back to the app</a></header>
+<main>
+  <section aria-label="Draft and edit">
+    <h2>Draft slides</h2>
+    <form id="draft">
+      <label>Source<select id="source"><option value="brief">My brief or source notes</option><option value="news">Trending news · Google Trends</option><option value="x">X trends · configured location</option></select></label>
+      <label id="brief-label">Brief<textarea id="brief" rows="5" maxlength="4096" placeholder="Topic, audience and key points. Paste your notes if starting from a social post."></textarea></label>
+      <label id="reference-label">Reference link (optional)<input id="reference" type="url" placeholder="https://www.instagram.com/p/…"></label>
+      <div class="row">
+        <label>Slides<select id="count"><option>2</option><option>3</option><option>4</option><option selected>5</option><option>6</option></select></label>
+        <label id="model-label">Chat model<select id="model"><option value="">Default model</option></select></label>
+      </div>
+      <div class="row"><button id="generate" type="submit">Generate draft</button><button id="blank" type="button">Start with blank slides</button><button id="cancel" type="button" hidden>Stop</button></div>
+      <p id="status" role="status"></p>
+    </form>
+    <div id="edit" hidden>
+      <h2>Edit this slide</h2>
+      <label>Title<input id="title" maxlength="120"></label>
+      <label>Body<textarea id="body" rows="4" maxlength="550"></textarea></label>
+      <a id="source-link" target="_blank" rel="noopener noreferrer" hidden>Open original source</a>
+    </div>
+  </section>
+  <section aria-label="Theme and preview">
+    <div class="row">
+      <label>Theme<select id="theme"><option value="editorial">Editorial</option><option value="notebook">Lined notebook</option><option value="midnight">Midnight</option><option value="minimal">Minimal</option></select></label>
+      <label>Accent<input id="accent" type="color"></label>
+      <label>Background<input id="background" type="color"></label>
+    </div>
+    <canvas id="preview" width="1080" height="1350" aria-label="Carousel slide preview"></canvas>
+    <div class="row" id="slides" aria-label="Slides"></div>
+    <div class="row" style="margin-top:12px"><button id="prepare" type="button" disabled>Prepare PNG downloads</button><button id="copy" type="button" disabled>Copy caption &amp; sources</button></div>
+    <ul id="downloads" aria-label="Slide downloads"></ul>
+  </section>
+</main>
+<script src="studio.js" defer></script>
+</body>
+</html>
