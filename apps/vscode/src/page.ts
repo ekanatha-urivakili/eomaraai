@@ -128,7 +128,7 @@ textarea:focus-visible{outline:0} /* the frame around it shows the focus */
       <button id="add" type="button" class="icon-btn" title="Add files and options" aria-label="Add files and options" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
       <button id="mode" type="button" class="dd" title="How Eomara AI works" aria-label="Mode: Chat" aria-haspopup="menu" aria-expanded="false"><span>Chat</span><svg class="sm" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
       <button id="model" type="button" class="dd" title="Model" aria-label="Model" aria-haspopup="menu" aria-expanded="false"><span>Default model</span><svg class="sm" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
-      <button id="effort" type="button" class="dd" title="Effort" aria-label="Effort" aria-haspopup="menu" aria-expanded="false" hidden><span>Auto</span><svg class="sm" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+      <button id="effort" type="button" class="dd" title="Effort" aria-label="Effort" aria-haspopup="menu" aria-expanded="false" hidden><span>Effort</span><svg class="sm" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
       <span class="grow"></span>
       <span id="micTime" class="mic-time" hidden>0:00</span>
       <button id="mic" type="button" class="icon-btn" title="Dictate" aria-label="Dictate"><svg class="rest" viewBox="0 0 16 16"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25"/><path d="M3.25 7.5a4.75 4.75 0 0 0 9.5 0M8 12.25v2"/></svg><svg class="stop" viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor" stroke="none"/></svg><svg class="wait" viewBox="0 0 16 16"><path d="M8 2.5A5.5 5.5 0 1 1 2.5 8"/></svg></button>
@@ -322,7 +322,7 @@ addEventListener('message',({data:m})=>{
     $('model').firstElementChild.textContent=(model||defaultModel||'Default model').replace(/^(anthropic|openai|gemini)\\//,'');
     $('model').title='Model: '+(model||(defaultModel?'default, '+defaultModel:'default'));$('model').setAttribute('aria-label',$('model').title);
     const level=levels.filter((l)=>LEVELS.indexOf(l[0])<=LEVELS.indexOf(effort)).pop()||levels[0];
-    $('effort').hidden=!levels.length;$('effort').firstElementChild.textContent=effort&&level?level[1]:'Auto';$('effort').setAttribute('aria-label','Effort: '+(effort&&level?level[1]:'as set in the app'));
+    $('effort').hidden=!levels.length;$('effort').firstElementChild.textContent=effort&&level?level[1]:'Effort';$('effort').setAttribute('aria-label','Effort: '+(effort&&level?level[1]:'as set in the app'));
     chips();
     $('mic').title=voiceReady?'Dictate':'Dictate (Whisper is not set up yet)';
     $('plan').hidden=!m.plan;
