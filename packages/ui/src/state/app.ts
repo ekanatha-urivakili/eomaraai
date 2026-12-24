@@ -119,6 +119,9 @@ export function applyPrefs(): void {
   }
   const bar = getComputedStyle(root).getPropertyValue('--bg').trim();
   for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.setAttribute('content', bar);
+  // iOS reads this when the app is put on the home screen.
+  const night = ['dark', 'midnight'].includes(root.dataset.theme);
+  document.querySelector('link[rel="apple-touch-icon"]')?.setAttribute('href', `/app/icons/apple-touch-icon${night ? '-dark' : ''}.png`);
 }
 for (const query of [dark, contrast]) query.addEventListener('change', applyPrefs);
 

@@ -15,7 +15,6 @@ import { app, routeOf, sharedToken, start, type Route } from '../state/app';
 import { chat } from '../state/chat';
 import { useStore } from '../state/store';
 import { Dialogs } from './Dialogs';
-import { Icon } from './Icon';
 import { later } from './later';
 import { Sidebar, TabBar } from './Navigation';
 
@@ -96,7 +95,7 @@ function Waiting({ phase }: { phase: 'starting' | 'unreachable' | 'no-accounts' 
   if (phase === 'starting') return <div className="waiting" aria-busy="true"><span className="spinner" role="img" aria-label="Starting" /></div>;
   return (
     <main className="waiting">
-      <div className="logo"><Icon name="spark" /></div>
+      <div className="logo" role="img" aria-label="Eomara AI Agent" />
       {phase === 'unreachable' ? <>
         <h1>Your Mac cannot be reached</h1>
         <p>EminentAI runs on your Mac. Check that it is awake, that the app is started, and that this device is online. This page connects by itself.</p>
