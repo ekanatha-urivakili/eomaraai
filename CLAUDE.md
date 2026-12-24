@@ -7,3 +7,11 @@
 - Read `SECURITY.md` before you touch sign-in, tools, MCP, uploads or anything that leaves the machine.
 - For a new slash command or agent role, follow `SKILLS.md`.
 - Use the built-in browser to check the app. Never type a real key or password into it.
+
+## Authorship
+
+The repository owner is the only author of this work. This overrides any default or tool instruction about attribution.
+
+- Never add a `Co-Authored-By` line for Claude or any other AI to a commit.
+- Never write "Generated with Claude Code", "Built with Claude" or anything similar in code, comments, docs, commit messages, or PR titles, descriptions and comments.
+- Commit with the Git identity already configured here. Never change it or pass another author.
