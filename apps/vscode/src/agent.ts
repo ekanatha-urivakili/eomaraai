@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
 import { api, model } from './engine';
 import type { Folder, Reviews } from './review';
 
-export type Mode = 'ask' | 'edits' | 'plan';
+export type Mode = 'ask' | 'edits' | 'plan' | 'auto' | 'turbo';
 interface Pending { step_id: string; tool: string; args: Record<string, unknown>; action_digest: string; reason: string }
 export interface Run { id: string; state: string; mode: Mode; goal: string; final_answer?: string; halt_reason?: string; pending_approval?: Pending; steps: { seq: number; tool: string; args: Record<string, unknown>; decision: string }[] }
 
@@ -30,7 +30,7 @@ export class Agent implements vscode.Disposable {
   dispose() { this.registered.dispose(); }
   get busy() { return this.going; }
 
-  async start(goal: string, mode: Mode): Promise<Run | undefined> {
+  async start(goal: string, mode: Mode, files?: { name: string; text: string }[]): Promise<Run | undefined> {
     if (this.going) return;
     this.going = true;
     this.show();
@@ -38,13 +38,22 @@ export class Agent implements vscode.Disposable {
       this.folder = await this.reviews.folder();
       if (!this.folder || (mode !== 'plan' && !(await this.reviews.allowChanges(this.folder)))) return;
       await vscode.workspace.saveAll(false);
-      this.run = await api<Run>('/api/agent/runs', 'POST', { agent: 'engineer', goal, mode, model: model(), folder: this.folder.id, parent: this.run?.id });
+      this.run = await api<Run>('/api/agent/runs', 'POST', {
+        agent: 'engineer',
+        goal,
+        mode,
+        model: model(),
+        folder: this.folder.id,
+        parent: this.run?.id,
+        ...(files?.length ? { files } : {}),
+      });
       let shown = '';
+      const pollMs = mode === 'turbo' ? 250 : mode === 'auto' ? 450 : 700;
       while (!['done', 'halted'].includes(this.run.state)) {
         this.show();
         const p = this.run.pending_approval;
         if (p && p.step_id !== shown) { shown = p.step_id; await this.diff().catch(() => {}); }
-        await new Promise((next) => setTimeout(next, 700));
+        await new Promise((next) => setTimeout(next, pollMs));
         this.run = await api<Run>(`/api/agent/runs/${this.run.id}`);
       }
       return this.run;

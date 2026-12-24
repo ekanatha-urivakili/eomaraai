@@ -64,7 +64,7 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 
 - **Local-First by Default** — Runs on Ollama + SQLite with zero external infrastructure. Single-lane GPU/memory scheduling (`Llm::take_lane`) keeps chat, agents, reviews, and media generation smooth on a 16 GB Mac.
 - **Autonomous Coding Agents** — Role-scoped agents with step limits, tree-sitter symbol awareness (Rust, TypeScript, JavaScript, Python, Go), exact diff approval before any write, macOS `sandbox-exec` command sandboxing, and one-click Undo checkpoints.
-- **Three Ways to Work** — Ask first, Accept edits, or Plan first. Tasks run side by side, in a separate git worktree if you like, on a schedule, or from VS Code.
+- **Five Ways to Work** — **Ask first**, **Accept edits**, **Plan first**, **Auto** (autonomous edits + safe sandboxed commands), and **Turbo** (fastest direct autonomous execution). Tasks run side by side, in a separate git worktree if you like, on a schedule, in VS Code, or from the CLI.
 - **Models for Each Kind of Work** — Download Ollama models in the app, and choose one each for coding, code review, thinking and architecture.
 - **Line-Pinned AI Code Review** — Reviews git diffs against real changed lines, applies verified fixes with undo checkpoints, and exports SARIF.
 - **Create Studio** — Local image generation, style transfer, remixing, looping GIFs, short videos, readable text cards, and **Carousel Studio** for Instagram slides (with optional Buffer publishing).
@@ -76,39 +76,65 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 
 ## 🎬 Feature Showcase
 
-### 💬 AI Chat, Streaming, Thinking & Live Diagrams (Web)
+### 💬 AI Chat, Streaming, Thinking & Live Diagrams (Web — Light & Dark)
 Stream answers with collapsible reasoning traces, syntax-highlighted code blocks, live Mermaid & draw.io architecture diagrams, branching/regeneration, document & image attachments, voice dictation, and semantic search.
 
 <p align="center">
-  <img src="docs/assets/web-chat.gif" alt="Eomara AI Web Chat, Thinking and Mermaid Diagrams" width="820" />
+  <img src="docs/assets/web-chat.gif" alt="Eomara AI Web Chat, Thinking and Mermaid Diagrams in Light and Dark themes" width="820" />
 </p>
 
-### 🤖 Autonomous Coding Agents with Diff Approvals (Web)
-Grant explicit read or read/write access to specific project folders in Space. Agents inspect code, propose exact file diffs for your approval before touching disk, run commands inside macOS `sandbox-exec`, and record checkpoints you can undo at any time.
+### 🤖 Autonomous Coding Agents with Auto, Turbo & Diff Approvals (Web — Light & Dark)
+Grant explicit read or read/write access to specific project folders in Space. Run in **Ask**, **Accept edits**, **Plan**, **Auto**, or **Turbo** mode — with macOS `sandbox-exec` command sandboxing and one-click Undo checkpoints.
 
 <p align="center">
-  <img src="docs/assets/web-agents.gif" alt="An agent in Eomara AI writes a plan and carries it out" width="820" />
+  <img src="docs/assets/web-agents.gif" alt="Autonomous coding agents in Eomara AI with Auto and Turbo modes in Light and Dark themes" width="820" />
 </p>
 
-### 🔍 AI Code Review & One-Click Fix (Web)
+### 🔍 AI Code Review & One-Click Fix (Web — Light & Dark)
 Review uncommitted changes or branch diffs with findings pinned strictly to real diff lines. Apply suggested fixes in one click and roll back anytime from the checkpoint list.
 
 <p align="center">
-  <img src="docs/assets/web-code-review.gif" alt="Code review in Eomara AI, with a finding of a local model" width="820" />
+  <img src="docs/assets/web-code-review.gif" alt="Code review in Eomara AI in Light and Dark themes" width="820" />
 </p>
 
-### 🎨 Create Studio & Carousel Studio (Web)
+### 🎨 Create Studio & Carousel Studio (Web — Light & Dark)
 Generate pictures, style transfers, remixes, looping GIFs, and portrait videos locally — or draft, theme, edit, and export 1080×1350 slide decks in Carousel Studio.
 
 <p align="center">
-  <img src="docs/assets/web-create.gif" alt="Eomara AI Create Studio and Carousel Studio" width="820" />
+  <img src="docs/assets/web-create.gif" alt="Eomara AI Create Studio and Carousel Studio in Light and Dark themes" width="820" />
 </p>
 
-### 🔌 Space, MCP Tool Servers, Models & Themes (Web)
+### 🔌 Space, MCP Tool Servers, Models & Themes (Web — Light, Dark & Midnight)
 Manage project folders and documents in **Space**, connect **MCP Tool Servers**, configure local & cloud models, and customize appearance across Light, Dark, Midnight, Sepia, and High-Contrast themes.
 
 <p align="center">
   <img src="docs/assets/web-space-mcp.gif" alt="Eomara AI Space, MCP Tool Servers and Themes" width="820" />
+</p>
+
+### 🖥 Desktop App (macOS & Windows — Light & Dark)
+Native Tauri desktop wrapper around `eomarad` with the full local-first chat, autonomous agents (**Auto** & **Turbo**), code review, and creative studio experience.
+
+<p align="center">
+  <img src="docs/assets/desktop-app.gif" alt="Eomara AI Desktop App in Light and Dark themes" width="820" />
+</p>
+
+### 🧩 VS Code Extension (Light+ & Dark+)
+An Antigravity-style AI sidebar right inside VS Code with:
+- **Inline Model Selector** — switch between local Ollama models and configured cloud models (`anthropic/`, `openai/`, `gemini/`) without leaving the sidebar
+- **File & Image Uploads** — attach files or images via `+`, drag-and-drop, clipboard paste, or `@` workspace mentions (secret files like `.env` and `*.pem` are automatically blocked)
+- **Execution Modes** — **Chat** (with collapsible **Think** traces), **Auto** (autonomous edits + safe sandboxed commands), **⚡ Turbo** (fastest direct execution), **Plan**, and **Ask**
+- **Local Voice Input (`🎤`)** — dictate prompts using local open-source **whisper.cpp** via `/api/voice/transcriptions`
+- **Inline Code Review** — line-pinned findings, Problems panel diagnostics, one-click suggested fix, and side-by-side proposed diffs
+
+<p align="center">
+  <img src="docs/assets/vscode-extension.gif" alt="Eomara AI VS Code Extension in Dark+ and Light+ themes" width="820" />
+</p>
+
+### ⌨️ CLI & Interactive Terminal TUI (Dark & Light)
+Everything the VS Code extension does — autonomous coding (`--mode auto` / `--mode turbo`), interactive TUI (`eomara chat` with `/auto`, `/turbo`, `/attach`, `/think`, `/review`, `/model`), AI code review (`eomara review`), undo checkpoints (`eomara undo`), and MCP serving (`eomara mcp-serve`) — right from your terminal.
+
+<p align="center">
+  <img src="docs/assets/cli-tui.gif" alt="Eomara AI CLI Setup and Interactive TUI in Dark and Light themes" width="820" />
 </p>
 
 ---
@@ -145,19 +171,64 @@ cd eomaraai
 
 Open **[http://localhost:5310/app/](http://localhost:5310/app/)** — the first account you register becomes the administrator. All local data lives in `~/.local/share/eomara`.
 
+### CLI Setup & Usage (Full VS Code Extension Parity)
+
+Install the `eomara` command on your `PATH` and optionally authorize the current project folder in one command:
+
+```bash
+bash scripts/setup-cli.sh --folder . --write
+```
+
+Or run `eomara setup` directly if you already built the binary:
+
+```bash
+./target/release/eomara setup --folder . --write
+export PATH="$HOME/.local/bin:$PATH"   # add to ~/.zshrc or ~/.bashrc
+```
+
+Once set up (with `./start.sh` or `eomara serve` running), use the CLI for the exact same workflows as the VS Code extension:
+
+```bash
+# Interactive Terminal TUI (chat, /auto, /turbo, /attach, /think, /review, /model, /mode)
+eomara chat
+
+# Run the coding agent autonomously (Auto or Turbo mode)
+eomara ask --agent engineer --mode auto "Add unit tests for auth.rs and run cargo test"
+eomara ask --agent engineer --mode turbo "Fix clippy warnings across the workspace"
+
+# Plan-only mode (read-only, no edits)
+eomara ask --agent engineer --mode plan "Refactor the database layer"
+
+# Review uncommitted, staged, or branch git changes
+eomara review
+eomara review --staged
+eomara review --base main --strict
+
+# Roll back the last agent edit
+eomara undo --list
+eomara undo
+
+# Manage project folders, models, MCP tool servers, and diagnostics
+eomara folder add /path/to/project --write
+eomara models
+eomara mcp list
+eomara doctor
+```
+
 ### Additional Interfaces
 
 | Interface | Command |
 |---|---|
-| **Terminal TUI** | `./target/release/eomara chat` |
-| **Health Diagnostics** | `./target/release/eomara doctor` |
-| **CLI Code Review** | `./target/release/eomara review` |
-| **MCP Server (for other editors)** | `./target/release/eomara mcp-serve --folder /path/to/project` |
+| **CLI Setup** | `bash scripts/setup-cli.sh --folder . --write` |
+| **Terminal TUI** | `eomara chat` |
+| **Health Diagnostics** | `eomara doctor` |
+| **CLI Code Review** | `eomara review` |
+| **MCP Server (for other editors)** | `eomara mcp-serve --folder /path/to/project` |
 | **Desktop App (Tauri)** | `sh apps/desktop/build.sh && open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"` |
 | **VS Code Extension** | `code --install-extension apps/vscode/eomara.vsix` |
 | **Installers (`.dmg` on a Mac, setup `.exe` on Windows)** | [Download](#-download), or build them with `sh apps/desktop/build.sh` |
-| **Agent in the Terminal** | `./target/release/eomara ask --agent engineer --mode plan "Add a dark theme"` |
-| **Local Picture & Voice Engines** | `bash scripts/engines.sh` |
+| **Agent in the Terminal (Auto / Turbo / Plan)** | `eomara ask --agent engineer --mode auto "Add a dark theme"` |
+| **Local Picture & Voice Engines (Whisper)** | `bash scripts/engines.sh` |
 
 ---
 
@@ -258,6 +329,24 @@ npm run e2e
 - [SECURITY.md](SECURITY.md) — Security model, threat boundaries, and hardening details
 - [OBSERVABILITY.md](OBSERVABILITY.md) — OpenTelemetry tracing and local diagnostics
 - [AGENTS.md](AGENTS.md) — Engineering conventions and architectural invariants
+
+---
+
+## 🙏 Open-Source Projects & Libraries
+
+Eomara AI builds on outstanding open-source software:
+
+- **[Ollama](https://ollama.com)** — Local LLM inference and model management
+- **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** — Fast local speech-to-text powering voice dictation in the Web App, PWA, and VS Code extension (`/api/voice/transcriptions`)
+- **[Axum](https://github.com/tokio-rs/axum) & [Tokio](https://tokio.rs)** — High-performance async Rust HTTP/SSE server
+- **[SQLite](https://www.sqlite.org/) (`rusqlite`)** — Embedded single-file local database
+- **[Tree-sitter](https://tree-sitter.github.io/tree-sitter/)** — AST symbol parsing for Rust, TypeScript, JavaScript, Python, and Go
+- **[Model Context Protocol (`rmcp`)](https://modelcontextprotocol.io)** — Standard tool-server client & server protocol
+- **[Ratatui](https://ratatui.rs) & [Crossterm](https://github.com/crossterm-rs/crossterm)** — Interactive terminal UI (`eomara chat`)
+- **[React 19](https://react.dev) & [Vite](https://vite.dev)** — Web App and iOS/Desktop PWA frontend
+- **[Tauri](https://tauri.app)** — Native macOS and Windows desktop app wrapper
+- **[Mermaid](https://mermaid.js.org)** — Live architecture and sequence diagram rendering
+- **[Playwright](https://playwright.dev) & [Vitest](https://vitest.dev)** — End-to-end browser and unit testing
 
 ---
 

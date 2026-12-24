@@ -66,6 +66,24 @@ async function all() {
   chat.agent.forget();
   assert.equal((await chat.task('write edits.txt: x', 'edits')).state, 'done', chat.error);
   assert.equal(existsSync(made.replace('made', 'edits')), true);
+  chat.agent.forget();
+  assert.equal((await chat.task('write auto.txt: x', 'auto')).state, 'done', chat.error);
+  assert.equal(existsSync(made.replace('made', 'auto')), true);
+  chat.agent.forget();
+  assert.equal((await chat.task('write turbo.txt: x', 'turbo')).state, 'done', chat.error);
+  assert.equal(existsSync(made.replace('made', 'turbo')), true);
+
+  // Model catalog refresh and file attachment handling (including secret file blocking).
+  const catalog = await chat.refreshModels();
+  assert.ok(catalog.models.length >= 1, 'models loaded from engine');
+  chat.addAttachments([
+    { name: 'extra.ts', kind: 'file', text: 'export const x = 1;' },
+    { name: '.env.local', kind: 'file', text: 'SECRET=123' },
+  ]);
+  assert.deepEqual(chat.attachments.map((a) => a.name), ['extra.ts'], 'secret attachments are filtered out');
+  await chat.ask('check attached file', false);
+  assert.deepEqual(chat.messages.at(-2).files.map((f) => f.name), ['extra.ts']);
+  assert.equal(chat.attachments.length, 0, 'attachments clear after send');
 
   await vscode.commands.executeCommand('eomara.app');
   const tabs = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs).map((t) => t.label);

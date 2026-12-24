@@ -155,8 +155,8 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
         return Err(bad("The goal must have 1 to 8000 characters."));
     }
     let mode = match b.0["mode"].as_str().unwrap_or("ask") {
-        m @ ("ask" | "edits" | "plan") => m.to_string(),
-        _ => return Err(bad("The mode must be ask, edits or plan.")),
+        m @ ("ask" | "edits" | "plan" | "auto" | "turbo") => m.to_string(),
+        _ => return Err(bad("The mode must be ask, edits, plan, auto or turbo.")),
     };
     if app.runs.of(user) >= 4 {
         return Err(ApiError::new(
@@ -206,6 +206,14 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
         );
     }
     check_cloud(f.as_ref(), &model.name)?;
+    let mut attached = Vec::new();
+    for f in b.0["files"].as_array().into_iter().flatten().take(10) {
+        let name = s(&f["name"]);
+        let text = s(&f["text"]);
+        if !name.is_empty() && !text.is_empty() {
+            attached.push((name, clip(&text, 16_000)));
+        }
+    }
     let id = new_id();
     let main = f
         .as_ref()
@@ -245,6 +253,7 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
             mode,
             turns,
             tainted,
+            attached,
         },
         cancel,
     ));
@@ -260,6 +269,7 @@ struct Task {
     mode: String,
     turns: Vec<Msg>,
     tainted: bool,
+    attached: Vec<(String, String)>,
 }
 pub async fn cancel(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
     view(&app, &u.id, &id)?;
@@ -462,6 +472,10 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
     }
     if task.mode == "plan" {
         system.push_str("\nYou are planning only, and you cannot change anything. Read what matters first. Then answer with a plan that the person can approve: the goal in one sentence, numbered steps with the paths they touch, how to check the result, and open questions. No code longer than a few lines.");
+    } else if task.mode == "auto" {
+        system.push_str("\nYou are running in Auto mode: file edits and safe sandboxed commands run automatically. Work autonomously end-to-end, verify your changes with tests or checks, and summarize what you changed.");
+    } else if task.mode == "turbo" {
+        system.push_str("\nYou are running in Turbo mode: prioritize speed and direct execution. Batch reads and edits, run verification commands directly, and give a concise final summary.");
     }
     if !hub.failed.is_empty() {
         system.push_str(&format!(
@@ -476,13 +490,17 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
         ));
     }
     let mut messages = task.turns.clone();
-    let files = f
+    let mut files = f
         .map(|f| crate::work::mentioned(goal, f))
         .unwrap_or_default();
+    for (name, text) in &task.attached {
+        files.push_str(&crate::guard::wrap_untrusted(name, text));
+        files.push('\n');
+    }
     messages.push(Msg::user(if files.is_empty() {
         goal.clone()
     } else {
-        format!("{goal}\n\nThe files that are named with an @:\n{files}")
+        format!("{goal}\n\nAttached or referenced files:\n{files}")
     }));
     let (mut seq, mut tainted, mut same): (i64, bool, HashMap<String, u32>) =
         (0, task.tainted, HashMap::new());
@@ -770,14 +788,21 @@ async fn act(
         why = Some("It runs a program on this computer. This system has no fence for it, so it can reach your other files and the network.".into());
     }
     let mut forced = false;
-    // The person let this run edit by itself. That ends when text from outside is in it, and it never covers files that start programs.
-    let alone = change
-        && task.mode == "edits"
+    let starts = plan.as_ref().zip(f).is_some_and(|((p, ..), f)| {
+        tools::starts_programs(&p.strip_prefix(&f.root).unwrap_or(p).to_string_lossy())
+    });
+    // Auto-approve safe file edits in `edits`, `auto`, and `turbo` modes (never when tainted).
+    let auto_edit = change
+        && matches!(task.mode.as_str(), "edits" | "auto" | "turbo")
         && !*tainted
-        && plan.as_ref().zip(f).is_some_and(|((p, ..), f)| {
-            !tools::starts_programs(&p.strip_prefix(&f.root).unwrap_or(p).to_string_lossy())
-        });
-    if alone {
+        && (!starts || task.mode == "turbo");
+    // Auto-approve sandboxed, non-network commands in `auto` and `turbo` modes (never when tainted or unsandboxed).
+    let auto_cmd = call.name == "run_command"
+        && matches!(task.mode.as_str(), "auto" | "turbo")
+        && !*tainted
+        && tools::sandboxed()
+        && call.args["network"].as_bool() != Some(true);
+    if auto_edit || auto_cmd {
         why = None;
     }
     if let Some(t) = remote {
@@ -1025,6 +1050,14 @@ pub async fn folder_new(State(app): State<S>, u: User, b: Body) -> R<Response> {
     } else {
         "read"
     };
+    let mut attached = Vec::new();
+    for f in b.0["files"].as_array().into_iter().flatten().take(10) {
+        let name = s(&f["name"]);
+        let text = s(&f["text"]);
+        if !name.is_empty() && !text.is_empty() {
+            attached.push((name, clip(&text, 16_000)));
+        }
+    }
     let id = new_id();
     app.db.exec("INSERT INTO folders(id,user_id,path,name,access,cloud_allowed,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(user_id,path) DO UPDATE SET access=excluded.access",
         (&id, &u.id, at.display().to_string(), at.file_name().unwrap_or_default().to_string_lossy(), access, b.0["cloud_allowed"] == true, now()))?;

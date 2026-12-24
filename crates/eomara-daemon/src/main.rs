@@ -25,6 +25,15 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Cmd {
+    /// Set up the `eomara` CLI on your PATH, check the engine, and optionally authorize a project folder
+    Setup {
+        /// Authorize a project folder for agents (e.g. `.`)
+        #[arg(long)]
+        folder: Option<PathBuf>,
+        /// Allow agents to propose/apply changes in the authorized folder
+        #[arg(long)]
+        write: bool,
+    },
     /// Start the engine and the web app
     Serve,
     /// Show whether the engine and the models are ready
@@ -47,7 +56,7 @@ enum Cmd {
         /// A file of the folder that the agent should read first. It can be given several times
         #[arg(long)]
         file: Vec<String>,
-        /// `ask` before each change, accept `edits`, or only make a `plan`. Commands always ask
+        /// `ask` before each change, accept `edits`, only `plan`, or run autonomously (`auto` / `turbo`)
         #[arg(long, value_enum, default_value = "ask")]
         mode: Mode,
         /// Work in a separate git copy, so that the folder stays as it is until you take the changes in the app
@@ -138,6 +147,8 @@ enum Mode {
     Ask,
     Edits,
     Plan,
+    Auto,
+    Turbo,
 }
 impl Mode {
     fn name(self) -> &'static str {
@@ -145,6 +156,8 @@ impl Mode {
             Mode::Ask => "ask",
             Mode::Edits => "edits",
             Mode::Plan => "plan",
+            Mode::Auto => "auto",
+            Mode::Turbo => "turbo",
         }
     }
 }
@@ -301,6 +314,9 @@ fn main() {
     }
 }
 async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
+    if let Cmd::Setup { folder, write } = cmd {
+        return setup_cli(&cfg, folder, write).await;
+    }
     if let Cmd::Doctor = cmd {
         return doctor::run(&Config::from_env()).await;
     }
@@ -344,7 +360,9 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
     }
     let api = Api::new(&cfg)?;
     match cmd {
-        Cmd::Serve | Cmd::ResetCode { .. } | Cmd::Keychain { .. } => unreachable!(),
+        Cmd::Serve | Cmd::Setup { .. } | Cmd::ResetCode { .. } | Cmd::Keychain { .. } => {
+            unreachable!()
+        }
         Cmd::Chat { folder, model } => {
             // Without a folder of agents, the chat itself still works.
             let f = match &folder {
@@ -859,4 +877,111 @@ async fn ask(api: &Api, body: Value) -> Res<()> {
             _ => tokio::time::sleep(Duration::from_millis(400)).await,
         }
     }
+}
+
+async fn setup_cli(cfg: &Config, folder: Option<PathBuf>, write: bool) -> Res<()> {
+    let exe =
+        std::env::current_exe().map_err(|e| format!("Could not locate eomara binary: {e}"))?;
+    let bin_dir = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(eomara_core::app::home)
+            .join("EomaraAI")
+            .join("bin")
+    } else {
+        eomara_core::app::home().join(".local").join("bin")
+    };
+    std::fs::create_dir_all(&bin_dir)
+        .map_err(|e| format!("Could not create {}: {e}", bin_dir.display()))?;
+    let target = bin_dir.join(if cfg!(windows) {
+        "eomara.exe"
+    } else {
+        "eomara"
+    });
+    if target != exe {
+        if target.exists() || target.symlink_metadata().is_ok() {
+            let _ = std::fs::remove_file(&target);
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&exe, &target).map_err(|e| {
+            format!(
+                "Could not link {} -> {}: {e}",
+                target.display(),
+                exe.display()
+            )
+        })?;
+        #[cfg(not(unix))]
+        std::fs::copy(&exe, &target).map_err(|e| {
+            format!(
+                "Could not copy {} -> {}: {e}",
+                exe.display(),
+                target.display()
+            )
+        })?;
+    }
+    println!("Installed CLI at: {}", target.display());
+    let on_path = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).any(|d| d == bin_dir))
+        .unwrap_or(false);
+    if !on_path {
+        if cfg!(windows) {
+            println!(
+                "Add {} to your User PATH to run `eomara` from any terminal.",
+                bin_dir.display()
+            );
+        } else {
+            println!(
+                "Add to your shell profile (~/.zshrc or ~/.bashrc):\n  export PATH=\"{}:$PATH\"",
+                bin_dir.display()
+            );
+        }
+    }
+    match Api::new(cfg) {
+        Ok(api) => match api.get("/api/health").await {
+            Ok(h) => {
+                println!(
+                    "Engine: {} (default model: {})",
+                    t(&h["status"]),
+                    t(&h["default_model"])
+                );
+                if let Some(p) = folder {
+                    let real =
+                        eomara_core::tools::real(&p).map_err(|_| "There is no such folder.")?;
+                    let res = api
+                        .post(
+                            "/api/workspace/folders",
+                            json!({
+                                "path": real,
+                                "access": if write { "write" } else { "read" },
+                                "cloud_allowed": false
+                            }),
+                        )
+                        .await?;
+                    println!(
+                        "Authorized folder ({}): {}",
+                        if write { "read/write" } else { "read-only" },
+                        t(&res["folder"]["path"])
+                    );
+                }
+            }
+            Err(_) => {
+                println!("Engine is not running yet. Start it with: eomara serve (or ./start.sh)")
+            }
+        },
+        Err(_) => {
+            println!("Engine has not been started yet. Start it with: eomara serve (or ./start.sh)")
+        }
+    }
+    println!("\nQuick commands (same capabilities as the VS Code extension):");
+    println!(
+        "  eomara folder add . --write                     # allow agents to edit this project"
+    );
+    println!(
+        "  eomara chat                                     # interactive TUI (/auto, /turbo, /attach, /review, /model)"
+    );
+    println!("  eomara ask --agent engineer --mode auto \"...\"   # autonomous coding agent");
+    println!("  eomara ask --agent engineer --mode turbo \"...\"  # fast autonomous mode");
+    println!("  eomara review                                   # AI code review on git diff");
+    println!("  eomara undo                                     # roll back the last agent edit");
+    Ok(())
 }

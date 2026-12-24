@@ -382,7 +382,10 @@ test('fits a phone: nothing covers the message box, targets are large, nothing s
   await expect(page.getByText('Line 60 of the reply.')).toBeInViewport(); // followed to the end
   const bar = (await page.locator('.tabbar').boundingBox())!;
   const composer = (await page.locator('.composer').boundingBox())!;
+  const viewportHeight = page.viewportSize()!.height;
   expect(composer.y + composer.height).toBeLessThanOrEqual(bar.y);
+  // Bottom nav sits close to the bottom edge (not floating high up as on double-safe-area bugs).
+  expect(viewportHeight - (bar.y + bar.height)).toBeLessThanOrEqual(24);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   for (const target of await page.locator('.tabbar a, .send, .chat-head button').filter({ visible: true }).all()) {
     const size = (await target.boundingBox())!;

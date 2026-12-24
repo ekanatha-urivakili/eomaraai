@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { Chat } from './chat';
-import { api, model, port } from './engine';
+import { model, port } from './engine';
 import { Reviews, type Thread } from './review';
 
 export function activate(context: vscode.ExtensionContext) {
@@ -33,11 +33,11 @@ export function activate(context: vscode.ExtensionContext) {
   });
   on('task', () => chat.fill(''));
   on('model', async () => {
-    const { models } = await api<{ models: string[] }>('/api/models');
+    const { models } = await chat.refreshModels();
     const cloud = /^(anthropic|openai|gemini)\//;
     const items = [{ label: 'Default model', description: 'as set in the app', value: '' }, ...models.map((m) => ({ label: m, description: cloud.test(m) ? 'cloud: your code is sent there' : 'on this computer', value: m }))];
     const picked = await vscode.window.showQuickPick(items, { placeHolder: `Now: ${model() ?? 'Default model'}` });
-    if (picked) { await vscode.workspace.getConfiguration('eomara').update('model', picked.value || undefined, vscode.ConfigurationTarget.Global); chat.show(); }
+    if (picked) await chat.setModel(picked.value);
   });
   on('open', () => vscode.env.openExternal(vscode.Uri.parse(`http://localhost:${port()}/app/`)));
   context.subscriptions.push(reviews, chat.agent, vscode.window.registerWebviewViewProvider('eomara.chat', chat, { webviewOptions: { retainContextWhenHidden: true } }));
