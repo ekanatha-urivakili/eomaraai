@@ -435,7 +435,7 @@ test('the bar goes down to the edge of the screen where iOS makes the page too s
 
 test('every dropdown has its arrow inside the edge', async ({ page }) => {
   await signUp(page);
-  for (const [path, dropdowns] of [['/app/agents', 'select.input'], ['/app/settings', 'select.access']] as const) {
+  for (const [path, dropdowns] of [['/app/agents', 'select.input'], ['/app/settings/appearance', 'select.access']] as const) {
     await page.goto(path);
     await expect(page.locator(dropdowns).filter({ visible: true }).first()).toBeVisible();
     for (const select of await page.locator('select.input, select.access').filter({ visible: true }).all()) {

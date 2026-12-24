@@ -6,16 +6,19 @@ import { SaveDiagram } from '../markdown/Diagram';
 import { Markdown } from '../markdown/Markdown';
 import { MenuButton } from '../shell/Dialogs';
 import { Icon, type IconName } from '../shell/Icon';
-import { app, currentModel, labelOf, toast } from '../state/app';
+import { effortName } from '../lib/effort';
+import { app, currentModel, labelOf, toast, transcriptOf } from '../state/app';
 import { answerAgain, chat, deleteMessage, editMessage, live, panel, rate, saveDiagram, showVersion, type JobState } from '../state/chat';
 import { useStore } from '../state/store';
 import { speak, voice } from '../state/voice';
 import { canBeDocument, DocumentCard, isDocument } from './Document';
+import { moreEffort } from './ModelMenu';
 
 export const MessageView = memo(function MessageView({ m, question }: { m: Message; question?: string }) {
   const [editing, setEditing] = useState(false);
   const notice = useStore(chat, (s) => s.notices[m.id]);
-  const expand = useStore(app, (s) => s.prefs.expand_thinking);
+  const view = useStore(app, (s) => transcriptOf(s.prefs));
+  const expand = view === 'thinking' || view === 'verbose';
   const save = useCallback((before: string, after: string) => saveDiagram(m.id, before, after), [m.id]);
   if (editing) return <EditBox m={m} close={() => setEditing(false)} />;
   const user = m.role === 'user';
@@ -25,7 +28,7 @@ export const MessageView = memo(function MessageView({ m, question }: { m: Messa
     <article className={'msg ' + (user ? 'user' : 'assistant')} aria-label={user ? 'You' : 'Eomara AI'}>
       {!!m.files?.length && <div className="files">{m.files.map((f, i) => (f.id ? <a key={f.id} className="file" href={'/api/files/' + f.id} target="_blank" rel="noopener"><Icon name="file" /><span>{f.name}</span></a>
         : <div key={i} className="file"><Icon name="file" /><span>{f.name}</span></div>))}</div>}
-      {!user && m.thinking && <details className="thinking" open={expand}><summary>Thinking</summary><div>{m.thinking}</div></details>}
+      {!user && m.thinking && view !== 'focus' && <details className="thinking" open={expand}><summary>Thinking</summary><div>{m.thinking}</div></details>}
       {m.content && <SaveDiagram value={save}>{user ? <div className="bubble"><Markdown text={m.content} /></div> : isDocument(m) ? <DocumentCard id={m.id} text={m.content} question={question} /> : <Markdown text={m.content} />}</SaveDiagram>}
       {note && <p className="muted small">{note}</p>}
       <Actions m={m} question={question} edit={() => setEditing(true)} />
@@ -48,7 +51,9 @@ function Actions({ m, question, edit }: { m: Message; question?: string; edit():
   const at = versions.indexOf(m.id);
   const others = (models?.models ?? []).filter((name) => name !== currentModel());
   const canRedo = !user && !busy && !(question && isMediaRequest(question)); // the chat model cannot redo a picture
-  const meta = [m.model, m.output_tokens ? m.output_tokens + ' tok' : '', m.total_ms ? (m.total_ms / 1000).toFixed(1) + 's' : ''].filter(Boolean).join(' · ');
+  const view = useStore(app, (s) => transcriptOf(s.prefs));
+  const more = canRedo && !!m.model && models?.models.includes(m.model) ? moreEffort(m.model, m.effort) : '';
+  const meta = view === 'focus' ? '' : [m.model, effortName(m.effort), m.output_tokens ? m.output_tokens + ' tok' : '', m.total_ms ? (m.total_ms / 1000).toFixed(1) + 's' : ''].filter(Boolean).join(' · ');
   return (
     <div className="actions">
       {versions.length > 1 && <span className="pager">
@@ -64,8 +69,9 @@ function Actions({ m, question, edit }: { m: Message; question?: string; edit():
         <Action icon="up" label="Good response" pressed={m.feedback === 1} onClick={() => void rate(m, 1)} />
         <Action icon="down" label="Bad response" pressed={m.feedback === -1} onClick={() => void rate(m, -1)} />
       </>}
-      {canRedo && (others.length ? <MenuButton label="Answer again" icon="refresh" items={[
+      {canRedo && (others.length || more ? <MenuButton label="Answer again" icon="refresh" items={[
         { label: 'Try again', icon: 'refresh', run: () => void answerAgain(m) },
+        ...(more ? [{ label: `Try with effort ${effortName(more)}`, icon: 'spark' as const, run: () => void answerAgain(m, m.model, more) }] : []),
         ...others.map((name) => ({ label: 'Use ' + labelOf(name), icon: 'cpu' as const, run: () => void answerAgain(m, name) })),
       ]} /> : <Action icon="refresh" label="Answer again" onClick={() => void answerAgain(m)} />)}
       <Action icon="trash" label="Delete message" disabled={sending} onClick={() => deleteMessage(m)} />
@@ -88,10 +94,11 @@ function EditBox({ m, close }: { m: Message; close(): void }) {
 
 export function LiveMessage() {
   const { text, thinking, hint, job, document: long } = useStore(live, (s) => s);
-  const expand = useStore(app, (s) => s.prefs.expand_thinking);
+  const view = useStore(app, (s) => transcriptOf(s.prefs));
+  const expand = view === 'thinking' || view === 'verbose';
   return (
     <article className="msg assistant live" aria-label="Eomara AI is replying" aria-busy="true">
-      {thinking && <details className="thinking" open={expand}><summary>Thinking</summary><div>{thinking}</div></details>}
+      {thinking && view !== 'focus' && <details className="thinking" open={expand}><summary>Thinking</summary><div>{thinking}</div></details>}
       {long ? <DocumentCard id="live" text={text} /> : text ? <Markdown text={text} /> : !job && <span className="typing" role="status" aria-label="Replying"><i /><i /><i /></span>}
       {job && <JobProgress job={job} />}
       {hint && !long && <p className="muted small" role="status">{hint}</p>}

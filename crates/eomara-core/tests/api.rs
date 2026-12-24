@@ -3474,7 +3474,7 @@ async fn a_folder_closes_when_its_time_is_over() {
     );
 
     // The time runs out while a change waits: the change is not written, and the run ends with the reason.
-    let goal = json!({ "agent": "engineer", "goal": "Change two", "folder": f });
+    let goal = json!({ "agent": "engineer", "goal": "Change two", "folder": f["id"] });
     t.replies([call(
         "write_file",
         json!({ "path": "b.txt", "content": "x" }),
@@ -3797,7 +3797,7 @@ async fn an_agent_commits_pushes_and_opens_a_pull_request() {
     ]);
     let (path, r) = t
         .task(
-            json!({ "agent": "github-engineer", "goal": "Shout", "folder": f }),
+            json!({ "agent": "github-engineer", "goal": "Shout", "folder": f["id"] }),
             "awaiting_approval",
         )
         .await;
@@ -3873,7 +3873,7 @@ async fn a_commit_is_only_what_was_shown() {
     std::fs::write(at.join("a.txt"), "shown\n").unwrap();
     std::fs::write(at.join("other.txt"), "staged by the person\n").unwrap();
     git_in(&at, &["add", "other.txt"]);
-    let goal = json!({ "agent": "github-engineer", "goal": "Commit", "folder": f });
+    let goal = json!({ "agent": "github-engineer", "goal": "Commit", "folder": f["id"] });
     let commit = |paths: Value| {
         call(
             "git_commit",
@@ -3919,8 +3919,7 @@ async fn no_mode_commits_by_itself() {
     let at = PathBuf::from(f["path"].as_str().unwrap());
     std::fs::write(at.join("a.txt"), "x\n").unwrap();
     for mode in ["edits", "auto", "turbo"] {
-        let goal =
-            json!({ "agent": "github-engineer", "goal": "Commit", "folder": f, "mode": mode });
+        let goal = json!({ "agent": "github-engineer", "goal": "Commit", "folder": f["id"], "mode": mode });
         for wish in [
             call(
                 "git_commit",
@@ -3950,7 +3949,7 @@ async fn no_mode_commits_by_itself() {
         json!({ "content": "Done." }),
     ]);
     t.task(
-        json!({ "agent": "engineer", "goal": "Add it", "folder": f, "mode": "turbo" }),
+        json!({ "agent": "engineer", "goal": "Add it", "folder": f["id"], "mode": "turbo" }),
         "done",
     )
     .await;
@@ -3965,7 +3964,7 @@ async fn a_failed_command_is_not_called_a_success() {
     let (t, _h, f, _place) = with_shop("write").await;
     let at = PathBuf::from(f["path"].as_str().unwrap());
     std::fs::write(at.join("a.txt"), "x\n").unwrap();
-    let goal = json!({ "agent": "github-engineer", "goal": "Check it", "folder": f });
+    let goal = json!({ "agent": "github-engineer", "goal": "Check it", "folder": f["id"] });
     let run = |args: Value| call("run_command", json!({ "program": "git", "args": args }));
     // The name of the program as its first argument goes back to the model, and nobody is asked.
     t.replies([
@@ -4084,7 +4083,7 @@ async fn a_pull_request_is_read_reviewed_and_commented_on() {
     ]);
     let (_, r) = t
         .task(
-            json!({ "agent": "github-engineer", "goal": "Read 7", "folder": f }),
+            json!({ "agent": "github-engineer", "goal": "Read 7", "folder": f["id"] }),
             "done",
         )
         .await;
@@ -4998,4 +4997,30 @@ async fn a_copy_gets_the_branch_name_that_the_person_chose() {
     assert!(r["branch"].as_str().unwrap().starts_with("mine/"), "{r}");
     t.ok("DELETE", &format!("{path}/worktree"), Value::Null)
         .await;
+}
+
+#[tokio::test]
+async fn shared_chats_are_listed_for_their_owner_only() {
+    let t = T::new().await;
+    let c = t.chat().await;
+    t.say(&c, "Hello", json!({})).await;
+    let path = format!("/api/conversations/{c}/share");
+    let link = t.ok("POST", &path, json!({})).await["path"].to_string();
+    let l = t.ok("GET", "/api/shares", Value::Null).await;
+    assert_eq!(l["shares"][0]["id"], json!(c));
+    let secret = link.trim_matches('"').split('#').nth(1).unwrap();
+    assert!(!l.to_string().contains(secret));
+    let other = client();
+    t.as_(
+        &other,
+        "POST",
+        "/api/auth/register",
+        json!({ "email": "b@example.test", "password": "test-password-2" }),
+    )
+    .await;
+    let (_, l) = t.as_(&other, "GET", "/api/shares", Value::Null).await;
+    assert_eq!(l["shares"], json!([]));
+    t.ok("DELETE", &path, Value::Null).await;
+    let l = t.ok("GET", "/api/shares", Value::Null).await;
+    assert_eq!(l["shares"], json!([]));
 }

@@ -1,4 +1,5 @@
 import { useEffect, useState, type MouseEvent } from 'react';
+import { AccountMenu } from '../features/AccountMenu';
 import { ChatList } from '../features/ChatList';
 import { app, openTab, routeOf, tabRoot, TABS, type Tab } from '../state/app';
 import { useStore } from '../state/store';
@@ -56,6 +57,7 @@ export function Sidebar() {
       <Logo />
       <nav aria-label="Main">{TABS.map((t) => <TabLink key={t} tab={t} current={current} />)}</nav>
       <ChatList />
+      <AccountMenu />
     </div>
   );
 }

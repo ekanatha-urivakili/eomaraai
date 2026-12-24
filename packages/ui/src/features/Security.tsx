@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api, messageOf } from '../api/client';
-import type { Mfa } from '../api/types';
+import type { Mfa, SignIn } from '../api/types';
 import { createPasskey, passkeysHere, type NewPasskey } from '../lib/passkeys';
 import { copyText, saveFile, shortDate } from '../lib/util';
 import { Modal } from '../shell/Dialogs';
@@ -101,16 +101,30 @@ export function Security() {
         </div>
       </section>}
       <ChangePassword />
-      <section aria-label="Sessions">
-        <h2>Devices</h2>
-        <div className="group">
-          <button className="cell" type="button" onClick={() => ask({ title: 'Sign out other devices?', text: 'They have to sign in again. This one stays signed in.', ok: 'Sign out', run: async () => {
-            const { revoked } = await api<{ revoked: number }>('/api/auth/logout-others', 'POST');
-            toast(revoked ? `Signed out ${revoked} other ${revoked === 1 ? 'session' : 'sessions'}` : 'No other device was signed in');
-          } })}><Icon name="logout" /><span className="cell-main"><b>Sign out other devices</b><small>For example a phone that you lost</small></span></button>
-        </div>
-      </section>
+      <Devices />
     </SubPage>
+  );
+}
+
+/** Every browser and app that is signed in to this account. */
+export function Devices() {
+  const [list, setList] = useState<SignIn[] | null>(null);
+  const load = useCallback(() => api<{ sessions: SignIn[] }>('/api/auth/sessions').then((r) => setList(r.sessions), () => setList(null)), []);
+  useEffect(() => { void load(); }, [load]);
+  const end = (s: SignIn) => ask({ title: 'Sign out this device?', text: `${s.device || 'It'} has to sign in again.`, ok: 'Sign out', danger: true, run: async () => { await api('/api/auth/sessions/' + s.id, 'DELETE'); await load(); } });
+  return (
+    <section aria-label="Sessions">
+      <h2>Where you are signed in</h2>
+      <div className="group">
+        {list?.map((s) => <div key={s.id} className="cell"><Icon name={/iPhone|iPad|Android/.test(s.device) ? 'finger' : 'cpu'} size="sm" /><span className="cell-main"><b>{s.device || 'A browser or app'}</b><small>{`Since ${shortDate(s.created_at)}`}{s.seen_at && !s.current ? `, last used ${shortDate(s.seen_at)}` : ''}</small></span>
+          {s.current ? <span className="pill done">This one</span> : <button className="btn sm" type="button" aria-label={'Sign out ' + (s.device || 'this device')} onClick={() => end(s)}>Sign out</button>}</div>)}
+        <button className="cell" type="button" onClick={() => ask({ title: 'Sign out other devices?', text: 'They have to sign in again. This one stays signed in.', ok: 'Sign out', run: async () => {
+          const { revoked } = await api<{ revoked: number }>('/api/auth/logout-others', 'POST');
+          toast(revoked ? `Signed out ${revoked} other ${revoked === 1 ? 'session' : 'sessions'}` : 'No other device was signed in');
+          await load();
+        } })}><Icon name="logout" /><span className="cell-main"><b>Sign out other devices</b><small>For example a phone that you lost</small></span></button>
+      </div>
+    </section>
   );
 }
 

@@ -23,10 +23,10 @@ interface ChatState {
   busy: boolean; // sending, or a reply is being written
   replyId: string; error: string;
   notices: Record<string, string>; // what did not fit into the context, by message
-  draft: string; attachments: Attachment[]; think: boolean;
+  draft: string; attachments: Attachment[];
 }
 const EMPTY = { id: '', project: '', temporary: false, conv: null, messages: [], revision: 0, loading: false, missing: '', busy: false, replyId: '', error: '' };
-export const chat = createStore<ChatState>({ ...EMPTY, notices: {}, draft: '', attachments: [], think: false });
+export const chat = createStore<ChatState>({ ...EMPTY, notices: {}, draft: '', attachments: [] });
 
 /** The reply that is being written. Apart from the rest, so that a token repaints only one message. */
 interface Live { on: boolean; text: string; thinking: string; hint: string; job: JobState | null; document: boolean; step: Step | null }
@@ -50,7 +50,7 @@ function letGo(): void {
   live.set(QUIET);
   panel.set({ open: '' });
 }
-beforeLeaving(() => { for (const job of making.values()) job.stop.abort(); letGo(); chat.set({ ...EMPTY, notices: {}, draft: '', attachments: [], think: false }); });
+beforeLeaving(() => { for (const job of making.values()) job.stop.abort(); letGo(); chat.set({ ...EMPTY, notices: {}, draft: '', attachments: [] }); });
 
 const branchOf = (conv: Conversation) => conv.active_branch_id ?? conv.id;
 const threadOf = (conv: Conversation) => api<Thread>(`/api/branches/${branchOf(conv)}/messages`);
@@ -169,7 +169,7 @@ function stayOpen(id: string): void {
 const messageHere = (role: string, content: string, more: Partial<Message> = {}): Message => ({ id: newKey(), role, content, status: 'complete', created_at: new Date().toISOString(), ...more });
 
 /** Asks for the reply to the last of the messages. When that fails, the chat is as before. */
-async function askTemporary(messages: Message[], model = currentModel()): Promise<boolean> {
+async function askTemporary(messages: Message[], model = currentModel(), effort = app.get().prefs.effort): Promise<boolean> {
   const mine = visit;
   const before = chat.get().messages;
   const sees = modelCan(model, 'vision');
@@ -178,7 +178,7 @@ async function askTemporary(messages: Message[], model = currentModel()): Promis
   const sent = forModel(messages, sees);
   try {
     const started = await api<{ id: string; events_url: string }>('/api/chat/generations', 'POST', {
-      model: model || undefined, messages: sent.messages, think: chat.get().think && modelCan(model, 'thinking'),
+      model: model || undefined, messages: sent.messages, effort,
     }, { 'Idempotency-Key': newKey() });
     if (mine !== visit) { cancel(started.id); return true; }
     followTemporary(started, model, sent.left);
@@ -272,10 +272,10 @@ async function deliver(content: string, files: FileRef[], replace?: Message): Pr
       conv = created = await newConv();
       if (mine !== visit) { void api(`/api/conversations/${conv.id}`, 'DELETE').catch(() => {}); return true; }
     }
-    const { messages, revision, think } = chat.get();
+    const { messages, revision } = chat.get();
     const started = await api<Started>(`/api/branches/${branchOf(conv)}/generations`, 'POST', {
       content, file_ids: files.map((f) => f.id), replace_message_id: replace?.id,
-      expected_revision: revision || undefined, model: currentModel() || undefined, think: think && modelCan(currentModel(), 'thinking'),
+      expected_revision: revision || undefined, model: currentModel() || undefined, effort: app.get().prefs.effort,
     }, { 'Idempotency-Key': newKey() });
     if (started.title) conv = { ...conv, title: started.title };
     if (mine !== visit) { void refreshConvs(); return true; } // another chat is open; the reply goes on without this page
@@ -306,9 +306,9 @@ export async function editMessage(m: Message, text: string): Promise<void> {
 }
 
 /** Writes another answer: for a reply, or for a message of the person that has none. */
-export async function answerAgain(target: Message, model?: string): Promise<void> {
-  const { conv, busy, messages, revision, think, temporary } = chat.get();
-  if (temporary && !busy) { await askTemporary(messages.slice(0, messages.findIndex((m) => m.id === target.id) + (target.role === 'user' ? 1 : 0)), model); return; }
+export async function answerAgain(target: Message, model?: string, effort = app.get().prefs.effort): Promise<void> {
+  const { conv, busy, messages, revision, temporary } = chat.get();
+  if (temporary && !busy) { await askTemporary(messages.slice(0, messages.findIndex((m) => m.id === target.id) + (target.role === 'user' ? 1 : 0)), model, effort); return; }
   if (busy || !conv) return;
   if (target.role === 'user' && isMediaRequest(target.content)) { await make(readJob(target.content, app.get().models)!, true); return; }
   const mine = visit;
@@ -316,7 +316,7 @@ export async function answerAgain(target: Message, model?: string): Promise<void
   chat.set({ busy: true, error: '' });
   try {
     const started = await api<Started>(`/api/messages/${target.id}/regenerate`, 'POST', {
-      branch_id: branchOf(conv), expected_revision: revision || undefined, model: use || undefined, think: think && modelCan(use, 'thinking'),
+      branch_id: branchOf(conv), expected_revision: revision || undefined, model: use || undefined, effort,
     }, { 'Idempotency-Key': newKey() });
     if (mine !== visit) return;
     const at = messages.findIndex((m) => m.id === target.id) + (target.role === 'user' ? 1 : 0);

@@ -87,6 +87,23 @@ async function all() {
   assert.deepEqual(chat.messages.at(-2).files.map((f) => f.name), ['extra.ts']);
   assert.equal(chat.attachments.length, 0, 'attachments clear after send');
 
+  // Effort: the levels come from the engine, the choice goes along with a question and a task, and a large task is planned and checked.
+  const fake = () => chat.catalog.installed.find((m) => m.name === 'fake:1b');
+  assert.deepEqual(fake().efforts, ['low', 'medium', 'high']);
+  await chat.setEffort('high');
+  await chat.ask('hello', false);
+  assert.equal(chat.messages.at(-1).thinking, 'Let me think.', 'High lets the model think');
+  await chat.setEffort('low');
+  await chat.ask('hello', false);
+  assert.equal(chat.messages.at(-1).thinking, '', 'Low does not');
+  chat.agent.forget();
+  const large = await chat.task('write large.txt: x', 'auto', true);
+  assert.equal(large.state, 'done', chat.error);
+  assert.deepEqual([large.workflow, large.effort], [true, 'low']);
+  assert.deepEqual(large.steps.filter((s) => /^workflow_/.test(s.tool)).map((s) => s.tool), ['workflow_plan', 'workflow_check']);
+  chat.agent.forget();
+  await chat.setEffort('');
+
   // Deleting a message: only that one goes, a reply that is still written stops, and the agent does not go on from a deleted task.
   const middle = chat.messages.at(-2), rest = chat.messages.filter((m) => m !== middle);
   await chat.remove(middle.id);
@@ -110,7 +127,7 @@ async function all() {
   new Script(html.match(/<script nonce="n">([^]*?)<\/script>/)[1]);
   assert.doesNotMatch(html, / on[a-z]+=| style="|https?:\/\/(?!www\.w3\.org)/);
   assert.doesNotMatch(html, /\$\('ic\w+'\)\.hidden/, 'an SVG has no property “hidden”, so the stop button kept its arrow');
-  for (const id of ['add', 'mode', 'model', 'more']) assert.match(html, new RegExp(`<button id="${id}"[^>]*aria-haspopup="menu"`));
+  for (const id of ['add', 'mode', 'model', 'effort', 'more']) assert.match(html, new RegExp(`<button id="${id}"[^>]*aria-haspopup="menu"`));
 
   // Memory and documents: a fact reaches a later question, and a long answer opens as Markdown or becomes a PDF.
   assert.match(await chat.ask('/remember I work with Rust', false), /remember/);

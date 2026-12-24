@@ -4,12 +4,14 @@ import type { AgentDef, AgentMode, AgentRun } from '../api/types';
 import { timeLeft, USUAL, workingOn } from '../lib/access';
 import { Markdown } from '../markdown/Markdown';
 import { Icon } from '../shell/Icon';
-import { app, ask, currentModel, groupModels, labelOf, navigate, providerOf, toast } from '../state/app';
+import { effortName } from '../lib/effort';
+import { app, ask, currentModel, groupModels, labelOf, navigate, providerOf, toast, transcriptOf } from '../state/app';
 import { useStore } from '../state/store';
 import { refreshWorkspace, setAccess, setEnd, workspace } from '../state/workspace';
 import { AddFolder, WorkspaceNotice } from './Folders';
 import { Changes } from './Changes';
 import { GoalBox } from './Mention';
+import { EffortField } from './ModelMenu';
 import { AGENT_EXAMPLES } from './guideData';
 
 const STATE_LABEL: Record<AgentRun['state'], string> = {
@@ -27,6 +29,8 @@ const MODES: [AgentMode, string, string][] = [
   ['auto', 'Auto', 'Autonomous mode: applies file edits and runs safe sandboxed commands automatically with undo checkpoints. Network and tainted actions still ask.'],
   ['turbo', 'Turbo', 'Maximum speed autonomous mode: executes edits and sandboxed verification commands directly without pausing.'],
 ];
+
+const STAGES = [['planning', 'Plan'], ['working', 'Work'], ['checking', 'Check']] as const;
 
 const isActive = (run: AgentRun | null) => !!run && run.state !== 'done' && run.state !== 'halted';
 
@@ -46,7 +50,10 @@ export function Agents() {
   const [folderId, setFolderId] = useState('');
   const [adding, setAdding] = useState(false);
   const [mode, setMode] = useState<AgentMode>('ask');
-  const [isolated, setIsolated] = useState(false);
+  const [effort, setEffort] = useState('');
+  const [isolated, setIsolated] = useState(() => app.get().prefs.agent_copy);
+  const [workflow, setWorkflow] = useState(() => app.get().prefs.agent_workflow);
+  const view = useStore(app, (s) => transcriptOf(s.prefs));
   const [web, setWeb] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [deciding, setDeciding] = useState(false);
@@ -81,6 +88,7 @@ export function Agents() {
     setAgentId(preset.agent);
     setGoal(preset.goal);
     if (preset.folder) setFolderId(preset.folder);
+    if (preset.workflow) setWorkflow(true);
     app.set({ agentPreset: null });
   }, [preset]);
 
@@ -119,6 +127,7 @@ export function Agents() {
   const perWork = useStore(app, (s) => s.prefs.work_models) as Record<string, string> | undefined;
   const automatic = perWork?.[selected?.work ?? ''] || defaultModel;
   const chosenModel = model || automatic;
+  const usualEffort = useStore(app, (s) => s.prefs.work_efforts[selected?.work ?? ''] || s.prefs.effort);
   const provider = providerOf(chosenModel);
   const example = AGENT_EXAMPLES[agentId] ?? '';
 
@@ -149,7 +158,7 @@ export function Agents() {
         goal: trimmed,
         model: chosenModel || undefined,
         folder: folder.id,
-        mode, isolated: isolated && writes && mode !== 'plan', web,
+        mode, isolated: isolated && writes && mode !== 'plan', web, effort: effort || undefined, workflow: workflow && writes && mode !== 'plan',
       });
       setActive(started);
       setRuns((prev) => [started, ...prev.filter((r) => r.id !== started.id)]);
@@ -164,7 +173,7 @@ export function Agents() {
   // The next task knows the goals and answers before it, and works in the same place.
   const goOn = async (run: AgentRun, text: string, how: AgentMode) => {
     try {
-      const next = await api<AgentRun>('/api/agent/runs', 'POST', { agent: run.agent, goal: text, model: run.model, mode: how, parent: run.id, web: !!run.web });
+      const next = await api<AgentRun>('/api/agent/runs', 'POST', { agent: run.agent, goal: text, model: run.model, mode: how, parent: run.id, web: !!run.web, effort: run.effort || undefined });
       setActive(next);
       setRuns((prev) => [next, ...prev]);
     } catch (err) { toast('Could not go on: ' + messageOf(err)); }
@@ -248,6 +257,7 @@ export function Agents() {
                 : (models?.models ?? []).map((name) => <option key={name} value={name}>{labelOf(name)}</option>)}
             </select>
           </label>
+          <EffortField model={chosenModel} value={effort} automatic={usualEffort} change={setEffort} />
         </div>
 
         {selected && (
@@ -270,6 +280,7 @@ export function Agents() {
         <div className="stack-sm">
           <div className="segments" role="radiogroup" aria-label="How much it asks">{MODES.map(([id, label]) => <label key={id}><input type="radio" name="agent-mode" checked={mode === id} onChange={() => setMode(id)} /><span>{label}</span></label>)}</div>
           <p className="small muted">{MODES.find((m) => m[0] === mode)![2]}</p>
+          {writes && mode !== 'plan' && <label className="small"><input type="checkbox" checked={workflow} onChange={(e) => setWorkflow(e.target.checked)} /> Plan, work, check: one agent plans, this one works, and another checks the changes. For large tasks</label>}
           {writes && mode !== 'plan' && <label className="small"><input type="checkbox" checked={isolated} onChange={(e) => setIsolated(e.target.checked)} /> Work in a separate copy (a git worktree), so that your folder stays as it is until you take the changes</label>}
           <label className="small"><input type="checkbox" checked={web} onChange={(e) => setWeb(e.target.checked)} /> It may ask to open web pages. You see each address and agree to it first</label>
         </div>
@@ -298,12 +309,17 @@ export function Agents() {
               <span className="chip mono">{labelOf(active.model)}{providerOf(active.model) ? ` · ${providerOf(active.model)}` : ' · Local'}</span>
               {active.mode !== 'ask' && <span className="chip">{MODES.find((m) => m[0] === active.mode)?.[1]}</span>}
               {active.branch && <span className="chip mono">{active.branch}</span>}
+              {effortName(active.effort) && <span className="chip">Effort: {effortName(active.effort)}</span>}
               {active.web && <span className="chip">May ask for web pages</span>}
               {active.tainted && <span className="pill warn">Tainted: external data read</span>}
             </div>
             <span className="small muted">{active.step_budget ? `Step ${active.steps.length} of at most ${active.step_budget}` : `${active.steps.length} steps`}</span>
           </div>
 
+          {active.workflow && <ol className="stages" aria-label="Stages">{STAGES.map(([id, label], i) => {
+            const at = active.state === 'done' ? 3 : STAGES.findIndex((s) => s[0] === active.stage);
+            return <li key={id} className={i < at ? 'done' : i === at ? 'on' : ''} aria-current={i === at ? 'step' : undefined}>{i < at && <Icon name="check" size="xs" />}{label}</li>;
+          })}</ol>}
           <p className="small"><b>Goal:</b> {active.goal}</p>
           {activeRunning && <p className="now" role="status">{active.state !== 'awaiting_approval' && <span className="spinner" aria-hidden="true" />}<span>{workingOn(active)}</span></p>}
 
@@ -323,8 +339,8 @@ export function Agents() {
             </div>
           )}
 
-          {active.steps.length > 0 && (
-            <details className="steps-box" open={active.state !== 'done'}>
+          {active.steps.length > 0 && view !== 'focus' && (
+            <details className="steps-box" open={active.state !== 'done' || view === 'verbose'}>
               <summary>Steps ({active.steps.length})</summary>
               <ol className="step-list">
                 {active.steps.map((s) => (
@@ -335,7 +351,7 @@ export function Agents() {
                     </div>
                     {s.note && <p className="small">{s.note}</p>}
                     <code className="small muted step-out">{s.tool} {formatArgs(s.args)}</code>
-                    {s.result && <p className="small muted step-out">{s.result.slice(0, 260)}{s.result.length > 260 ? '…' : ''}</p>}
+                    {s.result && <p className="small muted step-out">{view === 'verbose' ? s.result : s.result.slice(0, 260)}{view !== 'verbose' && s.result.length > 260 ? '…' : ''}</p>}
                   </li>
                 ))}
               </ol>

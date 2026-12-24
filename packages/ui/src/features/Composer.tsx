@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { Icon } from '../shell/Icon';
-import { app, currentModel, groupModels, labelOf, modelCan, providerOf, setPrefs } from '../state/app';
+import { app } from '../state/app';
 import { attach, chat, detach, send, stopReply } from '../state/chat';
 import { useStore } from '../state/store';
 import { insertAt } from '../lib/speech';
 import { askedByVoice, cancelDictation, dictate, voice } from '../state/voice';
+import { ModelMenu } from './ModelMenu';
 
 const MEDIA = [
   { id: 'generate-image', hint: 'Make a picture, or change an attached photo' },
@@ -15,11 +16,9 @@ const MEDIA = [
 ];
 
 export function Composer({ onSend }: { onSend(): void }) {
-  const { draft, attachments, busy, think, replyId } = useStore(chat, (s) => s);
-  const models = useStore(app, (s) => s.models);
+  const { draft, attachments, busy, replyId } = useStore(chat, (s) => s);
   const skills = useStore(app, (s) => s.skills);
   const enterSends = useStore(app, (s) => s.prefs.send_on_enter);
-  const model = useStore(app, () => currentModel());
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [at, setAt] = useState(0);
@@ -81,9 +80,6 @@ export function Composer({ onSend }: { onSend(): void }) {
     requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(put.at, put.at); });
   });
   const take = (e: ClipboardEvent | DragEvent, files?: FileList) => { if (files?.length) { e.preventDefault(); void attach([...files]); } };
-  const groups = groupModels(models);
-  const provider = useStore(app, () => providerOf(model));
-  const thinks = modelCan(model, 'thinking');
 
   return (
     <form className="composer" onSubmit={(e) => { e.preventDefault(); submit(); }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => take(e, e.dataTransfer.files)}>
@@ -103,14 +99,8 @@ export function Composer({ onSend }: { onSend(): void }) {
       <div className="composer-row">
         <input ref={picker} type="file" multiple hidden accept="image/*,.pdf,.doc,.docx,.txt,.md,.csv,.json,.yaml,.yml,.xml,.log,text/*" onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
         <button className="icon-btn attach" type="button" aria-label="Attach pictures or documents" onClick={() => picker.current?.click()}><Icon name="plus" /></button>
-        {!!models?.models.length && <label className="model"><Icon name="cpu" size="sm" /><span>{provider ? `${provider} · ${labelOf(model)}` : labelOf(model)}</span><Icon name="chevron" size="xs" />
-          <select aria-label="Model" value={model} onChange={(e) => setPrefs({ default_model: e.target.value })}>
-            {groups.length > 1
-              ? groups.map((g) => <optgroup key={g.provider} label={g.provider}>{g.models.map((name) => <option key={name} value={name}>{labelOf(name)}</option>)}</optgroup>)
-              : models.models.map((name) => <option key={name} value={name}>{labelOf(name)}</option>)}
-          </select></label>}
-        {thinks && <button className="model" type="button" aria-pressed={think} onClick={() => chat.set({ think: !think })}><Icon name="bulb" size="sm" />Think</button>}
         <span className="grow" />
+        <ModelMenu />
         <Mic onPress={hear} />
         {busy ? <button className="send stop" type="button" aria-label="Stop" disabled={!replyId} onClick={stopReply}><Icon name="stop" /></button>
           : <button className="send" type="submit" aria-label="Send" disabled={blocked}><Icon name="arrow-up" /></button>}

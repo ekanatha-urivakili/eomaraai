@@ -1,33 +1,47 @@
 import { ApiError, api, messageOf, whenSignedOut } from '../api/client';
 import type { Conversation, ModelList, Plugin, Project, SearchHit, Skill, User } from '../api/types';
 import { readStored, store as keep } from '../lib/util';
+import { CALM, type Wellbeing } from '../lib/wellbeing';
 import { createStore } from './store';
 
 export interface Prefs {
   color_mode: string; theme: string; high_contrast: string; accent: string; bg_color: string; fg_color: string;
   font_size: string; font_family: string; default_model: string; send_on_enter: boolean; expand_thinking: boolean;
+  effort: string; work_efforts: Record<string, string>; // empty: what the model does by itself
+  transcript: string; response_font: string; width: string; motion: string; keep_popups: boolean; scroll_on_send: boolean; single_keys: boolean;
+  code_light: string; code_dark: string; code_font: string; code_size: string;
+  greet: boolean; branch_prefix: string; agent_copy: boolean; agent_workflow: boolean;
   [other: string]: unknown; // settings that only the classic page knows are kept when this app saves
 }
 const DEFAULT_PREFS: Prefs = {
   color_mode: 'system', theme: 'default', high_contrast: 'system', accent: 'default', bg_color: '', fg_color: '',
   font_size: 'medium', font_family: 'system', default_model: '', send_on_enter: true, expand_thinking: false,
+  effort: '', work_efforts: {}, transcript: '', response_font: 'system', width: 'normal', motion: 'system', keep_popups: false, scroll_on_send: true, single_keys: false,
+  code_light: 'default', code_dark: 'default', code_font: 'system', code_size: '13', greet: true, branch_prefix: '', agent_copy: false, agent_workflow: false,
 };
+/** How much of the work a chat or a task shows. focus: only answers. verbose: everything, opened. */
+export type Transcript = 'focus' | 'normal' | 'thinking' | 'verbose';
+export const transcriptOf = (p: Prefs): Transcript => ((['focus', 'normal', 'thinking', 'verbose'] as string[]).includes(p.transcript) ? p.transcript as Transcript : p.expand_thinking ? 'thinking' : 'normal');
+export const showTranscript = (view: Transcript) => setPrefs({ transcript: view, expand_thinking: view === 'thinking' || view === 'verbose' });
 
 export interface Instructions { enabled: boolean; about: string; style: string }
 export interface Voice { voice_name: string; rate: number; auto_send: boolean; read_replies: boolean }
 /** facts: keep and use facts. chats: look into earlier chats. cloud: also for models in a cloud. */
 export interface Remember { facts: boolean; chats: boolean; cloud: boolean }
-export interface Alerts { agent_approvals: boolean; completion_toasts: boolean }
+export interface Alerts { agent_approvals: boolean; completion_toasts: boolean; agent_done: boolean; planned_tasks: boolean; reviews: boolean }
+/** Websites that agents do not open, and no picture is fetched from. */
+export interface Sites { blocked: string[] }
 /** The settings besides the preferences. Each is one document at the gateway, and is saved as a whole. */
-interface Docs { instructions: Instructions; voice: Voice; notifications: Alerts; memory: Remember }
+interface Docs { instructions: Instructions; voice: Voice; notifications: Alerts; memory: Remember; wellbeing: Wellbeing; sites: Sites }
 const DEFAULT_DOCS: Docs = {
   instructions: { enabled: false, about: '', style: '' }, voice: { voice_name: '', rate: 1, auto_send: false, read_replies: false },
-  notifications: { agent_approvals: true, completion_toasts: true }, memory: { facts: true, chats: true, cloud: false },
+  notifications: { agent_approvals: true, completion_toasts: true, agent_done: true, planned_tasks: true, reviews: true }, memory: { facts: true, chats: true, cloud: false },
+  wellbeing: CALM, sites: { blocked: [] },
 };
 
 export interface Ask { title: string; text: string; ok: string; danger?: boolean; input?: string; run(value: string): Promise<void> | void }
 export interface Picture { src: string; alt: string }
-export interface AgentPreset { agent: string; goal: string; folder?: string }
+export interface AgentPreset { agent: string; goal: string; folder?: string; workflow?: boolean }
 export interface ReviewPreset { folder: string; number: number }
 /** Without a project, the form makes a new one. */
 export interface ProjectForm { project?: Project; done?(saved: Project): void }
@@ -35,7 +49,7 @@ export interface ModelGroup { provider: string; models: string[] }
 
 interface AppState extends Docs {
   phase: 'starting' | 'signed-out' | 'ready' | 'unreachable' | 'no-accounts';
-  user: User | null; name: string; prefs: Prefs;
+  user: User | null; name: string; work: string; prefs: Prefs; // work: what the person does, in their words
   settings: 'loading' | 'ready' | 'failed'; // the name, the preferences and the documents of the account
   models: ModelList | null; skills: Skill[];
   convs: Conversation[] | null; unread: number;
@@ -49,7 +63,7 @@ interface AppState extends Docs {
 }
 
 export const app = createStore<AppState>({
-  phase: 'starting', user: null, name: '', prefs: { ...DEFAULT_PREFS, ...readStored<Partial<Prefs>>('eai.prefs', {}) },
+  phase: 'starting', user: null, name: '', work: '', prefs: { ...DEFAULT_PREFS, ...readStored<Partial<Prefs>>('eai.prefs', {}) },
   settings: 'loading', ...DEFAULT_DOCS, models: null, skills: [], convs: null, unread: 0, projects: null, canPost: false,
   path: location.pathname, updateReady: false, toast: '', ask: null, picture: null, shareId: '', posting: null, moving: null, projectForm: null,
   agentPreset: null, reviewPreset: null, jobs: 0,
@@ -61,8 +75,9 @@ let toastTimer = 0;
 export function toast(text: string): void {
   clearTimeout(toastTimer);
   app.set({ toast: text });
-  toastTimer = window.setTimeout(() => app.set({ toast: '' }), 3600);
+  if (!app.get().prefs.keep_popups) toastTimer = window.setTimeout(hideToast, 3600);
 }
+export const hideToast = () => app.set({ toast: '' });
 export const ask = (question: Ask) => app.set({ ask: question });
 export const openPicture = (picture: Picture) => app.set({ picture });
 
@@ -73,7 +88,7 @@ export type Tab = (typeof TABS)[number];
 export const tabRoot = (tab: Tab) => (tab === 'chats' ? '/app/' : `/app/${tab}`);
 
 const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code', 'models', 'work', 'planned', 'computer', 'github', 'memory'] as const; // pages behind More
-export type Route = { tab: Tab; chat?: string; project?: string; page?: 'archive' | (typeof MORE)[number] }; // chat: an id, 'new' or 'temporary'
+export type Route = { tab: Tab; chat?: string; project?: string; page?: 'archive' | (typeof MORE)[number]; section?: string }; // section: of the settings. chat: an id, 'new' or 'temporary'
 const ID = /^[0-9A-Za-z-]{1,64}$/;
 export function routeOf(path: string): Route {
   const [first = '', second = '', third = ''] = path.replace(/^\/app\/?/, '').split('/');
@@ -83,6 +98,7 @@ export function routeOf(path: string): Route {
   if (first === 'archive') return { tab: 'chats', page: first };
   if (first === 'connect') return { tab: 'more', page: 'plugins' }; // Buffer sends the browser back here
   const page = MORE.find((name) => name === first);
+  if (page === 'settings' && ID.test(second)) return { tab: 'more', page, section: second };
   if (page) return { tab: 'more', page };
   return { tab: (TABS as readonly string[]).includes(first) ? first as Tab : 'chats' };
 }
@@ -117,6 +133,12 @@ export function applyPrefs(): void {
   root.dataset.accent = p.accent;
   root.dataset.font = p.font_size;
   root.dataset.family = p.font_family;
+  root.dataset.response = p.response_font;
+  root.dataset.width = p.width;
+  root.dataset.motion = p.motion;
+  root.dataset.code = ['dark', 'midnight'].includes(root.dataset.theme) ? p.code_dark : p.code_light;
+  root.dataset.codeFont = p.code_font;
+  root.style.setProperty('--code-fs', oneOf(String(p.code_size), ['12', '13', '14', '16', '18'], '13') + 'px');
   for (const [name, value] of [['--bg', p.bg_color], ['--text', p.fg_color]] as const) {
     if (/^#[0-9a-f]{6}$/i.test(value)) root.style.setProperty(name, value); else root.style.removeProperty(name);
   }
@@ -133,19 +155,22 @@ for (const query of [dark, contrast]) query.addEventListener('change', applyPref
  * page does not know yet: the settings page waits for it, and a preference chosen earlier is kept in `early`.
  */
 let early: Partial<Prefs> = {};
-export async function loadSettings(): Promise<boolean> {
+/** quiet: the page stays as it is meanwhile. */
+export async function loadSettings(quiet = false): Promise<boolean> {
   const user = app.get().user?.id;
-  app.set({ settings: 'loading' });
-  const got = await api<{ settings?: { preferences?: Partial<Prefs>; profile?: { display_name?: string } } & Partial<{ [K in keyof Docs]: Partial<Docs[K]> }> }>('/api/settings').catch(() => null);
+  if (!quiet) app.set({ settings: 'loading' });
+  const got = await api<{ settings?: { preferences?: Partial<Prefs>; profile?: { display_name?: string; work?: string } } & Partial<{ [K in keyof Docs]: Partial<Docs[K]> }> }>('/api/settings').catch(() => null);
   if (app.get().user?.id !== user) return false; // signed out meanwhile
-  if (!got) { app.set({ settings: 'failed' }); return false; }
+  if (!got) { if (!quiet) app.set({ settings: 'failed' }); return false; }
   const saved = got.settings;
   app.set({
-    settings: 'ready', prefs: { ...DEFAULT_PREFS, ...saved?.preferences, ...early } as Prefs, name: saved?.profile?.display_name ?? '',
+    settings: 'ready', prefs: { ...DEFAULT_PREFS, ...saved?.preferences, ...early } as Prefs, name: saved?.profile?.display_name ?? '', work: saved?.profile?.work ?? '',
     instructions: { ...DEFAULT_DOCS.instructions, ...saved?.instructions },
     voice: { ...DEFAULT_DOCS.voice, ...saved?.voice },
     notifications: { ...DEFAULT_DOCS.notifications, ...saved?.notifications },
     memory: { ...DEFAULT_DOCS.memory, ...saved?.memory },
+    wellbeing: { ...DEFAULT_DOCS.wellbeing, ...saved?.wellbeing },
+    sites: { ...DEFAULT_DOCS.sites, ...saved?.sites },
   });
   applyPrefs();
   keep('eai.prefs', app.get().prefs);
@@ -184,9 +209,9 @@ export function saveDoc<K extends keyof Docs>(name: K, value: Docs[K]): Promise<
   docQueue.set(name, run);
   return run;
 }
-export async function saveName(name: string): Promise<void> {
-  await api('/api/settings', 'PUT', { profile: { display_name: name } });
-  app.set({ name });
+export async function saveProfile(name: string, work: string): Promise<void> {
+  await api('/api/settings', 'PUT', { profile: { display_name: name, work } });
+  app.set({ name, work });
 }
 
 // ---- Models ----
@@ -196,7 +221,7 @@ export function currentModel(): string {
   if (models?.models.includes(prefs.default_model)) return prefs.default_model;
   return models?.default || models?.models[0] || '';
 }
-const installed = (model: string) => app.get().models?.installed.find((m) => m.name === model);
+export const installed = (model: string) => app.get().models?.installed.find((m) => m.name === model);
 /** The company that gets the messages. Empty for a model on this machine. */
 export const providerOf = (model: string) => installed(model)?.provider ?? '';
 export const labelOf = (model: string) => (providerOf(model) ? model.slice(model.indexOf('/') + 1) : model);
@@ -355,7 +380,7 @@ export function leave(): void {
   lastPath.clear();
   early = {};
   for (const fn of leaving) fn();
-  app.set({ phase: 'signed-out', user: null, name: '', settings: 'loading', ...DEFAULT_DOCS, convs: null, models: null, skills: [], unread: 0, projects: null, canPost: false, ask: null, picture: null, shareId: '', posting: null, moving: null, projectForm: null, agentPreset: null, reviewPreset: null });
+  app.set({ phase: 'signed-out', user: null, name: '', work: '', settings: 'loading', ...DEFAULT_DOCS, convs: null, models: null, skills: [], unread: 0, projects: null, canPost: false, ask: null, picture: null, shareId: '', posting: null, moving: null, projectForm: null, agentPreset: null, reviewPreset: null });
 }
 whenSignedOut(leave);
 

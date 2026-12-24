@@ -65,7 +65,7 @@ textarea::placeholder{color:var(--vscode-input-placeholderForeground,var(--vscod
 .dd span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dd:hover,.dd[aria-expanded="true"]{background:var(--vscode-toolbar-hoverBackground,rgba(128,128,128,.16));color:var(--vscode-foreground)}
 .dd[aria-expanded="true"] svg.sm{transform:rotate(180deg)}
-#mode{flex:none}
+#mode,#effort{flex:none}
 #model{flex:0 1 auto}
 .menu{position:absolute;z-index:20;left:10px;bottom:calc(100% - 2px);width:min(320px,calc(100% - 20px));max-height:min(60vh,360px);overflow:auto;padding:4px;border:1px solid var(--vscode-menu-border,var(--vscode-widget-border,rgba(128,128,128,.3)));border-radius:8px;background:var(--vscode-menu-background,var(--vscode-editor-background));color:var(--vscode-menu-foreground,var(--vscode-foreground));box-shadow:0 4px 16px var(--vscode-widget-shadow,rgba(0,0,0,.3))}
 .menu.below{top:40px;bottom:auto;left:auto;right:10px;width:min(240px,calc(100% - 20px))}
@@ -128,6 +128,7 @@ textarea:focus-visible{outline:0} /* the frame around it shows the focus */
       <button id="add" type="button" class="icon-btn" title="Add files and options" aria-label="Add files and options" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
       <button id="mode" type="button" class="dd" title="How Eomara AI works" aria-label="Mode: Chat" aria-haspopup="menu" aria-expanded="false"><span>Chat</span><svg class="sm" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
       <button id="model" type="button" class="dd" title="Model" aria-label="Model" aria-haspopup="menu" aria-expanded="false"><span>Default model</span><svg class="sm" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+      <button id="effort" type="button" class="dd" title="Effort" aria-label="Effort" aria-haspopup="menu" aria-expanded="false" hidden><span>Auto</span><svg class="sm" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
       <span class="grow"></span>
       <span id="micTime" class="mic-time" hidden>0:00</span>
       <button id="mic" type="button" class="icon-btn" title="Dictate" aria-label="Dictate"><svg class="rest" viewBox="0 0 16 16"><rect x="5.75" y="1.75" width="4.5" height="7.5" rx="2.25"/><path d="M3.25 7.5a4.75 4.75 0 0 0 9.5 0M8 12.25v2"/></svg><svg class="stop" viewBox="0 0 16 16"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5" fill="currentColor" stroke="none"/></svg><svg class="wait" viewBox="0 0 16 16"><path d="M8 2.5A5.5 5.5 0 1 1 2.5 8"/></svg></button>
@@ -137,7 +138,7 @@ textarea:focus-visible{outline:0} /* the frame around it shows the focus */
 </div>
 <script nonce="${nonce}">
 const vscode=acquireVsCodeApi(),$=(id)=>document.getElementById(id);
-let busy=false,currentMode='chat',think=false,voiceReady=false;
+let busy=false,currentMode='chat',workflow=false,voiceReady=false;
 let recording=null,recTimer=0,recSec=0;
 
 const MODES=[
@@ -148,14 +149,14 @@ const MODES=[
   ['auto','Auto','Changes files and runs safe commands by itself','Describe a task…'],
   ['turbo','Turbo','As Auto, with the fewest stops','Describe a task…'],
 ];
+const LEVELS=['low','medium','high','xhigh','max'];
 const nameOf=(m)=>(MODES.find((x)=>x[0]===m)||['','Agent'])[1];
 const svg=(d,cls)=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 16 16');if(cls)s.setAttribute('class',cls);const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d',d);s.append(p);return s;};
 const ICON={
   save:'M8 2.2v7.6M4.8 6.8L8 10l3.2-3.2M2.8 13.2h10.4',
   file:'M9 1.8H4.5A1.2 1.2 0 0 0 3.3 3v10a1.2 1.2 0 0 0 1.2 1.2h7a1.2 1.2 0 0 0 1.2-1.2V5.5zM9 1.8v3.7h3.7',
   clip:'M13 7.5l-5.2 5.2a3.2 3.2 0 0 1-4.5-4.5l5.5-5.5a2.1 2.1 0 0 1 3 3l-5.5 5.5a1 1 0 0 1-1.5-1.5l5-5',
-  bulb:'M6 12.2h4M6.7 14.2h2.6M8 1.8a4.3 4.3 0 0 0-2.5 7.8c.4.3.6.7.6 1.2h3.8c0-.5.2-.9.6-1.2A4.3 4.3 0 0 0 8 1.8z',
-  eye:'M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8zM8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6',
+eye:'M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8zM8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6',
   check:'M3 8.5l3.2 3.2L13 4.8',
   list:'M2.5 4.5l1 1 1.8-2M2.5 10.5l1 1 1.8-2M8 4.8h5.5M8 10.8h5.5',
   panel:'M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM6.2 2.5v11',
@@ -200,7 +201,7 @@ $('menu').onkeydown=(e)=>{
 addEventListener('pointerdown',(e)=>{if(opener&&!$('menu').contains(e.target)&&!opener.contains(e.target))closeMenu();});
 addEventListener('blur',()=>closeMenu());
 
-let models=[],model='',defaultModel='',canThink=false,openFile='',withFile=true,attached=[];
+let models=[],model='',defaultModel='',levels=[],effort='',openFile='',withFile=true,attached=[];
 const post=(type,more)=>vscode.postMessage({type,...more});
 const setMode=(m)=>{
   currentMode=m;const [,label,,hint]=MODES.find((x)=>x[0]===m);
@@ -215,11 +216,13 @@ $('model').onclick=()=>{
   openMenu($('model'),[{label:'Default model',hint:defaultModel,on:!model,run:()=>post('model',{model:''})},
     ...(here.length?[{title:'On this computer'},...here.map(row)]:[]),...(there.length?[{title:'Cloud: your code is sent there'},...there.map(row)]:[])]);
 };
+$('effort').onclick=()=>openMenu($('effort'),[{title:'Effort: higher is more thorough, and takes longer'},{label:'Automatic',hint:'As set in the app',on:!effort,run:()=>post('effort',{effort:''})},
+  ...levels.map(([id,label,hint])=>({label,hint,on:id===effort,run:()=>post('effort',{effort:id})}))]);
 $('add').onclick=()=>openMenu($('add'),[
   {label:'Upload files or images',icon:'clip',run:()=>post('pickFiles')},
   {label:'Mention a file of this project',icon:'file',run:()=>post('mention')},
   ...(currentMode==='chat'?['-',{label:'Send the open file along',icon:'eye',on:withFile,toggle:true,run:()=>{withFile=!withFile;chips();}},
-    ...(canThink?[{label:'Think longer',icon:'bulb',on:think,toggle:true,run:()=>{think=!think;chips();}}]:[])]:[]),
+]:currentMode!=='plan'?['-',{label:'Plan, work, check',hint:'For a large task: agents plan it, do it and check it',icon:'list',on:workflow,toggle:true,run:()=>{workflow=!workflow;chips();}}]:[]),
 ]);
 $('more').onclick=()=>openMenu($('more'),[
   {label:'Review my changes',icon:'list',run:()=>post('review')},
@@ -285,11 +288,12 @@ const chip=(name,label,run)=>{
   const x=document.createElement('button');x.type='button';x.textContent='×';x.setAttribute('aria-label',label);x.onclick=run;
   c.append(x);$('attBar').append(c);return c;
 };
+const planned=()=>workflow&&!['chat','plan'].includes(currentMode);
 // What goes along with the next message.
 const chips=()=>{
   $('attBar').replaceChildren();
   if(currentMode==='chat'&&withFile&&openFile)chip(openFile,'Do not send the open file',()=>{withFile=false;chips();}).prepend(svg(ICON.eye,'sm'));
-  if(currentMode==='chat'&&canThink&&think)chip('Think longer','Do not think longer',()=>{think=false;chips();}).prepend(svg(ICON.bulb,'sm'));
+  if(planned())chip('Plan, work, check','Do not plan and check',()=>{workflow=false;chips();}).prepend(svg(ICON.list,'sm'));
   attached.forEach((a)=>{
     const c=chip(a.name,'Remove '+a.name,()=>post('removeAttachment',{id:a.id}));
     if(a.kind==='image'&&a.dataUrl){const img=document.createElement('img');img.src=a.dataUrl;img.alt='';c.prepend(img);}
@@ -314,14 +318,17 @@ addEventListener('message',({data:m})=>{
     $('list').replaceChildren();m.messages.forEach(add);
     $('empty').hidden=m.messages.length>0;
     setSendIcon(busy);
-    models=m.models||[];model=m.model||'';defaultModel=m.defaultModel||'';canThink=!!m.canThink;openFile=m.openFile||'';attached=m.attachments||[];
+    models=m.models||[];model=m.model||'';defaultModel=m.defaultModel||'';levels=m.levels||[];effort=m.effort||'';openFile=m.openFile||'';attached=m.attachments||[];
     $('model').firstElementChild.textContent=(model||defaultModel||'Default model').replace(/^(anthropic|openai|gemini)\\//,'');
     $('model').title='Model: '+(model||(defaultModel?'default, '+defaultModel:'default'));$('model').setAttribute('aria-label',$('model').title);
+    const level=levels.filter((l)=>LEVELS.indexOf(l[0])<=LEVELS.indexOf(effort)).pop()||levels[0];
+    $('effort').hidden=!levels.length;$('effort').firstElementChild.textContent=effort&&level?level[1]:'Auto';$('effort').setAttribute('aria-label','Effort: '+(effort&&level?level[1]:'as set in the app'));
     chips();
     $('mic').title=voiceReady?'Dictate':'Dictate (Whisper is not set up yet)';
     $('plan').hidden=!m.plan;
-    $('steps').hidden=!m.steps.length;
-    $('steps').replaceChildren(...m.steps.map((s)=>{const e=document.createElement('li');e.textContent=s.tool+(s.detail?' '+s.detail:'')+(['denied','rejected'].includes(s.decision)?' (refused)':'');return e;}));
+    const stage={planning:'1 of 3: planning',working:'2 of 3: working',checking:'3 of 3: checking'}[m.stage];
+    $('steps').hidden=!m.steps.length&&!stage;
+    $('steps').replaceChildren(...(stage?[{tool:stage,detail:''}]:[]).concat(m.steps).map((s)=>{const e=document.createElement('li');e.textContent=s.tool+(s.detail?' '+s.detail:'')+(['denied','rejected'].includes(s.decision)?' (refused)':'');return e;}));
     $('wait').hidden=!m.wait;
     if(m.wait){$('what').textContent=m.wait.what;$('why').textContent=m.wait.reason;$('diff').hidden=!m.wait.file;}
     $('error').textContent=m.error||'';
@@ -421,7 +428,7 @@ const go=()=>{
   const text=$('text').value;
   if(!text.trim()&&!attached.length)return;
   $('error').textContent='';$('text').value='';ready();
-  post('send',{text,mode:currentMode,context:withFile,think:think&&canThink});
+  post('send',{text,mode:currentMode,context:withFile,workflow:planned()});
 };
 $('mic').onclick=()=>void toggleMic();
 $('text').oninput=ready;

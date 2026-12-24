@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { Chat } from './chat';
-import { model, port } from './engine';
+import { effort, LEVELS, model, port } from './engine';
 import { Reviews, type Thread } from './review';
 
 export function activate(context: vscode.ExtensionContext) {
@@ -38,6 +38,13 @@ export function activate(context: vscode.ExtensionContext) {
     const items = [{ label: 'Default model', description: 'as set in the app', value: '' }, ...models.map((m) => ({ label: m, description: cloud.test(m) ? 'cloud: your code is sent there' : 'on this computer', value: m }))];
     const picked = await vscode.window.showQuickPick(items, { placeHolder: `Now: ${model() ?? 'Default model'}` });
     if (picked) await chat.setModel(picked.value);
+  });
+  on('effort', async () => {
+    const { installed, default: usual } = await chat.refreshModels();
+    const has = installed.find((m) => m.name === (model() ?? usual))?.efforts ?? [];
+    const items = [{ label: 'Automatic', description: 'as set in the app', value: '' }, ...LEVELS.filter(([id]) => has.includes(id)).map(([value, label, description]) => ({ label, description, value: value as string }))];
+    const picked = await vscode.window.showQuickPick(items, { placeHolder: `How much work the model puts into an answer. Now: ${LEVELS.find(([id]) => id === effort())?.[1] ?? 'Automatic'}` });
+    if (picked) await chat.setEffort(picked.value);
   });
   on('open', () => vscode.env.openExternal(vscode.Uri.parse(`http://localhost:${port()}/app/`)));
   context.subscriptions.push(reviews, chat.agent, vscode.window.registerWebviewViewProvider('eomara.chat', chat, { webviewOptions: { retainContextWhenHidden: true } }));

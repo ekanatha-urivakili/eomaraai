@@ -63,6 +63,7 @@ pub fn router(app: S) -> Router {
                 .post(data::share_new)
                 .delete(data::share_end),
         )
+        .route("/shares", get(data::shares))
         .route("/shared/{token}", get(data::shared))
         .route("/shared/{token}/uploads/{id}", get(data::shared_upload))
         .route(

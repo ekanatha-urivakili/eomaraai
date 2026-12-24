@@ -1,12 +1,12 @@
 // Agent tasks in the side bar: the engine runs them, and the person decides here about each change and command.
 import { join } from 'node:path';
 import * as vscode from 'vscode';
-import { api, model } from './engine';
+import { api, effort, model } from './engine';
 import type { Folder, Reviews } from './review';
 
 export type Mode = 'ask' | 'edits' | 'plan' | 'auto' | 'turbo';
 interface Pending { step_id: string; tool: string; args: Record<string, unknown>; action_digest: string; reason: string }
-export interface Run { id: string; state: string; mode: Mode; goal: string; final_answer?: string; halt_reason?: string; pending_approval?: Pending; steps: { seq: number; tool: string; args: Record<string, unknown>; decision: string }[] }
+export interface Run { id: string; state: string; mode: Mode; goal: string; final_answer?: string; halt_reason?: string; pending_approval?: Pending; effort?: string; workflow?: boolean; stage?: string; steps: { seq: number; tool: string; args: Record<string, unknown>; decision: string }[] }
 
 /** Shows what a file would look like. The text is held here and never written to the disk. */
 class Proposed implements vscode.TextDocumentContentProvider {
@@ -30,7 +30,7 @@ export class Agent implements vscode.Disposable {
   dispose() { this.registered.dispose(); }
   get busy() { return this.going; }
 
-  async start(goal: string, mode: Mode, files?: { name: string; text: string }[]): Promise<Run | undefined> {
+  async start(goal: string, mode: Mode, files?: { name: string; text: string }[], workflow = false): Promise<Run | undefined> {
     if (this.going) return;
     this.going = true;
     this.show();
@@ -43,6 +43,8 @@ export class Agent implements vscode.Disposable {
         goal,
         mode,
         model: model(),
+        effort: effort(),
+        ...(workflow && mode !== 'plan' ? { workflow } : {}),
         folder: this.folder.id,
         parent: this.run?.id,
         ...(files?.length ? { files } : {}),

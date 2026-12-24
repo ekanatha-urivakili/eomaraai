@@ -4,9 +4,10 @@ import type { LocalModels as Info } from '../api/types';
 import { Icon } from '../shell/Icon';
 import { app, ask, refreshModels, setPrefs, toast } from '../state/app';
 import { useStore } from '../state/store';
+import { LEVELS } from '../lib/effort';
 import { Failure } from './parts';
 
-const WORK: Record<string, [string, string]> = {
+export const WORK: Record<string, [string, string]> = {
   coding: ['Coding', 'Engineer, tests, refactoring'], review: ['Code review', 'Reviews and security'],
   thinking: ['Thinking', 'Debugging and questions'], design: ['Architecture', 'Designs and decisions'],
 };
@@ -16,6 +17,7 @@ const gb = (bytes: number) => (bytes / 1e9).toFixed(1) + ' GB';
 export function LocalModels() {
   const models = useStore(app, (s) => s.models);
   const chosen = useStore(app, (s) => s.prefs.work_models) as Record<string, string> | undefined;
+  const efforts = useStore(app, (s) => s.prefs.work_efforts);
   const [info, setInfo] = useState<Info | null>(null);
   const [error, setError] = useState('');
   const [name, setName] = useState('');
@@ -79,8 +81,9 @@ export function LocalModels() {
     <div className="group">{info.work.map((w) => {
       const sel = chosen?.[w] ?? '';
       const off = !!sel && !models?.models.includes(sel);
-      return <label key={w} className="cell"><span className="cell-main"><b>{WORK[w]?.[0] ?? w}</b><small>{WORK[w]?.[1]}</small></span>
-        <select className="access" aria-label={'Model for ' + w} value={sel} onChange={(e) => setPrefs({ work_models: { ...chosen, [w]: e.target.value } })}><option value="">Default</option>{off && <option value={sel} disabled>{sel} (off)</option>}{models?.models.map((m) => <option key={m} value={m}>{m}</option>)}</select></label>;
+      return <div key={w} className="cell folder-cell"><span className="cell-main"><b>{WORK[w]?.[0] ?? w}</b><small>{WORK[w]?.[1]}</small></span>
+        <select className="access" aria-label={'Model for ' + w} value={sel} onChange={(e) => setPrefs({ work_models: { ...chosen, [w]: e.target.value } })}><option value="">Default</option>{off && <option value={sel} disabled>{sel} (off)</option>}{models?.models.map((m) => <option key={m} value={m}>{m}</option>)}</select>
+        <select className="access" aria-label={'Effort for ' + w} value={efforts[w] ?? ''} onChange={(e) => setPrefs({ work_efforts: { ...efforts, [w]: e.target.value } })}><option value="">Default effort</option>{LEVELS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></div>;
     })}</div>
   </>;
 }

@@ -163,6 +163,11 @@ pub async fn search(State(app): State<S>, u: User, q: Q) -> J {
 }
 
 // ---- sharing: a frozen copy behind an address that cannot be guessed ----
+/// Every chat of the person that has a link. The links themselves are kept nowhere.
+pub async fn shares(State(app): State<S>, u: User) -> J {
+    let l = app.db.rows("SELECT s.conversation_id AS id,c.title,s.created_at FROM shares s JOIN conversations c ON c.id=s.conversation_id WHERE c.user_id=?1 ORDER BY s.created_at DESC", [&u.id])?;
+    Ok(Json(json!({ "shares": l })))
+}
 pub async fn share_get(State(app): State<S>, u: User, Path(id): Path<String>) -> J {
     chat::conv(&app, &u.id, &id)?;
     let at = app.db.text(

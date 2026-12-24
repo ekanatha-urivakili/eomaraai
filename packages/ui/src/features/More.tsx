@@ -1,9 +1,10 @@
 import { isInstalled, isIOS } from '../pwa';
-import { app, ask, navigate, setPrefs, signOut } from '../state/app';
+import { app, navigate, setPrefs, showTranscript, transcriptOf } from '../state/app';
 import { useStore } from '../state/store';
 import { Icon, type IconName } from '../shell/Icon';
 import { imageModel } from '../lib/media';
 import { chooseMode, MODES } from '../lib/look';
+import { askToSignOut } from './AccountMenu';
 
 export function More() {
   const user = useStore(app, (s) => s.user);
@@ -38,13 +39,13 @@ export function More() {
         <label className="cell"><span className="cell-main"><b>Enter sends</b><small>With a keyboard. Shift and Enter makes a new line.</small></span>
           <input className="toggle" type="checkbox" role="switch" checked={prefs.send_on_enter} onChange={(e) => setPrefs({ send_on_enter: e.target.checked })} /></label>
         <label className="cell"><span className="cell-main"><b>Show thinking</b><small>Opens the thoughts of a model by itself</small></span>
-          <input className="toggle" type="checkbox" role="switch" checked={prefs.expand_thinking} onChange={(e) => setPrefs({ expand_thinking: e.target.checked })} /></label>
+          <input className="toggle" type="checkbox" role="switch" checked={['thinking', 'verbose'].includes(transcriptOf(prefs))} onChange={(e) => showTranscript(e.target.checked ? 'thinking' : 'normal')} /></label>
         {!!pictureModels && pictureModels.length > 1 && <label className="cell"><span className="cell-main"><b>Picture model</b><small>For /generate-image. Photos are changed by one that can</small></span>
           <select className="access" value={imageModel(models, prefs.image_model)?.id} onChange={(e) => setPrefs({ image_model: e.target.value })}>{pictureModels.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
       </div>
       <h2>Account and app</h2>
       <div className="group">
-        <Go page="settings" icon="gear" label="Settings" hint="Your instructions, look, voice, notifications" />
+        <Go page="settings" icon="gear" label="Settings" hint="Account, look, effort, alerts, wellbeing, desktop app" />
         <Go page="memory" icon="bulb" label="Memory" hint="What the app remembers about you, and your earlier chats" />
         <Go page="security" icon="shield" label="Security" hint="Password, two-step verification, devices" />
         <Go page="data" icon="archive" label="Your data" hint="Usage, files, export and delete" />
@@ -55,7 +56,7 @@ export function More() {
         <Go page="logs" icon="logs" label="Logs" hint="Problems, state, and your sign-ins" />
       </div>
       <div className="group">
-        <button className="cell danger" type="button" onClick={() => ask({ title: 'Sign out?', text: 'Your chats stay on your Mac.', ok: 'Sign out', run: signOut })}><Icon name="logout" /><span className="cell-main"><b>Sign out</b></span></button>
+        <button className="cell danger" type="button" onClick={askToSignOut}><Icon name="logout" /><span className="cell-main"><b>Sign out</b></span></button>
       </div>
     </div>
   );

@@ -20,7 +20,7 @@ export interface FileRef { id: string; name: string; text?: string }
 export interface Message {
   id: string; role: string; content: string; thinking?: string; model?: string; status: string;
   feedback?: number; output_tokens?: number; total_ms?: number; created_at: string;
-  siblings?: string[]; files?: FileRef[]; intent?: string;
+  siblings?: string[]; files?: FileRef[]; intent?: string; effort?: string; // the level that was really used
 }
 
 export interface Thread { messages: Message[]; revision: number; generation_id?: string }
@@ -28,7 +28,8 @@ export interface Thread { messages: Message[]; revision: number; generation_id?:
 export interface Started { id: string; events_url: string; user_message_id: string; revision: number; title?: string }
 
 export interface ModelList {
-  default: string; models: string[]; installed: { name: string; capabilities?: string[]; provider?: string }[];
+  default: string; models: string[]; installed: { name: string; capabilities?: string[]; provider?: string;
+    efforts?: string[]; effort?: string; effort_by?: string }[]; // its levels, the usual one, and who makes them: model, thinking or guidance
   voice: boolean; // recordings can be turned into text
   images: boolean; video: boolean; image_models: { id: string; name: string; hint: string; edits: boolean }[];
   photo_edit: { match: string; except: string }; style_match: string; // which plain messages are about a picture
@@ -59,12 +60,13 @@ export interface AgentRun {
   pending_approval?: PendingApproval; steps: AgentStep[];
   mode: AgentMode; parent_id?: string; worktree?: string; branch?: string; brought_at?: string;
   step_budget?: number; web?: boolean; // web: it may ask to open web pages
+  effort?: string; workflow?: boolean; stage?: string; // workflow: planned and checked by other agents. stage: planning, working or checking
 }
 /** ask: every change waits. edits: file edits are written at once. plan: only a plan. auto: autonomous edits and sandboxed commands. turbo: fastest autonomous execution. */
 export type AgentMode = 'ask' | 'edits' | 'plan' | 'auto' | 'turbo';
 
 export interface Changes { branch: string; diff: string; truncated: boolean; writable: boolean; files: { path: string; state: string; staged: boolean }[] }
-export interface PlannedTask { id: string; name: string; agent: string; model: string; folder: string; folder_id: string; goal: string; days: string; at: string; zone: string; enabled: boolean; last_error?: string }
+export interface PlannedTask { id: string; name: string; agent: string; model: string; folder: string; folder_id: string; goal: string; days: string; at: string; zone: string; enabled: boolean; last_error?: string; effort?: string }
 export interface HostInfo { os: string; editors: { id: string; name: string; installed: string | null }[]; extension: boolean; cli: { installed: boolean; path: string; on_path: boolean }; sandbox: boolean }
 export interface LocalModels {
   up: boolean; memory_gb: number; can_manage: boolean; work: string[]; installed: { name: string; size: number; on: boolean; fits: boolean; loaded: boolean; about: string | null }[];
@@ -103,6 +105,15 @@ export interface Usage {
   attachment_files: number; uploads: number; storage_bytes: number; enabled_plugins: number;
 }
 export interface Health { storage?: string; status: string; ollama: string; model_service: string; postgres: string; redis: string; default_model: string }
+
+/** A browser or app that is signed in. */
+export interface SignIn { id: string; device: string; created_at: string; seen_at?: string | null; current: boolean }
+export interface SharedChat { id: string; title: string; created_at: string }
+export interface Report {
+  days: number; per_day: { day: string; messages: number }[]; per_hour: { hour: number; messages: number }[];
+  models: { model: string; replies: number; tokens: number }[]; efforts: { effort: string; replies: number }[]; runs: number;
+}
+export interface Desktop { shortcut: string; tray: boolean; login: boolean; awake: boolean; ask_downloads: boolean; can_stay_awake: boolean }
 
 export interface Passkey { id: string; name: string; created_at: string; last_used_at: string | null }
 export interface Mfa { totp: boolean; totp_available: boolean; recovery_left: number; passkeys: Passkey[] }
@@ -161,6 +172,7 @@ export interface Review {
   id: string; folder_id?: string; folder: string; mode: string; base?: string | null; model: string; status: 'running' | 'done' | 'failed';
   summary: string | null; files: number; dropped: number; error?: string | null; created_at: string; findings?: Finding[];
   pr?: number | null; posted_url?: string | null; repo?: string | null; // of a pull request
+  effort?: string | null;
 }
 /** The state of a file before an agent or a review changed it. */
 export interface Checkpoint { id: string; folder: string; path: string; note: string; undone_at: string | null; created_at: string }

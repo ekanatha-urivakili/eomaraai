@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, messageOf } from '../api/client';
 import type { Checkpoint, Finding, Review } from '../api/types';
 import { Icon } from '../shell/Icon';
-import { app, ask, toast } from '../state/app';
+import { app, ask, currentModel, providerOf, toast } from '../state/app';
 import { useStore } from '../state/store';
 import { workspace } from '../state/workspace';
+import { effortName } from '../lib/effort';
 import { Diff } from './Agents';
+import { EffortField } from './ModelMenu';
 import { ProjectFolders } from './Folders';
 import { Failure, SubPage } from './parts';
 
@@ -15,7 +17,7 @@ const MODES = [['working', 'All changes since the last commit'], ['staged', 'Onl
 export function Code() {
   const folders = useStore(workspace, (s) => s.info?.folders);
   const models = useStore(app, (s) => s.models);
-  const [form, setForm] = useState({ folder_id: '', mode: 'working', base: 'main', model: '', number: '' });
+  const [form, setForm] = useState({ folder_id: '', mode: 'working', base: 'main', model: '', effort: '', number: '' });
   const preset = useStore(app, (s) => s.reviewPreset);
   useEffect(() => {
     if (!preset) return;
@@ -57,7 +59,7 @@ export function Code() {
     e.preventDefault();
     if (busy || !folder) return;
     setBusy(true);
-    try { setActive(await api<Review>('/api/reviews', 'POST', { folder_id: folder, mode: form.mode, base: form.mode === 'branch' ? form.base.trim() : undefined, number: form.mode === 'pr' ? Number(form.number) : undefined, model: form.model || undefined })); await load(); }
+    try { setActive(await api<Review>('/api/reviews', 'POST', { folder_id: folder, mode: form.mode, base: form.mode === 'branch' ? form.base.trim() : undefined, number: form.mode === 'pr' ? Number(form.number) : undefined, model: form.model || undefined, effort: form.effort || undefined })); await load(); }
     catch (err) { toast(messageOf(err)); }
     finally { setBusy(false); }
   };
@@ -82,6 +84,10 @@ export function Code() {
       a.click(); setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch (err) { toast(messageOf(err)); }
   };
+  const efforts = useStore(app, (s) => s.prefs.work_efforts);
+  const usual = useStore(app, (s) => s.prefs.effort);
+  const perWork = useStore(app, (s) => s.prefs.work_models) as Record<string, string> | undefined;
+  const reviewer = form.model || perWork?.review || currentModel(); // a local model gets no level here, because its answer has a fixed form
   const set = (patch: Partial<typeof form>) => setForm({ ...form, ...patch });
   return (
     <SubPage title="Code review" note="Finds problems in your git changes. A finding is shown only when its lines really exist.">
@@ -93,11 +99,12 @@ export function Code() {
         {form.mode === 'pr' && <label className="field">Number of the pull request<input className="input" type="number" min="1" step="1" inputMode="numeric" required value={form.number} onChange={(e) => set({ number: e.target.value })} /></label>}
         {form.mode === 'branch' && <label className="field">Compare with<input className="input" value={form.base} required autoCapitalize="none" spellCheck={false} onChange={(e) => set({ base: e.target.value })} /></label>}
         <label className="field">Model<select className="input" value={form.model} onChange={(e) => set({ model: e.target.value })}><option value="">Automatic</option>{models?.models.map((m) => <option key={m} value={m}>{m}</option>)}</select></label>
+        {!!providerOf(reviewer) && <EffortField model={reviewer} value={form.effort} automatic={efforts.review || usual} change={(effort) => set({ effort })} />}
         <div><button className="btn sm primary" type="submit" disabled={busy || active?.status === 'running' || chosen?.ended}>Review</button></div>
       </form>}
 
       {active && <section aria-label="Review" aria-live="polite">
-        <div className="page-head-row"><div><h2>{active.pr ? `${active.repo ?? active.folder} #${active.pr}` : active.folder}</h2><p className="muted small">{active.files} files, {active.model}</p></div>
+        <div className="page-head-row"><div><h2>{active.pr ? `${active.repo ?? active.folder} #${active.pr}` : active.folder}</h2><p className="muted small">{active.files} files, {active.model}{active.effort ? `, effort ${effortName(active.effort)}` : ''}</p></div>
           {active.status === 'running' ? <button className="btn sm danger" type="button" onClick={() => void api(`/api/reviews/${active.id}/cancel`, 'POST', {}).catch((err) => toast(messageOf(err)))}><Icon name="stop" size="sm" />Stop</button>
             : active.status === 'done' && <button className="btn sm" type="button" onClick={() => void sarif()}><Icon name="download" size="sm" />SARIF</button>}</div>
         {!!active.pr && active.status === 'done' && (active.posted_url ? <p className="small">Sent to GitHub.{active.posted_url.startsWith('https://') && <> <a href={active.posted_url} target="_blank" rel="noopener noreferrer">See the comments</a></>}</p>

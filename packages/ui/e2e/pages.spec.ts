@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { ask, box, narrow, reply, signUp, watch } from './kit';
+import { ask, box, narrow, reply, section, signUp, watch } from './kit';
 
 watch();
 
@@ -19,19 +19,28 @@ test('settings are kept in the account, and reach the model', async ({ page }) =
   await signUp(page);
   await open(page, 'Settings');
   await fits(page);
+  await section(page, 'Account');
   await page.getByLabel('Display name').fill('Robin');
-  await page.getByLabel('How should Eomara AI answer?').fill('Always answer in verse');
-  await page.getByRole('switch', { name: 'Use these instructions' }).check();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+  await section(page, 'Your AI');
+  await page.getByLabel('How should Eomara AI answer?').fill('Always answer in verse');
+  await page.getByRole('switch', { name: 'Use these instructions' }).check();
+  const kept = page.waitForResponse((r) => r.request().method() === 'PUT' && r.request().postData()!.includes('verse'));
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await kept;
+  await section(page, 'Appearance');
   const saved = page.waitForResponse((r) => r.url().endsWith('/api/settings') && r.request().method() === 'PUT' && r.request().postData()!.includes('sepia'));
   await page.getByLabel('Theme', { exact: true }).selectOption('sepia');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia');
   await saved;
 
+  await section(page, 'Account');
   await page.reload();
   await expect(page.getByLabel('Display name')).toHaveValue('Robin');
+  await section(page, 'Your AI');
   await expect(page.getByRole('switch', { name: 'Use these instructions' })).toBeChecked();
+  await section(page, 'Appearance');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia');
   await choose(page, 'Dark');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
@@ -44,13 +53,15 @@ test.describe('settings that arrive late', () => {
   test('cannot be edited before they are known, and a choice made earlier erases nothing', async ({ page }) => {
     await signUp(page);
     await open(page, 'Settings');
+    await section(page, 'Account');
     await page.getByLabel('Display name').fill('Robin');
-    await page.getByLabel('How should Eomara AI answer?').fill('Always answer in verse');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+    await section(page, 'Appearance');
     const sepia = page.waitForResponse((r) => r.request().method() === 'PUT' && r.request().postData()!.includes('sepia'));
     await page.getByLabel('Theme', { exact: true }).selectOption('sepia');
     await sepia;
+    await section(page, 'Account');
 
     let release = () => {};
     const held = new Promise<void>((done) => { release = done; });
@@ -62,20 +73,20 @@ test.describe('settings that arrive late', () => {
       return route.fulfill({ status: 500, json: { error: 'no' } });
     });
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
-    await expect(page.locator('.page > [aria-busy]')).toHaveText('Loading…');
+    await expect(page.getByRole('heading', { name: 'Account', exact: true })).toBeVisible();
+    await expect(page.locator('.page [aria-busy]')).toHaveText('Loading…');
     await expect(page.getByLabel('Display name')).toHaveCount(0);
     release();
     await expect(page.getByText('Your settings could not be loaded.')).toBeVisible();
     await expect(page.getByLabel('Display name')).toHaveCount(0);
 
-    await page.getByRole('button', { name: 'More' }).first().click();
+    await page.locator('nav').getByText('More', { exact: true }).filter({ visible: true }).first().click();
     const saved = page.waitForRequest((r) => r.url().endsWith('/api/settings') && r.method() === 'PUT');
     await page.getByRole('switch', { name: 'Show thinking' }).click();
     expect((await saved).postDataJSON()).toMatchObject({ preferences: { theme: 'sepia', expand_thinking: true } });
     await open(page, 'Settings');
+    await section(page, 'Account');
     await expect(page.getByLabel('Display name')).toHaveValue('Robin');
-    await expect(page.getByLabel('How should Eomara AI answer?')).toHaveValue('Always answer in verse');
   });
 });
 

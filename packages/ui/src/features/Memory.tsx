@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, messageOf } from '../api/client';
 import type { Memory } from '../api/types';
-import { shortDate } from '../lib/util';
+import { copyText, saveFile, shortDate } from '../lib/util';
 import { Icon } from '../shell/Icon';
 import { app, ask, navigate, saveDoc, toast, type Remember } from '../state/app';
 import { useStore } from '../state/store';
@@ -56,7 +56,37 @@ export function MemoryPage() {
         {!list.length && <div className="cell muted">Nothing yet. Add something above, or write /remember in a chat.</div>}
       </div>}
       <p className="muted small">An entry from a chat goes when you delete its message or chat. Temporary chats neither read nor save any of this. What looks like a password or a key is refused.</p>
+      <Move list={list ?? []} added={load} />
       {!!list?.length && <div className="row"><button className="btn sm danger" type="button" onClick={clear}>Forget everything</button></div>}
     </SubPage>
+  );
+}
+
+const QUESTION = 'Write down everything you remember about me, and the instructions I gave you for your answers. One entry for each line, each starting with "- ", in my own words where you have them. Leave out passwords and keys. Write only the list.';
+/** Takes the memory along to another assistant, or from one. */
+function Move({ list, added }: { list: Memory[]; added(): Promise<void> }) {
+  const [text, setText] = useState('');
+  const [said, setSaid] = useState('');
+  const [busy, setBusy] = useState(false);
+  const take = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || !text.trim()) return;
+    setBusy(true);
+    try {
+      const r = await api<{ added: number; known: number; skipped: { text: string; why: string }[] }>('/api/memories/import', 'POST', { text });
+      setSaid(`${r.added} ${r.added === 1 ? 'entry was' : 'entries were'} added.${r.known ? ` ${r.known} were here already.` : ''}${r.skipped.length ? ` ${r.skipped.length} were left out: ${r.skipped[0]!.why}` : ''}`);
+      setText('');
+      await added();
+    } catch (err) { setSaid(messageOf(err)); }
+    setBusy(false);
+  };
+  const file = () => saveFile(new Blob(['# What Eomara AI remembers about me\n\n' + list.map((m) => `- ${m.text}`).join('\n') + '\n'], { type: 'text/markdown' }), 'eomara-memory.md').catch(() => toast('Could not save the file.'));
+  return (
+    <section aria-label="Move your memory"><h2>From and to another assistant</h2>
+      <div className="group"><button className="cell" type="button" disabled={!list.length} onClick={() => void file()}><Icon name="download" /><span className="cell-main"><b>Export memory</b><small>One Markdown file with every entry. Other assistants can read it</small></span></button>
+        <button className="cell" type="button" onClick={async () => { toast(await copyText(QUESTION) ? 'Copied. Ask the other assistant with it, and paste its answer below' : 'Could not copy'); }}><Icon name="copy" /><span className="cell-main"><b>Copy the question for another assistant</b><small>Its answer is a list that you can paste here</small></span></button></div>
+      <form className="card stack-sm" onSubmit={(e) => void take(e)}><label className="field">Paste a list<textarea className="input area" rows={4} maxLength={60000} value={text} placeholder={'- I work with Rust\n- I like short answers'} onChange={(e) => setText(e.target.value)} /></label>
+        {said && <p className="small" role="status">{said}</p>}<div><button className="btn sm primary" type="submit" disabled={busy || !text.trim()}>Import memory</button></div></form>
+    </section>
   );
 }

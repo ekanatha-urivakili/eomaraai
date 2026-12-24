@@ -64,6 +64,11 @@
         "category": "Eomara AI"
       },
       {
+        "command": "eomara.effort",
+        "title": "Choose the Effort",
+        "category": "Eomara AI"
+      },
+      {
         "command": "eomara.app",
         "title": "Open the Whole App in the Editor",
         "category": "Eomara AI",
@@ -110,6 +115,14 @@
           "default": "",
           "scope": "machine",
           "description": "The model to use, such as qwen3.5:4b. Empty means the default model. A model that begins with anthropic/, openai/ or gemini/ sends code to that company."
+        },
+        "eomara.effort": {
+          "type": "string",
+          "default": "",
+          "enum": ["", "low", "medium", "high", "xhigh", "max"],
+          "enumItemLabels": ["Automatic", "Low", "Medium", "High", "Extra", "Max"],
+          "scope": "machine",
+          "description": "How much work the model puts into an answer or a task. Higher effort is more thorough and takes longer. Automatic means as set in the app. A model without the level uses the nearest lower one."
         }
       }
     },

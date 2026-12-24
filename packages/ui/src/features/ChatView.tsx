@@ -43,14 +43,14 @@ export function ChatView({ id, project = '', temporary = false }: { id: string; 
         </div>
       </div>
       {away && <button className="jump" type="button" aria-label="Go to the newest message" onClick={toEnd}><Icon name="chevron" /></button>}
-      {!missing && <Composer onSend={toEnd} />}
+      {!missing && <Composer onSend={() => { if (app.get().prefs.scroll_on_send) toEnd(); }} />}
     </section>
     <DocumentPanel />
   </div>);
 }
 
 function Welcome({ project, temporary }: { project?: Project; temporary: boolean }) {
-  const name = useStore(app, (s) => s.name).trim().split(/\s+/)[0];
+  const name = useStore(app, (s) => (s.prefs.greet ? s.name : '')).trim().split(/\s+/)[0];
   const model = useStore(app, () => currentModel());
   const provider = useStore(app, () => providerOf(model));
   if (temporary) {
