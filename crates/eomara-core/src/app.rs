@@ -48,6 +48,12 @@ pub struct Config {
     pub tunnel: Option<String>,
     /// A stand-in for Buffer on this computer, for tests.
     pub buffer: Option<String>,
+    /// A stand-in for GitHub on this computer, for tests.
+    pub github: Option<String>,
+    /// The program of GitHub, whose sign-in can be used in place of a token.
+    pub gh: PathBuf,
+    /// Where repositories from GitHub are downloaded to.
+    pub repos: PathBuf,
     pub smtp: Option<String>,
     pub mail_from: String,
     /// The page of a local mail catcher such as Mailpit, for a link in the app.
@@ -146,6 +152,14 @@ impl Config {
                 .filter(|b| {
                     b.starts_with("http://127.0.0.1:") || b.starts_with("http://localhost:")
                 }),
+            github: var("EOMARA_GITHUB_URL")
+                .map(|b| b.trim_end_matches('/').to_string())
+                .filter(|b| {
+                    b.starts_with("http://127.0.0.1:") || b.starts_with("http://localhost:")
+                }),
+            gh: var("EOMARA_GH").map_or_else(crate::github::program, PathBuf::from),
+            repos: var("EOMARA_REPOS")
+                .map_or_else(|| crate::app::home().join("Eomara projects"), PathBuf::from),
             smtp: var("EOMARA_SMTP_URL"),
             mailbox: var("EOMARA_MAILBOX_URL").filter(|b| {
                 b.starts_with("http://127.0.0.1:") || b.starts_with("http://localhost:")
@@ -204,6 +218,7 @@ impl App {
             "DELETE FROM idempotency WHERE created_at < ?1",
             [crate::db::after(-86400)],
         )?;
+        db.exec("DELETE FROM github WHERE expires_at<=?1", [now()])?;
         let trace = crate::trace::Tracer::new(cfg.otlp.as_deref());
         let llm = Llm::new(
             cfg.ollama.clone(),

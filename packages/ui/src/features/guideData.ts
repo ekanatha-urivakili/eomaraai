@@ -33,10 +33,11 @@ export interface FAQItem {
 
 export const AGENT_EXAMPLES: Record<string, string> = {
   engineer: 'Add a helper function to validate non-empty configuration fields and update its unit tests.',
+  'github-engineer': 'Look at the working style of this repository first. Then fix the typing errors in the README on a new branch, commit, push, and open a pull request.',
   'code-reviewer': 'Review the main module for logic bugs, race conditions, or missed edge cases.',
   'security-auditor': 'Audit this project for broken access control, path traversal, SSRF, or secret leaks.',
   debugger: 'Trace how errors travel through this project and name one place where an error gets lost.',
-  'test-writer': 'Write focused unit tests covering boundary and error paths.',
+  'test-writer': 'Write focused unit tests covering boundary and error paths, in the way the other tests here are written, and run them.',
   refactorer: 'Simplify duplicated request validation helpers without changing behavior.',
   architect: 'Explain the main parts of this project, how they depend on each other, and weigh the trade-offs.',
   explorer: 'Where are sign-in and sessions implemented? Cite exact file:line paths.',
@@ -51,7 +52,7 @@ export const CATEGORIES: { id: 'all' | GuideCategory | 'faq'; label: string }[] 
   { id: 'models', label: 'Ollama & API Keys' },
   { id: 'chat', label: 'Chat & Files' },
   { id: 'skills', label: 'Slash Skills' },
-  { id: 'agents', label: '12 AI Agents' },
+  { id: 'agents', label: '13 AI Agents' },
   { id: 'create', label: 'Create' },
   { id: 'tools', label: 'Space, Tools & More' },
   { id: 'security', label: 'Security & PWA' },
@@ -63,7 +64,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     id: 'local-ollama',
     category: 'models',
     title: 'Local models with Ollama (100% private)',
-    summary: 'Run chats, document analysis, vision, and all 12 agents completely offline on your Mac with zero API cost.',
+    summary: 'Run chats, document analysis, vision, and all 13 agents completely offline on your Mac with zero API cost.',
     where: 'Model menu in Chat & Agents · Default on Mac',
     steps: [
       'Install Ollama natively on macOS and pull a model (for example qwen3.5:4b, which supports chat, vision, and thinking).',
@@ -283,6 +284,27 @@ export const GUIDE_ITEMS: GuideItem[] = [
     note: 'Allowed tools, limits for steps and time, and the closed secret files are enforced by the engine, not by the prompt.',
   },
   {
+    id: 'github',
+    category: 'agents',
+    title: 'GitHub: repositories for a time you choose, pull requests and tests (github-engineer, test-writer)',
+    summary: 'Connect GitHub, open a repository for 1 hour to 30 days, and let agents work, test, push and open pull requests, each with your approval.',
+    where: 'More → GitHub, or the GitHub button in Agents',
+    steps: [
+      'Connect with the sign-in of the gh program, or with a token for single repositories, and choose how long. The key is erased when the time is over.',
+      'Open a repository, or link a folder that you have already. You see its licence, and what it asks of you if you use or share the code.',
+      'Start an agent: a change with a pull request, unit tests, integration tests or Playwright tests. It looks at the working style first: commits, branches, formatters and tests.',
+      'It tells you each step in words. A commit, a push and a pull request each wait for you, with exactly what will be sent. Agents never push to the main branch, and never force.',
+      'Show open pull requests, press Review, and choose a model. Dismiss what you do not agree with, then send the other findings to GitHub as comments under your name.',
+      'Tick May ask to open web pages if the agent needs documentation. You agree to each address.',
+    ],
+    examples: [
+      { label: 'GitHub Engineer', kind: 'agent', agent: 'github-engineer', text: 'Look at the working style of this repository first. Then correct the install steps in the README on a new branch, commit, push, and open a pull request.' },
+      { label: 'Playwright tests', kind: 'agent', agent: 'test-writer', text: 'Write Playwright tests for signing in: a right password, a wrong one, and signing out. Find elements by role and label, and run the tests.' },
+      { label: 'A folder for two hours', kind: 'shell', text: './target/release/eomara folder add --write --hours 2 .' },
+    ],
+    note: 'Commands of an agent have no network on a Mac, so it cannot install packages. Install what the tests need yourself, for example Playwright and its browsers.',
+  },
+  {
     id: 'project-planned',
     category: 'agents',
     title: 'Project page, planned tasks, VS Code and the command line',
@@ -427,7 +449,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   },
   {
     id: 'agents-cloud-models',
-    q: 'Can the 12 agents use Claude or OpenAI instead of Ollama?',
+    q: 'Can the 13 agents use Claude or OpenAI instead of Ollama?',
     a: 'Yes. Pick the model on the Agents tab, or use --model with eomara ask. The folder has to allow cloud models first, because its files are sent to the provider.',
     tags: ['agents', 'openai', 'claude', 'ollama', 'cli'],
   },
@@ -450,6 +472,7 @@ export const FAQ_ITEMS: FAQItem[] = [
     steps: [
       'Open Space → Project folders → Add folder, and open the project.',
       'Choose Read only for reviews and questions, or Read and change for writing code, and press Allow.',
+      'Choose how long: 1 hour to 30 days, or until you remove it.',
       'Leave it at Local models only, or also allow cloud models.',
       'Open Agents, pick the folder and a role such as code-reviewer or engineer, and describe the goal.',
     ],
@@ -468,9 +491,15 @@ export const FAQ_ITEMS: FAQItem[] = [
     tags: ['macos', 'privacy', 'permission', 'icloud', 'documents', 'folder', 'access'],
   },
   {
+    id: 'github-access',
+    q: 'What can Eomara AI do on GitHub, and when does it end?',
+    a: 'It uses the key only for the repositories that you open, and only until the time you chose, at most 30 days. Then the key is erased and agents can no longer open those folders; a run that is going on stops. The downloaded files stay on your computer. A commit, a push, a pull request and a comment are each shown to you first. It never merges, approves, force pushes, or pushes to the main branch. A fine-grained token for single repositories, with a short expiration, is the safest choice.',
+    tags: ['github', 'token', 'temporary', 'access', 'expire', 'pull request', 'license', 'licence', 'security'],
+  },
+  {
     id: 'folder-safety',
     q: 'What can an agent see, and how do I take a permission back?',
-    a: 'Only the folder that you picked for the run. Agents never open files with passwords and keys, such as .env, and a command or a web request runs only after you approve it. Remove a folder in Space → Project folders, or set it to Read only, and it applies at once, also to an agent that is running. Only the admin account, normally the first one, can allow folders, because the files belong to the owner of the Mac. With a cloud model, the parts that an agent reads are sent to that provider.',
+    a: 'Only the folder that you picked for the run. Agents never open files with passwords and keys, such as .env, and a command or a web request runs only after you approve it. Remove a folder in Space → Project folders, or set it to Read only, and it applies at once, also to an agent that is running. A folder with a time closes by itself when the time is over. Only the admin account, normally the first one, can allow folders, because the files belong to the owner of the Mac. With a cloud model, the parts that an agent reads are sent to that provider.',
     tags: ['agents', 'folder', 'permission', 'remove', 'revoke', 'admin', 'security', 'privacy'],
   },
   {

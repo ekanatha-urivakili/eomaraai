@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { api, messageOf } from '../api/client';
 import type { Folder, FolderAccess, FolderList } from '../api/types';
+import { NO_END, TIMES, timeLeft, USUAL } from '../lib/access';
 import { Modal } from '../shell/Dialogs';
 import { Icon } from '../shell/Icon';
 import { navigate, toast } from '../state/app';
 import { useStore } from '../state/store';
-import { allowFolder, refreshWorkspace, removeFolder, setAccess, setCloud, workspace } from '../state/workspace';
+import { allowFolder, refreshWorkspace, removeFolder, setAccess, setCloud, setEnd, workspace } from '../state/workspace';
+import { HowLong } from './parts';
 
 /** Says why agents cannot reach files, and what to do about it. Shows nothing while all is well. */
 export function WorkspaceNotice() {
@@ -48,10 +50,14 @@ export function ProjectFolders() {
     try { await setCloud(folder, on); toast(on ? 'Cloud models (Claude, OpenAI, Gemini) may now read this folder. What they read leaves this Mac.' : 'Only local models can read this folder.'); }
     catch (err) { toast('Could not change the folder: ' + messageOf(err)); }
   };
+  const end = async (folder: Folder, hours: string) => {
+    try { await setEnd(folder, Number(hours)); toast(hours === '0' ? `Agents may use ${folder.name} until you remove it.` : `Agents may use ${folder.name}, ${TIMES.find((t) => t[0] === hours)?.[1].toLowerCase()} from now.`); }
+    catch (err) { toast('Could not change the time: ' + messageOf(err)); }
+  };
   return (
     <section aria-label="Project folders">
       <div className="page-head-row">
-        <div><h2>Project folders</h2><p className="muted small">Agents can open only the folders in this list. They never see passwords and keys, such as .env files.</p></div>
+        <div><h2>Project folders</h2><p className="muted small">Agents can open only the folders in this list. They never see passwords and keys, such as .env files. When the time of a folder is over, they cannot open it any more.</p></div>
         {info?.can_manage && info.status === 'ready' && <button className="btn sm primary" type="button" onClick={() => setAdding(true)}><Icon name="plus" size="sm" />Add folder</button>}
       </div>
       <WorkspaceNotice />
@@ -62,6 +68,11 @@ export function ProjectFolders() {
             <div key={f.id} className="cell folder-cell">
               <Icon name="folder" />
               <span className="cell-main"><b>{f.name}</b>{f.path !== f.name && <small>{f.path === '.' ? info.root : f.path}</small>}</span>
+              {f.expires_at && <span className={'chip' + (f.ended ? ' danger' : '')}>{timeLeft(f.expires_at)}</span>}
+              <select className="input access" aria-label={'How long agents may use ' + f.name} value="" disabled={!info.can_manage} onChange={(e) => void end(f, e.target.value)}>
+                <option value="" disabled>{f.ended ? 'Allow again…' : f.expires_at ? 'Change the time…' : 'No end'}</option>
+                {[...TIMES, ...(f.repo || !f.expires_at ? [] : [NO_END])].map(([id, label]) => <option key={id} value={id}>{label}{id === '0' ? '' : ' from now'}</option>)}
+              </select>
               <select className="input access" aria-label={'What agents may do in ' + f.name} value={f.access} disabled={!info.can_manage} onChange={(e) => void change(f, e.target.value as FolderAccess)}>
                 <option value="read">Read only</option><option value="write">Read and change</option>
               </select>
@@ -87,6 +98,7 @@ export function AddFolder({ onClose, onAdded }: { onClose(): void; onAdded?(fold
   const [at, setAt] = useState('.');
   const [filter, setFilter] = useState('');
   const [access, setLevel] = useState<FolderAccess>('read');
+  const [hours, setHours] = useState<string>(USUAL);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -104,7 +116,7 @@ export function AddFolder({ onClose, onAdded }: { onClose(): void; onAdded?(fold
   const open = (name: string) => setAt(at === '.' ? name : `${at}/${name}`);
   const allow = async () => {
     setBusy(true);
-    try { const folder = await allowFolder(at, access); onAdded?.(folder); toast(`Agents can now ${access === 'write' ? 'work in' : 'read'} ${folder.name}`); onClose(); }
+    try { const folder = await allowFolder(at, access, Number(hours)); onAdded?.(folder); toast(`Agents can now ${access === 'write' ? 'work in' : 'read'} ${folder.name}`); onClose(); }
     catch (err) { setError(messageOf(err)); setBusy(false); }
   };
   const shown = list?.folders.filter((n) => n.toLowerCase().includes(filter.trim().toLowerCase())) ?? [];
@@ -127,6 +139,8 @@ export function AddFolder({ onClose, onAdded }: { onClose(): void; onAdded?(fold
           <label><input type="radio" name="access" checked={access === 'read'} onChange={() => setLevel('read')} /><span>Read only, for reviews and questions</span></label>
           <label><input type="radio" name="access" checked={access === 'write'} onChange={() => setLevel('write')} /><span>Read and change; you approve every change</span></label>
         </fieldset>
+        <HowLong label="How long" value={hours} change={setHours} endless />
+        {hours !== '0' && <p className="muted small">After that, agents cannot open the folder until you allow it again. Planned tasks in it stop too.</p>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="dlg-foot">
           <button className="btn" type="button" onClick={onClose}>Cancel</button>

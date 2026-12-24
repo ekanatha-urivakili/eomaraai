@@ -70,8 +70,12 @@ createServer(async (req, res) => {
     : /markup/.test(asked) ? 'Before <img src=x onerror="document.title=\'hacked\'"> and [link](javascript:alert`1`) after'
     : /long|slow/.test(asked) ? Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the reply.`).join('\n\n') : `Reply from **${body.model}** with \`code\`.`;
   if (body.tools) { // an agent: its goal says what to do, and its answer repeats what the tool said
-    const goal = body.messages.map((m) => m.content).join('\n').match(/(read|write) (\S+\.txt)(?:: (.*))?/);
-    if (body.messages.at(-1).role === 'tool' || !goal) line({ content: 'The tool said: ' + asked });
+    const goal = body.messages.map((m) => m.content).join('\n').match(/(read|write|publish) (\S+\.txt)(?:: (.*))?/);
+    const done = body.messages.filter((m) => m.role === 'tool').length;
+    if (goal?.[1] === 'publish' && done < 4) line({ content: `Part ${done + 1} of 4.`, tool_calls: [{ function: [ // to a branch and a pull request
+      { name: 'write_file', arguments: { path: goal[2], content: goal[3] + '\n' } }, { name: 'git_commit', arguments: { message: 'docs: add ' + goal[2], paths: [goal[2]], branch: 'add-notes' } },
+      { name: 'git_push', arguments: {} }, { name: 'github_open_pr', arguments: { title: 'Add ' + goal[2], body: 'What it is for.' } }][done] }] });
+    else if (body.messages.at(-1).role === 'tool' || !goal) line({ content: 'The tool said: ' + asked });
     else line({ tool_calls: [{ function: goal[1] === 'read' ? { name: 'read_file', arguments: { path: goal[2] } } : { name: 'write_file', arguments: { path: goal[2], content: goal[3] + '\nsecond line' } } }] });
     line({}, { done: true, done_reason: 'stop', eval_count: 5 });
     return res.end();

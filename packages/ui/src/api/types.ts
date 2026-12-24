@@ -44,6 +44,7 @@ export interface AgentDef {
 
 export interface AgentStep {
   id: string; seq: number; tool: string; args: unknown; action_digest: string; decision: string; result?: string;
+  says?: string; note?: string | null; // what the step does, in words, and what the model said about it
 }
 
 export interface PendingApproval {
@@ -57,6 +58,7 @@ export interface AgentRun {
   tainted: boolean; final_answer?: string; halt_reason?: string;
   pending_approval?: PendingApproval; steps: AgentStep[];
   mode: AgentMode; parent_id?: string; worktree?: string; branch?: string; brought_at?: string;
+  step_budget?: number; web?: boolean; // web: it may ask to open web pages
 }
 /** ask: every change waits. edits: file edits are written at once. plan: only a plan. auto: autonomous edits and sandboxed commands. turbo: fastest autonomous execution. */
 export type AgentMode = 'ask' | 'edits' | 'plan' | 'auto' | 'turbo';
@@ -72,7 +74,10 @@ export interface LocalModels {
 
 /** What agents may do in a folder: read it, or also propose changes that a person approves. */
 export type FolderAccess = 'read' | 'write';
-export interface Folder { id: string; path: string; name: string; access: string; cloud_allowed: boolean; created_at: string }
+export interface Folder { id: string; path: string; name: string; access: string; cloud_allowed: boolean; created_at: string;
+  expires_at?: string | null; ended?: boolean; // agents cannot open it after its end
+  repo?: string | null; license?: string | null; license_note?: string | null; // of a folder that belongs to a repository on GitHub
+}
 export interface Workspace {
   status: string; // ready, offline (the runner does not answer) or off (a server without project folders)
   detail: string; root: string; can_manage: boolean; folders: Folder[];
@@ -151,6 +156,15 @@ export interface Finding {
 export interface Review {
   id: string; folder_id?: string; folder: string; mode: string; base?: string | null; model: string; status: 'running' | 'done' | 'failed';
   summary: string | null; files: number; dropped: number; error?: string | null; created_at: string; findings?: Finding[];
+  pr?: number | null; posted_url?: string | null; repo?: string | null; // of a pull request
 }
 /** The state of a file before an agent or a review changed it. */
 export interface Checkpoint { id: string; folder: string; path: string; note: string; undone_at: string | null; created_at: string }
+
+/** The connection to GitHub always has an end. wide: the key opens every repository of the account. */
+export interface GitHub {
+  connection: { login: string; method: 'token' | 'gh'; wide: boolean; created_at: string; expires_at: string } | null;
+  can_manage: boolean; has_gh: boolean; place: string | null;
+}
+export interface Repo { name: string; private: boolean; kb: number; can_push: boolean; license: string | null; about: string }
+export interface Pull { number: number; title: string; author: string; draft: boolean; from: string; to: string; state: string; updated_at: string; url: string }

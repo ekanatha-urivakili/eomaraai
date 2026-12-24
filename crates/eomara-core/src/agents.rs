@@ -82,7 +82,7 @@ pub async fn roles(_u: User) -> Json<Value> {
         json!({ "agents": ROLES.iter().map(|r| json!({ "id": r.id, "name": r.name, "description": r.description, "step_budget": r.step_budget, "work": crate::models::work_of(&r.id), "tools": tools::defs(&r.kind).into_iter().map(|t| t.name).collect::<Vec<_>>() })).collect::<Vec<_>>() }),
     )
 }
-const RUN: &str = "SELECT id,agent,model,folder,goal,mode,parent_id AS \"parent_id!o\",worktree AS \"worktree!o\",branch AS \"branch!o\",brought_at AS \"brought_at!o\",created_at,state,tainted AS \"tainted!b\",final_answer AS \"final_answer!o\",halt_reason AS \"halt_reason!o\",pending AS \"pending_approval!j\" FROM runs";
+const RUN: &str = "SELECT id,agent,model,folder,goal,mode,parent_id AS \"parent_id!o\",worktree AS \"worktree!o\",branch AS \"branch!o\",brought_at AS \"brought_at!o\",created_at,state,tainted AS \"tainted!b\",web AS \"web!b\",final_answer AS \"final_answer!o\",halt_reason AS \"halt_reason!o\",pending AS \"pending_approval!j\" FROM runs";
 pub fn view(app: &S, user: &str, id: &str) -> R<Value> {
     let mut r = app
         .db
@@ -91,8 +91,63 @@ pub fn view(app: &S, user: &str, id: &str) -> R<Value> {
     if r["pending_approval"].is_null() {
         r.as_object_mut().unwrap().remove("pending_approval");
     }
-    r["steps"] = json!(app.db.rows("SELECT id,seq,tool,args AS \"args!j\",action_digest,decision,result AS \"result!o\" FROM run_steps WHERE run_id=?1 ORDER BY seq", [id])?);
+    let mut steps = app.db.rows("SELECT id,seq,tool,args AS \"args!j\",action_digest,decision,result AS \"result!o\",note AS \"note!o\" FROM run_steps WHERE run_id=?1 ORDER BY seq", [id])?;
+    for x in &mut steps {
+        x["says"] = json!(says(&s(&x["tool"]), &x["args"]));
+    }
+    r["steps"] = json!(steps);
+    r["step_budget"] = json!(
+        ROLES
+            .iter()
+            .find(|x| r["agent"] == x.id.as_str())
+            .map(|x| x.step_budget)
+    );
     Ok(r)
+}
+/// What a step does, in words for the person. It comes from the call itself, so a model cannot dress it up.
+fn says(tool: &str, a: &Value) -> String {
+    let t = |k: &str| clip_line(a[k].as_str().unwrap_or(""));
+    let at = |k: &str| match t(k) {
+        p if p.is_empty() || p == "." => "the folder".into(),
+        p => p,
+    };
+    match tool {
+        "list_files" => format!("Lists the files in {}", at("path")),
+        "read_file" => match (a["start_line"].as_u64(), a["end_line"].as_u64()) {
+            (Some(x), Some(y)) => format!("Reads {}, lines {x} to {y}", at("path")),
+            _ => format!("Reads {}", at("path")),
+        },
+        "search_text" => format!("Searches {} for “{}”", at("path"), t("pattern")),
+        "search_codebase" => format!("Looks for code about “{}”", t("query")),
+        "repo_map" => format!("Looks at the outline of {}", at("path")),
+        "find_symbol" => format!("Finds where {} is defined and used", t("name")),
+        "git_status" => "Looks at the state of the repository".into(),
+        "git_diff" => "Reads the changes that are not committed".into(),
+        "working_style" => "Learns how this project is worked on".into(),
+        "edit_file" => format!("Changes {}", at("path")),
+        "write_file" => format!("Writes {}", at("path")),
+        "run_command" => {
+            let args: Vec<String> = a["args"].as_array().into_iter().flatten().map(s).collect();
+            clip_line(&format!("Runs {} {}", t("program"), args.join(" ")))
+        }
+        "web_fetch" => format!("Opens {}", t("url")),
+        "ask_agents" => "Asks other agents to look at the folder".into(),
+        "git_commit" => format!("Commits “{}”", t("message")),
+        "git_push" => "Sends the commits to GitHub".into(),
+        "github_open_pr" => format!("Opens the pull request “{}”", t("title")),
+        "github_prs" => "Lists the open pull requests".into(),
+        "github_pr" => format!("Reads pull request {}", a["number"]),
+        other => format!("Uses {}", clip_line(other)),
+    }
+}
+/// The first line, and not too much of it.
+fn clip_line(text: &str) -> String {
+    let l = text.trim().lines().next().unwrap_or("");
+    if l.chars().count() > 160 {
+        format!("{}…", l.chars().take(160).collect::<String>())
+    } else {
+        l.into()
+    }
 }
 pub async fn list(State(app): State<S>, u: User) -> R<Json<Value>> {
     let ids = app.db.rows(
@@ -196,14 +251,19 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
     if f.is_none() && role.kind != "web" {
         return Err(bad("Choose a folder first. Add one on the Folders page."));
     }
-    if mode == "plan" && role.kind == "write" {
+    if mode == "plan" && tools::writes(&role.kind) {
         role.kind = "read".into(); // a plan is made with the tools that only read
     }
-    if role.kind == "write" && f.as_ref().is_some_and(|f| !f.writable) {
+    if tools::writes(&role.kind) && f.as_ref().is_some_and(|f| !f.writable) {
         return Err(
             bad("This folder is read only for agents. Allow changes on the Folders page.")
                 .code("read_only"),
         );
+    }
+    if role.kind == "repo"
+        && let Some(f) = &f
+    {
+        crate::github::repo_of(f)?;
     }
     check_cloud(f.as_ref(), &model.name)?;
     let mut attached = Vec::new();
@@ -214,6 +274,7 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
             attached.push((name, clip(&text, 16_000)));
         }
     }
+    let web = b.0["web"] == true;
     let id = new_id();
     let main = f
         .as_ref()
@@ -226,7 +287,7 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
             base = app
                 .db
                 .text("SELECT base FROM runs WHERE id=?1", [&parent])?;
-        } else if b.0["isolated"] == true && role.kind == "write" {
+        } else if b.0["isolated"] == true && tools::writes(&role.kind) {
             let (at, br, from) = crate::work::separate(app, f, &id).await?;
             (branch, base) = (Some(br), Some(from));
             f.root = at.clone();
@@ -237,8 +298,8 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
         .as_ref()
         .and_then(|f| f.tree.as_ref())
         .map(|t| t.display().to_string());
-    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13)",
-        rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted])?;
+    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted,web) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13,?14)",
+        rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted, web])?;
     app.audit(user, "agent.start", Some(&role.id), Some(&mode), None);
     let cancel = app.runs.begin(&id, user);
     tokio::spawn(drive(
@@ -254,6 +315,7 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
             turns,
             tainted,
             attached,
+            web,
         },
         cancel,
     ));
@@ -270,6 +332,25 @@ struct Task {
     turns: Vec<Msg>,
     tainted: bool,
     attached: Vec<(String, String)>,
+    /// The person lets this task ask for web pages. Each page is still a question of its own.
+    web: bool,
+}
+impl Task {
+    /// The tools of the role, and the web when the person allowed to ask for it.
+    fn tools(&self) -> Vec<crate::llm::ToolDef> {
+        let mut l = tools::defs(&self.role.kind);
+        if self.web && self.role.kind != "web" {
+            l.extend(
+                tools::defs("web")
+                    .into_iter()
+                    .filter(|t| t.name == "web_fetch"),
+            );
+        }
+        if self.f.is_none() {
+            l.retain(|t| t.name == "web_fetch");
+        }
+        l
+    }
 }
 pub async fn cancel(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
     view(&app, &u.id, &id)?;
@@ -446,14 +527,7 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
     } = task;
     let f = task.f.as_ref();
     let info = app.llm.info(model).await?;
-    let mut defs = if f.is_some() {
-        tools::defs(&role.kind)
-    } else {
-        tools::defs(&role.kind)
-            .into_iter()
-            .filter(|t| t.name == "web_fetch")
-            .collect()
-    };
+    let mut defs = task.tools();
     if f.is_some() {
         defs.push(helpers());
     }
@@ -469,6 +543,15 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
             f.root.file_name().unwrap_or_default().to_string_lossy()
         ));
         system.push_str(&rules_of(f));
+        if let Some(note) = app
+            .db
+            .text("SELECT license_note FROM folders WHERE id=?1", [&f.id])?
+        {
+            system.push_str(&format!("\nAbout the licence of this project: {note} Say so in your answer when it matters for the task."));
+        }
+    }
+    if task.web {
+        system.push_str("\nYou may ask to open web pages with web_fetch. The person decides about each one. Pages belong to their authors: when you use code or longer text from one, name the page and its licence, and do not copy it when there is none.");
     }
     if task.mode == "plan" {
         system.push_str("\nYou are planning only, and you cannot change anything. Read what matters first. Then answer with a plan that the person can approve: the goal in one sentence, numbered steps with the paths they touch, how to check the result, and open questions. No code longer than a few lines.");
@@ -504,7 +587,7 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
     }));
     let (mut seq, mut tainted, mut same): (i64, bool, HashMap<String, u32>) =
         (0, task.tainted, HashMap::new());
-    let mut nudged = false;
+    let (mut nudged, mut asked) = (false, false);
     for round in 0..role.step_budget {
         set(app, id, "thinking");
         let last = round + 1 == role.step_budget;
@@ -557,7 +640,27 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
                 ));
                 continue;
             }
-            return Ok(reply.text.trim().to_string());
+            // Small models call a failed test a success. They get one chance to look again, and the person is told in any case.
+            let Some(failed) = failing(app, id) else {
+                return Ok(reply.text.trim().to_string());
+            };
+            if asked || last {
+                return Ok(format!(
+                    "{}\n\n**Note from Eomara AI:** the last command of this run, {failed}.",
+                    reply.text.trim()
+                ));
+            }
+            asked = true;
+            messages.push(Msg {
+                role: "assistant",
+                content: reply.text,
+                raw: reply.raw,
+                ..Default::default()
+            });
+            messages.push(Msg::user(format!(
+                "The last command, {failed}. Read its output. If you can correct the cause, do it and run the command again. If not, answer again, and say in the first sentence that it failed and why."
+            )));
+            continue;
         }
         messages.push(Msg {
             role: "assistant",
@@ -566,6 +669,8 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
             raw: reply.raw,
             ..Default::default()
         });
+        // What the model said before its calls belongs to the first of them.
+        let mut said = messages.last().map(|m| m.content.trim().to_string());
         for call in reply.calls {
             seq += 1;
             let digest = sha(format!("{}\n{}", call.name, call.args));
@@ -576,7 +681,8 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
                     "The agent asked for the same thing three times, so it was stopped.".into(),
                 ));
             }
-            let result = act(app, task, hub, &call, seq, &digest, &mut tainted).await?;
+            let note = said.take().filter(|t| !t.is_empty());
+            let result = act(app, task, hub, &call, seq, &digest, note, &mut tainted).await?;
             messages.push(Msg {
                 role: "tool",
                 content: result,
@@ -590,6 +696,31 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
         "The agent used all of its {} steps.",
         role.step_budget
     )))
+}
+
+/// The last command that ran, when it failed: `npm test` ended with exit code 1.
+fn failing(app: &S, run: &str) -> Option<String> {
+    let r = app
+        .db
+        .row(
+            "SELECT args,result FROM run_steps WHERE run_id=?1 AND tool='run_command' AND result LIKE 'exit code: %' ORDER BY seq DESC LIMIT 1",
+            [run],
+        )
+        .ok()??;
+    let result = s(&r["result"]);
+    let code = result.lines().next()?.strip_prefix("exit code: ")?;
+    if code == "0" {
+        return None;
+    }
+    let a: Value = serde_json::from_str(r["args"].as_str()?).ok()?;
+    let line = std::iter::once(s(&a["program"]))
+        .chain(a["args"].as_array().into_iter().flatten().map(s))
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(format!(
+        "`{}`, ended with exit code {code}",
+        clip_line(&line.replace('`', "'"))
+    ))
 }
 
 const HELP_STEPS: usize = 8;
@@ -708,7 +839,16 @@ async fn help(app: &S, user: &str, f: &Folder, model: &str, role: &Role, task: &
 fn blocked(server: &str) -> String {
     format!("The owner does not allow this tool of the server {server}.")
 }
+/// Why a call cannot be done. The model hears it and goes on in another way, unless a permission ran out: then the run ends,
+/// and the person can allow it again and go on from here.
+fn told(e: ApiError) -> Result<String, Halt> {
+    if matches!(e.code, Some("expired" | "github_off")) {
+        return Err(Halt(e.msg));
+    }
+    Ok(e.msg)
+}
 /// Does one call. A refused or failed call is told to the model, so that it can go on in another way.
+#[allow(clippy::too_many_arguments)]
 async fn act(
     app: &S,
     task: &Task,
@@ -716,6 +856,7 @@ async fn act(
     call: &ToolCall,
     seq: i64,
     digest: &str,
+    note: Option<String>,
     tainted: &mut bool,
 ) -> Result<String, Halt> {
     let Task {
@@ -728,15 +869,13 @@ async fn act(
     let f = task.f.as_ref();
     let step = new_id();
     let save = |decision: &str, result: Option<&str>| {
-        app.db.exec("INSERT INTO run_steps(id,run_id,seq,tool,args,action_digest,decision,result,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
-        ON CONFLICT(id) DO UPDATE SET decision=excluded.decision, result=excluded.result", (&step, id, seq, &call.name, call.args.to_string(), digest, decision, result.map(|r| clip(r, 20_000)), now()))
+        app.db.exec("INSERT INTO run_steps(id,run_id,seq,tool,args,action_digest,decision,result,created_at,note) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
+        ON CONFLICT(id) DO UPDATE SET decision=excluded.decision, result=excluded.result", (&step, id, seq, &call.name, call.args.to_string(), digest, decision, result.map(|r| clip(r, 20_000)), now(), note.as_ref().map(|n| clip(n, 1000))))
     };
     let remote = hub.find(&call.name);
     let known = remote.is_some()
         || (call.name == "ask_agents" && f.is_some())
-        || tools::defs(&role.kind)
-            .iter()
-            .any(|t| t.name == call.name && (f.is_some() || t.name == "web_fetch"));
+        || task.tools().iter().any(|t| t.name == call.name);
     let change = matches!(call.name.as_str(), "edit_file" | "write_file");
     let refuse = |why: String| {
         let _ = save("denied", Some(&why));
@@ -748,6 +887,11 @@ async fn act(
     if !call.args.is_object() || call.args.get("_unreadable").is_some() {
         return refuse("The arguments are not a JSON object.".into());
     }
+    if call.name == "run_command"
+        && let Some(why) = tools::named_twice(&call.args)
+    {
+        return refuse(why);
+    }
     // Before the person is asked, because a long address hides what it carries.
     if call.name == "web_fetch"
         && let Err(e) = crate::guard::check_address(&s(&call.args["url"]))
@@ -758,7 +902,7 @@ async fn act(
     let fresh_folder = if let Some(orig) = f {
         let current = match tools::again(app, user, orig) {
             Ok(cur) => cur,
-            Err(e) => return refuse(e.msg),
+            Err(e) => return refuse(told(e)?),
         };
         if let Err(e) = check_cloud(Some(&current), model) {
             return refuse(e.msg);
@@ -783,7 +927,26 @@ async fn act(
             Err(e) => return refuse(e.msg),
         }
     }
+    // The same for a commit, a push and a pull request.
+    let mut sending = None;
+    if crate::repo::acts(&call.name) {
+        match crate::repo::plan(f.expect("known"), &call.name, &call.args).await {
+            Ok(p) => sending = Some(p),
+            Err(e) => return refuse(told(e)?),
+        }
+    }
     let mut why = tools::asks(&call.name).map(str::to_string);
+    if let Some(p) = &sending {
+        why = Some(
+            match failing(app, id).filter(|_| call.name == "git_commit") {
+                Some(failed) => format!("{} Attention: the last command, {failed}.", p.why),
+                None => p.why.clone(),
+            },
+        );
+    }
+    if change && crate::repo::names_packages(&s(&call.args["path"])) {
+        why = Some(crate::repo::PACKAGES.into());
+    }
     if call.name == "run_command" && !tools::sandboxed() {
         why = Some("It runs a program on this computer. This system has no fence for it, so it can reach your other files and the network.".into());
     }
@@ -794,12 +957,14 @@ async fn act(
     // Auto-approve safe file edits in `edits`, `auto`, and `turbo` modes (never when tainted).
     let auto_edit = change
         && matches!(task.mode.as_str(), "edits" | "auto" | "turbo")
+        && (!crate::repo::names_packages(&s(&call.args["path"])) || task.mode == "turbo")
         && !*tainted
         && (!starts || task.mode == "turbo");
     // Auto-approve sandboxed, non-network commands in `auto` and `turbo` modes (never when tainted or unsandboxed).
     let auto_cmd = call.name == "run_command"
         && matches!(task.mode.as_str(), "auto" | "turbo")
         && !*tainted
+        && !crate::repo::is_git(&s(&call.args["program"]))
         && tools::sandboxed()
         && call.args["network"].as_bool() != Some(true);
     if auto_edit || auto_cmd {
@@ -839,6 +1004,9 @@ async fn act(
                 ),
                 60_000
             ));
+        }
+        if let Some(x) = sending.as_ref().filter(|x| !x.shown.is_empty()) {
+            p["diff"] = json!(clip(&x.shown, 60_000));
         }
         let (tx, rx) = oneshot::channel();
         if let Some(c) = app.runs.0.lock().unwrap().get(id) {
@@ -900,7 +1068,7 @@ async fn act(
     let live_folder = if let Some(orig) = f {
         let current = match tools::again(app, user, orig) {
             Ok(cur) => cur,
-            Err(e) => return refuse(e.msg),
+            Err(e) => return refuse(told(e)?),
         };
         if let Err(e) = check_cloud(Some(&current), model) {
             return refuse(e.msg);
@@ -947,6 +1115,9 @@ async fn act(
                     &call.name,
                 )?;
                 let path = s(&call.args["path"]);
+                if !asked && crate::repo::names_packages(&path) {
+                    app.notify(user, "agent", &format!("An agent changed {path}"), "It names the packages of the project. Check the licence of each new one before you share the code.", Some(("agent_run", id)));
+                }
                 let old = before.as_deref().and_then(|b| std::str::from_utf8(b).ok());
                 Ok(match crate::symbols::broken(&path, old, &new) {
                     Some(n) => format!("Saved {path}. Warning: it now has a syntax error near line {n}. Read that part and correct it."),
@@ -954,7 +1125,22 @@ async fn act(
                 })
             }
             "run_command" => {
-                tools::run_command(&f.expect("known").root, &app.cfg.data, &call.args).await
+                let f = f.expect("known");
+                let mut args = call.args.clone();
+                // A program does not go on after the permission has ended.
+                if let Some(left) = f.left {
+                    let wanted = args["timeout_seconds"].as_i64().unwrap_or(120);
+                    args["timeout_seconds"] = json!(wanted.min(left).max(1));
+                }
+                tools::run_command(&f.root, &app.cfg.data, &args).await
+            }
+            t if crate::repo::acts(t) => {
+                let (f, seen) = (f.expect("known"), sending.as_ref().expect("planned"));
+                crate::repo::carry_out(app, user, f, t, &call.args, seen).await
+            }
+            t if crate::repo::reads(t) => {
+                *tainted = true;
+                crate::repo::look(app, user, f.expect("known"), t, &call.args).await
             }
             "web_fetch" => {
                 let (d, kind) = crate::fetch::get(&s(&call.args["url"]), 3_000_000).await?;
@@ -978,24 +1164,41 @@ async fn act(
     if *tainted {
         app.db.exec("UPDATE runs SET tainted=1 WHERE id=?1", [id])?;
     }
+    let ended = done.as_ref().err().and_then(|e| told(e.clone()).err());
     let (text, out) = match done {
         Ok(t) => (wrap_untrusted(&call.name, &clip(&t, 24_000)), t),
         Err(e) => (format!("Error: {}", e.msg), format!("Error: {}", e.msg)),
     };
     save(decision, Some(&out))?;
+    if let Some(why) = ended {
+        return Err(why);
+    }
     Ok(text)
 }
 
 // ---- folders and changes ----
-const FOLDER: &str =
-    "SELECT id,path,name,access,cloud_allowed AS \"cloud_allowed!b\",created_at FROM folders";
+const FOLDER: &str = "SELECT id,path,name,access,cloud_allowed AS \"cloud_allowed!b\",created_at,expires_at,repo,license,license_note FROM folders";
+fn with_end(mut f: Value) -> Value {
+    f["ended"] = json!(crate::access::over(&f["expires_at"]));
+    f
+}
+/// A folder by its id or its path, also one whose time is over.
+pub fn folder_view(app: &S, user: &str, id: &str) -> R<Value> {
+    app.db
+        .row(
+            &format!("{FOLDER} WHERE user_id=?1 AND (id=?2 OR path=?2)"),
+            (user, id),
+        )?
+        .map(with_end)
+        .ok_or_else(|| gone("folder"))
+}
 fn home() -> std::path::PathBuf {
     let h = crate::app::home();
     tools::real(&h).unwrap_or(h)
 }
 pub async fn workspace(State(app): State<S>, u: User) -> R<Json<Value>> {
     Ok(Json(
-        json!({ "status": "ready", "detail": "", "root": home(), "can_manage": u.is_admin, "folders": app.db.rows(&format!("{FOLDER} WHERE user_id=?1 ORDER BY name"), [&u.id])? }),
+        json!({ "status": "ready", "detail": "", "root": home(), "can_manage": u.is_admin, "folders": app.db.rows(&format!("{FOLDER} WHERE user_id=?1 ORDER BY name"), [&u.id])?.into_iter().map(with_end).collect::<Vec<_>>() }),
     ))
 }
 pub async fn browse(
@@ -1050,19 +1253,27 @@ pub async fn folder_new(State(app): State<S>, u: User, b: Body) -> R<Response> {
     } else {
         "read"
     };
-    let mut attached = Vec::new();
-    for f in b.0["files"].as_array().into_iter().flatten().take(10) {
-        let name = s(&f["name"]);
-        let text = s(&f["text"]);
-        if !name.is_empty() && !text.is_empty() {
-            attached.push((name, clip(&text, 16_000)));
+    let path = at.display().to_string();
+    // Without a time, a new folder stays open until it is removed. One that is there keeps its end, or gets 8 more hours when
+    // that has passed, so that adding it again never turns a short permission into a lasting one.
+    let until = if b.has("hours") {
+        crate::access::end_of(&b.0["hours"], false)?
+    } else {
+        match folder_view(&app, &u.id, &path) {
+            Ok(f) if f["ended"] == true => Some(after(8 * 3600)),
+            Ok(f) => f["expires_at"].as_str().map(str::to_string),
+            Err(_) => None,
         }
-    }
-    let id = new_id();
-    app.db.exec("INSERT INTO folders(id,user_id,path,name,access,cloud_allowed,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(user_id,path) DO UPDATE SET access=excluded.access",
-        (&id, &u.id, at.display().to_string(), at.file_name().unwrap_or_default().to_string_lossy(), access, b.0["cloud_allowed"] == true, now()))?;
+    };
+    let license = crate::license::of(&at);
+    app.db.exec("INSERT INTO folders(id,user_id,path,name,access,cloud_allowed,created_at,expires_at,license) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(user_id,path) DO UPDATE SET access=excluded.access,expires_at=excluded.expires_at,end_told=0,license=excluded.license",
+        (new_id(), &u.id, &path, at.file_name().unwrap_or_default().to_string_lossy(), access, b.0["cloud_allowed"] == true, now(), until, license))?;
     app.audit(&u.id, "folder.add", None, Some(access), at.to_str());
-    Ok((StatusCode::CREATED, Json(json!({ "folder": app.db.row(&format!("{FOLDER} WHERE user_id=?1 AND path=?2"), (&u.id, at.display().to_string()))? }))).into_response())
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "folder": folder_view(&app, &u.id, &path)? })),
+    )
+        .into_response())
 }
 pub async fn folder_patch(
     State(app): State<S>,
@@ -1080,6 +1291,22 @@ pub async fn folder_patch(
             (&id, &u.id, a),
         )?;
     }
+    if b.has("hours") {
+        let f = folder_view(&app, &u.id, &id)?;
+        // A repository from GitHub always has an end.
+        let until = crate::access::end_of(&b.0["hours"], f["repo"].is_string())?;
+        app.db.exec(
+            "UPDATE folders SET expires_at=?3, end_told=0 WHERE id=?1 AND user_id=?2",
+            (&id, &u.id, &until),
+        )?;
+        app.audit(
+            &u.id,
+            "folder.time",
+            None,
+            Some(until.as_deref().unwrap_or("until removed")),
+            f["name"].as_str(),
+        );
+    }
     if let Some(c) = b.0["cloud_allowed"].as_bool() {
         app.db.exec(
             "UPDATE folders SET cloud_allowed=?3 WHERE id=?1 AND user_id=?2",
@@ -1093,9 +1320,7 @@ pub async fn folder_patch(
             None,
         );
     }
-    Ok(Json(
-        json!({ "folder": app.db.row(&format!("{FOLDER} WHERE id=?1 AND user_id=?2"), (&id, &u.id))?.ok_or_else(|| gone("folder"))? }),
-    ))
+    Ok(Json(json!({ "folder": folder_view(&app, &u.id, &id)? })))
 }
 pub async fn folder_delete(
     State(app): State<S>,
@@ -1129,6 +1354,39 @@ pub async fn undo(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Js
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn steps_are_told_in_words() {
+        for (tool, args, want) in [
+            (
+                "read_file",
+                json!({ "path": "src/a.rs", "start_line": 1, "end_line": 40 }),
+                "Reads src/a.rs, lines 1 to 40",
+            ),
+            ("list_files", json!({}), "Lists the files in the folder"),
+            (
+                "run_command",
+                json!({ "program": "cargo", "args": ["test", "-q"] }),
+                "Runs cargo test -q",
+            ),
+            (
+                "git_commit",
+                json!({ "message": "fix: a\n\nlong" }),
+                "Commits “fix: a”",
+            ),
+            ("github_pr", json!({ "number": 7 }), "Reads pull request 7"),
+            ("mcp_x", json!({}), "Uses mcp_x"),
+        ] {
+            assert_eq!(says(tool, &args), want);
+        }
+        // Every tool of this app has words of its own.
+        for t in ["web", "repo"].iter().flat_map(|k| tools::defs(k)) {
+            assert!(
+                !says(&t.name, &json!({})).starts_with("Uses "),
+                "{}",
+                t.name
+            );
+        }
+    }
     #[test]
     fn old_results_go_first() {
         let tool = |c: &str| Msg {

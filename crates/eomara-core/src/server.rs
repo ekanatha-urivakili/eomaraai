@@ -1,7 +1,7 @@
 //! The routes, and the checks that every request passes.
 use crate::{
-    agents, app::S, auth, buffer, carousel, chat, data, err::ApiError, host, import, jobs, mail,
-    mcp, mcp_auth, mcp_found, media, models, passkeys, review, schedules, work,
+    agents, app::S, auth, buffer, carousel, chat, data, err::ApiError, github, host, import, jobs,
+    mail, mcp, mcp_auth, mcp_found, media, models, passkeys, review, schedules, work,
 };
 use axum::{
     Router,
@@ -135,6 +135,10 @@ pub fn router(app: S) -> Router {
             "/workspace/folders/{id}",
             patch(agents::folder_patch).delete(agents::folder_delete),
         )
+        .route("/github", get(github::status).delete(github::disconnect))
+        .route("/github/connect", post(github::connect))
+        .route("/github/repos", get(github::repos).post(github::add))
+        .route("/github/pulls", get(github::pulls))
         .route("/checkpoints", get(agents::checkpoints))
         .route("/checkpoints/{id}/undo", post(agents::undo))
         .route("/agent/runs/{id}/bring", post(work::bring))
@@ -163,6 +167,7 @@ pub fn router(app: S) -> Router {
         .route("/reviews/{id}", get(review::get).delete(review::delete))
         .route("/reviews/{id}/cancel", post(review::cancel))
         .route("/reviews/{id}/sarif", get(review::sarif))
+        .route("/reviews/{id}/post", post(review::post))
         .route("/reviews/{id}/findings/{fid}/apply", post(review::apply))
         .route(
             "/reviews/{id}/findings/{fid}/dismiss",

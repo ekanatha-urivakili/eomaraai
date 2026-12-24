@@ -214,8 +214,8 @@ pub async fn start(State(app): State<S>, u: User, b: Body) -> R<Response> {
     } else {
         b.str("mode")
     };
-    if !["working", "staged", "branch"].contains(&mode.as_str()) {
-        return Err(bad("The mode must be working, staged or branch."));
+    if !["working", "staged", "branch", "pr"].contains(&mode.as_str()) {
+        return Err(bad("The mode must be working, staged, branch or pr."));
     }
     let chosen = b.0["model"]
         .as_str()
@@ -224,18 +224,33 @@ pub async fn start(State(app): State<S>, u: User, b: Body) -> R<Response> {
     let chosen = chosen.or_else(|| crate::models::for_work(&app, &u.id, "review"));
     let model = app.llm.pick(chosen.as_deref()).await?;
     check_cloud(Some(&f), &model.name)?;
-    let files = parse(&diff_of(&f, &mode, &b.str("base")).await?);
+    let (mut base, mut number, mut head) = (b.str("base"), None, None);
+    let mut here = true; // whether the files in the folder are the ones of the change
+    let diff = if mode == "pr" {
+        let n = b.0["number"].as_i64().unwrap_or(0);
+        let (p, diff) = crate::github::request(&app, &u.id, crate::github::repo_of(&f)?, n).await?;
+        base = clip(&format!("{n}: {}", s(&p["title"])), 200);
+        let commit = s(&p["head"]);
+        here = tools::git(&f.root, &["rev-parse", "HEAD"])
+            .await
+            .is_ok_and(|c| c.trim() == commit);
+        (number, head) = (Some(n), Some(commit));
+        diff
+    } else {
+        diff_of(&f, &mode, &base).await?
+    };
+    let files = parse(&diff);
     if files.is_empty() {
         return Err(bad("There are no changes to review."));
     }
     let id = new_id();
-    app.db.exec("INSERT INTO reviews(id,user_id,folder_id,mode,base,model,status,files,created_at) VALUES(?1,?2,?3,?4,?5,?6,'running',?7,?8)", (&id, &u.id, &f.id, &mode, b.str("base"), &model.name, files.len() as i64, now()))?;
+    app.db.exec("INSERT INTO reviews(id,user_id,folder_id,mode,base,model,status,files,created_at,pr,head) VALUES(?1,?2,?3,?4,?5,?6,'running',?7,?8,?9,?10)", (&id, &u.id, &f.id, &mode, &base, &model.name, files.len() as i64, now(), number, &head))?;
     app.audit(&u.id, "review.start", None, None, None);
     let cancel = app.runs.begin(&id, &u.id);
     let (a, rid, user) = (app.clone(), id.clone(), u.id.clone());
     tokio::spawn(async move {
         let span = a.llm.trace.begin("review_code", &[]);
-        let r = tokio::select! { biased; _ = cancel.cancelled() => Err(bad("Stopped.")), r = span.inside(work(&a, &rid, &model, &f.root, files)) => r };
+        let r = tokio::select! { biased; _ = cancel.cancelled() => Err(bad("Stopped.")), r = span.inside(work(&a, &rid, &model, here.then_some(f.root.as_path()), files)) => r };
         span.end(r.is_ok());
         let (status, error, summary) = match r {
             Ok(t) => ("done", None, t),
@@ -262,11 +277,16 @@ async fn work(
     app: &S,
     id: &str,
     model: &crate::llm::Installed,
-    root: &std::path::Path,
+    root: Option<&std::path::Path>,
     files: Vec<FileDiff>,
 ) -> R<String> {
-    let at = root.to_path_buf();
-    let index = tokio::task::spawn_blocking(move || crate::symbols::Index::read(&at, &at)).await?;
+    // Code around the change helps, but only when it is of the same version.
+    let index = match root.map(std::path::Path::to_path_buf) {
+        Some(at) => {
+            Some(tokio::task::spawn_blocking(move || crate::symbols::Index::read(&at, &at)).await?)
+        }
+        None => None,
+    };
     let (mut found, mut unread) = (0, 0);
     for f in &files {
         let _lane = if model.provider.is_none() {
@@ -280,7 +300,9 @@ async fn work(
             * 3;
         for part in chunks(&f.text, room) {
             let (numbers, changed) = changed(&part);
-            let near = index.around(&f.path, &numbers, &changed);
+            let near = index
+                .as_ref()
+                .map_or(String::new(), |i| i.around(&f.path, &numbers, &changed));
             let mut ask = format!("File: {}\n{}", f.path, wrap_untrusted(&f.path, &part));
             if !near.is_empty() {
                 ask.push_str(&format!(
@@ -362,7 +384,7 @@ fn chunks(text: &str, room: usize) -> Vec<String> {
     out
 }
 pub fn view(app: &S, user: &str, id: &str) -> R<Value> {
-    let mut r = app.db.row("SELECT r.id,r.folder_id,f.name AS folder,r.mode,r.base,r.model,r.status,r.summary,r.files,r.dropped,r.error AS \"error!o\",r.created_at,r.finished_at FROM reviews r JOIN folders f ON f.id=r.folder_id WHERE r.id=?1 AND r.user_id=?2", (id, user))?.ok_or_else(|| gone("review"))?;
+    let mut r = app.db.row("SELECT r.id,r.folder_id,f.name AS folder,r.mode,r.base,r.model,r.status,r.summary,r.files,r.dropped,r.error AS \"error!o\",r.pr AS \"pr!o\",r.head AS \"head!o\",r.posted_url AS \"posted_url!o\",f.repo AS \"repo!o\",r.created_at,r.finished_at FROM reviews r JOIN folders f ON f.id=r.folder_id WHERE r.id=?1 AND r.user_id=?2", (id, user))?.ok_or_else(|| gone("review"))?;
     r["findings"] = json!(app.db.rows("SELECT id,path,line,end_line,severity,category,title,body,original AS \"original!o\",replacement AS \"replacement!o\",state FROM findings WHERE review_id=?1 ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END, path, line", [id])?);
     Ok(r)
 }
@@ -429,6 +451,53 @@ pub async fn apply(
     let mut v = view(&app, &u.id, &id)?;
     v["checkpoint_id"] = json!(undo);
     Ok(Json(v))
+}
+/// Writes the open findings of a pull request as comments on GitHub. Only the person can start this, after looking at them.
+pub async fn post(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
+    let r = view(&app, &u.id, &id)?;
+    let (Some(n), Some(head)) = (r["pr"].as_i64(), r["head"].as_str()) else {
+        return Err(bad("This is not a review of a pull request."));
+    };
+    if r["status"] != "done" {
+        return Err(bad("The review is not done yet."));
+    }
+    if r["posted_url"].is_string() {
+        return Err(crate::err::ApiError::new(
+            409,
+            "These comments are on GitHub already.",
+        ));
+    }
+    let f = tools::folder(&app, &u.id, &s(&r["folder_id"]))?;
+    let points: Vec<Value> = r["findings"].as_array().into_iter().flatten()
+        .filter(|x| x["state"] == "open")
+        .map(|x| json!({ "path": x["path"], "line": x["line"], "side": "RIGHT", "body": format!("**{}** ({}, {})\n\n{}", s(&x["title"]), s(&x["severity"]), s(&x["category"]), s(&x["body"])) }))
+        .collect();
+    if points.is_empty() {
+        return Err(bad("There is no open finding to send."));
+    }
+    let text = format!(
+        "{} from a review with Eomara AI and the model {}.",
+        if points.len() == 1 {
+            "One point".into()
+        } else {
+            format!("{} points", points.len())
+        },
+        s(&r["model"])
+    );
+    let url = crate::github::comment(
+        &app,
+        &u.id,
+        crate::github::repo_of(&f)?,
+        n,
+        head,
+        &text,
+        points,
+    )
+    .await?;
+    app.db
+        .exec("UPDATE reviews SET posted_url=?2 WHERE id=?1", (&id, &url))?;
+    app.audit(&u.id, "github.review", None, None, Some(&url));
+    Ok(Json(view(&app, &u.id, &id)?))
 }
 /// The findings in the format that code hosts and editors read.
 pub fn to_sarif(r: &Value) -> Value {

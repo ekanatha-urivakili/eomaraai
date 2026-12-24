@@ -178,6 +178,9 @@ enum FolderCmd {
         /// Cloud models (Claude, OpenAI, Gemini) may read it
         #[arg(long)]
         cloud: bool,
+        /// The permission ends after so many hours, at most 720. Without it, a new folder stays open until you remove it
+        #[arg(long, value_parser = clap::value_parser!(i64).range(1..=720))]
+        hours: Option<i64>,
     },
     Remove {
         path: PathBuf,
@@ -450,9 +453,14 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
                 .flatten()
             {
                 println!(
-                    "{}  [{}{}]",
+                    "{}  [{}{}{}]",
                     t(&f["path"]),
                     t(&f["access"]),
+                    match f["expires_at"].as_str() {
+                        Some(_) if f["ended"] == true => ", ended".into(),
+                        Some(end) => format!(", until {end}"),
+                        None => String::new(),
+                    },
                     if f["cloud_allowed"] == true {
                         ", cloud models allowed"
                     } else {
@@ -461,9 +469,18 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
                 );
             }
         }
-        Cmd::Folder(FolderCmd::Add { path, write, cloud }) => {
+        Cmd::Folder(FolderCmd::Add {
+            path,
+            write,
+            cloud,
+            hours,
+        }) => {
             let p = eomara_core::tools::real(path).map_err(|_| "There is no such folder.")?;
-            let f = api.post("/api/workspace/folders", json!({ "path": p, "access": if write { "write" } else { "read" }, "cloud_allowed": cloud })).await?;
+            let mut ask = json!({ "path": p, "access": if write { "write" } else { "read" }, "cloud_allowed": cloud });
+            if let Some(h) = hours {
+                ask["hours"] = json!(h);
+            }
+            let f = api.post("/api/workspace/folders", ask).await?;
             println!(
                 "Agents may now {} {}.",
                 if write {

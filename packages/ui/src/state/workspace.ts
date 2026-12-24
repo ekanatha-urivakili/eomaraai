@@ -12,13 +12,18 @@ export async function refreshWorkspace(): Promise<void> {
   catch (err) { workspace.set({ error: messageOf(err) }); }
 }
 
-export async function allowFolder(path: string, access: FolderAccess): Promise<Folder> {
-  const { folder } = await api<{ folder: Folder }>('/api/workspace/folders', 'POST', { path, access });
+export async function allowFolder(path: string, access: FolderAccess, hours: number): Promise<Folder> {
+  const { folder } = await api<{ folder: Folder }>('/api/workspace/folders', 'POST', { path, access, hours });
   await refreshWorkspace();
   return folder;
 }
 export async function setAccess(folder: Folder, access: FolderAccess): Promise<void> {
   await api(`/api/workspace/folders/${folder.id}`, 'PATCH', { access });
+  await refreshWorkspace();
+}
+/** Starts the time again. 0 is without an end. */
+export async function setEnd(folder: Folder, hours: number): Promise<void> {
+  await api(`/api/workspace/folders/${folder.id}`, 'PATCH', { hours });
   await refreshWorkspace();
 }
 export async function setCloud(folder: Folder, cloud_allowed: boolean): Promise<void> {

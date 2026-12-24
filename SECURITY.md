@@ -11,13 +11,17 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 | Browser to daemon | Binds to 127.0.0.1. Host and Origin allow-lists stop DNS rebinding and cross-site requests. Session cookie is HttpOnly and SameSite=Strict |
 | Accounts | Argon2id passwords, hashed session tokens, limited sign-in attempts, optional passkeys and authenticator codes. A passkey is bound to the name of the address, such as `localhost` |
 | Agent to files | One allowed folder for each run. Paths are resolved before use, so `..` and symlinks cannot leave it. `.env`, keys and `.ssh` are refused |
+| Time of a folder | A permission can end, after 1 hour to 30 days. The engine compares the time before every call of a tool, so an agent that is running stops, also over MCP. A command gets no more time than the folder has left |
+| Connection to GitHub | Only the administrator, and only at this computer. It always ends, after 30 days at most, and no later than the token itself. Then the stored key is erased. A token is stored encrypted. The sign-in of `gh` is not stored, but asked for each time. Git gets the key through its environment, never on a command line, in an address or in the settings of the repository. The key goes only to `api.github.com` and `github.com`, and a repository with its own git settings for the connection is refused |
+| Agent to git and GitHub | A commit, a push and a pull request each wait for you, in every mode, with the exact files, commits and text. The plan is made again after you agree, and must be the same. With these tools agents cannot change or push the main branch, force a push, merge, approve or comment. Hooks of the repository do not run. The commands `git` and `gh` ask in every mode too, also in Auto and Turbo |
+| Review to GitHub | Only a person sends findings, after a question, once, as plain comments and never as an approval |
 | Agent to shell | Asks every time. Program and arguments, no shell string. Clean environment, time limit, whole process group ended on stop. On macOS a sandbox lets it write only in the project and temporary folders, hides `.ssh`, `.aws`, the keychain and the data of this app, and blocks the network unless the request asks for it |
 | Accepted edits | In this mode an agent may change files without asking, but only in the folder of the task. Commands and web requests still ask. So do changes to files that start programs, such as `package.json`, git hooks and CI files, and every change after the run has read text from outside |
 | Separate copies | A git worktree next to the data of the app. Files that git ignores are not in it. Nothing comes back until you take the changes |
 | Terminal, file editor, installing the extension and the command line | Only for the administrator, and only from this computer, never through the network or a tunnel. The terminal runs what you type with the sandbox of agents on macOS |
 | Planned tasks | Work like tasks that you start: the same folder permission, and every question waits for you |
 | Downloading models | Only the administrator, only names of the Ollama library or Hugging Face, and never models that run in a cloud |
-| Agent to web | Asks every time. Private and local addresses are refused, also after a redirect |
+| Agent to web | Only the role for it, or a task for which you ticked it, can ask at all. Asks every time. Private and local addresses are refused, also after a redirect |
 | MCP servers | Off until you switch them on, and nothing is started or contacted before you press a button. You decide for each server, and for each tool if you want: allow, ask or block. The rule is read again for every call, in Rust. Tool descriptions and results count as untrusted |
 | MCP tools that change | A permission holds for the tool as you saw it: its name, description, arguments and hints, kept as a digest. A new or changed tool asks until you have looked at it. Another address or program switches the server off and forgets its permissions and secrets |
 | MCP servers found in other apps | Only the administrator, only at this computer, and only after a press of the button. The app reads their settings files and shows name, address and the names of secrets, never the values. Nothing is taken over by itself |
@@ -36,7 +40,7 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 |---|---|
 | ASI01 Goal hijack | Untrusted text is wrapped. Changes and commands always ask. After a run has read outside text, allowed tools of MCP servers ask too |
 | ASI02 Tool misuse | Fewest tools for each role, checked arguments, approval bound to a digest of the exact action |
-| ASI03 Identity and privilege abuse | Folder permission is read again for every call, so taking it back stops a running agent |
+| ASI03 Identity and privilege abuse | Folder permission is read again for every call, so taking it back, or the end of its time, stops a running agent |
 | ASI04 Supply chain | `Cargo.lock` and `package-lock.json`, npm scripts off, MCP servers need trust, and a changed MCP tool asks again |
 | ASI05 Unexpected code execution | No shell strings, approval for each command, sandbox, time limit |
 | ASI06 Memory and context poisoning | No memory shared between chats. Recalled text is marked as untrusted |
@@ -57,6 +61,10 @@ Provider keys come from the environment, from `~/.local/share/eomara/keys.env`, 
 - `CF-Connecting-IP` is trusted only for the host in `EOMARA_TUNNEL_URL`. Do not set that name without a tunnel in front.
 - An approved command can still read most of your files. The sandbox uses `sandbox-exec`, which Apple calls deprecated. On Windows and Linux there is none: an approved command, and the terminal, can do all that you can do there.
 - The installers are not signed by a known publisher. macOS and Windows warn about that, and cannot tell a changed file from ours. Use only files from this repository or your own build.
+- When the time of a folder is over, its files stay on this computer. Only agents lose them. A command that was already running ends with the time, but what it did stays.
+- The sign-in of `gh`, and tokens of the older kind, open every repository of the account. The app says so, and uses only those that you open, but a fine-grained token for single repositories is the real limit.
+- The notice about a licence reads the file and the usual names. It is not legal advice, and it does not look at the licences of dependencies. For a new package an agent is told to say its licence, and a change to a package file always asks.
+- In Auto and Turbo, commands run in the sandbox without asking. A script that such a command starts could make a commit on this computer. It cannot push, because it has no network and no key. Turbo also writes the files that name packages, and then sends you a notice to check their licences.
 - Local tool servers that you add run with your rights, without the sandbox.
 - A tool server says itself whether a tool only reads. The app cannot check that, so allow only tools of servers that you trust. The digest covers what a server says about a tool, not what the server does.
 - The descriptions of single arguments reach the model without the mark for untrusted text, because they are part of the format for tools. A change in them makes the tool ask again.

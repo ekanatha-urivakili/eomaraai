@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, api, messageOf } from '../api/client';
 import type { AgentDef, AgentMode, AgentRun } from '../api/types';
+import { timeLeft, USUAL, workingOn } from '../lib/access';
 import { Markdown } from '../markdown/Markdown';
 import { Icon } from '../shell/Icon';
 import { app, ask, currentModel, groupModels, labelOf, navigate, providerOf, toast } from '../state/app';
 import { useStore } from '../state/store';
-import { refreshWorkspace, setAccess, workspace } from '../state/workspace';
+import { refreshWorkspace, setAccess, setEnd, workspace } from '../state/workspace';
 import { AddFolder, WorkspaceNotice } from './Folders';
 import { Changes } from './Changes';
 import { GoalBox } from './Mention';
@@ -46,6 +47,7 @@ export function Agents() {
   const [adding, setAdding] = useState(false);
   const [mode, setMode] = useState<AgentMode>('ask');
   const [isolated, setIsolated] = useState(false);
+  const [web, setWeb] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [deciding, setDeciding] = useState(false);
   const pollRef = useRef<number>(0);
@@ -121,8 +123,10 @@ export function Agents() {
   const example = AGENT_EXAMPLES[agentId] ?? '';
 
   const folders = info?.folders ?? [];
-  const folder = folders.find((f) => f.id === folderId) ?? folders[0];
+  const folder = folders.find((f) => f.id === folderId) ?? folders.find((f) => !f.ended) ?? folders[0];
   const writes = !!selected?.tools.includes('write_file');
+  const needsRepo = !!selected?.tools.includes('git_push') && !!folder && !folder.repo;
+  const allowAgain = async () => { try { await setEnd(folder!, Number(USUAL)); toast(`Agents may use ${folder!.name} for 8 hours.`); } catch (err) { toast(messageOf(err)); } };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -145,7 +149,7 @@ export function Agents() {
         goal: trimmed,
         model: chosenModel || undefined,
         folder: folder.id,
-        mode, isolated: isolated && writes && mode !== 'plan',
+        mode, isolated: isolated && writes && mode !== 'plan', web,
       });
       setActive(started);
       setRuns((prev) => [started, ...prev.filter((r) => r.id !== started.id)]);
@@ -160,7 +164,7 @@ export function Agents() {
   // The next task knows the goals and answers before it, and works in the same place.
   const goOn = async (run: AgentRun, text: string, how: AgentMode) => {
     try {
-      const next = await api<AgentRun>('/api/agent/runs', 'POST', { agent: run.agent, goal: text, model: run.model, mode: how, parent: run.id });
+      const next = await api<AgentRun>('/api/agent/runs', 'POST', { agent: run.agent, goal: text, model: run.model, mode: how, parent: run.id, web: !!run.web });
       setActive(next);
       setRuns((prev) => [next, ...prev]);
     } catch (err) { toast('Could not go on: ' + messageOf(err)); }
@@ -203,12 +207,13 @@ export function Agents() {
 
   return (
     <div className="page page-wide" data-scroller="1">
-      <div className="page-head-row">
+      <div className="page-head-row roomy">
         <div>
           <h1>Agents</h1>
           <p className="muted">Agents work in one project folder that you allow, with Ollama, Claude, OpenAI or Gemini. You choose how much they ask you. Up to four tasks can go on side by side.</p>
         </div>
-        <div className="row wrap"><button className="btn sm" type="button" onClick={() => navigate('/app/work')}><Icon name="folder" size="sm" />Project</button>
+        <div className="row wrap"><button className="btn sm" type="button" onClick={() => navigate('/app/github')}><Icon name="branch" size="sm" />GitHub</button>
+          <button className="btn sm" type="button" onClick={() => navigate('/app/work')}><Icon name="folder" size="sm" />Project</button>
           <button className="btn sm" type="button" onClick={() => navigate('/app/planned')}><Icon name="refresh" size="sm" />Planned</button>
           <button className="btn sm" type="button" onClick={() => navigate('/app/guide')}><Icon name="book" size="sm" />Guide</button></div>
       </div>
@@ -229,7 +234,7 @@ export function Agents() {
             <div className="row">
               <select id="agent-folder" className="input" value={folder?.id ?? ''} onChange={(e) => setFolderId(e.target.value)} disabled={!folders.length}>
                 {!folders.length && <option value="">{info ? 'No folder allowed yet' : 'Loading…'}</option>}
-                {folders.map((f) => <option key={f.id} value={f.id}>{f.name}{f.access === 'write' ? '' : ' (read only)'}</option>)}
+                {folders.map((f) => <option key={f.id} value={f.id}>{f.name}{f.ended ? ' (ended)' : f.access === 'write' ? '' : ' (read only)'}</option>)}
               </select>
               {info?.can_manage && info.status === 'ready' && <button className="btn" type="button" onClick={() => setAdding(true)}><Icon name="plus" size="sm" />Add</button>}
             </div>
@@ -255,11 +260,18 @@ export function Agents() {
           </div>
         )}
 
+        {folder?.ended ? <div className="callout warn" role="status"><Icon name="shield" /><div className="stack-sm"><b>The time for “{folder.name}” is over</b><p className="small muted">Agents cannot open it until you allow it again.</p>
+          {info?.can_manage && <div><button className="btn sm" type="button" onClick={() => void allowAgain()}>Allow for 8 hours</button></div>}</div></div>
+          : folder?.expires_at && <p className="small muted">Agents may use “{folder.name}”: {timeLeft(folder.expires_at)}.</p>}
+        {needsRepo && <div className="callout warn" role="status"><Icon name="branch" /><div className="stack-sm"><b>This role works in a repository of GitHub</b><p className="small muted">“{folder.name}” is not linked to one.</p>
+          <div><button className="btn sm" type="button" onClick={() => navigate('/app/github')}>Open a repository</button></div></div></div>}
+
         <GoalBox label="Goal" value={goal} change={setGoal} folder={folder?.id ?? ''} placeholder="Describe what the agent should inspect, explain, or change… Type @ to name a file." />
         <div className="stack-sm">
           <div className="segments" role="radiogroup" aria-label="How much it asks">{MODES.map(([id, label]) => <label key={id}><input type="radio" name="agent-mode" checked={mode === id} onChange={() => setMode(id)} /><span>{label}</span></label>)}</div>
           <p className="small muted">{MODES.find((m) => m[0] === mode)![2]}</p>
           {writes && mode !== 'plan' && <label className="small"><input type="checkbox" checked={isolated} onChange={(e) => setIsolated(e.target.checked)} /> Work in a separate copy (a git worktree), so that your folder stays as it is until you take the changes</label>}
+          <label className="small"><input type="checkbox" checked={web} onChange={(e) => setWeb(e.target.checked)} /> It may ask to open web pages. You see each address and agree to it first</label>
         </div>
 
         <div className="row wrap space-between">
@@ -271,7 +283,7 @@ export function Agents() {
           <div className="row">
             {example && <button className="btn sm" type="button" onClick={() => setGoal(example)}>Use example</button>}
             {activeRunning && <button className="btn sm danger" type="button" onClick={() => void stopRun()}><Icon name="stop" size="sm" />Stop</button>}
-            <button className="btn sm primary" type="submit" disabled={submitting || !goal.trim() || !agentId || !folder || info?.status !== 'ready'}>Run agent</button>
+            <button className="btn sm primary" type="submit" disabled={submitting || !goal.trim() || !agentId || !folder || folder.ended || needsRepo || info?.status !== 'ready'}>Run agent</button>
           </div>
         </div>
       </form>
@@ -286,12 +298,14 @@ export function Agents() {
               <span className="chip mono">{labelOf(active.model)}{providerOf(active.model) ? ` · ${providerOf(active.model)}` : ' · Local'}</span>
               {active.mode !== 'ask' && <span className="chip">{MODES.find((m) => m[0] === active.mode)?.[1]}</span>}
               {active.branch && <span className="chip mono">{active.branch}</span>}
+              {active.web && <span className="chip">May ask for web pages</span>}
               {active.tainted && <span className="pill warn">Tainted: external data read</span>}
             </div>
-            <span className="small muted">{active.steps.length} {active.steps.length === 1 ? 'step' : 'steps'}</span>
+            <span className="small muted">{active.step_budget ? `Step ${active.steps.length} of at most ${active.step_budget}` : `${active.steps.length} steps`}</span>
           </div>
 
           <p className="small"><b>Goal:</b> {active.goal}</p>
+          {activeRunning && <p className="now" role="status">{active.state !== 'awaiting_approval' && <span className="spinner" aria-hidden="true" />}<span>{workingOn(active)}</span></p>}
 
           {active.pending_approval && (
             <div className="callout warn" role="alert">
@@ -299,7 +313,8 @@ export function Agents() {
               <div className="stack-sm">
                 <b>Approval required: <code>{active.pending_approval.tool}</code></b>
                 <p className="small">{active.pending_approval.reason}{active.pending_approval.taint_forced ? ' (enforced because untrusted external data was read)' : ''}</p>
-                {active.pending_approval.diff ? <Diff text={active.pending_approval.diff} /> : <ApprovalArgs args={active.pending_approval.args} />}
+                {(!active.pending_approval.diff || /^git/.test(active.pending_approval.tool)) && <ApprovalArgs args={active.pending_approval.args} />}
+                {active.pending_approval.diff && <Diff text={active.pending_approval.diff} />}
                 <div className="row">
                   <button className="btn sm primary" type="button" disabled={deciding} onClick={() => void decide(true)}>Approve</button>
                   <button className="btn sm danger" type="button" disabled={deciding} onClick={() => void decide(false)}>Reject</button>
@@ -315,9 +330,11 @@ export function Agents() {
                 {active.steps.map((s) => (
                   <li key={s.id}>
                     <div className="row wrap space-between">
-                      <span><b>{s.seq}. {s.tool}</b> <code className="small">{formatArgs(s.args)}</code></span>
+                      <span className="step-says"><b>{s.seq}. {s.says || s.tool}</b></span>
                       <span className={'chip ' + (s.decision === 'rejected' || s.decision === 'deny' ? 'danger' : '')}>{s.decision}</span>
                     </div>
+                    {s.note && <p className="small">{s.note}</p>}
+                    <code className="small muted step-out">{s.tool} {formatArgs(s.args)}</code>
                     {s.result && <p className="small muted step-out">{s.result.slice(0, 260)}{s.result.length > 260 ? '…' : ''}</p>}
                   </li>
                 ))}

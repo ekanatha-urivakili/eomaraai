@@ -183,6 +183,7 @@ pub async fn tick(app: &S, at: chrono::DateTime<chrono::Utc>) {
 pub async fn clock(app: S) {
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        crate::access::sweep(&app);
         tick(&app, chrono::Utc::now()).await;
     }
 }
