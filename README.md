@@ -15,7 +15,7 @@
 [![PWA Ready](https://img.shields.io/badge/PWA-iOS%20%26%20Desktop-2563eb.svg)](docs/PHONE.md)
 [![MCP](https://img.shields.io/badge/MCP-Client%20%26%20Server-7c3aed.svg)](docs/STATUS.md)
 
-[Features](#-feature-showcase) · [Mobile PWA](#-mobile-pwa--ios-floating-bottom-nav-bar) · [Quickstart](#-quickstart) · [Architecture](#-architecture) · [Security](#-security-by-design) · [Development](#-development--testing)
+[Download](#-download) · [Features](#-feature-showcase) · [Mobile PWA](#-mobile-pwa--ios-floating-bottom-nav-bar) · [Quickstart](#-quickstart) · [Architecture](#-architecture) · [Security](#-security-by-design) · [Development](#-development--testing)
 
 </div>
 
@@ -24,6 +24,41 @@
 Eomara AI runs as one fast, self-contained Rust binary (`eomarad`) backed by SQLite, serving a modern React web app, an installable iOS/Desktop PWA, a terminal TUI (`eomara chat`), a desktop app for macOS and Windows (Tauri), a VS Code extension, and an MCP server.
 
 By default, **everything stays on your machine** using [Ollama](https://ollama.com). Add an API key for **Claude**, **OpenAI**, or **Gemini** only when you want to explicitly route a conversation to a cloud model (`provider/model`) — a configured key never silently sends local chats to the cloud.
+
+## 📥 Download
+
+| Your computer | Installer |
+|---|---|
+| **Mac** with Apple silicon (M1 or newer), macOS 13 or newer | [**EomaraAI-macOS-arm64.dmg**](https://github.com/ekanatha-urivakili/eomaraai/releases/latest/download/EomaraAI-macOS-arm64.dmg) |
+| **Windows** 10 or 11, 64-bit Intel or AMD | [**EomaraAI-Windows-x64-setup.exe**](https://github.com/ekanatha-urivakili/eomaraai/releases/latest/download/EomaraAI-Windows-x64-setup.exe) |
+
+[All releases](https://github.com/ekanatha-urivakili/eomaraai/releases) · [Checksums (SHA-256)](https://github.com/ekanatha-urivakili/eomaraai/releases/latest/download/SHA256SUMS.txt). There is no installer for Macs with Intel, Windows on ARM or Linux. Build from source there, as in [Quickstart](#-quickstart).
+
+The engine, the web app and the VS Code extension are inside. Models are not: install [Ollama](https://ollama.com), then download a model in the app under More, Models and keys.
+
+> **Your computer will warn you before the first start.** The installers are not signed by a known publisher, and the Mac app is not notarized by Apple, because both need paid accounts. So macOS and Windows cannot check who made the file. Go on only with a file from the links above, and compare its checksum first if you want to be sure.
+
+**Install on a Mac**
+
+1. Open the `.dmg` and drag **Eomara AI** onto **Applications**.
+2. Open Eomara AI. macOS blocks it, and says that it could not be checked for malicious software. Close that message, and do not move the app to the bin.
+3. Open **System Settings → Privacy & Security**, scroll down, and press **Open Anyway**. Then confirm. macOS asks only once for each version.
+
+**Install on Windows**
+
+1. Open the setup file. If SmartScreen shows a warning, press **More info**, then **Run anyway**. Your browser may also ask whether to keep the file.
+2. Follow the setup. It installs for your account only. If the WebView2 runtime of Microsoft is missing, it downloads that.
+3. Commands that you approve for an agent have no sandbox on Windows. See [SECURITY.md](SECURITY.md).
+
+**Compare the checksum:** the result must be the same as the line for this file in `SHA256SUMS.txt`.
+
+```bash
+shasum -a 256 ~/Downloads/EomaraAI-macOS-arm64.dmg
+```
+
+```powershell
+Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
+```
 
 ## ✨ Highlights
 
@@ -120,7 +155,7 @@ Open **[http://localhost:5310/app/](http://localhost:5310/app/)** — the first 
 | **MCP Server (for other editors)** | `./target/release/eomara mcp-serve --folder /path/to/project` |
 | **Desktop App (Tauri)** | `sh apps/desktop/build.sh && open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"` |
 | **VS Code Extension** | `code --install-extension apps/vscode/eomara.vsix` |
-| **Installers (`.dmg` on a Mac, setup `.exe` on Windows)** | `sh apps/desktop/build.sh`, or the newest “Installers” run under Actions |
+| **Installers (`.dmg` on a Mac, setup `.exe` on Windows)** | [Download](#-download), or build them with `sh apps/desktop/build.sh` |
 | **Agent in the Terminal** | `./target/release/eomara ask --agent engineer --mode plan "Add a dark theme"` |
 | **Local Picture & Voice Engines** | `bash scripts/engines.sh` |
 

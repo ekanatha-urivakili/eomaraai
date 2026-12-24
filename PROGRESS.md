@@ -35,6 +35,7 @@ See `docs/STATUS.md`.
 ## Log
 - 24 Dec 2026, first window: the Rust core compiles (all modules in crates/eomara-core/src), 43 tests pass (`cargo test`), the web app builds, `start.sh` exists. Next: UI pages (Code, Models, Plugins as MCP servers, folder cloud switch, diff in approvals), start the daemon on 5310, browser check with the real model, then docs/STATUS.md and correcting the guideline files.
 - 24 Dec 2026, second part: browser suite adapted and passing, GIFs, videos, new sets and `mcp-serve` added, guideline files corrected, `docs/STATUS.md` written.
+- 24 Dec 2026, releases: a version tag on `main` makes `installers.yml` publish both installers with checksums. The app is 1.0.1 now, because the release 1.0.0 was made by hand before that and has no files. Next: after the merge, push the tag 1.0.1 (`docs/STATUS.md`, “A new release”), then compare the files with the run.
 
 ## Second part (from 24 Dec 2026, 00:25)
 
@@ -87,5 +88,5 @@ The features that were missing after the first part. Use made-up data and local 
 - [x] VS Code extension 0.2.0 with the agent
 - [x] Command line: `eomara ask --mode --copy --after`, `eomara pull`, `/mode` in `eomara chat`
 - [x] Mac installer, tried from the disk image
-- [ ] Windows installer, built and tried by GitHub (`.github/workflows/installers.yml`)
+- [x] Windows installer, built and tried by GitHub (`.github/workflows/installers.yml`)
 - [ ] Full test run, restart on 5310, report

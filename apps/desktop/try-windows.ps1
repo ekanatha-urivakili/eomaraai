@@ -9,13 +9,16 @@ Get-ChildItem $dir -Recurse -Depth 1 | Select-Object -ExpandProperty FullName
 $exe = Get-ChildItem $dir -Filter '*.exe' | Where-Object Name -ne 'uninstall.exe' | Select-Object -First 1
 if (-not (Test-Path "$dir/engine/eomara.vsix")) { throw 'The extension is missing.' }
 $app = Start-Process $exe.FullName -PassThru
+# Not localhost: Windows tries ::1 first and needs about two seconds to give up there, as long as the limit below.
+$at = 'http://127.0.0.1:5339'
 $ok = $false
+$why = ''
 foreach ($i in 1..60) {
   Start-Sleep 1
-  try { if ((Invoke-WebRequest "http://localhost:5339/readyz" -TimeoutSec 2).StatusCode -eq 200) { $ok = $true; break } } catch {}
+  try { if ((Invoke-WebRequest "$at/readyz" -TimeoutSec 5).StatusCode -eq 200) { $ok = $true; break } } catch { $why = $_.Exception.Message }
 }
-if (-not $ok) { Get-Content "$env:EOMARA_DATA/engine.log" -ErrorAction SilentlyContinue; throw 'The engine did not answer.' }
-$page = Invoke-WebRequest 'http://localhost:5339/app/'
+if (-not $ok) { Get-Content "$env:EOMARA_DATA/engine.log" -ErrorAction SilentlyContinue; throw "The engine did not answer: $why" }
+$page = Invoke-WebRequest "$at/app/"
 if ($page.Content -notmatch 'Eomara AI') { throw 'The web app is missing.' }
 # When the app ends, also by force, the engine ends with it.
 Stop-Process $app.Id -Force

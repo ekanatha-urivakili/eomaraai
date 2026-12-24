@@ -53,9 +53,15 @@ EOMARA_MAIL_FROM=Eomara AI <you@example.com>
 open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"
 ```
 
-**Installers for Mac and Windows:** the same script makes them, with the engine, the web app and the VS Code extension inside. On a Mac the result is a `.dmg` for Macs with Apple silicon, in `apps/desktop/src-tauri/target/release/bundle/dmg`. On Windows, run it in Git Bash and take the setup `.exe` from `bundle/nsis`. GitHub builds both on each push that changes the app: open the newest run of “Installers” under Actions, and take `EomaraAI-macOS` or `EomaraAI-Windows`. Ollama is not inside. Install it from <https://ollama.com>, then download a model in the app under More, Models and keys.
+**Installers for Mac and Windows:** the [newest release](https://github.com/ekanatha-urivakili/eomaraai/releases/latest) has both, with checksums, and the README says how to install them. The same script makes them, with the engine, the web app and the VS Code extension inside. On a Mac the result is a `.dmg` for Macs with Apple silicon, in `apps/desktop/src-tauri/target/release/bundle/dmg`. On Windows, run it in Git Bash and take the setup `.exe` from `bundle/nsis`. GitHub builds and tries both on each push that changes the app, and keeps them with the run for 14 days. Ollama is not inside. Install it from <https://ollama.com>, then download a model in the app under More, Models and keys.
 
-Neither installer is signed by a known publisher, because that needs paid accounts. So macOS and Windows warn before the first start. On a Mac, open System Settings, Privacy & Security, and press Open Anyway. On Windows, press More info, then Run anyway. Do this only with a file that you or this repository built.
+**A new release:** raise the version in `Cargo.toml` (also in the `eomara-core` line of `crates/eomara-daemon/Cargo.toml`), and in `apps/desktop` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`. When that is on `main`, push a tag with the same number. The workflow `installers.yml` builds and tries both installers again and publishes them. It refuses a tag that does not name the version of the app or is not on `main`, and never replaces a file of a published release.
+
+```bash
+git fetch origin && git tag -m "Eomara AI 1.0.1" 1.0.1 origin/main && git push origin 1.0.1
+```
+
+Neither installer is signed by a known publisher, because that needs paid accounts. So macOS and Windows warn before the first start. On a Mac, open System Settings, Privacy & Security, and press Open Anyway. On Windows, press More info, then Run anyway. Do this only with a file of a release of this repository or one that you built.
 
 **Data on Windows** is in `%LOCALAPPDATA%\EomaraAI\data`.
 
@@ -157,7 +163,7 @@ bash scripts/engines.sh
 
 ## What is not built
 
-- **Updates of the desktop app by itself, and signed installers:** both need paid accounts for signing, and updates need a place to publish.
+- **Updates of the desktop app by itself, and signed installers:** both need paid accounts for signing. For a newer version, download the installer again.
 - **Set aside until there is an API key:** OpenRouter and other cloud services, cost limits for cloud models, and running on a server without Ollama.
 - **An installer for Linux, for Macs with Intel, and for Windows on ARM.**
 - **From the Claude and Codex apps:** tasks that run in a cloud, control of the screen and other programs, connections to GitHub pull requests, and suggestions while you type in the editor.
