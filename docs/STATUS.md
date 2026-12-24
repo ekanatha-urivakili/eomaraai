@@ -140,7 +140,7 @@ bash scripts/engines.sh
 | Mailpit: test mail, new password, digest | The real Mailpit in Docker, browser |
 | Import of chats, pictures and documents from the first EminentAiAgent | Automated and by command, with a made-up database |
 | Health check, `eomara doctor` | By command on this Mac |
-| Https at home for a phone | The script, the certificate and the app on this Mac, with a stand-in for the keychain. No phone was connected |
+| Https at home for a phone | The script, the certificate and the app on this Mac, with a stand-in for the keychain. On a real iPhone the app loads over the home Wi-Fi |
 | Cloudflare Tunnel | The script with a made-up token, and that a container reaches the app. It was never connected to Cloudflare |
 | Installer for the engines | Checksums compared with the publisher's for nine of eleven files, a wrong download is refused, and files that are here are kept. No file was downloaded |
 | Own picture server | Automated with a stand-in |
@@ -173,7 +173,7 @@ bash scripts/engines.sh
 
 - The 4B model on this Mac handles small changes. In one test it explained code wrongly, and in one it claimed a change that had been refused. Read the change and the result, or use a larger model for real work.
 - Pictures, chats and agents take turns, because they do not fit into 16 GB together. In tests a picture took about 22 seconds, a GIF about one minute, and a video about seven minutes. The rest of the app waits during that time.
-- Safari and iPhones were not tested. Windows was tested only by GitHub, on a server without a person in front of it: the tests, the installer, and that the installed app answers.
+- On an iPhone, only that the app loads was tried, not each feature. Safari on a Mac was not tested. Windows was tested only by GitHub, on a server without a person in front of it: the tests, the installer, and that the installed app answers.
 - Windows has no sandbox for commands. An approved command there can do all that you can do, and the app says so before you approve it.
 - The terminal on the Project page runs one line at a time. Programs that ask questions, such as `vim`, do not work in it.
 - Planned tasks run only while the engine runs.
