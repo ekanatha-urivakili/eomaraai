@@ -9,8 +9,9 @@ use crate::{
     err::{ApiError, R, bad, internal},
     guard::clip,
     http::Body,
-    keys::{same, token},
+    keys::token,
     llm::s,
+    waiting::Waiting,
 };
 use axum::{
     Json,
@@ -21,27 +22,21 @@ use axum::{
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as B64URL};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::time::Duration;
 
 const VERSION: &str = "2025-06-18";
 const SCOPES: &str = "offline_access account:read posts:read posts:write assets:read assets:write";
 const MOST_PICTURES: usize = 10;
 
 struct SignIn {
-    state: String,
     verifier: String,
     client: String,
     redirect: String,
-    until: Instant,
 }
-/// Sign-ins that are under way, one for each person. After a restart they press Connect again.
+/// After a restart a person who was signing in presses Connect again.
 #[derive(Default)]
 pub struct Buffer {
-    pending: Mutex<HashMap<String, SignIn>>,
+    pending: Waiting<SignIn>,
     /// Buffer replaces the refresh token each time, so two refreshes must not overlap.
     refresh: tokio::sync::Mutex<()>,
 }
@@ -190,30 +185,22 @@ pub async fn connect(State(app): State<S>, u: User, h: HeaderMap) -> R<Json<Valu
         ],
     )
     .map_err(internal)?;
-    let mut all = app.buffer.pending.lock().unwrap();
-    all.retain(|_, x| x.until > Instant::now());
-    all.insert(
-        u.id,
-        SignIn {
-            state,
-            verifier,
-            client,
-            redirect,
-            until: Instant::now() + Duration::from_secs(600),
-        },
-    );
+    let new = SignIn {
+        verifier,
+        client,
+        redirect,
+    };
+    app.buffer.pending.add(&u.id, state, new);
     Ok(Json(json!({ "url": url.as_str() })))
 }
 /// Ends the sign-in. The page sends the code itself, because the session cookie does not come along from another website.
 /// The state must be the one of this person, so that nobody can be made to connect the account of someone else.
 pub async fn complete(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
-    let found = {
-        let mut all = app.buffer.pending.lock().unwrap();
-        let good = all.get(&u.id).is_some_and(|x| {
-            x.until > Instant::now() && !b.str("code").is_empty() && same(&x.state, &b.str("state"))
-        });
-        if good { all.remove(&u.id) } else { None }
-    };
+    let code = b.str("code");
+    let found = app
+        .buffer
+        .pending
+        .take(&u.id, &b.str("state"), |_| !code.is_empty());
     let x = found.ok_or_else(|| {
         bad("This sign-in has expired or was started somewhere else. Press Connect again.")
     })?;
@@ -223,7 +210,7 @@ pub async fn complete(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> 
         None,
         &[
             ("grant_type", "authorization_code"),
-            ("code", &b.str("code")),
+            ("code", &code),
             ("code_verifier", &x.verifier),
             ("redirect_uri", &x.redirect),
         ],

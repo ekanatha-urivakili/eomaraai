@@ -38,4 +38,5 @@ pub mod server;
 pub mod symbols;
 pub mod tools;
 pub mod trace;
+pub mod waiting;
 pub mod work;

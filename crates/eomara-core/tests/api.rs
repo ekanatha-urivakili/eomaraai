@@ -1372,6 +1372,24 @@ fn social(at: String) -> (So, Router) {
 }
 
 #[tokio::test]
+async fn two_tabs_connect_buffer_at_the_same_time() {
+    const DONE: &str = "/api/buffer/complete";
+    let t = T::new().await;
+    let start = || t.ok("POST", "/api/buffer/connect", json!({}));
+    let (first, second) = (url_of(&start().await), url_of(&start().await));
+    let b = client();
+    let who = json!({ "email": "b@example.test", "password": "test-password-2" });
+    assert_eq!(t.as_(&b, "POST", "/api/auth/register", who).await.0, 201);
+    for url in [&first, &second] {
+        let (code, v) = t.as_(&b, "POST", DONE, back(&url["state"])).await;
+        assert!(code == 400 && v.to_string().contains("expired"), "{v}");
+        let (code, v) = t.call("POST", DONE, back(&url["state"])).await;
+        assert_eq!(code, 200, "{v}");
+        let (code, _) = t.call("POST", DONE, back(&url["state"])).await;
+        assert_eq!(code, 400, "a sign-in works once");
+    }
+}
+#[tokio::test]
 async fn posting_with_buffer() {
     let t = T::new().await;
     let post = |mode: &str, pics: Value| {
