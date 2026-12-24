@@ -12,6 +12,11 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 | Accounts | Argon2id passwords, hashed session tokens, limited sign-in attempts, optional passkeys and authenticator codes. A passkey is bound to the name of the address, such as `localhost` |
 | Agent to files | One allowed folder for each run. Paths are resolved before use, so `..` and symlinks cannot leave it. `.env`, keys and `.ssh` are refused |
 | Agent to shell | Asks every time. Program and arguments, no shell string. Clean environment, time limit, whole process group ended on stop. On macOS a sandbox lets it write only in the project and temporary folders, hides `.ssh`, `.aws`, the keychain and the data of this app, and blocks the network unless the request asks for it |
+| Accepted edits | In this mode an agent may change files without asking, but only in the folder of the task. Commands and web requests still ask. So do changes to files that start programs, such as `package.json`, git hooks and CI files, and every change after the run has read text from outside |
+| Separate copies | A git worktree next to the data of the app. Files that git ignores are not in it. Nothing comes back until you take the changes |
+| Terminal, file editor, installing the extension and the command line | Only for the administrator, and only from this computer, never through the network or a tunnel. The terminal runs what you type with the sandbox of agents on macOS |
+| Planned tasks | Work like tasks that you start: the same folder permission, and every question waits for you |
+| Downloading models | Only the administrator, only names of the Ollama library or Hugging Face, and never models that run in a cloud |
 | Agent to web | Asks every time. Private and local addresses are refused, also after a redirect |
 | MCP servers | Untrusted until you approve the exact command or address. Their results count as untrusted |
 | Sign-in to MCP servers | OAuth 2.1 with PKCE. A server on the internet cannot name addresses inside this Mac or your network. The access is stored encrypted, belongs to one address, and is dropped when that address changes |
@@ -20,7 +25,7 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 | Posting to Buffer | Only the person can post: no model and no agent reaches it. The sign-in uses OAuth with PKCE, and the grant is stored encrypted. Each post goes to a channel that the grant holds, and pictures go only to the upload service of Buffer |
 | Mail | Only to the address of an account of this app. A mail server needs an encrypted connection, unless it is on this Mac. Reading the mailbox asks for the password |
 | Desktop app | A window around the web app without access to the system. Its shortcut only shows and hides the window. Other websites open in your browser |
-| VS Code extension | Talks to 127.0.0.1 with the token file `cli.token`, which only you can read. It asks before the engine may read or change a folder, and leaves files with secrets out of the chat |
+| VS Code extension | Talks to 127.0.0.1 with the token file `cli.token`, which only you can read. It asks before the engine may read or change a folder, and leaves files with secrets out of the chat. A change that waits is shown as a diff, and is written only by the engine after you approve it |
 | Cloud models | Used only when a `provider/model` name is chosen, and blocked for folders that are locked to local models |
 
 ## OWASP Top 10 for Agentic Applications (2026)
@@ -40,18 +45,19 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 
 ## Secrets
 
-Provider keys come from the environment, from `~/.local/share/eminent/keys.env`, or from More, Models and keys. Keys that you type into the app are stored encrypted (AES-GCM). The key for that is the file `secret.key` in the same folder, readable only by you, so a copy of the whole folder contains both. On a Mac, `eminent keychain on` moves that key into the keychain, and `eminent keychain off` moves it back. If the keychain does not give the key, the engine does not start, and it never makes a new one in its place. A backup then needs the keychain too. Keys are never logged, never sent back to the page and never put in a prompt.
+Provider keys come from the environment, from `~/.local/share/eomara/keys.env`, or from More, Models and keys. Keys that you type into the app are stored encrypted (AES-GCM). The key for that is the file `secret.key` in the same folder, readable only by you, so a copy of the whole folder contains both. On a Mac, `eomara keychain on` moves that key into the keychain, and `eomara keychain off` moves it back. If the keychain does not give the key, the engine does not start, and it never makes a new one in its place. A backup then needs the keychain too. Keys are never logged, never sent back to the page and never put in a prompt.
 
 ## Known limits
 
 - Mailpit has no password. Only this computer can open it, but every program here can read the mail in it, and that includes links for a new password.
 - `scripts/https.sh` opens the sign-in page to every device on your network. It is off until you run it. New accounts then need the setup token. The certificate authority can sign only for the name of this Mac. `ca.key` next to it is secret.
 - A Cloudflare Tunnel puts the app on the internet, and Cloudflare can read the traffic. Protect the address with Cloudflare Access first. Its container can reach other programs on this Mac too, so whoever controls your Cloudflare account could point the tunnel at them.
-- `CF-Connecting-IP` is trusted only for the host in `EMINENT_TUNNEL_URL`. Do not set that name without a tunnel in front.
-- An approved command can still read most of your files. The sandbox uses `sandbox-exec`, which Apple calls deprecated, and there is none on other systems.
+- `CF-Connecting-IP` is trusted only for the host in `EOMARA_TUNNEL_URL`. Do not set that name without a tunnel in front.
+- An approved command can still read most of your files. The sandbox uses `sandbox-exec`, which Apple calls deprecated. On Windows and Linux there is none: an approved command, and the terminal, can do all that you can do there.
+- The installers are not signed by a known publisher. macOS and Windows warn about that, and cannot tell a changed file from ours. Use only files from this repository or your own build.
 - Tool servers that you add run with your rights, without the sandbox.
 - Agents read the resources of a server that is set to read only without asking, until text from outside is in the run. A prompt of a server only fills in the form for agents. You read it before you start.
-- Traces leave the engine only when `EMINENT_OTLP_URL` is set, and hold names, times and counts.
+- Traces leave the engine only when `EOMARA_OTLP_URL` is set, and hold names, times and counts.
 - Chats are not encrypted on disk. Use FileVault.
 - The numbers for the search by meaning are stored in the database. They can reveal roughly what a text was about.
 - Plain http is safe only on this Mac. For other devices use https, as `docs/STATUS.md` describes.

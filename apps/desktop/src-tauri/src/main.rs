@@ -22,7 +22,7 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 struct Engine(Mutex<Option<Child>>);
 
 fn port() -> u16 {
-    std::env::var("EMINENT_PORT")
+    std::env::var("EOMARA_PORT")
         .ok()
         .and_then(|p| p.parse().ok())
         .unwrap_or(5310)
@@ -46,10 +46,10 @@ fn ready() -> bool {
     ask().unwrap_or(false)
 }
 fn data(app: &AppHandle) -> tauri::Result<PathBuf> {
-    Ok(match std::env::var_os("EMINENT_DATA") {
+    Ok(match std::env::var_os("EOMARA_DATA") {
         Some(d) => PathBuf::from(d),
-        None if cfg!(windows) => app.path().local_data_dir()?.join("EminentAI").join("data"),
-        None => app.path().home_dir()?.join(".local/share/eminent"),
+        None if cfg!(windows) => app.path().local_data_dir()?.join("EomaraAI").join("data"),
+        None => app.path().home_dir()?.join(".local/share/eomara"),
     })
 }
 fn start(app: &AppHandle) -> Result<Child, Box<dyn std::error::Error>> {
@@ -70,17 +70,17 @@ fn start(app: &AppHandle) -> Result<Child, Box<dyn std::error::Error>> {
         std::env::var("PATH").unwrap_or_default()
     };
     let name = if cfg!(windows) {
-        "eminent.exe"
+        "eomara.exe"
     } else {
-        "eminent"
+        "eomara"
     };
     let mut c = Command::new(inside.join("engine").join(name));
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // no console window
     Ok(c.arg("serve")
         .env("PATH", path)
-        .env("EMINENT_WEB", inside.join("web"))
-        .env("EMINENT_OWNED", "1") // it ends when this pipe closes
+        .env("EOMARA_WEB", inside.join("web"))
+        .env("EOMARA_OWNED", "1") // it ends when this pipe closes
         .stdin(Stdio::piped())
         .stdout(log.try_clone()?)
         .stderr(log)
@@ -114,7 +114,7 @@ fn window(app: &AppHandle, works: bool) -> tauri::Result<()> {
         WebviewUrl::App("index.html".into())
     };
     WebviewWindowBuilder::new(app, "main", at)
-        .title("EminentAI")
+        .title("Eomara AI")
         .inner_size(1200.0, 820.0)
         .min_inner_size(380.0, 560.0)
         .on_navigation(|u| {
@@ -238,11 +238,11 @@ fn main() {
             }
             window(h, works)?;
             listen(h);
-            let open = MenuItem::with_id(h, "open", "Open EminentAI", true, None::<&str>)?;
+            let open = MenuItem::with_id(h, "open", "Open Eomara AI", true, None::<&str>)?;
             let quit = MenuItem::with_id(h, "quit", "Quit", true, None::<&str>)?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().expect("icon").clone())
-                .tooltip("EminentAI")
+                .tooltip("Eomara AI")
                 .menu(&Menu::with_items(h, &[&open, &quit])?)
                 .on_menu_event(|app, e| match e.id().as_ref() {
                     "open" => show(app),

@@ -1,0 +1,90 @@
+// Agent tasks in the side bar: the engine runs them, and the person decides here about each change and command.
+import { join } from 'node:path';
+import * as vscode from 'vscode';
+import { api, model } from './engine';
+import type { Folder, Reviews } from './review';
+
+export type Mode = 'ask' | 'edits' | 'plan';
+interface Pending { step_id: string; tool: string; args: Record<string, unknown>; action_digest: string; reason: string }
+export interface Run { id: string; state: string; mode: Mode; goal: string; final_answer?: string; halt_reason?: string; pending_approval?: Pending; steps: { seq: number; tool: string; args: Record<string, unknown>; decision: string }[] }
+
+/** Shows what a file would look like. The text is held here and never written to the disk. */
+class Proposed implements vscode.TextDocumentContentProvider {
+  private texts = new Map<string, string>();
+  provideTextDocumentContent(uri: vscode.Uri) { return this.texts.get(uri.toString()) ?? ''; }
+  hold(path: string, side: string, text: string): vscode.Uri {
+    const uri = vscode.Uri.from({ scheme: 'eomara', path: '/' + path, query: `${side}-${this.texts.size}` });
+    this.texts.set(uri.toString(), text);
+    return uri;
+  }
+  clear() { this.texts.clear(); }
+}
+
+export class Agent implements vscode.Disposable {
+  run?: Run;
+  private folder?: Folder;
+  private proposed = new Proposed();
+  private registered = vscode.workspace.registerTextDocumentContentProvider('eomara', this.proposed);
+  private going = false;
+  constructor(private reviews: Reviews, private show: () => void) {}
+  dispose() { this.registered.dispose(); }
+  get busy() { return this.going; }
+
+  async start(goal: string, mode: Mode): Promise<Run | undefined> {
+    if (this.going) return;
+    this.going = true;
+    this.show();
+    try {
+      this.folder = await this.reviews.folder();
+      if (!this.folder || (mode !== 'plan' && !(await this.reviews.allowChanges(this.folder)))) return;
+      await vscode.workspace.saveAll(false);
+      this.run = await api<Run>('/api/agent/runs', 'POST', { agent: 'engineer', goal, mode, model: model(), folder: this.folder.id, parent: this.run?.id });
+      let shown = '';
+      while (!['done', 'halted'].includes(this.run.state)) {
+        this.show();
+        const p = this.run.pending_approval;
+        if (p && p.step_id !== shown) { shown = p.step_id; await this.diff().catch(() => {}); }
+        await new Promise((next) => setTimeout(next, 700));
+        this.run = await api<Run>(`/api/agent/runs/${this.run.id}`);
+      }
+      return this.run;
+    } finally { this.going = false; this.proposed.clear(); this.show(); }
+  }
+  /** Opens the change that waits, as a diff in the editor. */
+  async diff() {
+    const p = this.run?.pending_approval;
+    if (!p || !this.folder || !['write_file', 'edit_file'].includes(p.tool)) return;
+    const path = String(p.args.path ?? '');
+    const read = async () => new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.file(join(this.folder!.path, path))));
+    const before = await read().catch(() => '');
+    const after = p.tool === 'write_file' ? String(p.args.content ?? '') : before.split(String(p.args.old_text)).join(String(p.args.new_text)); // it occurs once, the engine checked
+    await vscode.commands.executeCommand('vscode.diff', this.proposed.hold(path, 'before', before), this.proposed.hold(path, 'after', after), `${path} (proposed)`, { preview: true, preserveFocus: true });
+  }
+  async decide(approved: boolean) {
+    const p = this.run?.pending_approval;
+    if (!p) return;
+    this.run = await api<Run>(`/api/agent/runs/${this.run!.id}/approvals/${p.step_id}`, 'POST', { approved, action_digest: p.action_digest });
+    this.show();
+  }
+  async stop() { if (this.run && this.going) await api(`/api/agent/runs/${this.run.id}/cancel`, 'POST', {}); }
+  forget() { this.run = undefined; }
+  async pickFile(): Promise<string | undefined> {
+    const folder = await this.reviews.folder();
+    if (!folder) return;
+    const pick = vscode.window.createQuickPick();
+    pick.placeholder = 'Name a file for the task';
+    let asked = 0;
+    const find = async (q: string) => {
+      const mine = ++asked;
+      const { files } = await api<{ files: string[] }>(`/api/workspace/files?folder=${encodeURIComponent(folder.id)}&q=${encodeURIComponent(q)}`);
+      if (mine === asked) pick.items = files.map((label) => ({ label }));
+    };
+    pick.onDidChangeValue((q) => void find(q).catch(() => {}));
+    void find('').catch(() => {});
+    pick.show();
+    return new Promise((done) => {
+      pick.onDidAccept(() => { done(pick.selectedItems[0]?.label); pick.hide(); });
+      pick.onDidHide(() => { done(undefined); pick.dispose(); });
+    });
+  }
+}

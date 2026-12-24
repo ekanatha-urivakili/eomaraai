@@ -36,7 +36,9 @@ if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
   exit 1
 fi
 
-HOME_DIR="${EMINENT_ENGINE:-$HOME/Library/Application Support/EminentAI}"
+HOME_DIR="${EOMARA_ENGINE:-$HOME/Library/Application Support/Eomara AI}"
+# The engines of the earlier app EminentAI are shared when they are here.
+[ -n "${EOMARA_ENGINE:-}" ] || [ -d "$HOME_DIR" ] || [ ! -d "$HOME/Library/Application Support/EminentAI" ] || HOME_DIR="$HOME/Library/Application Support/EminentAI"
 MODELS="$HOME_DIR/models"
 mkdir -p "$HOME_DIR/bin" "$MODELS/diffusion_models" "$MODELS/text_encoders" "$MODELS/vae" "$MODELS/vae_approx" "$MODELS/loras" "$MODELS/whisper"
 

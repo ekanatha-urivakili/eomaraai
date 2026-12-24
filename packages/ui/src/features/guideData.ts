@@ -83,12 +83,12 @@ export const GUIDE_ITEMS: GuideItem[] = [
     where: 'More → Models and keys',
     steps: [
       'Open More → Models and keys, paste the key of your provider, and press Save and check. The key is stored encrypted on this Mac and is never shown again.',
-      'Or put ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY into ~/.local/share/eminent/keys.env and start the engine again. A key from there wins.',
+      'Or put ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY into ~/.local/share/eomara/keys.env and start the engine again. A key from there wins.',
       'Pick a model that starts with anthropic/, openai/ or gemini/ in the model menu. The app shows which provider receives the request.',
       'Agents and reviews may use a cloud model in a folder only after you allow that for the folder.',
     ],
     examples: [
-      { label: 'Store a key from the Terminal', kind: 'shell', text: 'pbpaste | ./target/release/eminent key anthropic' },
+      { label: 'Store a key from the Terminal', kind: 'shell', text: 'pbpaste | ./target/release/eomara key anthropic' },
       { label: 'Compare a local and a cloud answer', kind: 'config', text: 'Ask a question with qwen3.5:4b, press Answer again, and choose an anthropic/ or openai/ model. Switch between both answers with < 1/2 >.' },
     ],
     note: 'A key never switches local chats to the cloud. Set a monthly spending limit in the console of your provider. Google may use what you send to Gemini without a paid plan to improve its products.',
@@ -242,7 +242,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'agents',
     title: 'Agents that only read (code-reviewer, security-auditor, debugger, architect, explorer, sql-reviewer, devops-reviewer)',
     summary: 'They look through a project folder that you allowed, step by step, with Ollama, Claude, OpenAI or Gemini.',
-    where: 'Agents tab, or eminent ask in the Terminal',
+    where: 'Agents tab, or eomara ask in the Terminal',
     steps: [
       'Allow a folder in Space → Project folders. Cloud models may read it only if you choose that too.',
       'Open the Agents tab, pick a role, a model and the folder, and describe the goal.',
@@ -257,19 +257,20 @@ export const GUIDE_ITEMS: GuideItem[] = [
       { label: 'Database Reviewer', kind: 'agent', agent: 'sql-reviewer', text: 'Review the migrations and queries for missing indexes and unsafe locks.' },
       { label: 'DevOps Reviewer', kind: 'agent', agent: 'devops-reviewer', text: 'Check the build and deployment files for missing limits and secrets.' },
       { label: 'Codebase Explorer', kind: 'agent', agent: 'explorer', text: 'Where is the configuration read? Give file and line.' },
-      { label: 'From the Terminal', kind: 'shell', text: './target/release/eminent folder add .\n./target/release/eminent ask "Where is the configuration read?"' },
+      { label: 'From the Terminal', kind: 'shell', text: './target/release/eomara folder add .\n./target/release/eomara ask "Where is the configuration read?"' },
     ],
   },
   {
     id: 'agents-write-web',
     category: 'agents',
     title: 'Agents that change things, with your approval (engineer, test-writer, refactorer, doc-writer, researcher)',
-    summary: 'Every change to a file, every command and every web request waits for you, with the exact content.',
-    where: 'Agents tab, or eminent ask in the Terminal',
+    summary: 'Ask first, Accept edits or Plan first. Commands and web requests always wait for you, with the exact content.',
+    where: 'Agents tab, or eomara ask in the Terminal',
     steps: [
       'Pick a role such as engineer, and a folder that is set to Read and change.',
-      'The run pauses at each change and shows the difference. Press Approve or Reject.',
-      'Commands run in a sandbox without network, and can write only inside the folder.',
+      'Ask first pauses at each change and shows the difference. Accept edits writes files without asking. Plan first only reads, and you can edit the plan before it is carried out.',
+      'Tick Work in a separate copy to keep your folder as it is, and take the changes when they are good. When a task has ended, write the next step below it.',
+      'On a Mac, commands run in a sandbox without network, and can write only inside the folder. Windows has no such sandbox.',
       'Undo any approved change in More → Code review → Changes you can undo.',
     ],
     examples: [
@@ -282,20 +283,37 @@ export const GUIDE_ITEMS: GuideItem[] = [
     note: 'Allowed tools, limits for steps and time, and the closed secret files are enforced by the engine, not by the prompt.',
   },
   {
+    id: 'project-planned',
+    category: 'agents',
+    title: 'Project page, planned tasks, VS Code and the command line',
+    summary: 'See and commit changes, edit files, use a terminal, and let an agent start at a set time.',
+    where: 'Agents → Project or Planned, More → Editor and command line',
+    steps: [
+      'Project shows what changed in a git folder. Tick files, write a message and commit. Files and Terminal are beside it.',
+      'Planned starts an agent on the days and at the time that you choose, while the engine runs. Its questions wait for you.',
+      'More → Editor and command line installs the extension for VS Code and the command eomara.',
+      'More → Models and keys downloads Ollama models, and sets one each for coding, reviews, thinking and design.',
+    ],
+    examples: [
+      { label: 'Plan in the Terminal', kind: 'shell', text: './target/release/eomara ask --agent engineer --mode plan "Add a dark theme"' },
+      { label: 'Download a model', kind: 'shell', text: './target/release/eomara pull qwen3.5:9b' },
+    ],
+  },
+  {
     id: 'code-review',
     category: 'agents',
     title: 'Review git changes and apply fixes',
     summary: 'Reads what changed since the last commit, what is staged, or a whole branch, and lists problems by weight.',
-    where: 'More → Code review, or eminent review in the Terminal',
+    where: 'More → Code review, or eomara review in the Terminal',
     steps: [
       'Choose a folder with a git project and what to review, and press Review.',
       'A finding is shown only if its file and lines exist in the change. A small local model can still be wrong or miss something.',
       'Press Apply to use a proposed fix, and Undo to take it back. Export the findings as SARIF for other tools.',
     ],
     examples: [
-      { label: 'Before a commit', kind: 'shell', text: './target/release/eminent review --staged' },
-      { label: 'Without the running engine', kind: 'shell', text: './target/release/eminent review --standalone' },
-      { label: 'A branch, for a CI job', kind: 'shell', text: './target/release/eminent review --base main --format sarif > review.sarif' },
+      { label: 'Before a commit', kind: 'shell', text: './target/release/eomara review --staged' },
+      { label: 'Without the running engine', kind: 'shell', text: './target/release/eomara review --standalone' },
+      { label: 'A branch, for a CI job', kind: 'shell', text: './target/release/eomara review --base main --format sarif > review.sarif' },
     ],
   },
   {
@@ -305,7 +323,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     summary: 'FLUX.2 klein and Z-Image Turbo draw on your Mac. Nothing is sent anywhere.',
     where: 'Create tab, or any chat',
     steps: [
-      'The app uses the picture engine and models in ~/Library/Application Support/EminentAI. Without them the commands are not offered.',
+      'The app uses the picture engine and models in ~/Library/Application Support/Eomara AI. Without them the commands are not offered.',
       'Generate 1 to 6 pictures with /generate-image, or attach a photo and say what to change.',
       'Ask for a checklist, a cheat sheet, handwritten notes or “a card that says …”, and the chat model writes the words and the app draws them, so that they are spelled right.',
       'Attach 1 to 4 examples and use /style-images to draw something new in that look.',
@@ -334,7 +352,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
       'Projects: press + next to Projects in the chat list. The model gets the instructions of a project with every message in its chats.',
       'Tool servers (More → Tool servers): add a server that speaks the Model Context Protocol, look at its tools, and switch it on. Agents can then use them, and read the resources of the server. Its prompts have a button Use, which puts the text into the form for agents. For a web server that wants an account, press Sign in first.',
       'Buffer (More → Tool servers → Connect): sign in at Buffer once. Then open a picture in a chat and press Post with Buffer. Nothing goes out before you confirm it.',
-      'Terminal: eminent chat opens a chat in the Terminal, where agents ask you before each change.',
+      'Terminal: eomara chat opens a chat in the Terminal, where agents ask you before each change.',
       'Dot (More → Dot): short notes to yourself, and from the app about jobs, reviews and agents that wait for you.',
       'Voice: press the microphone, speak, and press it again. Whisper turns it into text on your Mac. The speaker below a reply reads it aloud.',
     ],
@@ -376,18 +394,18 @@ export const GUIDE_ITEMS: GuideItem[] = [
     id: 'security-pwa',
     category: 'security',
     title: 'Two-step verification, install as an app, backup',
-    summary: 'Protect the account with an authenticator app, and keep EminentAI in the Dock.',
+    summary: 'Protect the account with an authenticator app, and keep Eomara AI in the Dock.',
     where: 'More → Security · More → Install this app',
     steps: [
       'Security: add a passkey (Touch ID) or codes of an authenticator app in More → Security, and save the recovery codes.',
       'Mac Dock: open http://localhost:5310/app/ in Safari (File → Add to Dock) or Chrome (install icon in the address bar).',
       'The engine listens only on this Mac. For a phone, a script makes an https address on your Wi-Fi, or a Cloudflare Tunnel leads to the app from anywhere. The steps are in docs/PHONE.md.',
-      'Backup: stop the engine and copy the folder ~/.local/share/eminent. It holds everything, also the key that opens stored API keys.',
+      'Backup: stop the engine and copy the folder ~/.local/share/eomara. It holds everything, also the key that opens stored API keys.',
     ],
     examples: [
       { label: 'Phone on your own Wi-Fi', kind: 'shell', text: 'bash scripts/https.sh\n./start.sh' },
-      { label: 'Phone, through your own Tailscale network', kind: 'shell', text: 'tailscale serve --bg 5310\nEMINENT_HOSTS=your-mac.your-network.ts.net ./start.sh' },
-      { label: 'Check the engine', kind: 'shell', text: './target/release/eminent status' },
+      { label: 'Phone, through your own Tailscale network', kind: 'shell', text: 'tailscale serve --bg 5310\nEOMARA_HOSTS=your-mac.your-network.ts.net ./start.sh' },
+      { label: 'Check the engine', kind: 'shell', text: './target/release/eomara status' },
     ],
   },
 ];
@@ -408,7 +426,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'agents-cloud-models',
     q: 'Can the 12 agents use Claude or OpenAI instead of Ollama?',
-    a: 'Yes. Pick the model on the Agents tab, or use --model with eminent ask. The folder has to allow cloud models first, because its files are sent to the provider.',
+    a: 'Yes. Pick the model on the Agents tab, or use --model with eomara ask. The folder has to allow cloud models first, because its files are sent to the provider.',
     tags: ['agents', 'openai', 'claude', 'ollama', 'cli'],
   },
   {
@@ -433,7 +451,7 @@ export const FAQ_ITEMS: FAQItem[] = [
       'Leave it at Local models only, or also allow cloud models.',
       'Open Agents, pick the folder and a role such as code-reviewer or engineer, and describe the goal.',
     ],
-    code: './target/release/eminent folder add ~/Documents/my-project',
+    code: './target/release/eomara folder add ~/Documents/my-project',
     tags: ['agents', 'space', 'folder', 'directory', 'permission', 'access', 'code review', 'workspace', 'project'],
   },
   {
@@ -480,7 +498,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'images-voice-mac',
     q: 'What do pictures and voice input need?',
-    a: 'Pictures need the engine and the models in ~/Library/Application Support/EminentAI. Voice needs whisper-cli (brew install whisper-cpp) and a Whisper model there. Both run on this Mac and stop when they are not used. GIFs and videos are not part of this version.',
+    a: 'Pictures need the engine and the models in ~/Library/Application Support/Eomara AI. Voice needs whisper-cli (brew install whisper-cpp) and a Whisper model there. Both run on this Mac and stop when they are not used. GIFs and videos are not part of this version.',
     tags: ['images', 'gifs', 'video', 'voice', 'whisper'],
   },
   {
@@ -492,19 +510,19 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'password-reset',
     q: 'What if I forget my password?',
-    a: 'Run the command eminent reset-code with your email address on this Mac. It prints an address that is valid for 30 minutes. No mail is sent.',
+    a: 'Run the command eomara reset-code with your email address on this Mac. It prints an address that is valid for 30 minutes. No mail is sent.',
     tags: ['password', 'reset', 'login'],
   },
   {
     id: 'cloud-errors',
     q: 'What do cloud API errors like "refused the API key" or "host not allowed" mean?',
-    a: '"Refused the API key" means that the key is wrong or was revoked: save a new one in More → Models and keys. "Does not offer this model" means that your account at the provider cannot use it. "Host not allowed" means that the address in the browser is not in EMINENT_HOSTS.',
+    a: '"Refused the API key" means that the key is wrong or was revoked: save a new one in More → Models and keys. "Does not offer this model" means that your account at the provider cannot use it. "Host not allowed" means that the address in the browser is not in EOMARA_HOSTS.',
     tags: ['errors', 'troubleshooting', '401', '404'],
   },
   {
     id: 'data-backup-preserve',
     q: 'How do I keep my chats safe while updating or testing?',
-    a: 'Stop the engine and copy the folder ~/.local/share/eminent; keep the copy private, because it holds the key that opens stored API keys. More → Your data also exports everything of your account as one file. To test something, start a second engine with its own EMINENT_DATA and EMINENT_PORT.',
+    a: 'Stop the engine and copy the folder ~/.local/share/eomara; keep the copy private, because it holds the key that opens stored API keys. More → Your data also exports everything of your account as one file. To test something, start a second engine with its own EOMARA_DATA and EOMARA_PORT.',
     tags: ['backup', 'export', 'data', 'testing'],
   },
 ];

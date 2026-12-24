@@ -20,12 +20,12 @@ done
 # A picture engine that only looks like one.
 engine="$work/engine"; mkdir -p "$engine/bin"
 printf '#!/bin/sh\nwhile [ "$1" != "--listen-port" ]; do shift; done\nexec "%s" "%s" "$2"\n' "$(command -v node)" "$PWD/packages/ui/e2e/fake-ollama.mjs" > "$engine/bin/sd-server"; chmod +x "$engine/bin/sd-server"
-for f in $(grep -oE '"[a-z_0-9]+/[^" ]+\.(gguf|safetensors)"' crates/eminent-core/src/media.rs | tr -d '"'); do mkdir -p "$engine/models/$(dirname "$f")"; echo x > "$engine/models/$f"; done
+for f in $(grep -oE '"[a-z_0-9]+/[^" ]+\.(gguf|safetensors)"' crates/eomara-core/src/media.rs | tr -d '"'); do mkdir -p "$engine/models/$(dirname "$f")"; echo x > "$engine/models/$f"; done
 node packages/ui/e2e/fake-ollama.mjs "$model" & pids+=($!)
-HOME="$E2E_HOME" EMINENT_DATA="$work/data" EMINENT_PORT="$port" OLLAMA_URL="$E2E_MODEL" EMINENT_MODEL=fake:1b EMINENT_BUFFER_URL="$E2E_MODEL/buffer" EMINENT_ENGINE="$engine" EMINENT_WEB="$PWD/packages/ui/dist" ./target/release/eminentd > "$work/log" 2>&1 & pids+=($!)
+HOME="$E2E_HOME" EOMARA_DATA="$work/data" EOMARA_PORT="$port" OLLAMA_URL="$E2E_MODEL" EOMARA_MODEL=fake:1b EOMARA_BUFFER_URL="$E2E_MODEL/buffer" EOMARA_ENGINE="$engine" EOMARA_WEB="$PWD/packages/ui/dist" ./target/release/eomarad > "$work/log" 2>&1 & pids+=($!)
 for _ in $(seq 1 50); do curl -fs "$BASE_URL/readyz" >/dev/null && break; sleep 0.1; done
 for project in phone desktop; do curl -fs -o /dev/null -H 'content-type: application/json' "$BASE_URL/api/auth/register" -d "{\"email\":\"admin-$project@example.com\",\"password\":\"password1\"}"; done
-sqlite3 "$work/data/eminent.db" "UPDATE users SET is_admin=1 WHERE email LIKE 'admin-%'"
+sqlite3 "$work/data/eomara.db" "UPDATE users SET is_admin=1 WHERE email LIKE 'admin-%'"
 code=0; (cd packages/ui && npx playwright test "$@") || code=$?
 grep -E 'ERROR|panicked' "$work/log" | head -20 || true
 exit $code

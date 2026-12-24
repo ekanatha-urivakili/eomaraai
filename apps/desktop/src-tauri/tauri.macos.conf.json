@@ -2,11 +2,10 @@
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
     "targets": [
-      "app",
-      "dmg"
+      "app"
     ],
     "resources": {
-      "../../../target/release/eminent": "engine/eminent"
+      "../../../target/release/eomara": "engine/eomara"
     },
     "macOS": {
       "minimumSystemVersion": "13.0",

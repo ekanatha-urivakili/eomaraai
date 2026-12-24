@@ -28,8 +28,8 @@ export function Computer() {
         </div>
         {!info.extension && <p className="muted small">The extension is not part of this build. Run <code>npm run package</code> in <code>apps/vscode</code>.</p>}
         <h2>Command line</h2>
-        <div className="group"><div className="cell"><span className="cell-main"><b>eminent</b><small>{info.cli.installed ? info.cli.path : 'Chat, reviews and agents in your terminal'}</small></span>
-          <button className="btn sm primary" type="button" disabled={!!busy || info.cli.installed} onClick={() => void act('cli', '/api/host/cli', {}, 'Installed. Open a new terminal and run: eminent')}>{info.cli.installed ? 'Installed' : 'Install'}</button></div></div>
+        <div className="group"><div className="cell"><span className="cell-main"><b>eomara</b><small>{info.cli.installed ? info.cli.path : 'Chat, reviews and agents in your terminal'}</small></span>
+          <button className="btn sm primary" type="button" disabled={!!busy || info.cli.installed} onClick={() => void act('cli', '/api/host/cli', {}, 'Installed. Open a new terminal and run: eomara')}>{info.cli.installed ? 'Installed' : 'Install'}</button></div></div>
         {info.cli.installed && !info.cli.on_path && info.os !== 'windows' && <p className="muted small">If your terminal does not find it, add this line to <code>~/.zshrc</code>: <code>export PATH="$HOME/.local/bin:$PATH"</code></p>}
         {!info.sandbox && <div className="callout warn" role="note"><p className="small">This system has no fence for commands of agents. Read each command before you approve it, because it can reach all your files.</p></div>}
       </>}

@@ -11,5 +11,19 @@ if ! command -v node >/dev/null && command -v fnm >/dev/null; then eval "$(fnm e
 (cd ../.. && cargo build --release)
 npx tauri build --ci
 out="$PWD/src-tauri/target/release/bundle"
+if [ "$(uname -s)" = Darwin ]; then
+  # The disk image: the app beside a link to Applications. Tauri's own way opens the image in between, and that failed when macOS was busy with it.
+  stage="$(mktemp -d)"
+  ditto "$out/macos/Eomara AI.app" "$stage/Eomara AI.app"
+  ln -s /Applications "$stage/Applications"
+  mkdir -p "$out/dmg"; rm -f "$out"/dmg/*.dmg
+  image="$out/dmg/EomaraAI_$(node -p "require('./src-tauri/tauri.conf.json').version")_$(uname -m | sed s/arm64/aarch64/).dmg"
+  for try in 1 2 3; do
+    if hdiutil create -quiet -ov -volname "Eomara AI" -srcfolder "$stage" -format UDZO "$image"; then break; fi
+    [ "$try" -lt 3 ] || exit 1
+    sleep 5
+  done
+  rm -r "$stage"
+fi
 echo "Ready:"
 ls "$out"/dmg/*.dmg "$out"/nsis/*.exe 2>/dev/null || true

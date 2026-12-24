@@ -67,7 +67,7 @@ test('markup from the model stays text', async ({ page }) => {
   await ask(page, 'markup');
   await expect(reply(page)).toContainText('<img src=x onerror=');
   await expect(reply(page).locator('img, .md a')).toHaveCount(0);
-  await expect(page).toHaveTitle('EminentAI');
+  await expect(page).toHaveTitle('Eomara AI');
 });
 
 // In both pages: the picture, its text, the file for draw.io, and a diagram that cannot be drawn.

@@ -1,4 +1,4 @@
-# EminentAI Local Architecture and Migration Plan
+# Eomara AI Architecture and Migration Plan
 
 | | |
 |---|---|
@@ -1152,7 +1152,7 @@ sequenceDiagram
   participant User
   participant Tauri
   participant Go as Loopback gateway
-  User->>Tauri: Open EminentAI Desktop
+  User->>Tauri: Open Eomara AI Desktop
   Tauri->>Go: Probe configured local readiness
   alt Gateway reachable
     Tauri->>Go: Load existing same-origin React UI

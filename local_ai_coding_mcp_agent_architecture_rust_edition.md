@@ -48,7 +48,7 @@ The Go v1 architecture models a single-process localhost web server embedding a 
 | Goal | Architectural Consequence |
 |---|---|
 | **Offline & Private by Default** | Local inference (Ollama / `llama.cpp`), local persistence, zero telemetry; cloud models and network MCP servers are explicit opt-in |
-| **Shared Daemon, Thin Clients** | One `eminentd` Rust daemon owns sessions, SQLite/vector indices, and MCP connections; Desktop, VS Code, and CLI are thin clients |
+| **Shared Daemon, Thin Clients** | One `eomarad` Rust daemon owns sessions, SQLite/vector indices, and MCP connections; Desktop, VS Code, and CLI are thin clients |
 | **Shared UI Across Desktop & VS Code** | A single React + Vite + TypeScript UI component library renders inside both the Tauri v2 WebView and the VS Code Webview panel |
 | **Minimal Memory Overhead** | Tauri v2 (~40 MB idle RAM) + native Rust daemon preserves maximum RAM/VRAM for local LLMs |
 | **Deterministic, Safe Code Editing** | All edits run through structured diffs, human approval gates, and automatic Git/snapshot rollback checkpoints |
@@ -74,7 +74,7 @@ flowchart TB
         CLI["CLI & TUI<br/>clap + ratatui (Interactive & Headless CI)"]
     end
 
-    subgraph Daemon["eminentd — Local Rust Daemon (Tokio Async Runtime)"]
+    subgraph Daemon["eomarad — Local Rust Daemon (Tokio Async Runtime)"]
         IPC["Transport Layer<br/>Unix Socket / Named Pipe + Loopback HTTP/WS (axum)"]
         BUS["Durable Event Bus<br/>SQLite Event Log + tokio::broadcast"]
         ORCH["Agent Orchestrator<br/>Turn Loop, Sub-agents, Context Budget"]
@@ -127,8 +127,8 @@ flowchart TB
 
 Using a **Library-First Cargo Workspace** gives you two clean operating modes without duplicating business logic:
 
-1. **Daemon Mode (Default for Multi-Surface):** `eminentd` runs as a lightweight user-level background process (auto-started on demand by Desktop, VS Code, or CLI if not running; idle-shuts down optionally). It binds a **Unix Domain Socket** (`~/.local/share/eminent/eminentd.sock` on macOS/Linux) or **Windows Named Pipe** (`\\.\pipe\eminentd`) plus an authenticated `127.0.0.1` HTTP/WS port for WebViews.
-2. **Embedded / Standalone CLI Mode:** For headless CI code reviews (e.g., `eminent review --diff origin/main...HEAD --standalone`), the CLI instantiates `eminent-core` directly in-process with zero daemon lifecycle overhead.
+1. **Daemon Mode (Default for Multi-Surface):** `eomarad` runs as a lightweight user-level background process (auto-started on demand by Desktop, VS Code, or CLI if not running; idle-shuts down optionally). It binds a **Unix Domain Socket** (`~/.local/share/eomara/eomarad.sock` on macOS/Linux) or **Windows Named Pipe** (`\\.\pipe\eomarad`) plus an authenticated `127.0.0.1` HTTP/WS port for WebViews.
+2. **Embedded / Standalone CLI Mode:** For headless CI code reviews (e.g., `eomara review --diff origin/main...HEAD --standalone`), the CLI instantiates `eomara-core` directly in-process with zero daemon lifecycle overhead.
 
 #### 2.2 Technology Stack & Compatible UI / Database Choices
 
@@ -166,32 +166,32 @@ export interface AgentTransport {
 }
 ```
 
-* **Tauri v2 Desktop App (`apps/desktop`):** Implements `AgentTransport` via Tauri IPC commands + **Tauri v2 `Channel`** (true low-latency token streaming without buffering) or direct loopback WebSocket to `eminentd`. Adds OS-native features: system tray quick-prompt, global hotkey, native folder picker, drag-and-drop files, and multi-window diff inspector.
+* **Tauri v2 Desktop App (`apps/desktop`):** Implements `AgentTransport` via Tauri IPC commands + **Tauri v2 `Channel`** (true low-latency token streaming without buffering) or direct loopback WebSocket to `eomarad`. Adds OS-native features: system tray quick-prompt, global hotkey, native folder picker, drag-and-drop files, and multi-window diff inspector.
 * **VS Code Extension (`apps/vscode`):**
-  * **Extension Host (TypeScript):** Connects to `eminentd` over Unix Socket / Named Pipe (auto-spawning the bundled sidecar if not running).
+  * **Extension Host (TypeScript):** Connects to `eomarad` over Unix Socket / Named Pipe (auto-spawning the bundled sidecar if not running).
   * **Native IDE Integration:** Registers a `vscode.CommentController` so AI code review findings appear as **native inline review comments** with one-click *"Apply Suggested Fix"* and *"Ask Agent Follow-up"* buttons, plus `DiagnosticCollection` squiggles and active editor context injection (current file, cursor selection, open tabs, compiler diagnostics).
-  * **Sidebar Chat:** Mounts the exact same React `@eminent/ui` bundle inside a VS Code Webview, bridging messages via `vscode.postMessage`.
+  * **Sidebar Chat:** Mounts the exact same React `@eomara/ui` bundle inside a VS Code Webview, bridging messages via `vscode.postMessage`.
 * **CLI & TUI (`apps/cli`):**
-  * Interactive TUI (`eminent`) built with `ratatui` following The Elm Architecture (TEA): split-pane chat + streaming diff preview + approval modal (`[a]pprove / [d]eny / [s]ession-allow`).
+  * Interactive TUI (`eomara`) built with `ratatui` following The Elm Architecture (TEA): split-pane chat + streaming diff preview + approval modal (`[a]pprove / [d]eny / [s]ession-allow`).
   * Non-interactive scripting mode for workflows and CI:
-    * `eminent review --staged` (pre-commit AI review)
-    * `eminent review --base main --format sarif` (GitHub/GitLab CI security & quality gate)
-    * `eminent ask "explain auth middleware" --file src/auth.rs`
-    * `eminent mcp list | add | test`
+    * `eomara review --staged` (pre-commit AI review)
+    * `eomara review --base main --format sarif` (GitHub/GitLab CI security & quality gate)
+    * `eomara ask "explain auth middleware" --file src/auth.rs`
+    * `eomara mcp list | add | test`
 
-#### 3.2 Agent Orchestrator (`crates/eminent-core`)
+#### 3.2 Agent Orchestrator (`crates/eomara-core`)
 
 Retains the deterministic, auditable turn loop from the Go v1 design (per-session serialization, step budgets, cooperative cancellation, token budgeting), upgraded with coding-agent primitives:
 
 1. **Context & Prompt Assembler:**
-   * Layered assembly: System prompt → Workspace `AGENTS.md` / `.eminent/rules.md` → Active IDE context (open file, selection, diagnostics) → Repo map (top-level `tree-sitter` symbols) → Hybrid-retrieved code/doc chunks → Compacted conversation history → User turn.
+   * Layered assembly: System prompt → Workspace `AGENTS.md` / `.eomara/rules.md` → Active IDE context (open file, selection, diagnostics) → Repo map (top-level `tree-sitter` symbols) → Hybrid-retrieved code/doc chunks → Compacted conversation history → User turn.
    * **Context Compaction:** When history nears 75% of the model's context window, older tool outputs are pruned first, followed by an optional background summarization pass instead of blunt hard-truncation.
 2. **Scoped Sub-Agents (Read-Only Parallelism):**
    * Supports spawning bounded read-only sub-agents (e.g., *Security Reviewer*, *Performance Reviewer*, *Codebase Explorer*) with isolated context windows and `ReadOnly` capability grants, merging their structured JSON outputs back into the parent turn.
 3. **Cancellation & Safety Guards:**
    * Uses `tokio_util::sync::CancellationToken` hierarchies: cancelling a turn cancels the active LLM stream, kills child shell processes (process-group kill), and sends MCP `notifications/cancelled` to in-flight MCP tool calls.
 
-#### 3.3 Coding & Code Review Engine (`crates/eminent-code`)
+#### 3.3 Coding & Code Review Engine (`crates/eomara-code`)
 
 Purpose-built subsystems that differentiate a coding agent from a generic chat wrapper:
 
@@ -204,21 +204,21 @@ Purpose-built subsystems that differentiate a coding agent from a generic chat w
   4. Validates line numbers against the actual diff hunks (dropping hallucinated line references) and persists findings into SQLite so Desktop, VS Code, and CLI render identical review threads.
 * **Safe Patch Engine & Checkpoints:**
   * Supports targeted search-and-replace hunks and unified diffs rather than rewriting entire files.
-  * Before mutating any workspace file, hashes and records a **Checkpoint** (`checkpoints` table + artifact store). Users can revert an entire agent turn atomically with `eminent undo` or a single click in the UI.
+  * Before mutating any workspace file, hashes and records a **Checkpoint** (`checkpoints` table + artifact store). Users can revert an entire agent turn atomically with `eomara undo` or a single click in the UI.
 
-#### 3.4 MCP Hub (`crates/eminent-mcp`)
+#### 3.4 MCP Hub (`crates/eomara-mcp`)
 
 Built on the official **`rmcp`** Rust SDK:
 
 * **MCP Client Pool (Connecting to External Apps):**
-  * Configured via `~/.config/eminent/mcp.json` (compatible with standard `mcpServers` JSON format) plus workspace-scoped `.eminent/mcp.json` (which always requires explicit user trust approval before first launch).
+  * Configured via `~/.config/eomara/mcp.json` (compatible with standard `mcpServers` JSON format) plus workspace-scoped `.eomara/mcp.json` (which always requires explicit user trust approval before first launch).
   * Supports **Stdio transport** (spawning local servers like `npx`, `uvx`, or compiled binaries as managed child processes with scrubbed environment variables) and **Streamable HTTP transport** (remote/SaaS MCP servers with OAuth 2.1 + PKCE token storage in the OS keychain).
   * **Tool Namespacing & Discovery:** Discovered external tools are registered in the unified tool registry as `mcp__<server_id>__<tool_name>` with their JSON Schemas cached. Supports MCP **Resources** (attachable via `@mcp://...` mentions in chat), **Prompts** (slash commands), and **Elicitation** (forwarding interactive MCP server prompts to the UI).
   * **Per-Tool Policy:** Read-only MCP tools (annotated `readOnlyHint: true`) can be auto-approved per server; mutating/destructive MCP tools default to requiring human approval.
-* **MCP Server Mode (`eminent mcp-serve`):**
-  * Exposes `eminentd`'s own codebase search, AST symbol lookup, and code review runner over `stdio` or Streamable HTTP so external tools (Claude Desktop, Cursor, Zed, CI scripts) can call into your agent.
+* **MCP Server Mode (`eomara mcp-serve`):**
+  * Exposes `eomarad`'s own codebase search, AST symbol lookup, and code review runner over `stdio` or Streamable HTTP so external tools (Claude Desktop, Cursor, Zed, CI scripts) can call into your agent.
 
-#### 3.5 Model Gateway (`crates/eminent-models`)
+#### 3.5 Model Gateway (`crates/eomara-models`)
 
 Provider-agnostic async trait returning a unified `Pin<Box<dyn Stream<Item = Result<ChatEvent>>>>`:
 
@@ -229,7 +229,7 @@ Provider-agnostic async trait returning a unified `Pin<Box<dyn Stream<Item = Res
 * **Optional Cloud Providers (Opt-in per Workspace/Session):** Anthropic, OpenAI, and Google Gemini adapters, clearly badged in the UI with a visual privacy indicator (`LOCAL` vs. `CLOUD`) and workspace-level data-egress locks (e.g., *"Block cloud models for this repo"*).
 * **Reliability:** Token-level circuit breaker, no mid-stream retries after first emitted delta, and automatic JSON tool-call repair pass for smaller local models that emit minor syntax errors.
 
-#### 3.6 Native Tool Registry & Sandbox (`crates/eminent-tools`)
+#### 3.6 Native Tool Registry & Sandbox (`crates/eomara-tools`)
 
 Extends the v1 tool set for engineering workflows:
 
@@ -242,7 +242,7 @@ Extends the v1 tool set for engineering workflows:
 | `git_status` / `git_diff` / `git_log` | Git (read) | No | Native `gix` inspection of working tree, branches, and history |
 | `run_command` | Shell | Yes (allowlist/denylist) | PTY/pipe execution pinned to workspace root, bounded timeout, process-group cancellation, scrubbed env |
 | `search_codebase` | Retrieval | No | Hybrid FTS5 + vector search over AST chunks & docs |
-| `mcp__<server>__<tool>` | MCP | Policy-driven | Proxied through `eminent-mcp` with payload size caps & approval gate |
+| `mcp__<server>__<tool>` | MCP | Policy-driven | Proxied through `eomara-mcp` with payload size caps & approval gate |
 
 ---
 
@@ -253,7 +253,7 @@ Extends the v1 tool set for engineering workflows:
 ```mermaid
 sequenceDiagram
     participant IDE as VS Code / Desktop / CLI
-    participant D as eminentd (IPC/WS)
+    participant D as eomarad (IPC/WS)
     participant O as Orchestrator
     participant M as Model Gateway
     participant C as Code Engine
@@ -292,7 +292,7 @@ sequenceDiagram
 #### 4.2 Automated Code Review Flow
 
 1. Client triggers `POST /workspaces/{id}/reviews` (e.g., `mode: "staged"` or `base_ref: "main"`).
-2. `eminent-code` computes changed files and hunks via `gix`, extracts affected AST definitions and callers via `tree-sitter`, and checks workspace `.eminent/rules.md`.
+2. `eomara-code` computes changed files and hunks via `gix`, extracts affected AST definitions and callers via `tree-sitter`, and checks workspace `.eomara/rules.md`.
 3. Orchestrator runs targeted review prompts (optionally parallelizing Security vs. Logic passes via read-only sub-agents).
 4. Findings are validated against real diff line offsets, deduplicated, stored in `code_reviews` and `review_comments`, and streamed live to Desktop (side-by-side diff viewer), VS Code (native inline comment threads), or CLI (annotated terminal output / SARIF JSON).
 
@@ -302,30 +302,30 @@ sequenceDiagram
 
 #### 5.1 Dual-Engine Strategy: SQLite + Vector Store
 
-All transactional state lives in a single **SQLite database in WAL mode** (`~/.local/share/eminent/eminent.db`) managed via `sqlx` (one serialized writer pool + concurrent reader pool, `busy_timeout = 5000ms`).
+All transactional state lives in a single **SQLite database in WAL mode** (`~/.local/share/eomara/eomara.db`) managed via `sqlx` (one serialized writer pool + concurrent reader pool, `busy_timeout = 5000ms`).
 
 For semantic search (codebase AST chunks + ingested docs), hide the vector backend behind a `VectorStore` Rust trait with two supported local implementations:
 
 1. **Default — `sqlite-vec` + SQLite FTS5 (Zero extra storage engines):**
-   * Stores embeddings in a `vec0` virtual table and lexical tokens in an `FTS5` virtual table inside the exact same `eminent.db` transaction boundary.
+   * Stores embeddings in a `vec0` virtual table and lexical tokens in an `FTS5` virtual table inside the exact same `eomara.db` transaction boundary.
    * Combines results using **Reciprocal Rank Fusion (RRF)**—critical for code search where exact identifier matches (`calculateTaxRate`) matter just as much as semantic similarity.
    * Ideal up to ~100k chunks (~30–50 medium repositories).
 2. **Scale Backend — Embedded `lancedb` (Drop-in Rust crate):**
-   * Zero-copy, disk-backed Apache Arrow + IVF-PQ vector index stored under `~/.local/share/eminent/vectors.lance/`.
+   * Zero-copy, disk-backed Apache Arrow + IVF-PQ vector index stored under `~/.local/share/eomara/vectors.lance/`.
    * Recommended if you index very large monorepos or tens of thousands of documents, keeping RAM usage tiny while delivering millisecond ANN search.
 
 #### 5.2 On-Disk Layout
 
 ```text
-~/.local/share/eminent/               # Platform data dir (directories crate)
-├── eminent.db                        # SQLite (WAL + FTS5 + sqlite-vec)
-├── eminent.db-wal
-├── eminentd.sock                     # Unix Domain Socket (Linux/macOS)
+~/.local/share/eomara/               # Platform data dir (directories crate)
+├── eomara.db                        # SQLite (WAL + FTS5 + sqlite-vec)
+├── eomara.db-wal
+├── eomarad.sock                     # Unix Domain Socket (Linux/macOS)
 ├── daemon.json                       # {pid, port, version} for client discovery
 ├── vectors.lance/                    # Optional embedded LanceDB store
 ├── artifacts/<sha256>                # Oversized tool outputs & uploads (>32 KB)
 ├── checkpoints/<checkpoint_id>/      # Pre-edit file snapshots for instant undo
-└── logs/eminent-YYYY-MM-DD.jsonl
+└── logs/eomara-YYYY-MM-DD.jsonl
 ```
 
 #### 5.3 Core Schema Extensions (Building on v1)
@@ -417,7 +417,7 @@ CREATE TABLE mcp_servers (
 
 #### 6.1 Transport & Authentication
 
-* **Native CLI & VS Code Host:** Connect directly to `eminentd.sock` (mode `0600`, user-only permissions) on macOS/Linux or a current-user-ACL Named Pipe on Windows—fast, zero port conflicts, immune to browser cross-origin attacks.
+* **Native CLI & VS Code Host:** Connect directly to `eomarad.sock` (mode `0600`, user-only permissions) on macOS/Linux or a current-user-ACL Named Pipe on Windows—fast, zero port conflicts, immune to browser cross-origin attacks.
 * **Desktop WebView & Loopback Clients:** Connect via Tauri IPC commands + Tauri `Channel` (zero HTTP overhead inside Desktop) or authenticated `http://127.0.0.1:<port>/api/v1` + `/ws` using a 256-bit bearer token stored in the OS keychain.
 * **Event Replay:** Every event carries a monotonic per-session `seq` stored in SQLite; reconnecting clients send `resume(session_id, after_seq)` to fill missed deltas cleanly.
 
@@ -442,7 +442,7 @@ Retains `/sessions`, `/messages`, `/approvals`, `/documents`, `/models`, `/tools
 * **Filesystem Capability Sandboxing:** Use `cap-std` (capability-based filesystem handles opened at the workspace root) or strict `dunce::canonicalize` + prefix verification so symlink traversal cannot escape the workspace. Block reading sensitive paths (`.env`, `~/.ssh`, `~/.aws`) unless explicitly allowlisted by the user.
 * **Shell Execution Hardening:** Spawn commands via `Command::new(program).args(args)` wherever possible rather than raw `sh -c`, scrub inherited secrets from the child environment, enforce hard timeouts, and kill entire process groups on cancellation.
 * **MCP Supply-Chain & Prompt Injection Defense:**
-  * Workspace-defined `.eminent/mcp.json` files are **never auto-executed**—the daemon marks them `untrusted` until the user explicitly approves the exact command/URL in the UI.
+  * Workspace-defined `.eomara/mcp.json` files are **never auto-executed**—the daemon marks them `untrusted` until the user explicitly approves the exact command/URL in the UI.
   * All external MCP tool outputs and retrieved documents are wrapped in strict XML/delimiter tags and treated as untrusted data; consequential native or MCP tools remain gated behind human approval.
   * Credentials for remote MCP servers (OAuth tokens, API keys) live exclusively in the OS keychain (`keyring`), never in `mcp.json` or SQLite.
 * **Workspace Cloud Lock:** Setting `cloud_allowed = 0` on a workspace hard-blocks the Model Gateway at the Rust type/policy boundary from routing any prompt or code snippet from that repo to a remote LLM provider.
@@ -450,7 +450,7 @@ Retains `/sessions`, `/messages`, `/approvals`, `/documents`, `/models`, `/tools
   * **Unit (`cargo test`):** AST chunker, patch applier/rollback, path sandbox escape attempts, RRF hybrid ranker, prompt token budgeting.
   * **Integration:** Orchestrator driven by a deterministic `MockModelProvider` + in-process mock `rmcp` server asserting exact event logs and approval state transitions.
   * **Contract:** `cargo test export_bindings` fails CI if generated TypeScript bindings in `packages/protocol` drift from committed code.
-  * **E2E:** Playwright against the Vite UI + Tauri WebDriver tests + headless CLI `eminent review` golden-file tests.
+  * **E2E:** Playwright against the Vite UI + Tauri WebDriver tests + headless CLI `eomara review` golden-file tests.
 
 ---
 
@@ -459,23 +459,23 @@ Retains `/sessions`, `/messages`, `/approvals`, `/documents`, `/models`, `/tools
 #### 8.1 Cargo + Node Monorepo Layout
 
 ```text
-eminent-ai/
+eomara-ai/
 ├── Cargo.toml                     # Cargo workspace root
 ├── crates/
-│   ├── eminent-protocol/          # Shared DTOs, Events, Errors + ts-rs bindings
-│   ├── eminent-core/              # Orchestrator, Prompt Assembler, Context Budget
-│   ├── eminent-code/              # tree-sitter AST, gix Git, ripgrep, Reviews, Checkpoints
-│   ├── eminent-models/            # Ollama, llama.cpp, OpenAI, Anthropic, Gemini traits
-│   ├── eminent-mcp/               # rmcp Client Pool, Server mode, OAuth/policy bridge
-│   ├── eminent-tools/             # Native FS, Shell, Search tools + sandbox
-│   ├── eminent-storage/           # sqlx SQLite (WAL+FTS5), sqlite-vec / LanceDB trait
-│   └── eminent-daemon/            # `eminentd` binary (axum + UDS/Named Pipe + WS hub)
+│   ├── eomara-protocol/          # Shared DTOs, Events, Errors + ts-rs bindings
+│   ├── eomara-core/              # Orchestrator, Prompt Assembler, Context Budget
+│   ├── eomara-code/              # tree-sitter AST, gix Git, ripgrep, Reviews, Checkpoints
+│   ├── eomara-models/            # Ollama, llama.cpp, OpenAI, Anthropic, Gemini traits
+│   ├── eomara-mcp/               # rmcp Client Pool, Server mode, OAuth/policy bridge
+│   ├── eomara-tools/             # Native FS, Shell, Search tools + sandbox
+│   ├── eomara-storage/           # sqlx SQLite (WAL+FTS5), sqlite-vec / LanceDB trait
+│   └── eomara-daemon/            # `eomarad` binary (axum + UDS/Named Pipe + WS hub)
 ├── apps/
-│   ├── cli/                       # `eminent` binary (clap + ratatui TUI)
-│   ├── desktop/                   # Tauri v2 app (src-tauri/ wrapping eminent-core/daemon)
+│   ├── cli/                       # `eomara` binary (clap + ratatui TUI)
+│   ├── desktop/                   # Tauri v2 app (src-tauri/ wrapping eomara-core/daemon)
 │   └── vscode/                    # VS Code Extension (TypeScript host + Webview)
 ├── packages/
-│   ├── protocol/                  # Auto-generated TS types from crates/eminent-protocol
+│   ├── protocol/                  # Auto-generated TS types from crates/eomara-protocol
 │   └── ui/                        # Shared React 19 + Vite + TS UI (Desktop & VS Code)
 └── docs/
     └── architecture-rust.md
@@ -487,8 +487,8 @@ eminent-ai/
   * **macOS:** Universal `.dmg` (Apple Silicon `aarch64` + Intel `x86_64`), code-signed and notarized; Homebrew Cask.
   * **Windows:** `.msi` and NSIS `.exe` installer (x64 & arm64), Authenticode signed; `winget` manifest.
   * **Linux:** `.AppImage`, `.deb`, and `.rpm` (x64 & arm64).
-* **CLI + Daemon:** Single archive or package manager install (`brew install eminent`, `cargo binstall eminent`, `winget`, `scoop`), bundling `eminent` and `eminentd`.
-* **VS Code Extension:** Published as platform-specific `.vsix` bundles on VS Code Marketplace & Open VSX (each bundling the matching tiny `eminentd` sidecar or attaching to an already-installed system `eminentd`).
+* **CLI + Daemon:** Single archive or package manager install (`brew install eomara`, `cargo binstall eomara`, `winget`, `scoop`), bundling `eomara` and `eomarad`.
+* **VS Code Extension:** Published as platform-specific `.vsix` bundles on VS Code Marketplace & Open VSX (each bundling the matching tiny `eomarad` sidecar or attaching to an already-installed system `eomarad`).
 
 ---
 
@@ -558,9 +558,9 @@ pub trait CodeReviewer: Send + Sync {
 
 ### 10. Practical Migration Path (If Starting from Go)
 
-You do not have to throw away your existing React + Vite + TypeScript frontend. Because both architectures keep the React UI decoupled behind a typed client contract, you can move your React code into `packages/ui`, scaffold the Rust Cargo workspace (`eminent-protocol` + `eminent-storage` + `eminent-daemon`), and build incrementally in four vertical slices:
+You do not have to throw away your existing React + Vite + TypeScript frontend. Because both architectures keep the React UI decoupled behind a typed client contract, you can move your React code into `packages/ui`, scaffold the Rust Cargo workspace (`eomara-protocol` + `eomara-storage` + `eomara-daemon`), and build incrementally in four vertical slices:
 
 1. **Slice 1:** CLI + Ollama chat + SQLite WAL.
 2. **Slice 2:** Tauri v2 Desktop app wrapping your existing React UI.
 3. **Slice 3:** `rmcp` MCP client hub + `tree-sitter`/`gix` code reviews.
-4. **Slice 4:** Thin VS Code extension connecting to `eminentd`.
+4. **Slice 4:** Thin VS Code extension connecting to `eomarad`.

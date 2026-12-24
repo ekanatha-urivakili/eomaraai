@@ -76,7 +76,7 @@ export function Auth() {
         catch (err) {
           if (!(err instanceof ApiError && err.status === 403 && err.message.includes('setup_token'))) throw err;
           setNeedsToken(true);
-          fail(needsToken ? 'That setup token is not correct.' : 'New accounts need the setup token. It is the EMINENT_SETUP_TOKEN that the engine was started with.');
+          fail(needsToken ? 'That setup token is not correct.' : 'New accounts need the setup token. It is the EOMARA_SETUP_TOKEN that the engine was started with.');
         }
       }
     });
@@ -96,7 +96,7 @@ export function Auth() {
         <h1 ref={heading} tabIndex={-1}>{TITLES[pane][0]}</h1>
         <p className="muted">{TITLES[pane][1]}</p>
         <form onSubmit={submit} noValidate>
-          {pane === 'forgot' && <><p>On the Mac that runs EminentAI, open Terminal in its folder and run:</p><pre className="code-mini"><code>./target/release/eminent reset-code your@email</code></pre><p className="muted small">It prints an address where you can choose a new password.</p></>}
+          {pane === 'forgot' && <><p>On the Mac that runs Eomara AI, open Terminal in its folder and run:</p><pre className="code-mini"><code>./target/release/eomara reset-code your@email</code></pre><p className="muted small">It prints an address where you can choose a new password.</p></>}
           {pane === 'forgot' && canMail && <p className="muted small">Or have a link sent to your address:</p>}
           {pane === 'forgot' && canMail && mailbox && <p className="muted small">Mail of this app stays on this Mac. Read it in <a href={mailbox} target="_blank" rel="noreferrer">Mailpit</a>.</p>}
           {(pane === 'signin' || pane === 'signup' || (pane === 'forgot' && canMail)) && field('Email', email, setEmail, { type: 'email', name: 'email', autoComplete: 'username', autoCapitalize: 'none', spellCheck: false })}

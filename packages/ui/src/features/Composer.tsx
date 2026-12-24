@@ -97,7 +97,7 @@ export function Composer({ onSend }: { onSend(): void }) {
           <button type="button" aria-label={'Remove ' + a.name} onClick={() => detach(a.key)}><Icon name="x" size="xs" /></button>
         </li>
       ))}</ul>}
-      <textarea ref={box} rows={1} value={draft} placeholder="Ask EminentAI" aria-label="Message" enterKeyHint="enter" onChange={(e) => change(e.target.value)} onKeyDown={onKeyDown}
+      <textarea ref={box} rows={1} value={draft} placeholder="Ask Eomara AI" aria-label="Message" enterKeyHint="enter" onChange={(e) => change(e.target.value)} onKeyDown={onKeyDown}
         onBlur={() => setClosed(true)} onFocus={() => setClosed(false)} onPaste={(e) => take(e, e.clipboardData.files)}
         role="combobox" aria-expanded={commands.length > 0} aria-controls={commands.length ? 'commands' : undefined} aria-autocomplete="list" aria-activedescendant={commands.length ? 'command-' + at : undefined} />
       <div className="composer-row">

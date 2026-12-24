@@ -6,24 +6,24 @@
 ./start.sh
 ```
 
-Then open <http://localhost:5310/app/>. The first account that you create is the administrator. Data is in `~/.local/share/eminent`. The earlier app on port 5210 is separate and was not touched.
+Then open <http://localhost:5310/app/>. The first account that you create is the administrator. Data is in `~/.local/share/eomara`. The app was called EminentAI until December 2026: the first start moves the data of that time from `~/.local/share/eminent`, and you stay signed in in the browser. If you put the earlier desktop app into Applications, quit it and move it to the bin. The earlier app on port 5210 is separate and was not touched.
 
-For the command line, use `./target/release/eminent --help`.
+For the command line, use `./target/release/eomara --help`.
 
-**Claude, OpenAI and Gemini:** More, Models and keys, or put `ANTHROPIC_API_KEY=`, `OPENAI_API_KEY=` or `GEMINI_API_KEY=` in `~/.local/share/eminent/keys.env`. Cloud models appear in the model menu. A project folder is locked to local models until you change that in Space.
+**Claude, OpenAI and Gemini:** More, Models and keys, or put `ANTHROPIC_API_KEY=`, `OPENAI_API_KEY=` or `GEMINI_API_KEY=` in `~/.local/share/eomara/keys.env`. Cloud models appear in the model menu. A project folder is locked to local models until you change that in Space.
 
 **Chats of the earlier app:** there, open More, Your data, Export all chats. Here, open More, Your data, Import chats, and choose that file. Pictures are not in the file. The same file twice adds nothing.
 
 **Chats of the first EminentAiAgent:** the first command only counts what it would bring over, and `--apply` stores it. The old database is only read.
 
 ```bash
-./target/release/eminent import-first /path/to/eminentai.db --images /path/to/Generated_images
+./target/release/eomara import-first /path/to/eminentai.db --images /path/to/Generated_images
 ```
 
 **Is everything all right?** This looks at every part and says what to do about a problem. It changes nothing.
 
 ```bash
-./target/release/eminent doctor
+./target/release/eomara doctor
 ```
 
 **Buffer:** More, Tool servers, Connect. Then open a picture in a chat and press Post with Buffer.
@@ -40,38 +40,48 @@ ollama pull embeddinggemma
 sh scripts/mail.sh on
 ```
 
-To send mail to your real address instead, put these lines in `~/.local/share/eminent/keys.env` and restart:
+To send mail to your real address instead, put these lines in `~/.local/share/eomara/keys.env` and restart:
 
 ```
-EMINENT_SMTP_URL=smtps://user:password@smtp.example.com
-EMINENT_MAIL_FROM=EminentAI <you@example.com>
+EOMARA_SMTP_URL=smtps://user:password@smtp.example.com
+EOMARA_MAIL_FROM=Eomara AI <you@example.com>
 ```
 
-**Desktop app:** `sh apps/desktop/build.sh` builds it, and this opens it. It uses the engine that runs, or starts its own. Control, Option and E show and hide its window from anywhere. For other keys, write for example `Cmd+Shift+E`, or `off`, into `~/.local/share/eminent/desktop.shortcut`.
+**Desktop app:** `sh apps/desktop/build.sh` builds it, and this opens it. It uses the engine that runs, or starts its own. Control, Option and E show and hide its window from anywhere. For other keys, write for example `Cmd+Shift+E`, or `off`, into `~/.local/share/eomara/desktop.shortcut`.
 
 ```bash
-open apps/desktop/src-tauri/target/release/bundle/macos/EminentAI.app
+open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"
 ```
+
+**Installers for Mac and Windows:** the same script makes them, with the engine, the web app and the VS Code extension inside. On a Mac the result is a `.dmg` for Macs with Apple silicon, in `apps/desktop/src-tauri/target/release/bundle/dmg`. On Windows, run it in Git Bash and take the setup `.exe` from `bundle/nsis`. GitHub builds both on each push that changes the app: open the newest run of “Installers” under Actions, and take `EomaraAI-macOS` or `EomaraAI-Windows`. Ollama is not inside. Install it from <https://ollama.com>, then download a model in the app under More, Models and keys.
+
+Neither installer is signed by a known publisher, because that needs paid accounts. So macOS and Windows warn before the first start. On a Mac, open System Settings, Privacy & Security, and press Open Anyway. On Windows, press More info, then Run anyway. Do this only with a file that you or this repository built.
+
+**Data on Windows** is in `%LOCALAPPDATA%\EomaraAI\data`.
+
+**Agents like in other coding tools:** in Agents, choose Ask first, Accept edits or Plan first. A task can work in a separate git copy, and you take its changes when they are good. More, Project shows changes, commits, files and a terminal. More, Planned tasks starts an agent at a time of day while the app runs.
 
 **Terminal:** this opens a chat, in which agents and reviews work too. Start it in a folder that agents may use.
 
 ```bash
-./target/release/eminent chat
+./target/release/eomara chat
 ```
 
 **Keychain, if you want it:** this moves the key that protects your stored keys from a file into the macOS keychain. macOS may ask you to allow it, and again after each new build, because the app is not signed with a developer account.
 
 ```bash
-./target/release/eminent keychain on
+./target/release/eomara keychain on
 ```
 
-**VS Code:** this installs the extension. Then run “EminentAI: Review My Changes” or “EminentAI: Open the Whole App in the Editor” from the Command Palette. In the editor tab you sign in once, as in any browser.
+**VS Code:** this installs the extension. Then run “Eomara AI: Review My Changes” or “Eomara AI: Open the Whole App in the Editor” from the Command Palette. In the editor tab you sign in once, as in any browser.
 
 ```bash
-"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" --install-extension apps/vscode/eminent-0.1.0.vsix
+"/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" --install-extension apps/vscode/eomara.vsix
 ```
 
-**Your own picture server:** `EMINENT_IMAGE_URL=http://127.0.0.1:1234` in `keys.env` takes pictures from an `sd-server` that you run. Prompts and photos go to that address.
+The app can do this too: More, Editor and command line.
+
+**Your own picture server:** `EOMARA_IMAGE_URL=http://127.0.0.1:1234` in `keys.env` takes pictures from an `sd-server` that you run. Prompts and photos go to that address.
 
 **Install the web app:** in Chrome or Edge, use the install button in the address bar. In Safari, use File, Add to Dock.
 
@@ -87,7 +97,7 @@ Away from home, a Cloudflare Tunnel leads to the app. It needs a Cloudflare acco
 bash scripts/tunnel.sh https://chat.example.com
 ```
 
-Tailscale works too: `tailscale serve --bg 5310`, and its name in `EMINENT_HOSTS`. It is not on this Mac, so it was not tried.
+Tailscale works too: `tailscale serve --bg 5310`, and its name in `EOMARA_HOSTS`. It is not on this Mac, so it was not tried.
 
 **Picture and voice engines on another Mac:** they are on this one already. The script shows the sizes with `--help`, and checks every download against a fixed checksum.
 
@@ -95,7 +105,7 @@ Tailscale works too: `tailscale serve --bg 5310`, and its name in `EMINENT_HOSTS
 bash scripts/engines.sh
 ```
 
-**In other editors:** any app that speaks MCP can use this agent's search, reading and code review of one folder, with the command `eminent mcp-serve --folder /path/to/project`.
+**In other editors:** any app that speaks MCP can use this agent's search, reading and code review of one folder, with the command `eomara mcp-serve --folder /path/to/project`.
 
 ## What works
 
@@ -106,6 +116,10 @@ bash scripts/engines.sh
 | Claude, OpenAI and Gemini | Automated against stand-in servers only |
 | Files: PDF, Word, text, pictures | Automated, browser |
 | Agents: a step limit for each role, approval with the exact change, undo, folders | Automated, browser, real model |
+| Agents: plan first, accept edits, going on from an earlier task, tasks side by side, a separate git copy, files named with @ | Automated, browser |
+| Project page: changes, stage, commit, files, terminal | Automated, browser |
+| Planned tasks | Automated, browser. The clock was tested with set times, not by waiting for a day |
+| Ollama models: download, stop, delete, suggestions for the memory of this computer, one model each for coding, reviews, thinking and design | Automated, browser, with a stand-in for Ollama. No large model was downloaded |
 | Agents that ask other agents, which only read | Automated |
 | Symbols (Rust, TypeScript, JavaScript, Python, Go): outline, definitions and uses, warning after an edit that breaks the syntax, context for reviews | Automated |
 | Commands of agents: approval each time, macOS sandbox, no network by default | Automated |
@@ -125,17 +139,17 @@ bash scripts/engines.sh
 | Suggested tool servers, which only fill in the form | Automated, browser. No suggested server was connected |
 | Mailpit: test mail, new password, digest | The real Mailpit in Docker, browser |
 | Import of chats, pictures and documents from the first EminentAiAgent | Automated and by command, with a made-up database |
-| Health check, `eminent doctor` | By command on this Mac |
+| Health check, `eomara doctor` | By command on this Mac |
 | Https at home for a phone | The script, the certificate and the app on this Mac, with a stand-in for the keychain. No phone was connected |
 | Cloudflare Tunnel | The script with a made-up token, and that a container reaches the app. It was never connected to Cloudflare |
 | Installer for the engines | Checksums compared with the publisher's for nine of eleven files, a wrong download is refused, and files that are here are kept. No file was downloaded |
 | Own picture server | Automated with a stand-in |
-| Sign-in from other devices: a limit for each address, and new accounts only at localhost or with `EMINENT_SETUP_TOKEN` | Automated |
+| Sign-in from other devices: a limit for each address, and new accounts only at localhost or with `EOMARA_SETUP_TOKEN` | Automated |
 | Import of chats from the earlier app | Automated, browser, with made-up chats |
 | Mail in the app, digests of the job search, SMTP | Automated with a stand-in mail server |
 | Posting to Buffer | Automated, browser, with a stand-in. The real Buffer was not called, so the first connection is the real test |
 | Search by meaning in code and in long attached files | Automated with a stand-in embedding model |
-| VS Code extension: review comments, fixes, chat, and the whole app in an editor tab | Automated in VS Code 1.151 with a separate profile. The test saw the tab and its title, not every page in it |
+| VS Code extension: agent with modes, changes as a diff, review comments, fixes, chat, choice of the model, and the whole app in an editor tab | Automated in VS Code 1.151 with a separate profile. The test saw the tab and its title, not every page in it |
 | Traces for OpenTelemetry, off by default | Automated and with real runs, with a stand-in collector |
 | Pictures of readable text: checklists, notes, lists | Automated, browser, real `qwen3.5:4b` |
 | Desktop app: starts the engine, loads the app, ends with it | By hand on this Mac. The window itself was not looked at, and its shortcut was not pressed, because both need your permission |
@@ -143,9 +157,10 @@ bash scripts/engines.sh
 
 ## What is not built
 
-- **Updates of the desktop app by itself, and an installer for others:** both need a paid Apple Developer account and a place to publish.
+- **Updates of the desktop app by itself, and signed installers:** both need paid accounts for signing, and updates need a place to publish.
 - **Set aside until there is an API key:** OpenRouter and other cloud services, cost limits for cloud models, and running on a server without Ollama.
-- **Windows and Linux builds:** they need such a computer to build and test on.
+- **An installer for Linux, for Macs with Intel, and for Windows on ARM.**
+- **From the Claude and Codex apps:** tasks that run in a cloud, control of the screen and other programs, connections to GitHub pull requests, and suggestions while you type in the editor.
 - **The rest of MCP:** a tool server cannot ask the person a question or use the model of this app. Tool servers that do not let an app register itself need an access token instead of the sign-in.
 
 ## Different from the documents
@@ -158,6 +173,9 @@ bash scripts/engines.sh
 
 - The 4B model on this Mac handles small changes. In one test it explained code wrongly, and in one it claimed a change that had been refused. Read the change and the result, or use a larger model for real work.
 - Pictures, chats and agents take turns, because they do not fit into 16 GB together. In tests a picture took about 22 seconds, a GIF about one minute, and a video about seven minutes. The rest of the app waits during that time.
-- Safari, iPhones and Windows were not tested.
+- Safari and iPhones were not tested. Windows was tested only by GitHub, on a server without a person in front of it: the tests, the installer, and that the installed app answers.
+- Windows has no sandbox for commands. An approved command there can do all that you can do, and the app says so before you approve it.
+- The terminal on the Project page runs one line at a time. Programs that ask questions, such as `vim`, do not work in it.
+- Planned tasks run only while the engine runs.
 - The desktop app is signed only for this Mac. To give it to others, it needs a paid Apple Developer account for signing and notarization. Passkeys may not work in its window, because Apple ties them to such an account. The password works.
 - The extension is a file on this Mac. The marketplace needs a publisher account.

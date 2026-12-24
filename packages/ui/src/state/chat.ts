@@ -359,8 +359,8 @@ function objection(job: Job): string {
   const { models } = app.get();
   const many = job.examples.length;
   if (job.kind === 'video' || job.kind === 'gif') {
-    if (!models?.video) return 'Videos and GIFs are not set up yet: the video model of EminentAI is not on this Mac.';
-  } else if (!models?.images) return 'Pictures are not set up yet: the picture engine of EminentAI is not on this Mac.';
+    if (!models?.video) return 'Videos and GIFs are not set up yet: the video model of Eomara AI is not on this Mac.';
+  } else if (!models?.images) return 'Pictures are not set up yet: the picture engine of Eomara AI is not on this Mac.';
   if (job.kind === 'video' && many) return 'A video is made from text only. Remove the pictures first.';
   if (job.photo && !imageModel(models, '', true)) return 'Changing a photo needs the FLUX.2 klein model, which is not on this Mac.';
   if (many && !modelCan(currentModel(), 'vision')) return `${currentModel()} cannot read pictures. Choose a model with vision.`;

@@ -22,7 +22,7 @@ export interface NewPasskey { ticket: string; challenge: string; rp_id: string; 
 /** Asks this device for a new passkey, and returns what the gateway needs to know about it. */
 export async function createPasskey(o: NewPasskey, displayName: string): Promise<Record<string, string>> {
   const cred = await navigator.credentials.create({ publicKey: {
-    challenge: fromB64(o.challenge), rp: { id: o.rp_id, name: 'EminentAI Local' },
+    challenge: fromB64(o.challenge), rp: { id: o.rp_id, name: 'Eomara AI' },
     user: { id: fromB64(o.user_id), name: o.user_name, displayName: displayName || o.user_name },
     pubKeyCredParams: [{ type: 'public-key', alg: o.algorithm }], excludeCredentials: o.exclude.map((id) => ({ type: 'public-key', id: fromB64(id) })),
     authenticatorSelection: { residentKey: 'required', userVerification: 'required' }, attestation: 'none', timeout: 120_000,

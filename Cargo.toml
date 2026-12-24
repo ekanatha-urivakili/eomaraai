@@ -5,6 +5,7 @@ members = ["crates/*"]
 edition = "2024"
 version = "0.1.0"
 license = "MIT"
+homepage = "https://eomara.com"
 [profile.dev]
 debug = "line-tables-only"
 [profile.release]

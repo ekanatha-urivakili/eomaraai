@@ -1,0 +1,661 @@
+//! `eomara chat`: a chat and the agents in the terminal. It is a client of the engine, as the web app is.
+use crate::{Api, Res, safe, t};
+use futures::StreamExt;
+use ratatui::{
+    Frame,
+    crossterm::{
+        event::{
+            self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent,
+            KeyEventKind, KeyModifiers,
+        },
+        execute,
+    },
+    layout::{Constraint, Layout},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Paragraph},
+};
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio_util::sync::CancellationToken;
+use unicode_width::UnicodeWidthChar;
+
+const HELP: &str = "Write and press Return to chat. Esc stops an answer, Page Up and Page Down scroll, Ctrl-C ends.\n/agent NAME GOAL  let an agent work in the folder\n/agents  list the agents\n/mode ask|edits|plan  ask before each change, accept edits, or only plan\n/review  review the changes of the folder\n/model NAME  use another model\n/models  list the models\n/new  start a new chat\n/quit  end";
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Who {
+    Me,
+    Model,
+    Note,
+    Problem,
+}
+#[derive(Debug)]
+struct Wait {
+    path: String,
+    step: String,
+    digest: String,
+}
+enum Ev {
+    Term(Event),
+    /// The whole answer so far, or the next part of it.
+    Answer(String, bool),
+    Say(Who, String),
+    Ask(Wait, String),
+    Chat(String),
+    Done,
+}
+#[derive(Default)]
+struct View {
+    said: Vec<(Who, String)>,
+    input: String,
+    model: String,
+    folder: String,
+    busy: bool,
+    wait: Option<Wait>,
+    /// Lines above the end. 0 follows the newest text.
+    up: usize,
+}
+enum Do {
+    Nothing,
+    Quit,
+    Stop,
+    Send(String),
+    Answer(Wait, bool),
+}
+impl View {
+    fn say(&mut self, who: Who, text: impl Into<String>) {
+        self.said.push((who, safe(&text.into())));
+    }
+    fn key(&mut self, k: KeyEvent) -> Do {
+        if k.kind == KeyEventKind::Release {
+            return Do::Nothing;
+        }
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && matches!(k.code, KeyCode::Char('c' | 'd')) {
+            return Do::Quit;
+        }
+        match k.code {
+            KeyCode::PageUp => self.up += 10,
+            KeyCode::PageDown => self.up = self.up.saturating_sub(10),
+            // While an agent waits, only a clear y allows. Other letters do nothing, so that typing cannot allow by accident.
+            KeyCode::Char('y') if self.wait.is_some() && self.input.is_empty() && !ctrl => {
+                return Do::Answer(self.wait.take().expect("some"), true);
+            }
+            KeyCode::Char('n') | KeyCode::Esc if self.wait.is_some() => {
+                return Do::Answer(self.wait.take().expect("some"), false);
+            }
+            _ if self.wait.is_some() => {}
+            KeyCode::Esc if self.busy => return Do::Stop,
+            KeyCode::Char('u') if ctrl => self.input.clear(),
+            KeyCode::Char(c) if !ctrl => self.input.push(c),
+            KeyCode::Backspace => {
+                self.input.pop();
+            }
+            KeyCode::Enter if !self.busy && !self.input.trim().is_empty() => {
+                self.up = 0;
+                return Do::Send(std::mem::take(&mut self.input).trim().to_string());
+            }
+            _ => {}
+        }
+        Do::Nothing
+    }
+    fn draw(&mut self, f: &mut Frame) {
+        let width = f.area().width.max(4) as usize;
+        let typed = wrap(&self.input, width - 3);
+        let rows = typed.len().clamp(1, 6) as u16;
+        let [head, body, foot, hint] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(rows + 2),
+            Constraint::Length(1),
+        ])
+        .areas(f.area());
+        f.render_widget(
+            Line::from(vec![
+                Span::styled("Eomara AI", Style::new().add_modifier(Modifier::BOLD)),
+                Span::raw(format!("  {}  {}", self.model, self.folder)),
+            ]),
+            head,
+        );
+        let mut lines: Vec<Line> = vec![];
+        for (who, text) in &self.said {
+            let style = match who {
+                Who::Me => Style::new().fg(Color::Cyan),
+                Who::Model => Style::new(),
+                Who::Note => Style::new().add_modifier(Modifier::DIM),
+                Who::Problem => Style::new().fg(Color::Red),
+            };
+            for l in wrap(text, width) {
+                let style = match l.chars().next() {
+                    Some('+') if *who == Who::Note => Style::new().fg(Color::Green),
+                    Some('-') if *who == Who::Note => Style::new().fg(Color::Red),
+                    _ => style,
+                };
+                lines.push(Line::styled(l, style));
+            }
+            lines.push(Line::default());
+        }
+        let room = body.height as usize;
+        self.up = self.up.min(lines.len().saturating_sub(room));
+        let from = lines.len().saturating_sub(room + self.up);
+        f.render_widget(
+            Paragraph::new(lines.into_iter().skip(from).take(room).collect::<Vec<_>>()),
+            body,
+        );
+        let last = typed.len().saturating_sub(rows as usize);
+        let end = typed.last().map_or(0, |l| wide(l));
+        f.render_widget(
+            Paragraph::new(
+                typed
+                    .into_iter()
+                    .skip(last)
+                    .map(Line::raw)
+                    .collect::<Vec<_>>(),
+            )
+            .block(Block::bordered()),
+            foot,
+        );
+        let (says, style) = if self.wait.is_some() {
+            (
+                "Allow this once?  y = yes   n = no",
+                Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            )
+        } else if self.busy {
+            (
+                "Working …  Esc stops",
+                Style::new().add_modifier(Modifier::DIM),
+            )
+        } else {
+            (
+                "/help shows the commands",
+                Style::new().add_modifier(Modifier::DIM),
+            )
+        };
+        f.render_widget(Line::styled(says, style), hint);
+        if self.wait.is_none() {
+            f.set_cursor_position((foot.x + 1 + end as u16, foot.y + rows));
+        }
+    }
+}
+fn wide(l: &str) -> usize {
+    l.chars().filter_map(UnicodeWidthChar::width).sum()
+}
+/// Breaks text into lines of at most `width` columns, at spaces where that is possible.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut out = vec![];
+    for l in text.replace('\t', "    ").split('\n') {
+        let (mut line, mut used) = (String::new(), 0);
+        for c in l.chars() {
+            let w = c.width().unwrap_or(0);
+            if used + w > width {
+                let rest = match line.rfind(' ').filter(|i| *i > 0) {
+                    Some(i) if c != ' ' => line.split_off(i + 1),
+                    _ => String::new(),
+                };
+                out.push(std::mem::replace(&mut line, rest));
+                used = wide(&line);
+            }
+            line.push(c);
+            used += w;
+        }
+        out.push(line);
+    }
+    out
+}
+
+/// Follows one answer until it ends.
+async fn follow(
+    api: &Api,
+    id: &str,
+    to: &UnboundedSender<Ev>,
+    stop: &CancellationToken,
+) -> Res<()> {
+    let r = api
+        .http
+        .get(format!("{}/api/generations/{id}/events", api.base))
+        .bearer_auth(&api.token)
+        .send()
+        .await
+        .map_err(|_| "The engine does not answer.")?;
+    let (mut body, mut held) = (r.bytes_stream(), Vec::<u8>::new());
+    loop {
+        let part = tokio::select! {
+            p = body.next() => p,
+            () = stop.cancelled() => {
+                api.post(&format!("/api/generations/{id}/cancel"), json!({})).await?;
+                let _ = to.send(Ev::Say(Who::Note, "Stopped.".into()));
+                return Ok(());
+            }
+        };
+        let Some(part) = part else {
+            return Err("The connection to the engine ended.".into());
+        };
+        held.extend(part.map_err(|_| "The connection to the engine ended.")?);
+        while let Some(end) = held.windows(2).position(|w| w == b"\n\n") {
+            let block = String::from_utf8_lossy(&held[..end]).into_owned();
+            held.drain(..end + 2);
+            let of = |k: &str| {
+                block
+                    .lines()
+                    .find_map(|l| l.strip_prefix(k))
+                    .map(str::trim)
+                    .unwrap_or("")
+            };
+            let v: Value = serde_json::from_str(of("data:")).unwrap_or_default();
+            match of("event:") {
+                "snapshot" => {
+                    let _ = to.send(Ev::Answer(t(&v["content"]).into(), true));
+                }
+                "token" => {
+                    let _ = to.send(Ev::Answer(t(&v["data"]["delta"]).into(), false));
+                }
+                "error" => {
+                    return Err(v["data"]["error"]
+                        .as_str()
+                        .unwrap_or("The model gave no answer.")
+                        .into());
+                }
+                "done" | "cancelled" => return Ok(()),
+                _ => {}
+            }
+        }
+    }
+}
+async fn chat(
+    api: &Api,
+    chat: Option<String>,
+    model: &str,
+    text: &str,
+    to: &UnboundedSender<Ev>,
+    stop: &CancellationToken,
+) -> Res<()> {
+    let id = match chat {
+        Some(c) => c,
+        None => {
+            let title: String = text.chars().take(60).collect();
+            let c = api
+                .post("/api/conversations", json!({ "title": title }))
+                .await?;
+            let id = t(&c["conversation"]["id"]).to_string();
+            let _ = to.send(Ev::Chat(id.clone()));
+            id
+        }
+    };
+    let g = api
+        .post(
+            &format!("/api/branches/{id}/generations"),
+            json!({ "content": text, "model": model }),
+        )
+        .await?;
+    follow(api, t(&g["id"]), to, stop).await
+}
+async fn agent(
+    api: &Api,
+    body: Value,
+    to: &UnboundedSender<Ev>,
+    stop: &CancellationToken,
+) -> Res<()> {
+    let r = api.post("/api/agent/runs", body).await?;
+    let path = format!("/api/agent/runs/{}", t(&r["id"]));
+    let (mut shown, mut asked) = (0, String::new());
+    loop {
+        if stop.is_cancelled() {
+            api.post(&format!("{path}/cancel"), json!({})).await?;
+            return Err("Stopped.".into());
+        }
+        let r = api.get(&path).await?;
+        let steps = r["steps"].as_array().cloned().unwrap_or_default();
+        for x in steps
+            .iter()
+            .skip(shown)
+            .take_while(|x| x["decision"] != "pending")
+        {
+            shown += 1;
+            let args: String = x["args"].to_string().chars().take(140).collect();
+            let _ = to.send(Ev::Say(
+                Who::Note,
+                format!("· {} {args} [{}]", t(&x["tool"]), t(&x["decision"])),
+            ));
+        }
+        match t(&r["state"]) {
+            "done" => {
+                let _ = to.send(Ev::Say(Who::Model, t(&r["final_answer"]).into()));
+                return Ok(());
+            }
+            "halted" => return Err(t(&r["halt_reason"]).into()),
+            "awaiting_approval" if t(&r["pending_approval"]["step_id"]) != asked => {
+                let p = &r["pending_approval"];
+                asked = t(&p["step_id"]).into();
+                let what = p["diff"]
+                    .as_str()
+                    .map_or_else(|| format!("{:#}", p["args"]), str::to_string);
+                let _ = to.send(Ev::Ask(
+                    Wait {
+                        path: path.clone(),
+                        step: asked.clone(),
+                        digest: t(&p["action_digest"]).into(),
+                    },
+                    format!(
+                        "The agent wants to use {}. {}\n{what}",
+                        t(&p["tool"]),
+                        t(&p["reason"])
+                    ),
+                ));
+            }
+            _ => {}
+        }
+        tokio::select! { () = tokio::time::sleep(Duration::from_millis(300)) => {}, () = stop.cancelled() => {} }
+    }
+}
+async fn review(
+    api: &Api,
+    folder: &Value,
+    model: &str,
+    to: &UnboundedSender<Ev>,
+    stop: &CancellationToken,
+) -> Res<()> {
+    let r = api
+        .post(
+            "/api/reviews",
+            json!({ "folder_id": folder, "mode": "working", "model": model }),
+        )
+        .await?;
+    let path = format!("/api/reviews/{}", t(&r["id"]));
+    let r = loop {
+        if stop.is_cancelled() {
+            api.post(&format!("{path}/cancel"), json!({})).await?;
+            return Err("Stopped.".into());
+        }
+        let r = api.get(&path).await?;
+        if r["status"] != "running" {
+            break r;
+        }
+        tokio::select! { () = tokio::time::sleep(Duration::from_millis(400)) => {}, () = stop.cancelled() => {} }
+    };
+    if r["status"] == "failed" {
+        return Err(t(&r["error"]).into());
+    }
+    let mut out = String::new();
+    for x in r["findings"].as_array().into_iter().flatten() {
+        out += &format!(
+            "{}:{}  {}\n{}\n{}\n\n",
+            t(&x["path"]),
+            x["line"],
+            t(&x["severity"]).to_uppercase(),
+            t(&x["title"]),
+            t(&x["body"])
+        );
+    }
+    let _ = to.send(Ev::Say(Who::Model, out + t(&r["summary"])));
+    Ok(())
+}
+
+pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<()> {
+    let mut mode = String::from("ask");
+    let models = api.get("/api/models").await?;
+    let mut v = View {
+        model: model.unwrap_or_else(|| t(&models["default"]).into()),
+        folder: folder
+            .as_ref()
+            .map_or("no folder".into(), |f| safe(t(&f["path"]))),
+        ..Default::default()
+    };
+    v.say(Who::Note, HELP);
+    let api = Arc::new(api);
+    let (to, mut from) = unbounded_channel();
+    let keys = to.clone();
+    std::thread::spawn(move || {
+        while let Ok(e) = event::read() {
+            if keys.send(Ev::Term(e)).is_err() {
+                return;
+            }
+        }
+    });
+    // This also puts the terminal back in order when the program crashes.
+    let mut term = ratatui::try_init().map_err(|e| e.to_string())?;
+    let _ = execute!(std::io::stdout(), EnableBracketedPaste);
+    let mut stop = CancellationToken::new();
+    let mut here: Option<String> = None;
+    let r = loop {
+        if let Err(e) = term.draw(|f| v.draw(f)) {
+            break Err(e.to_string());
+        }
+        let Some(e) = from.recv().await else {
+            break Ok(());
+        };
+        match e {
+            Ev::Term(Event::Paste(p)) if v.wait.is_none() => v.input.push_str(&safe(&p)),
+            Ev::Term(Event::Key(k)) => match v.key(k) {
+                Do::Nothing => {}
+                Do::Quit => break Ok(()),
+                Do::Stop => stop.cancel(),
+                Do::Answer(w, yes) => {
+                    v.say(Who::Note, if yes { "Allowed." } else { "Refused." });
+                    let (api, to) = (api.clone(), to.clone());
+                    tokio::spawn(async move {
+                        let r = api
+                            .post(
+                                &format!("{}/approvals/{}", w.path, w.step),
+                                json!({ "action_digest": w.digest, "approved": yes }),
+                            )
+                            .await;
+                        if let Err(e) = r {
+                            let _ = to.send(Ev::Say(Who::Problem, e));
+                        }
+                    });
+                }
+                Do::Send(text) => {
+                    v.say(Who::Me, format!("> {text}"));
+                    let (cmd, rest) = text.split_once(' ').unwrap_or((&text, ""));
+                    let rest = rest.trim();
+                    let id = folder.as_ref().map(|f| f["id"].clone());
+                    let need =
+                        "Start this in a folder that agents may use, or name one with --folder.";
+                    match cmd {
+                        "/quit" | "/exit" => break Ok(()),
+                        "/help" => v.say(Who::Note, HELP),
+                        "/new" => {
+                            here = None;
+                            v.said.clear();
+                            v.say(Who::Note, "A new chat.");
+                        }
+                        "/models" => {
+                            let l: Vec<&str> = models["models"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .map(t)
+                                .collect();
+                            v.say(Who::Note, l.join("\n"));
+                        }
+                        "/model"
+                            if models["models"]
+                                .as_array()
+                                .is_some_and(|l| l.iter().any(|m| m == rest)) =>
+                        {
+                            v.model = rest.into()
+                        }
+                        "/model" => {
+                            v.say(Who::Problem, "There is no such model. /models lists them.")
+                        }
+                        "/agents" => match api.get("/api/agents").await {
+                            Ok(a) => {
+                                let l: Vec<String> = a["agents"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .map(|a| format!("{}  {}", t(&a["id"]), t(&a["description"])))
+                                    .collect();
+                                v.say(Who::Note, l.join("\n"));
+                            }
+                            Err(e) => v.say(Who::Problem, e),
+                        },
+                        "/mode" if ["ask", "edits", "plan"].contains(&rest) => {
+                            mode = rest.into();
+                            v.say(Who::Note, format!("Agents work in the mode “{mode}” now."));
+                        }
+                        "/mode" => {
+                            v.say(Who::Problem, "Write /mode ask, /mode edits or /mode plan.")
+                        }
+                        "/agent" | "/review" if id.is_none() => v.say(Who::Problem, need),
+                        "/agent" if !rest.contains(' ') => v.say(
+                            Who::Problem,
+                            "Write it like this: /agent explorer Where are the settings read?",
+                        ),
+                        _ => {
+                            v.busy = true;
+                            stop = CancellationToken::new();
+                            let (api, to, stop, model, here) = (
+                                api.clone(),
+                                to.clone(),
+                                stop.clone(),
+                                v.model.clone(),
+                                here.clone(),
+                            );
+                            let (cmd, rest) = (cmd.to_string(), rest.to_string());
+                            let mode = mode.clone();
+                            tokio::spawn(async move {
+                                let r = match cmd.as_str() {
+                                    "/agent" => {
+                                        let (who, goal) = rest.split_once(' ').expect("checked");
+                                        agent(&api, json!({ "agent": who, "goal": goal, "folder": id, "model": model, "mode": mode }), &to, &stop).await
+                                    }
+                                    "/review" => {
+                                        review(&api, &id.expect("checked"), &model, &to, &stop)
+                                            .await
+                                    }
+                                    _ => chat(&api, here, &model, &text, &to, &stop).await,
+                                };
+                                if let Err(e) = r {
+                                    let _ = to.send(Ev::Say(Who::Problem, e));
+                                }
+                                let _ = to.send(Ev::Done);
+                            });
+                        }
+                    }
+                }
+            },
+            Ev::Term(_) => {}
+            Ev::Answer(text, whole) => {
+                if whole {
+                    v.said.push((Who::Model, String::new()));
+                }
+                if let Some(l) = v.said.last_mut() {
+                    l.1.push_str(&safe(&text));
+                }
+            }
+            Ev::Say(w, text) => v.say(w, text),
+            Ev::Ask(w, text) => {
+                v.say(Who::Note, text);
+                v.up = 0;
+                v.wait = Some(w);
+            }
+            Ev::Chat(id) => here = Some(id),
+            Ev::Done => {
+                v.busy = false;
+                v.wait = None;
+            }
+        }
+    };
+    let _ = execute!(std::io::stdout(), DisableBracketedPaste);
+    ratatui::restore();
+    if v.busy {
+        stop.cancel(); // an answer or an agent does not go on unseen
+        let _ = tokio::time::timeout(Duration::from_secs(3), async {
+            while let Some(e) = from.recv().await {
+                if matches!(e, Ev::Done) {
+                    break;
+                }
+            }
+        })
+        .await;
+    }
+    r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{Terminal, backend::TestBackend};
+    fn press(v: &mut View, c: KeyCode) -> Do {
+        v.key(KeyEvent::new(c, KeyModifiers::NONE))
+    }
+    fn screen(v: &mut View) -> String {
+        let mut t = Terminal::new(TestBackend::new(40, 12)).unwrap();
+        t.draw(|f| v.draw(f)).unwrap();
+        t.backend().to_string()
+    }
+    #[test]
+    fn long_lines_break_at_spaces() {
+        assert_eq!(wrap("one two three", 8), ["one two ", "three"]);
+        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("日本語", 4), ["日本", "語"]);
+        assert_eq!(wrap("", 4), [""]);
+    }
+    #[test]
+    fn typing_shows_and_sends() {
+        let mut v = View {
+            model: "test:1b".into(),
+            ..Default::default()
+        };
+        for c in "Hi".chars() {
+            press(&mut v, KeyCode::Char(c));
+        }
+        let s = screen(&mut v);
+        assert!(s.contains("test:1b") && s.contains("│Hi"), "{s}");
+        assert!(matches!(press(&mut v, KeyCode::Enter), Do::Send(t) if t == "Hi"));
+        assert!(v.input.is_empty());
+        v.busy = true;
+        v.input = "more".into();
+        assert!(
+            matches!(press(&mut v, KeyCode::Enter), Do::Nothing),
+            "one thing at a time"
+        );
+        assert!(matches!(press(&mut v, KeyCode::Esc), Do::Stop));
+    }
+    #[test]
+    fn only_a_clear_yes_allows() {
+        let wait = || {
+            Some(Wait {
+                path: "p".into(),
+                step: "s".into(),
+                digest: "d".into(),
+            })
+        };
+        let mut v = View {
+            busy: true,
+            wait: wait(),
+            ..Default::default()
+        };
+        assert!(screen(&mut v).contains("Allow this once?"));
+        for k in [KeyCode::Enter, KeyCode::Char('Y'), KeyCode::Char(' ')] {
+            assert!(matches!(press(&mut v, k), Do::Nothing));
+        }
+        assert!(v.input.is_empty());
+        assert!(matches!(
+            press(&mut v, KeyCode::Char('y')),
+            Do::Answer(_, true)
+        ));
+        v.wait = wait();
+        assert!(matches!(press(&mut v, KeyCode::Esc), Do::Answer(_, false)));
+        v.wait = wait();
+        v.input = "half a sentence".into();
+        assert!(
+            matches!(press(&mut v, KeyCode::Char('y')), Do::Nothing),
+            "typed before the question came"
+        );
+    }
+    #[test]
+    fn control_codes_never_reach_the_screen() {
+        let mut v = View::default();
+        v.say(Who::Model, "a\u{1b}[2Jb");
+        assert_eq!(v.said[0].1, "a[2Jb");
+        for i in 0..50 {
+            v.say(Who::Note, format!("line {i}"));
+        }
+        assert!(screen(&mut v).contains("line 49"));
+        v.up = 1000;
+        assert!(screen(&mut v).contains("a[2Jb"));
+    }
+}

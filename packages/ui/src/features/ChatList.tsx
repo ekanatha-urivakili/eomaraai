@@ -11,7 +11,7 @@ import { projectMenu } from './Projects';
 async function exportConv(c: Conversation): Promise<void> {
   try {
     const { messages } = await api<Thread>(`/api/branches/${c.active_branch_id ?? c.id}/messages`);
-    const text = `# ${c.title || 'New chat'}\n\n` + (messages ?? []).map((m) => `### ${m.role === 'user' ? 'You' : 'EminentAI'}\n\n${m.content}`).join('\n\n') + '\n';
+    const text = `# ${c.title || 'New chat'}\n\n` + (messages ?? []).map((m) => `### ${m.role === 'user' ? 'You' : 'Eomara AI'}\n\n${m.content}`).join('\n\n') + '\n';
     const name = (c.title || 'chat').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'chat';
     await saveFile(new Blob([text], { type: 'text/markdown' }), name + '.md');
   } catch (err) { toast('Could not export: ' + messageOf(err)); }

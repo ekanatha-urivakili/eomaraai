@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds what changed and starts EminentAI Local. Stop it with Ctrl-C.
+# Builds what changed and starts Eomara AI. Stop it with Ctrl-C.
 set -eu
 cd "$(dirname "$0")"
 [ -d /opt/homebrew/opt/rustup/bin ] && PATH="/opt/homebrew/opt/rustup/bin:$PATH"
@@ -11,5 +11,5 @@ if [ ! -f packages/ui/dist/index.html ] || [ -n "$(find packages/ui/src packages
   (cd packages/ui && { [ -d node_modules ] || npm ci --ignore-scripts; } && npm run build)
 fi
 cargo build --release
-if grep -qs '^EMINENT_LAN_URL=' "${EMINENT_DATA:-$HOME/.local/share/eminent}/keys.env"; then bash scripts/https.sh renew || true; fi
-exec ./target/release/eminent serve
+if grep -qs '^EOMARA_LAN_URL=' "${EOMARA_DATA:-$HOME/.local/share/eomara}/keys.env"; then bash scripts/https.sh renew || true; fi
+exec ./target/release/eomara serve

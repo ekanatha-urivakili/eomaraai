@@ -23,13 +23,15 @@ phone_steps() {
 
 On the iPhone, on the same Wi-Fi:
   1. Send yourself the file $DIR/ca.crt with AirDrop and accept it. It holds no secret.
-  2. Settings → General → VPN & Device Management → EminentAI Rust CA → Install.
-  3. Settings → General → About → Certificate Trust Settings → turn on EminentAI Rust CA.
-  4. Open $(key_get EMINENT_LAN_URL)/app/ in Safari, tap Share, then Add to Home Screen.
+  2. Settings → General → VPN & Device Management → Eomara AI Rust CA → Install.
+  3. Settings → General → About → Certificate Trust Settings → turn on Eomara AI Rust CA.
+  4. Open $(key_get EOMARA_LAN_URL)/app/ in Safari, tap Share, then Add to Home Screen.
 TEXT
   if [ "$(uname -s)" = Darwin ] && [ -t 1 ]; then open -R "$DIR/ca.crt" || true; fi
 }
 
+failed() { echo "openssl could not make the certificate:" >&2; cat "$DIR/openssl.log" >&2; exit 1; }
+# A name in a certificate has at most 64 characters. The full one is in the part that browsers read.
 # $1: name on the network. Writes the authority once, and a new server certificate every time.
 make_authority() {
   cat > "$DIR/ca.cnf" <<CONF
@@ -38,7 +40,7 @@ distinguished_name = dn
 x509_extensions = ext
 prompt = no
 [dn]
-CN = EminentAI Rust CA ($1)
+CN = Eomara AI Rust CA (${1:0:40})
 [ext]
 basicConstraints = critical, CA:TRUE, pathlen:0
 keyUsage = critical, keyCertSign, cRLSign
@@ -50,7 +52,7 @@ excluded;IP.0 = 0.0.0.0/0.0.0.0
 excluded;IP.1 = 0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0
 CONF
   openssl req -x509 -new "${NEW_KEY[@]}" -sha256 -days 3650 \
-    -keyout "$DIR/ca.key" -out "$DIR/ca.crt" -config "$DIR/ca.cnf" 2>/dev/null
+    -keyout "$DIR/ca.key" -out "$DIR/ca.crt" -config "$DIR/ca.cnf" 2>"$DIR/openssl.log" || failed
   rm "$DIR/ca.cnf"
   printf '%s' "$1" > "$DIR/name"
 }
@@ -60,7 +62,7 @@ make_server() { # Apple refuses certificates of more than 825 days, and ones wit
 distinguished_name = dn
 prompt = no
 [dn]
-CN = $1
+CN = ${1:0:64}
 [ext]
 basicConstraints = critical, CA:FALSE
 keyUsage = critical, digitalSignature
@@ -68,10 +70,10 @@ extendedKeyUsage = serverAuth
 subjectAltName = DNS:$1
 authorityKeyIdentifier = keyid
 CONF
-  openssl req -new "${NEW_KEY[@]}" -sha256 -keyout "$DIR/server.key.new" -out "$DIR/server.csr" -config "$DIR/server.cnf" 2>/dev/null
+  openssl req -new "${NEW_KEY[@]}" -sha256 -keyout "$DIR/server.key.new" -out "$DIR/server.csr" -config "$DIR/server.cnf" 2>"$DIR/openssl.log" || failed
   openssl x509 -req -in "$DIR/server.csr" -CA "$DIR/ca.crt" -CAkey "$DIR/ca.key" -set_serial "0x$(openssl rand -hex 16)" -sha256 -days 397 \
-    -extfile "$DIR/server.cnf" -extensions ext -out "$DIR/server.crt.new" 2>/dev/null
-  openssl verify -CAfile "$DIR/ca.crt" "$DIR/server.crt.new" >/dev/null
+    -extfile "$DIR/server.cnf" -extensions ext -out "$DIR/server.crt.new" 2>"$DIR/openssl.log" || failed
+  openssl verify -CAfile "$DIR/ca.crt" "$DIR/server.crt.new" >"$DIR/openssl.log" 2>&1 || failed
   # Apple is stricter than openssl, and an iPhone would only say that the connection is not private.
   if [ "$(uname -s)" = Darwin ] && ! /usr/bin/security verify-cert -c "$DIR/server.crt.new" -r "$DIR/ca.crt" -p ssl -n "$1" >/dev/null 2>&1; then
     echo "macOS does not accept the new certificate, so nothing was changed." >&2
@@ -79,14 +81,14 @@ CONF
   fi
   mv "$DIR/server.key.new" "$DIR/server.key"
   mv "$DIR/server.crt.new" "$DIR/server.crt"
-  rm "$DIR/server.csr" "$DIR/server.cnf"
+  rm "$DIR/server.csr" "$DIR/server.cnf" "$DIR/openssl.log"
 }
 
 MODE="${1:-setup}"
 case "$MODE" in
   phone) [ -f "$DIR/ca.crt" ] || { echo "Run bash scripts/https.sh first." >&2; exit 1; }; phone_steps; exit 0 ;;
-  off) key_set EMINENT_LAN_URL ""; echo "It is off after a restart of the app. Remove the profile on the iPhone too if you do not need it any more."; exit 0 ;;
-  renew) [ -f "$DIR/name" ] || { echo "EMINENT_LAN_URL is set, but there are no certificates. Run bash scripts/https.sh" >&2; exit 1; } ;;
+  off) key_set EOMARA_LAN_URL ""; echo "It is off after a restart of the app. Remove the profile on the iPhone too if you do not need it any more."; exit 0 ;;
+  renew) [ -f "$DIR/name" ] || { echo "EOMARA_LAN_URL is set, but there are no certificates. Run bash scripts/https.sh" >&2; exit 1; } ;;
   setup|files) ;;
   *) sed -n '2,8p' "$0" >&2; exit 1 ;;
 esac
@@ -107,8 +109,8 @@ if [ ! -f "$DIR/server.crt" ] || ! openssl x509 -in "$DIR/server.crt" -noout -ch
 fi
 [ "$MODE" = setup ] || exit 0
 
-port="${EMINENT_LAN_PORT:-5343}"
-key_set EMINENT_LAN_URL "https://$name:$port"
+port="${EOMARA_LAN_PORT:-5343}"
+key_set EOMARA_LAN_URL "https://$name:$port"
 need_setup_token
 
 if [ "$(uname -s)" = Darwin ] && ! security verify-cert -c "$DIR/server.crt" -p ssl -n "$name" >/dev/null 2>&1; then
@@ -117,5 +119,5 @@ if [ "$(uname -s)" = Darwin ] && ! security verify-cert -c "$DIR/server.crt" -p 
     || echo "Not trusted on this Mac. The app still works at localhost; run this script again to retry."
 fi
 echo
-echo "The app will be at $(key_get EMINENT_LAN_URL)/app/ after: ./start.sh"
+echo "The app will be at $(key_get EOMARA_LAN_URL)/app/ after: ./start.sh"
 phone_steps

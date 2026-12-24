@@ -47,7 +47,7 @@ export function More() {
         <Go page="security" icon="shield" label="Security" hint="Password, two-step verification, devices" />
         <Go page="data" icon="archive" label="Your data" hint="Usage, files, export and delete" />
         <Go page="models" icon="cpu" label="Models and keys" hint="Ollama, Claude, OpenAI and Gemini" />
-        <Go page="computer" icon="download" label="Editor and command line" hint="The VS Code extension and the eminent command" />
+        <Go page="computer" icon="download" label="Editor and command line" hint="The VS Code extension and the eomara command" />
         <Go page="plugins" icon="plugin" label="Tool servers" hint="Buffer, and tools for agents over MCP" />
         <Go page="inbox" icon="mail" label="Mail" hint="What the app sent to your address" />
         <Go page="logs" icon="logs" label="Logs" hint="Problems, state, and your sign-ins" />

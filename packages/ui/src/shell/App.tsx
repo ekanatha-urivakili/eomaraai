@@ -102,7 +102,7 @@ function Waiting({ phase }: { phase: 'starting' | 'unreachable' | 'no-accounts' 
       <div className="logo"><Icon name="spark" /></div>
       {phase === 'unreachable' ? <>
         <h1>Your Mac cannot be reached</h1>
-        <p>EminentAI runs on your Mac. Check that it is awake, that the app is started, and that this device is online. This page connects by itself.</p>
+        <p>Eomara AI runs on your Mac. Check that it is awake, that the app is started, and that this device is online. This page connects by itself.</p>
         {/* A full load, because a sign-in page of the tunnel can only show itself that way. */}
         <button className="btn primary" type="button" onClick={() => location.reload()}>Try again</button>
       </> : <>

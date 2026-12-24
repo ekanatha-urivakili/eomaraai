@@ -1,11 +1,12 @@
 {
-  "name": "eminent",
-  "displayName": "EminentAI Local",
-  "description": "Code review as comments in the editor, and a chat about your code, with the engine on this computer.",
-  "version": "0.1.0",
-  "publisher": "eminent-local",
+  "name": "eomara",
+  "displayName": "Eomara AI",
+  "description": "An agent, code review and chat for your code, with Ollama or your own Claude and OpenAI keys, on this computer.",
+  "version": "0.2.0",
+  "publisher": "eomara",
   "private": true,
   "license": "MIT",
+  "homepage": "https://eomara.com",
   "engines": {
     "vscode": "^1.100.0"
   },
@@ -26,74 +27,84 @@
   "contributes": {
     "commands": [
       {
-        "command": "eminent.review",
+        "command": "eomara.review",
         "title": "Review My Changes",
-        "category": "EminentAI",
+        "category": "Eomara AI",
         "icon": "$(checklist)"
       },
       {
-        "command": "eminent.reviewStaged",
+        "command": "eomara.reviewStaged",
         "title": "Review Staged Changes",
-        "category": "EminentAI"
+        "category": "Eomara AI"
       },
       {
-        "command": "eminent.reviewBranch",
+        "command": "eomara.reviewBranch",
         "title": "Review Against a Branch…",
-        "category": "EminentAI"
+        "category": "Eomara AI"
       },
       {
-        "command": "eminent.clear",
+        "command": "eomara.clear",
         "title": "Clear the Findings",
-        "category": "EminentAI"
+        "category": "Eomara AI"
       },
       {
-        "command": "eminent.ask",
+        "command": "eomara.ask",
         "title": "Ask About the Selection",
-        "category": "EminentAI"
+        "category": "Eomara AI"
       },
       {
-        "command": "eminent.app",
+        "command": "eomara.task",
+        "title": "Give the Agent a Task",
+        "category": "Eomara AI"
+      },
+      {
+        "command": "eomara.model",
+        "title": "Choose the Model",
+        "category": "Eomara AI"
+      },
+      {
+        "command": "eomara.app",
         "title": "Open the Whole App in the Editor",
-        "category": "EminentAI",
+        "category": "Eomara AI",
         "icon": "$(window)"
       },
       {
-        "command": "eminent.open",
+        "command": "eomara.open",
         "title": "Open the App in the Browser",
-        "category": "EminentAI"
+        "category": "Eomara AI"
       },
       {
-        "command": "eminent.apply",
+        "command": "eomara.apply",
         "title": "Apply Suggested Fix",
         "icon": "$(check)"
       },
       {
-        "command": "eminent.dismiss",
+        "command": "eomara.dismiss",
         "title": "Dismiss",
         "icon": "$(close)"
       },
       {
-        "command": "eminent.followUp",
+        "command": "eomara.followUp",
         "title": "Ask a Follow-up",
         "icon": "$(comment-discussion)"
       }
     ],
     "configuration": {
-      "title": "EminentAI Local",
+      "title": "Eomara AI",
       "properties": {
-        "eminent.port": {
+        "eomara.port": {
           "type": "number",
           "default": 5310,
           "scope": "machine",
           "description": "The port of the engine on this computer."
         },
-        "eminent.dataFolder": {
+        "eomara.dataFolder": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "description": "The data folder of the engine. Empty means ~/.local/share/eminent."
+          "description": "The data folder of the engine. Empty means ~/.local/share/eomara, and on Windows %LOCALAPPDATA%\\EomaraAI\\data."
         },
-        "eminent.model": {
+        "eomara.model": {
           "type": "string",
           "default": "",
           "scope": "machine",
@@ -104,52 +115,52 @@
     "menus": {
       "commandPalette": [
         {
-          "command": "eminent.apply",
+          "command": "eomara.apply",
           "when": "false"
         },
         {
-          "command": "eminent.dismiss",
+          "command": "eomara.dismiss",
           "when": "false"
         },
         {
-          "command": "eminent.followUp",
+          "command": "eomara.followUp",
           "when": "false"
         }
       ],
       "comments/commentThread/title": [
         {
-          "command": "eminent.apply",
+          "command": "eomara.apply",
           "group": "navigation@1",
-          "when": "commentController == eminent && commentThread =~ /fix/"
+          "when": "commentController == eomara && commentThread =~ /fix/"
         },
         {
-          "command": "eminent.followUp",
+          "command": "eomara.followUp",
           "group": "navigation@2",
-          "when": "commentController == eminent"
+          "when": "commentController == eomara"
         },
         {
-          "command": "eminent.dismiss",
+          "command": "eomara.dismiss",
           "group": "navigation@3",
-          "when": "commentController == eminent"
+          "when": "commentController == eomara"
         }
       ],
       "view/title": [
         {
-          "command": "eminent.app",
+          "command": "eomara.app",
           "group": "navigation",
-          "when": "view == eminent.chat"
+          "when": "view == eomara.chat"
         }
       ],
       "editor/context": [
         {
-          "command": "eminent.ask",
-          "group": "9_eminent",
+          "command": "eomara.ask",
+          "group": "9_eomara",
           "when": "editorHasSelection"
         }
       ],
       "scm/title": [
         {
-          "command": "eminent.review",
+          "command": "eomara.review",
           "group": "navigation",
           "when": "scmProvider == git"
         }
@@ -158,17 +169,17 @@
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "eminent",
-          "title": "EminentAI",
+          "id": "eomara",
+          "title": "Eomara AI",
           "icon": "media/icon.svg"
         }
       ]
     },
     "views": {
-      "eminent": [
+      "eomara": [
         {
           "type": "webview",
-          "id": "eminent.chat",
+          "id": "eomara.chat",
           "name": "Chat"
         }
       ]

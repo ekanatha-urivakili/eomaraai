@@ -5,7 +5,7 @@
       "nsis"
     ],
     "resources": {
-      "../../../target/release/eminent.exe": "engine/eminent.exe"
+      "../../../target/release/eomara.exe": "engine/eomara.exe"
     },
     "windows": {
       "webviewInstallMode": {

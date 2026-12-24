@@ -22,7 +22,7 @@ export function Create() {
       <div className="group">
         {WAYS.map((w) => (
           <button key={w.label} className="cell" type="button" onClick={() => void startWith(w.prompt)}>
-            <Icon name={w.icon} /><span className="cell-main"><b>{w.label}</b><small>{models && !models[w.needs] ? `Not set up yet: the ${w.needs === 'video' ? 'video' : 'picture'} engine of EminentAI is not on this Mac` : w.hint}</small></span><Icon name="chevron-r" size="sm" />
+            <Icon name={w.icon} /><span className="cell-main"><b>{w.label}</b><small>{models && !models[w.needs] ? `Not set up yet: the ${w.needs === 'video' ? 'video' : 'picture'} engine of Eomara AI is not on this Mac` : w.hint}</small></span><Icon name="chevron-r" size="sm" />
           </button>
         ))}
         <a className="cell" href="/app/carousel/index.html"><Icon name="copy" /><span className="cell-main"><b>Carousel Studio</b><small>Slides for Instagram</small></span><Icon name="chevron-r" size="sm" /></a>

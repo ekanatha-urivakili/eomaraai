@@ -141,7 +141,7 @@ $('draft').onsubmit = async (e) => {
       body: JSON.stringify({ source, brief: source === 'brief' ? brief : '', model: $('model').value, count: Number($('count').value) }),
     });
     const data = await resp.json();
-    if (!resp.ok) throw new Error(resp.status === 401 ? 'Sign in through EminentAI, then reopen Carousel Studio.' : data.error || `HTTP ${resp.status}`);
+    if (!resp.ok) throw new Error(resp.status === 401 ? 'Sign in through Eomara AI, then reopen Carousel Studio.' : data.error || `HTTP ${resp.status}`);
     if (reference) data.slides[0].url = reference.href;
     showDraft(data);
   } catch (err) { status(err.name === 'AbortError' ? 'Stopped.' : err.message); }

@@ -19,7 +19,7 @@ export const MessageView = memo(function MessageView({ m, question }: { m: Messa
   const stopped = m.status === 'interrupted' ? 'Stopped before finishing.' : m.status === 'failed' ? 'Failed before finishing.' : '';
   const note = user ? '' : [stopped, notice].filter(Boolean).join(' ');
   return (
-    <article className={'msg ' + (user ? 'user' : 'assistant')} aria-label={user ? 'You' : 'EminentAI'}>
+    <article className={'msg ' + (user ? 'user' : 'assistant')} aria-label={user ? 'You' : 'Eomara AI'}>
       {!!m.files?.length && <div className="files">{m.files.map((f, i) => (f.id ? <a key={f.id} className="file" href={'/api/files/' + f.id} target="_blank" rel="noopener"><Icon name="file" /><span>{f.name}</span></a>
         : <div key={i} className="file"><Icon name="file" /><span>{f.name}</span></div>))}</div>}
       {!user && m.thinking && <details className="thinking" open={expand}><summary>Thinking</summary><div>{m.thinking}</div></details>}
@@ -85,7 +85,7 @@ export function LiveMessage() {
   const { text, thinking, hint, job } = useStore(live, (s) => s);
   const expand = useStore(app, (s) => s.prefs.expand_thinking);
   return (
-    <article className="msg assistant live" aria-label="EminentAI is replying" aria-busy="true">
+    <article className="msg assistant live" aria-label="Eomara AI is replying" aria-busy="true">
       {thinking && <details className="thinking" open={expand}><summary>Thinking</summary><div>{thinking}</div></details>}
       {text ? <Markdown text={text} /> : !job && <span className="typing" role="status" aria-label="Replying"><i /><i /><i /></span>}
       {job && <JobProgress job={job} />}

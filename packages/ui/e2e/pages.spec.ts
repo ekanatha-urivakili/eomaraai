@@ -19,7 +19,7 @@ test('settings are kept in the account, and reach the model', async ({ page }) =
   await open(page, 'Settings');
   await fits(page);
   await page.getByLabel('Display name').fill('Robin');
-  await page.getByLabel('How should EminentAI answer?').fill('Always answer in verse');
+  await page.getByLabel('How should Eomara AI answer?').fill('Always answer in verse');
   await page.getByRole('switch', { name: 'Use these instructions' }).check();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
@@ -44,7 +44,7 @@ test.describe('settings that arrive late', () => {
     await signUp(page);
     await open(page, 'Settings');
     await page.getByLabel('Display name').fill('Robin');
-    await page.getByLabel('How should EminentAI answer?').fill('Always answer in verse');
+    await page.getByLabel('How should Eomara AI answer?').fill('Always answer in verse');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
     const sepia = page.waitForResponse((r) => r.request().method() === 'PUT' && r.request().postData()!.includes('sepia'));
@@ -74,7 +74,7 @@ test.describe('settings that arrive late', () => {
     expect((await saved).postDataJSON()).toMatchObject({ preferences: { theme: 'sepia', expand_thinking: true } });
     await open(page, 'Settings');
     await expect(page.getByLabel('Display name')).toHaveValue('Robin');
-    await expect(page.getByLabel('How should EminentAI answer?')).toHaveValue('Always answer in verse');
+    await expect(page.getByLabel('How should Eomara AI answer?')).toHaveValue('Always answer in verse');
   });
 });
 
@@ -258,7 +258,7 @@ test('a shared chat opens without an account, and is gone when sharing ends', as
   const calls: string[] = [];
   visitor.on('request', (r) => { if (r.url().includes('/api/')) calls.push(new URL(r.url()).pathname.split('/')[2]!); });
   await visitor.goto(path);
-  await expect(visitor.getByRole('article', { name: 'EminentAI' })).toContainText('Reply from');
+  await expect(visitor.getByRole('article', { name: 'Eomara AI' })).toContainText('Reply from');
   await expect(visitor.getByRole('navigation')).toHaveCount(0);
   expect(calls.filter((c) => !['shared', 'auth', 'health'].includes(c))).toEqual([]); // nothing else is asked for without an account
   await page.evaluate((id) => fetch(`/api/conversations/${id}/share`, { method: 'DELETE' }), id);

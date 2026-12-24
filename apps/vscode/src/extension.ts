@@ -1,12 +1,12 @@
 import * as vscode from 'vscode';
 import { Chat } from './chat';
-import { port } from './engine';
+import { api, model, port } from './engine';
 import { Reviews, type Thread } from './review';
 
 export function activate(context: vscode.ExtensionContext) {
   const reviews = new Reviews();
-  const chat = new Chat();
-  const on = (name: string, run: (...args: never[]) => unknown) => context.subscriptions.push(vscode.commands.registerCommand(`eminent.${name}`, async (...args: never[]) => {
+  const chat = new Chat(reviews);
+  const on = (name: string, run: (...args: never[]) => unknown) => context.subscriptions.push(vscode.commands.registerCommand(`eomara.${name}`, async (...args: never[]) => {
     try { return await run(...args); } catch (err) { void vscode.window.showErrorMessage(err instanceof Error ? err.message : String(err)); }
   }));
   const review = async (mode: 'working' | 'staged' | 'branch', base?: string) => {
@@ -31,7 +31,15 @@ export function activate(context: vscode.ExtensionContext) {
     if ((await vscode.commands.getCommands(true)).includes('workbench.action.browser.open')) await vscode.commands.executeCommand('workbench.action.browser.open', { url, reuseUrlFilter: url + '**' });
     else { await vscode.env.openExternal(vscode.Uri.parse(url)); void vscode.window.showInformationMessage('This VS Code has no browser of its own, so the app opened in your browser.'); }
   });
+  on('task', () => chat.fill(''));
+  on('model', async () => {
+    const { models } = await api<{ models: string[] }>('/api/models');
+    const cloud = /^(anthropic|openai|gemini)\//;
+    const items = [{ label: 'Default model', description: 'as set in the app', value: '' }, ...models.map((m) => ({ label: m, description: cloud.test(m) ? 'cloud: your code is sent there' : 'on this computer', value: m }))];
+    const picked = await vscode.window.showQuickPick(items, { placeHolder: `Now: ${model() ?? 'Default model'}` });
+    if (picked) { await vscode.workspace.getConfiguration('eomara').update('model', picked.value || undefined, vscode.ConfigurationTarget.Global); chat.show(); }
+  });
   on('open', () => vscode.env.openExternal(vscode.Uri.parse(`http://localhost:${port()}/app/`)));
-  context.subscriptions.push(reviews, vscode.window.registerWebviewViewProvider('eminent.chat', chat, { webviewOptions: { retainContextWhenHidden: true } }));
+  context.subscriptions.push(reviews, chat.agent, vscode.window.registerWebviewViewProvider('eomara.chat', chat, { webviewOptions: { retainContextWhenHidden: true } }));
   return { reviews, chat }; // for the tests
 }

@@ -16,7 +16,7 @@
 
 ---
 
-EminentAI runs as one fast, self-contained Rust binary (`eminentd`) backed by SQLite, serving a modern React web app, an installable iOS/Desktop PWA, a terminal TUI (`eminent chat`), a native macOS desktop app (Tauri), a VS Code extension, and an MCP server.
+Eomara AI runs as one fast, self-contained Rust binary (`eomarad`) backed by SQLite, serving a modern React web app, an installable iOS/Desktop PWA, a terminal TUI (`eomara chat`), a desktop app for macOS and Windows (Tauri), a VS Code extension, and an MCP server.
 
 By default, **everything stays on your machine** using [Ollama](https://ollama.com). Add an API key for **Claude**, **OpenAI**, or **Gemini** only when you want to explicitly route a conversation to a cloud model (`provider/model`) — a configured key never silently sends local chats to the cloud.
 
@@ -24,9 +24,11 @@ By default, **everything stays on your machine** using [Ollama](https://ollama.c
 
 - **Local-First by Default** — Runs on Ollama + SQLite with zero external infrastructure. Single-lane GPU/memory scheduling (`Llm::take_lane`) keeps chat, agents, reviews, and media generation smooth on a 16 GB Mac.
 - **Autonomous Coding Agents** — Role-scoped agents with step limits, tree-sitter symbol awareness (Rust, TypeScript, JavaScript, Python, Go), exact diff approval before any write, macOS `sandbox-exec` command sandboxing, and one-click Undo checkpoints.
+- **Three Ways to Work** — Ask first, Accept edits, or Plan first. Tasks run side by side, in a separate git worktree if you like, on a schedule, or from VS Code.
+- **Models for Each Kind of Work** — Download Ollama models in the app, and choose one each for coding, code review, thinking and architecture.
 - **Line-Pinned AI Code Review** — Reviews git diffs against real changed lines, applies verified fixes with undo checkpoints, and exports SARIF.
 - **Create Studio** — Local image generation, style transfer, remixing, looping GIFs, short videos, readable text cards, and **Carousel Studio** for Instagram slides (with optional Buffer publishing).
-- **MCP Client & Server** — Connect external Model Context Protocol servers (including OAuth 2.1 + PKCE sign-in and curated catalog) or expose EminentAI's own workspace tools to other editors via `eminent mcp-serve`.
+- **MCP Client & Server** — Connect external Model Context Protocol servers (including OAuth 2.1 + PKCE sign-in and curated catalog) or expose Eomara AI's own workspace tools to other editors via `eomara mcp-serve`.
 - **iOS-Style Mobile PWA** — Installable on iPhone/iPad and Mac Dock with an **iOS floating Liquid Glass bottom navigation bar** that shrinks smoothly on scroll, respects safe areas, hides cleanly for the virtual keyboard, and opens offline without caching private data.
 - **Hardened Security** — Passkeys (WebAuthn / Touch ID), TOTP 2FA + recovery codes, per-user row isolation, prompt-injection fencing (`guard::wrap_untrusted`), SSRF-pinned `web_fetch`, secret redaction in diffs/URLs/logs, and optional macOS Keychain secret storage.
 
@@ -38,45 +40,45 @@ By default, **everything stays on your machine** using [Ollama](https://ollama.c
 Stream answers with collapsible reasoning traces, syntax-highlighted code blocks, live Mermaid & draw.io architecture diagrams, branching/regeneration, document & image attachments, voice dictation, and semantic search.
 
 <p align="center">
-  <img src="docs/assets/web-chat.gif" alt="EminentAI Web Chat, Thinking and Mermaid Diagrams" width="820" />
+  <img src="docs/assets/web-chat.gif" alt="Eomara AI Web Chat, Thinking and Mermaid Diagrams" width="820" />
 </p>
 
 ### 🤖 Autonomous Coding Agents with Diff Approvals (Web)
 Grant explicit read or read/write access to specific project folders in Space. Agents inspect code, propose exact file diffs for your approval before touching disk, run commands inside macOS `sandbox-exec`, and record checkpoints you can undo at any time.
 
 <p align="center">
-  <img src="docs/assets/web-agents.gif" alt="EminentAI Autonomous Coding Agents and Approval Diffs" width="820" />
+  <img src="docs/assets/web-agents.gif" alt="Eomara AI Autonomous Coding Agents and Approval Diffs" width="820" />
 </p>
 
 ### 🔍 AI Code Review & One-Click Fix (Web)
 Review uncommitted changes or branch diffs with findings pinned strictly to real diff lines. Apply suggested fixes in one click and roll back anytime from the checkpoint list.
 
 <p align="center">
-  <img src="docs/assets/web-code-review.gif" alt="EminentAI AI Code Review and One-Click Apply Fix" width="820" />
+  <img src="docs/assets/web-code-review.gif" alt="Eomara AI AI Code Review and One-Click Apply Fix" width="820" />
 </p>
 
 ### 🎨 Create Studio & Carousel Studio (Web)
 Generate pictures, style transfers, remixes, looping GIFs, and portrait videos locally — or draft, theme, edit, and export 1080×1350 slide decks in Carousel Studio.
 
 <p align="center">
-  <img src="docs/assets/web-create.gif" alt="EminentAI Create Studio and Carousel Studio" width="820" />
+  <img src="docs/assets/web-create.gif" alt="Eomara AI Create Studio and Carousel Studio" width="820" />
 </p>
 
 ### 🔌 Space, MCP Tool Servers, Models & Themes (Web)
 Manage project folders and documents in **Space**, connect **MCP Tool Servers**, configure local & cloud models, and customize appearance across Light, Dark, Midnight, Sepia, and High-Contrast themes.
 
 <p align="center">
-  <img src="docs/assets/web-space-mcp.gif" alt="EminentAI Space, MCP Tool Servers, Models and Themes" width="820" />
+  <img src="docs/assets/web-space-mcp.gif" alt="Eomara AI Space, MCP Tool Servers, Models and Themes" width="820" />
 </p>
 
 ---
 
 ## 📱 Mobile PWA & iOS Floating Bottom Nav Bar
 
-EminentAI ships as a full Progressive Web App designed for iPhone and iPad. On mobile viewports (`<= 860px`), navigation switches to an **iOS floating Liquid Glass bottom navigation bar** (`Chats`, `Create`, `Agents`, `Space`, `More`) with translucent `backdrop-filter` blur, safe-area insets, scroll-aware compact scaling (while maintaining >= 44pt tap targets), and automatic hiding when the iOS keyboard opens.
+Eomara AI ships as a full Progressive Web App designed for iPhone and iPad. On mobile viewports (`<= 860px`), navigation switches to an **iOS floating Liquid Glass bottom navigation bar** (`Chats`, `Create`, `Agents`, `Space`, `More`) with translucent `backdrop-filter` blur, safe-area insets, scroll-aware compact scaling (while maintaining >= 44pt tap targets), and automatic hiding when the iOS keyboard opens.
 
 <p align="center">
-  <img src="docs/assets/pwa-ios-nav.gif" alt="EminentAI Mobile PWA with iOS Floating Bottom Navigation Bar" width="340" />
+  <img src="docs/assets/pwa-ios-nav.gif" alt="Eomara AI Mobile PWA with iOS Floating Bottom Navigation Bar" width="340" />
 </p>
 
 - **Install on Mac**: Open `http://localhost:5310/app/` in Safari (`File → Add to Dock`) or Chrome (address-bar install icon).
@@ -88,7 +90,7 @@ EminentAI ships as a full Progressive Web App designed for iPhone and iPad. On m
 ## 🚀 Quickstart
 
 ### Prerequisites
-- **macOS** (Apple Silicon recommended)
+- **macOS** (Apple Silicon recommended), or Windows 10/11 for the desktop app. Commands of agents have a sandbox only on macOS
 - **[Rust](https://rustup.rs/)** (Edition 2024)
 - **Node.js >= 22.12** (for building the React web app)
 - **[Ollama](https://ollama.com)** running locally with at least one model (e.g., `ollama pull qwen3.5:4b`)
@@ -101,18 +103,20 @@ cd eomaraai
 ./start.sh
 ```
 
-Open **[http://localhost:5310/app/](http://localhost:5310/app/)** — the first account you register becomes the administrator. All local data lives in `~/.local/share/eminent`.
+Open **[http://localhost:5310/app/](http://localhost:5310/app/)** — the first account you register becomes the administrator. All local data lives in `~/.local/share/eomara`.
 
 ### Additional Interfaces
 
 | Interface | Command |
 |---|---|
-| **Terminal TUI** | `./target/release/eminent chat` |
-| **Health Diagnostics** | `./target/release/eminent doctor` |
-| **CLI Code Review** | `./target/release/eminent review` |
-| **MCP Server (for other editors)** | `./target/release/eminent mcp-serve --folder /path/to/project` |
-| **Desktop App (Tauri)** | `sh apps/desktop/build.sh && open apps/desktop/src-tauri/target/release/bundle/macos/EminentAI.app` |
-| **VS Code Extension** | `code --install-extension apps/vscode/eminent-0.1.0.vsix` |
+| **Terminal TUI** | `./target/release/eomara chat` |
+| **Health Diagnostics** | `./target/release/eomara doctor` |
+| **CLI Code Review** | `./target/release/eomara review` |
+| **MCP Server (for other editors)** | `./target/release/eomara mcp-serve --folder /path/to/project` |
+| **Desktop App (Tauri)** | `sh apps/desktop/build.sh && open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"` |
+| **VS Code Extension** | `code --install-extension apps/vscode/eomara.vsix` |
+| **Installers (`.dmg` on a Mac, setup `.exe` on Windows)** | `sh apps/desktop/build.sh`, or the newest “Installers” run under Actions |
+| **Agent in the Terminal** | `./target/release/eomara ask --agent engineer --mode plan "Add a dark theme"` |
 | **Local Picture & Voice Engines** | `bash scripts/engines.sh` |
 
 ---
@@ -123,12 +127,12 @@ Open **[http://localhost:5310/app/](http://localhost:5310/app/)** — the first 
 flowchart LR
     subgraph Clients["Clients"]
         Web["Web App & iOS PWA\n(React 19 + Service Worker)"]
-        TUI["Terminal TUI\n(eminent chat)"]
+        TUI["Terminal TUI\n(eomara chat)"]
         Desktop["Desktop App\n(Tauri)"]
         VSCode["VS Code Extension"]
     end
 
-    subgraph Daemon["eminentd (Single Rust Binary)"]
+    subgraph Daemon["eomarad (Single Rust Binary)"]
         API["Axum HTTP / SSE / TLS\nAuth, Passkeys, Rate Limits"]
         Agents["Agents & Code Review\nDiff Approvals, Undo, Symbols"]
         Guard["Security Guard\nUntrusted Fencing, SSRF, Secret Filter"]
@@ -158,13 +162,13 @@ flowchart LR
 
 ```text
 ├── crates/
-│   ├── eminent-core/      # Storage (SQLite), models, prompts, agents, tools, reviews, MCP, HTTP API
-│   └── eminent-daemon/    # `eminentd` server binary & `eminent` CLI / TUI / doctor / mcp-serve
+│   ├── eomara-core/      # Storage (SQLite), models, prompts, agents, tools, reviews, MCP, HTTP API
+│   └── eomara-daemon/    # `eomarad` server binary & `eomara` CLI / TUI / doctor / mcp-serve
 ├── packages/
 │   └── ui/                # React 19 + Vite web app, iOS-style PWA, Service Worker, Vitest & Playwright E2E
 ├── apps/
-│   ├── desktop/           # Tauri macOS wrapper around `eminentd`
-│   └── vscode/            # VS Code extension (inline review comments, fixes, embedded app)
+│   ├── desktop/           # Tauri window around `eomarad`, and the installers for macOS and Windows
+│   └── vscode/            # VS Code extension (agent, inline review comments, fixes, embedded app)
 ├── scripts/               # Local HTTPS (`https.sh`), Cloudflare Tunnel (`tunnel.sh`), engines (`engines.sh`)
 └── docs/                  # Status (`STATUS.md`), iPhone setup (`PHONE.md`), feature GIFs (`assets/`)
 ```
@@ -186,7 +190,7 @@ See [SECURITY.md](SECURITY.md) for the full threat model and known limitations.
 
 ## 🛠 Development & Testing
 
-> **Important:** Never run tests against `~/.local/share/eminent`. Always isolate with `EMINENT_DATA` and a separate `EMINENT_PORT`.
+> **Important:** Never run tests against `~/.local/share/eomara`. Always isolate with `EOMARA_DATA` and a separate `EOMARA_PORT`.
 
 ```bash
 # Rust formatting, lints, unit & API integration tests (no cloud keys needed)
@@ -210,7 +214,7 @@ npm run e2e
 ## 📚 Documentation
 
 - [docs/STATUS.md](docs/STATUS.md) — Detailed feature matrix, setup recipes, and known limits
-- [docs/PHONE.md](docs/PHONE.md) — Running EminentAI on iPhone over local HTTPS, Cloudflare Tunnel, or Tailscale
+- [docs/PHONE.md](docs/PHONE.md) — Running Eomara AI on iPhone over local HTTPS, Cloudflare Tunnel, or Tailscale
 - [SECURITY.md](SECURITY.md) — Security model, threat boundaries, and hardening details
 - [OBSERVABILITY.md](OBSERVABILITY.md) — OpenTelemetry tracing and local diagnostics
 - [AGENTS.md](AGENTS.md) — Engineering conventions and architectural invariants

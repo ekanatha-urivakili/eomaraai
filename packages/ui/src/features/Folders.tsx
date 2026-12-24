@@ -122,7 +122,7 @@ export function AddFolder({ onClose, onAdded }: { onClose(): void; onAdded?(fold
           {list && !shown.length && <div className="cell muted">No folders in here.</div>}
         </div>
         {list?.truncated && <p className="muted small">Only the first {list.folders.length} folders are shown.</p>}
-        {at === '.' && <p className="muted small">Is your project outside your home folder? Choose it in a window, or run <code>eminent folder add</code> in it.</p>}
+        {at === '.' && <p className="muted small">Is your project outside your home folder? Choose it in a window, or run <code>eomara folder add</code> in it.</p>}
         <fieldset className="choices" aria-label="What agents may do there">
           <label><input type="radio" name="access" checked={access === 'read'} onChange={() => setLevel('read')} /><span>Read only, for reviews and questions</span></label>
           <label><input type="radio" name="access" checked={access === 'write'} onChange={() => setLevel('write')} /><span>Read and change; you approve every change</span></label>

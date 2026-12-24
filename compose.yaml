@@ -8,8 +8,8 @@ services:
     restart: unless-stopped
     # Only this computer can connect. The mailbox has no password, and mail in it can hold a link for a new password.
     ports:
-      - "127.0.0.1:${EMINENT_MAIL_PORT:-5325}:1025"
-      - "127.0.0.1:${EMINENT_MAIL_WEB_PORT:-5326}:8025"
+      - "127.0.0.1:${EOMARA_MAIL_PORT:-5325}:1025"
+      - "127.0.0.1:${EOMARA_MAIL_WEB_PORT:-5326}:8025"
     environment:
       MP_MAX_MESSAGES: "500"
       MP_MAX_AGE: 7d
@@ -50,4 +50,4 @@ networks:
   tunnel: {} # apart from Mailpit
 
 secrets:
-  tunnel_token: { file: "${EMINENT_TUNNEL_TOKEN_FILE:-/dev/null}" }
+  tunnel_token: { file: "${EOMARA_TUNNEL_TOKEN_FILE:-/dev/null}" }

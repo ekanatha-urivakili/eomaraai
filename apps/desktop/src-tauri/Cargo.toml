@@ -1,7 +1,7 @@
 # A workspace of its own, so that the engine builds without the parts of the desktop app.
 [workspace]
 [package]
-name = "eminent-desktop"
+name = "eomara-desktop"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"

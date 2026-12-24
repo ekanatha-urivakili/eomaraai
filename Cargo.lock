@@ -986,7 +986,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ab6bbd053d3cdc62ba3de82aae11530a97bbd5b3a572fbdbcd0f0e545e3ff21"
 
 [[package]]
-name = "eminent-core"
+name = "encoding_rs"
+version = "0.8.44"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5"
+dependencies = [
+ "cfg-if",
+ "core_detect",
+ "multiversion_no_op",
+ "rustversion",
+ "scopeguard",
+ "simdutf8",
+]
+
+[[package]]
+name = "eomara-core"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
@@ -1036,12 +1050,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "eminent-daemon"
+name = "eomara-daemon"
 version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
- "eminent-core",
+ "eomara-core",
  "futures",
  "ratatui",
  "reqwest",
@@ -1051,20 +1065,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-width",
-]
-
-[[package]]
-name = "encoding_rs"
-version = "0.8.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89253175e704ab869b04f9db224d38630e0211a53841a79181deae0889e169f5"
-dependencies = [
- "cfg-if",
- "core_detect",
- "multiversion_no_op",
- "rustversion",
- "scopeguard",
- "simdutf8",
 ]
 
 [[package]]

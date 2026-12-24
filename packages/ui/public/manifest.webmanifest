@@ -1,7 +1,7 @@
 {
   "id": "/app/",
-  "name": "EminentAI",
-  "short_name": "EminentAI",
+  "name": "Eomara AI",
+  "short_name": "Eomara AI",
   "description": "Private AI chat that runs on your own Mac",
   "start_url": "/app/",
   "scope": "/",

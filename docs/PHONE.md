@@ -1,4 +1,4 @@
-# Use EminentAI on your iPhone
+# Use Eomara AI on your iPhone
 
 There are two ways to reach the app from a phone. You can use both.
 
@@ -20,17 +20,17 @@ The Mac has to be awake and running the app. Chats, pictures and models stay on 
    ./start.sh
    ```
 
-   macOS asks for your password once, to trust the new certificate authority. If it asks whether `eminent` may accept incoming connections, allow it.
+   macOS asks for your password once, to trust the new certificate authority. If it asks whether `eomara` may accept incoming connections, allow it.
 
-2. Send `~/.local/share/eminent/tls/ca.crt` to the iPhone with AirDrop. The script shows it in Finder. Send only this file: `ca.key` next to it is secret.
-3. On the iPhone, open **Settings → General → VPN & Device Management**, choose **EminentAI Rust CA** and tap **Install**.
-4. Open **Settings → General → About → Certificate Trust Settings** and turn on **EminentAI Rust CA**. Without this step Safari says that the connection is not private.
+2. Send `~/.local/share/eomara/tls/ca.crt` to the iPhone with AirDrop. The script shows it in Finder. Send only this file: `ca.key` next to it is secret.
+3. On the iPhone, open **Settings → General → VPN & Device Management**, choose **Eomara AI Rust CA** and tap **Install**.
+4. Open **Settings → General → About → Certificate Trust Settings** and turn on **Eomara AI Rust CA**. Without this step Safari says that the connection is not private.
 5. On the same Wi-Fi, open the address in Safari. Tap **Share → Add to Home Screen**, keep **Open as Web App** on, and tap **Add**.
 6. Open the new icon and sign in. The installed app has its own session.
 
 The authority can only sign certificates for this one Mac's name. A certificate for any other site, or for an IP address, is refused, even if someone copies the key. The server certificate lasts 397 days, and `./start.sh` replaces it in the last 30.
 
-Every device on your Wi-Fi can now open the sign-in page. New accounts therefore need the `EMINENT_SETUP_TOKEN` from `~/.local/share/eminent/keys.env`, which the script creates. Existing accounts sign in as before.
+Every device on your Wi-Fi can now open the sign-in page. New accounts therefore need the `EOMARA_SETUP_TOKEN` from `~/.local/share/eomara/keys.env`, which the script creates. Existing accounts sign in as before.
 
 To stop, run `bash scripts/https.sh off` and then `./start.sh`, and remove the profile from the iPhone.
 
@@ -76,12 +76,12 @@ To stop, run `bash scripts/tunnel.sh off` and delete the tunnel in the dashboard
 | --- | --- |
 | "This connection is not private" | Do step 4 of the certificate setup. |
 | Safari cannot find the server | Use the same Wi-Fi and turn off a VPN. Guest networks often block devices from each other. |
-| The page loads on the Mac but not on the phone | Allow `eminent` in **System Settings → Network → Firewall**. |
+| The page loads on the Mac but not on the phone | Allow `eomara` in **System Settings → Network → Firewall**. |
 | Error 1033 from Cloudflare | The Mac is not connected. Wake it and run `./start.sh`. **Networking → Tunnels** shows the status. Some networks block the outgoing port 7844. |
 | Error 502 from Cloudflare | The tunnel is connected but does not find the app. The service URL must be exactly `http://host.docker.internal:5310`. |
 | Something else about the tunnel | Run `docker compose --profile tunnel logs cloudflared`. "Provided Tunnel token is not valid" means that you should run `scripts/tunnel.sh` again. |
 | "host not allowed" | The address in Cloudflare and the one you gave to `scripts/tunnel.sh` differ. Run the script again with the right one. |
 | Cloudflare asks for a code, but no email arrives | It shows the same message for an address that is not allowed, so compare yours with the Allow policy. If codes are not offered, add **One-time PIN** under **Zero Trust → Integrations → Identity providers**. |
-| "This installation needs its setup_token" | It is `EMINENT_SETUP_TOKEN` in `~/.local/share/eminent/keys.env` on the Mac. |
+| "This installation needs its setup_token" | It is `EOMARA_SETUP_TOKEN` in `~/.local/share/eomara/keys.env` on the Mac. |
 
-**The Mac has another name:** the certificate is for the old one. Delete `~/.local/share/eminent/tls`, run `bash scripts/https.sh` again, and install the new `ca.crt` on the phone in place of the old profile.
+**The Mac has another name:** the certificate is for the old one. Delete `~/.local/share/eomara/tls`, run `bash scripts/https.sh` again, and install the new `ca.crt` on the phone in place of the old profile.
