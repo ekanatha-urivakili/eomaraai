@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Records the GIFs of README.md into docs/assets, in light and dark: node scripts/record-gifs.mjs [name...]
-// It uses the real app, the real page of the VS Code extension, and a stand-in for Ollama with prepared answers.
+// It uses the real app, the real command line, the real page of the VS Code extension, and stand-ins for Ollama and Claude with prepared answers.
 // The engine is a separate one with its own data and ports. Build first: cargo build --release, and npm run build in packages/ui.
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -34,9 +34,21 @@ writeFileSync(join(repo, 'invoice.js'), invoice(WRONG));
 
 const ANSWERS = [
   [/travel/i, 'Everything stays on this computer:\n\n```mermaid\nflowchart LR\n  you["You"] --> app["Web app"]\n  app --> engine["Engine (Rust)"]\n  engine --> model["Ollama"]\n  engine --> db[("SQLite")]\n```\n\nThe **engine** checks your sign-in, adds the context, and streams the answer of the model back word by word. The chat is saved in one local database file.'],
+  [/rate limit/i, 'Take a **token bucket** for each tenant.\n\n| | Token bucket | Sliding window |\n|---|---|---|\n| Short bursts | allowed, up to a limit | refused |\n| Memory for each tenant | two numbers | one entry for each request |\n\nDecide first what happens when the store is down: let requests through, or refuse them.'],
   [/leave/i, 'By default, **nothing**. A message goes to a cloud only when:\n\n1. you stored a key for that company, and\n2. you chose one of its models, such as `anthropic/…`.\n\nA key alone never moves a local chat.'],
 ];
+// The workflow comes first, because its plan and its check also hold the words of the task.
 const AGENTS = [
+  { goal: /^Make a plan for the task below/m, steps: [['list_files', { path: '.' }], ['read_file', { path: 'invoice.js' }]],
+    answer: '1. Add `discount(total, percent)` below `total` in `invoice.js`.\n2. Refuse a percentage that is not between 0 and 100.\n3. Leave `total` as it is, because other files use it.\n\nCheck it with 0, 100 and 101.' },
+  { goal: /^Another agent changed these files/m, steps: [['read_file', { path: 'discount.js' }]],
+    answer: '`discount.js:2` lets a negative percentage through, so the price would go up. Refuse numbers below 0 too.' },
+  { goal: /discount/, steps: [
+    ['read_file', { path: 'invoice.js' }],
+    ['write_file', { path: 'discount.js', content: "export function discount(total, percent) {\n  if (percent > 100) throw new RangeError('A percentage is between 0 and 100');\n  return total * (1 - percent / 100);\n}\n" }],
+  ], answer: 'I added `discount` in `discount.js`. It refuses more than 100 %.', checked: [
+    ['edit_file', { path: 'discount.js', old_text: 'if (percent > 100)', new_text: 'if (percent < 0 || percent > 100)' }],
+  ], final: '`discount(total, percent)` is in `discount.js`. The check found that a negative percentage was let through. That is corrected: only 0 to 100 is allowed.' },
   { goal: /greet/, steps: [
     ['read_file', { path: 'greet.js' }],
     ['edit_file', { path: 'greet.js', old_text: '  return `Hello, ${name}!`;', new_text: "  const clean = name.trim();\n  if (!clean) throw new Error('A name is required');\n  return `Hello, ${clean}!`;" }],
@@ -47,6 +59,9 @@ const AGENTS = [
     ['write_file', { path: 'README.md', content: '# Shop\n\n- `greet.js` greets a customer by name.\n- `invoice.js` adds up an invoice, with tax.\n' }],
   ], answer: 'I read the project and wrote `README.md`, with one line for each module.' },
 ];
+const yes = { supported: true };
+const CLAUDE = { data: [{ id: 'claude-opus-5-6', max_input_tokens: 200000, max_tokens: 64000, capabilities: { image_input: yes, thinking: { types: { adaptive: yes } }, effort: { ...yes, low: yes, medium: yes, high: yes, xhigh: yes, max: yes } } }] };
+const THOUGHTS = 'A token bucket allows short bursts, up to its size. A sliding window counts exactly, but it stores each request. The question is about many tenants, so memory for each one matters.';
 const demo = createServer(async (req, res) => {
   let raw = '';
   for await (const part of req) raw += part;
@@ -56,6 +71,7 @@ const demo = createServer(async (req, res) => {
   if (req.url === '/api/tags') return json({ models: [{ name: MODEL, size: 6.6e9, capabilities: all }, { name: 'gemma3:12b', size: 8.1e9, capabilities: all }] });
   if (req.url === '/api/ps') return json({ models: [{ name: MODEL, context_length: 16384 }] });
   if (req.url === '/api/show') return json({ capabilities: all, model_info: {} });
+  if (req.url.startsWith('/v1/models')) return json(CLAUDE);
   if (req.url !== '/api/chat') return json({});
   const body = JSON.parse(raw), said = body.messages.filter((m) => m.role === 'user').map((m) => m.content).join('\n'), last = body.messages.at(-1).content;
   if (!body.stream && !body.format) return json({ model: body.model, message: { role: 'assistant', content: 'How a request travels' }, done: true });
@@ -64,10 +80,14 @@ const demo = createServer(async (req, res) => {
     line({ content: JSON.stringify({ findings: !said.includes(WRONG.trim()) ? [] : [{ line: 3, end_line: 3, severity: 'high', category: 'correctness', title: 'The tax rate is added to the amount', explanation: 'The rate itself, such as 0.2, is added once more after the tax. Every total is too high.', original: WRONG, replacement: RIGHT }] }) });
   } else if (body.tools) {
     const task = AGENTS.find((a) => a.goal.test(said)) ?? AGENTS[0];
-    const step = task.steps[body.messages.filter((m) => m.role === 'tool').length];
-    await pause(250);
-    if (step) line({ tool_calls: [{ function: { name: step[0], arguments: step[1] } }] }); else line({ content: task.answer });
-  } else for (const word of (ANSWERS.find(([asked]) => asked.test(last))?.[1] ?? 'Done.').split(/(?<= |\n)/)) { line({ content: word }); await pause(12); }
+    const checked = task.checked && said.includes('Another agent checked your changes');
+    const step = [...task.steps, ...(checked ? task.checked : [])][body.messages.filter((m) => m.role === 'tool').length];
+    await pause(task.checked || task.goal.multiline ? 700 : 250);
+    if (step) line({ tool_calls: [{ function: { name: step[0], arguments: step[1] } }] }); else line({ content: checked ? task.final : task.answer });
+  } else {
+    if (body.think) for (const word of THOUGHTS.split(/(?<= )/)) { line({ thinking: word }); await pause(12); }
+    for (const word of (ANSWERS.find(([asked]) => asked.test(last))?.[1] ?? 'Done.').split(/(?<= |\n)/)) { line({ content: word }); await pause(12); }
+  }
   line({}, { done: true, done_reason: 'stop', eval_count: 96, total_duration: 2.4e9 });
   res.end();
 }).listen(MODEL_PORT, '127.0.0.1');
@@ -81,7 +101,7 @@ for (const file of ['bin/sd-server', ...readFileSync(join(root, 'crates/eomara-c
 
 const engine = spawn(join(root, 'target/release/eomarad'), {
   stdio: 'ignore',
-  env: { ...process.env, HOME: join(work, 'home'), EOMARA_DATA: join(work, 'data'), EOMARA_PORT: String(PORT), OLLAMA_URL: `http://127.0.0.1:${MODEL_PORT}`, EOMARA_MODEL: MODEL, EOMARA_ENGINE: media, EOMARA_WEB: join(root, 'packages/ui/dist') },
+  env: { ...process.env, HOME: join(work, 'home'), EOMARA_DATA: join(work, 'data'), EOMARA_PORT: String(PORT), OLLAMA_URL: `http://127.0.0.1:${MODEL_PORT}`, EOMARA_MODEL: MODEL, EOMARA_ENGINE: media, EOMARA_WEB: join(root, 'packages/ui/dist'), ANTHROPIC_API_KEY: 'made-up-for-the-recording', ANTHROPIC_BASE_URL: `http://127.0.0.1:${MODEL_PORT}` },
 });
 
 // ---- Helpers ----
@@ -114,6 +134,62 @@ const tidy = (page) => page.addInitScript((from) => {
     while (walk.nextNode()) if (walk.currentNode.data.includes(from)) walk.currentNode.data = walk.currentNode.data.replaceAll(from, '~/code');
   }).observe(document, { childList: true, subtree: true, characterData: true });
 }, work);
+
+// ---- The terminal: the real program in a terminal of its own, and a page that draws its screen ----
+
+const cliEnv = { ...process.env, HOME: join(work, 'home'), EOMARA_DATA: join(work, 'data'), EOMARA_PORT: String(PORT), TERM: 'xterm-256color' };
+const COLS = 104, ROWS = 27;
+const PTY = `import os,pty,sys,fcntl,termios,struct,select
+pid,fd=pty.fork()
+if pid==0:
+    fcntl.ioctl(1,termios.TIOCSWINSZ,struct.pack('HHHH',${ROWS},${COLS},0,0)); os.execv(sys.argv[1],sys.argv[1:])
+while True:
+    for f in select.select([fd,0],[],[])[0]:
+        try: d=os.read(f,65536)
+        except OSError: d=b''
+        if not d: sys.exit()
+        os.write(1 if f==fd else fd,d)`;
+const plain = (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll(work, '~/code');
+/** The screen of a full-screen program. It knows the few codes that ours writes: move, colour, clear. */
+function terminal(program, args) {
+  const child = spawn('/usr/bin/python3', ['-c', PTY, program, ...args], { cwd: repo, env: cliEnv, stdio: ['pipe', 'pipe', 'inherit'] });
+  const blank = () => Array.from({ length: ROWS }, () => Array.from({ length: COLS }, () => [' ', '']));
+  let cells = blank(), row = 0, col = 0, look = new Set(), rest = '';
+  const colour = { 31: 'bad', 32: 'ok', 33: 'hi', 36: 'c' }, indexed = { 1: 'bad', 2: 'ok', 3: 'hi', 6: 'c' };
+  child.stdout.setEncoding('utf8').on('data', (data) => {
+    rest += data;
+    for (;;) {
+      const m = /^(?:\x1b\[([?>]?)([\d;]*)([A-Za-z])|\x1b[^[]|[^\x1b])/su.exec(rest);
+      if (!m) break;
+      rest = rest.slice(m[0].length);
+      const n = (m[2] || '').split(';').map(Number);
+      if (m[1]) continue;
+      if (m[3] === 'H') [row, col] = [(n[0] || 1) - 1, (n[1] || 1) - 1];
+      else if (m[3] === 'J') cells = blank();
+      else if (m[3] === 'm') {
+        if (n[0] === 38 && n[1] === 5) { look = new Set([...look].filter((c) => c === 'dim' || c === 'b')); if (indexed[n[2]]) look.add(indexed[n[2]]); } else for (const c of n) {
+          if (c === 0) look.clear(); else if (c === 1) look.add('b'); else if (c === 2) look.add('dim'); else if (c === 22) { look.delete('b'); look.delete('dim'); }
+          else if (c === 39 || colour[c]) { for (const v of Object.values(colour)) look.delete(v); if (colour[c]) look.add(colour[c]); }
+        }
+      } else if (m[0] === '\r') col = 0; else if (m[0] === '\n') row = Math.min(row + 1, ROWS - 1);
+      else if (m[0] >= ' ' && !m[3] && m[0][0] !== '\x1b' && cells[row]?.[col]) cells[row][col++] = [m[0], [...look].join(' ')];
+    }
+  });
+  const text = () => cells.map((r) => r.map(([c]) => c).join('').trimEnd()).join('\n');
+  return {
+    type: (keys) => child.stdin.write(keys),
+    until: async (words) => { for (let i = 0; !text().includes(words); i++) { if (i > 100) throw new Error(`The terminal never showed “${words}”:\n${text()}`); await pause(100); } await pause(200); },
+    html: () => cells.map((r) => { let out = ''; for (let i = 0; i < r.length;) { let j = i; while (j < r.length && r[j][1] === r[i][1]) j++; const t = plain(r.slice(i, j).map(([c]) => c).join('')); out += r[i][1] ? `<span class="${r[i][1]}">${t}</span>` : t; i = j; } return out; }).join('\n').replaceAll(work, '~/code'),
+    end: () => child.kill(),
+  };
+}
+/** Runs a command, and shows what it printed below it. */
+const command = (line, args) => new Promise((done, fail) => {
+  const child = spawn(join(root, 'target/release/eomara'), args, { cwd: repo, env: cliEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  for (const s of [child.stdout, child.stderr]) s.setEncoding('utf8').on('data', (d) => { out += d; });
+  child.on('error', fail).on('close', (code) => (code ? fail(new Error(`${line}: ${out}`)) : done(`<span class="c">$ ${plain(line)}</span>\n${plain(out).split('\n').map((l) => (/^(== |·)/.test(l) ? `<span class="${l[0] === '=' ? 'hi' : 'dim'}">${l.length > COLS ? `${l.slice(0, COLS - 2)} …` : l}</span>` : l)).join('\n').trimEnd()}\n`)));
+});
 
 // ---- VS Code: a window around the real page of the side bar ----
 
@@ -158,7 +234,7 @@ async function vscode(browser, snap) {
   await side.waitForSelector('#text');
   const look = async (name) => { for (const f of [page, side]) await f.evaluate(([css, name]) => { document.getElementById('vars').textContent = css; document.body.classList.toggle('light', name === 'light'); }, [varsOf(name), name]); };
   const code = (html) => page.locator('.code').evaluate((el, html) => { el.innerHTML = html; }, html);
-  let state = { type: 'all', busy: false, error: '', model: '', models: [MODEL, 'gemma3:12b', 'anthropic/claude-opus-5-6', 'openai/gpt-5'], defaultModel: MODEL, canThink: true, openFile: 'invoice.js, 4 lines', voiceReady: true, attachments: [], plan: false, steps: [], wait: null, messages: [] };
+  let state = { type: 'all', busy: false, error: '', model: '', models: [MODEL, 'gemma3:12b', 'anthropic/claude-opus-5-6', 'openai/gpt-5'], defaultModel: MODEL, levels: [['low', 'Low', 'Short and quick'], ['medium', 'Medium', 'A balance of speed and care'], ['high', 'High', 'Thinks first, and checks more']], effort: '', stage: '', openFile: 'invoice.js, 4 lines', voiceReady: true, attachments: [], plan: false, steps: [], wait: null, messages: [] };
   const show = async (change) => { state = { ...state, ...change }; await side.evaluate((s) => postMessage(s, '*'), state); await pause(150); };
   const type = (text) => side.locator('#text').fill(text);
   const wrong = '  <i>return</i> sum + sum * tax + tax;', right = '  <i>return</i> sum + sum * tax;';
@@ -170,10 +246,13 @@ async function vscode(browser, snap) {
   await type(question.content); await snap(page);
   await type(''); await show({ messages: [question, answer] }); await snap(page);
   await side.locator('#mode').click(); await snap(page);
-  await side.getByRole('menuitemradio', { name: /^Auto/ }).click(); await type(task.content); await snap(page);
-  await type(''); await show({ busy: true, messages: [question, answer, task], steps: [{ tool: 'read_file', detail: 'invoice.js' }, { tool: 'edit_file', detail: 'invoice.js' }, { tool: 'write_file', detail: 'invoice.test.js' }] });
+  await side.getByRole('menuitemradio', { name: /^Auto/ }).click(); await type(task.content);
+  await side.locator('#effort').click(); await snap(page);
+  await side.locator('#text').press('Escape'); await show({ effort: 'high' });
+  await side.locator('#add').click(); await side.getByRole('menuitemcheckbox', { name: /^Plan, work, check/ }).or(side.getByRole('menuitem', { name: /^Plan, work, check/ })).first().click(); await snap(page);
+  await type(''); await show({ busy: true, stage: 'working', messages: [question, answer, task], steps: [{ tool: 'read_file', detail: 'invoice.js' }, { tool: 'edit_file', detail: 'invoice.js' }, { tool: 'write_file', detail: 'invoice.test.js' }] });
   await code(CODE(right, 'fixed')); await snap(page);
-  await show({ busy: false, steps: [], messages: [question, answer, task, done] }); await snap(page);
+  await show({ busy: false, stage: '', steps: [], messages: [question, answer, task, done] }); await snap(page);
   await look('light'); await snap(page);
   await side.locator('#model').click(); await snap(page);
   await side.locator('#text').press('Escape'); await side.locator('#text').click();
@@ -218,6 +297,44 @@ async function run() {
     if (!recorded) await chatScenes(async () => {});
     const chat = new URL(page.url()).pathname;
 
+    const effort = (p) => p.getByRole('button', { name: /^Model / });
+    const level = async (p, name) => { await effort(p).click(); await p.getByRole('menuitem', { name: /^Effort/ }).click(); if (name) await p.getByRole('menuitemradio', { name }).click(); await pause(350); };
+    await gif('web-effort', 1.8, async (snap) => {
+      await go(page, '/app/new', /./); await theme(page, 'light');
+      await page.locator('.composer textarea').fill('Which rate limit suits an API with many tenants?');
+      await effort(page).click(); await pause(300); await snap(page);
+      await page.getByRole('menuitem', { name: /^Effort/ }).click(); await pause(300); await snap(page);
+      await page.getByRole('menuitemradio', { name: /^High/ }).click(); await pause(300); await snap(page);
+      await page.getByRole('button', { name: 'Send' }).click(); await answered(page, 1); await page.locator('details.thinking summary, .thinking summary').first().click(); await pause(350); await snap(page);
+      await theme(page, 'dark');
+      await effort(page).click(); await page.getByRole('menuitemradio', { name: /claude-opus-5-6/ }).click(); await level(page); await theme(page, 'dark'); await snap(page);
+      await page.getByRole('menuitemradio', { name: /^Low/ }).press('Escape');
+      await effort(page).click(); await page.getByRole('menuitemradio', { name: new RegExp(MODEL) }).click(); await level(page, /^Medium/);
+    });
+
+    await gif('web-workflow', 1.8, async (snap) => {
+      await go(page, '/app/agents', 'Agents'); await theme(page, 'light');
+      await page.getByLabel('Agent role').selectOption('engineer');
+      await page.getByLabel('Goal').fill('Add a discount in percent to the invoice.');
+      await page.getByRole('radio', { name: 'Auto' }).check();
+      await page.getByLabel('Effort', { exact: true }).selectOption('high');
+      await page.getByRole('checkbox', { name: /Plan, work, check/ }).check(); await page.getByRole('checkbox', { name: /Plan, work, check/ }).evaluate((el) => el.scrollIntoView({ block: 'center' })); await pause(250); await snap(page);
+      const active = page.getByRole('region', { name: 'Active agent run' });
+      const see = async () => { await active.evaluate((el) => el.scrollIntoView({ block: 'start' })); await pause(250); await snap(page); };
+      await page.getByRole('button', { name: 'Run agent' }).click();
+      await active.locator('.stages [aria-current]').waitFor(); await see();
+      await active.getByText('discount.js').first().waitFor(); await see();
+      await theme(page, 'dark');
+      await active.getByText('That is corrected').first().waitFor({ timeout: 20_000 }); await see();
+    });
+
+    await gif('web-settings', 1.6, async (snap) => {
+      const views = [['appearance', 'light'], ['models', 'light'], ['usage', 'light'], ['notifications', 'dark'], ['privacy', 'dark'], ['wellbeing', 'dark'], ['code', 'dark']];
+      await go(page, '/app/', 'Chats'); await theme(page, 'light');
+      await page.getByRole('button', { name: 'Account', exact: true }).click(); await pause(300); await snap(page);
+      for (const [part, look] of views) { await go(page, `/app/settings/${part}`, 'Settings'); await theme(page, look); await snap(page); }
+    });
+
     await gif('web-agents', 1.7, async (snap) => {
       await go(page, '/app/agents', 'Agents'); await theme(page, 'light');
       await page.getByLabel('Agent role').selectOption('engineer');
@@ -257,7 +374,7 @@ async function run() {
     await gif('desktop-app', 1.8, async (snap) => {
       const inside = await web.newPage(), outside = await browser.newPage({ viewport: { width: 1120, height: 740 } });
       await tidy(inside); await inside.setViewportSize({ width: 1072, height: 656 });
-      for (const [name, path, heading] of [['light', chat, /./], ['light', '/app/agents', 'Agents'], ['dark', chat, /./], ['dark', '/app/code', 'Code review']]) {
+      for (const [name, path, heading] of [['light', chat, /./], ['light', '/app/agents', 'Agents'], ['light', '/app/settings/desktop', 'Settings'], ['dark', chat, /./], ['dark', '/app/code', 'Code review']]) {
         await go(inside, path, heading); await theme(inside, name); await pause(500);
         const dark = name === 'dark'; // the app refuses to be shown in a frame of another page, so the window has a picture of it
         await outside.setContent(`<body style="margin:0;height:100vh;display:grid;place-items:center;background:${dark ? '#0f1117' : '#dfe3ea'}"><div style="border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px ${dark ? '#3a3d45' : '#c3c8d1'},0 22px 50px rgba(0,0,0,.35)">
@@ -283,14 +400,16 @@ async function run() {
       const tab = async (name) => { await p.locator('.tabbar a', { hasText: name }).click(); await pause(450); await snap(p); };
       await go(p, '/app/', 'Chats'); await theme(p, 'light'); await snap(p);
       await go(p, chat, /./); await theme(p, 'light'); await pause(500); await snap(p);
+      await level(p); await snap(p); await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
       await tab('Create'); await theme(p, 'dark'); await tab('Agents'); await tab('Space'); await tab('More');
+      await go(p, '/app/settings', 'Settings'); await theme(p, 'dark'); await snap(p);
       await phone.close();
     });
 
     await gif('vscode-extension', 1.7, (snap) => vscode(browser, snap));
 
     await gif('cli-tui', 1.8, async (snap) => {
-      const tp = await browser.newPage({ viewport: { width: 980, height: 600 } });
+      const tp = await browser.newPage({ viewport: { width: 980, height: 660 } });
       const termHtml = (theme, title, lines) => {
         const dark = theme === 'dark';
         return `<!doctype html><html><head><style>
@@ -302,48 +421,27 @@ async function run() {
           .bar{height:34px;background:${dark ? '#1e222d' : '#f1f5f9'};display:flex;align-items:center;padding:0 12px;gap:8px;border-bottom:1px solid ${dark ? '#2d3340' : '#e2e8f0'}}
           .tl{width:11px;height:11px;border-radius:50%}.r{background:#ff5f56}.y{background:#ffbd2e}.g{background:#27c93f}
           .t{flex:1;text-align:center;font-family:-apple-system,sans-serif;font-size:12px;color:${dark ? '#9ca3af' : '#475569'};margin-right:42px}
-          pre{flex:1;padding:18px 20px;font-size:13.5px;line-height:1.58;white-space:pre-wrap}
-          .c{color:${dark ? '#38bdf8' : '#0284c7'}}.ok{color:${dark ? '#4ade80' : '#15803d'}}.dim{color:${dark ? '#94a3b8' : '#64748b'}}.hi{color:${dark ? '#fbbf24' : '#b45309'};font-weight:700}
+          pre{flex:1;padding:16px 20px;font-size:13px;line-height:1.5;white-space:pre-wrap;overflow:hidden}
+          .c{color:${dark ? '#38bdf8' : '#0284c7'}}.ok{color:${dark ? '#4ade80' : '#15803d'}}.dim{color:${dark ? '#94a3b8' : '#64748b'}}.hi{color:${dark ? '#fbbf24' : '#b45309'};font-weight:700}.bad{color:${dark ? '#f87171' : '#b91c1c'}}.b{font-weight:700}
         </style></head><body><div class="term"><div class="bar"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span><div class="t">${title}</div></div><pre>${lines}</pre></div></body></html>`;
       };
-      const setupLines = `<span class="c">$ bash scripts/setup-cli.sh --folder . --write</span>
-Building eomara CLI...
-<span class="ok">Installed CLI at: ~/.local/bin/eomara</span>
-Engine: ok (default model: qwen3.5:9b)
-<span class="ok">Authorized folder (read/write): /Users/dev/eomaraai</span>
-
-<span class="c">$ eomara ask --agent engineer --mode auto "Add unit tests for viewport.ts"</span>
-<span class="dim">· read_file packages/ui/src/shell/viewport.ts [auto]</span>
-<span class="dim">· write_file packages/ui/src/shell/viewport.test.ts [auto]</span>
-<span class="dim">· run_command npm test [auto · sandboxed]</span>
-<span class="ok">Added viewport.test.ts and verified all 73 tests pass.</span>`;
-
-      const tuiLines = `<span class="hi">Eomara AI</span>  qwen3.5:9b  /Users/dev/eomaraai  <span class="ok">[turbo]</span> <span class="c">[think]</span> [1 file(s)]
-───────────────────────────────────────────────────────────────────────────────
-<span class="c">&gt; /attach packages/ui/src/styles.css</span>
-<span class="dim">Attached packages/ui/src/styles.css.</span>
-
-<span class="c">&gt; /turbo Fix the iOS PWA bottom nav safe-area offset and run tests</span>
-<span class="dim">· edit_file packages/ui/src/styles.css [auto]</span>
-<span class="dim">· edit_file packages/ui/src/shell/viewport.ts [auto]</span>
-<span class="dim">· run_command npm test [auto · sandboxed]</span>
-Updated .tabbar bottom offset and trackKeyboard(). All tests passed.
-
-┌─────────────────────────────────────────────────────────────────────────────┐
-│ /review                                                                     │
-└─────────────────────────────────────────────────────────────────────────────┘
-<span class="dim">/auto · /turbo · /attach · /think · /review · /model · /mode · /help</span>`;
-
-      for (const [theme, title, content] of [
-        ['dark', 'eomara CLI — Setup & Auto Mode (Dark)', setupLines],
-        ['dark', 'eomara chat — Interactive TUI (Dark)', tuiLines],
-        ['light', 'eomara CLI — Setup & Auto Mode (Light)', setupLines],
-        ['light', 'eomara chat — Interactive TUI (Light)', tuiLines],
-      ]) {
-        await tp.setContent(termHtml(theme, title, content));
-        await tp.waitForTimeout(150);
-        await snap(tp);
-      }
+      const shown = async (theme, title, content) => { await tp.setContent(termHtml(theme, title, content)); await tp.waitForTimeout(150); await snap(tp); };
+      const lines = async (...all) => { let text = ''; for (const l of all) text += `${await command(`eomara ${l.map((a) => (/[ ?]/.test(a) ? `"${a}"` : a)).join(' ')}`, l)}\n`; return text; };
+      git('checkout', '-q', 'greet.js'); // an agent may have changed it in another recording
+      const models = await lines(['models'], ['effort', 'high'], ['effort']);
+      const asked = await lines(['ask', '--agent', 'engineer', '--mode', 'auto', '--effort', 'high', '--workflow', 'Add a discount in percent to the invoice.']);
+      const usage = await lines(['usage', '--days', '7'], ['effort', '--reset']);
+      await shown('dark', 'eomara: models, effort and usage', models + usage);
+      await shown('dark', 'eomara ask: plan, work, check', asked);
+      const tui = terminal(join(root, 'target/release/eomara'), ['chat']);
+      const look = (theme) => shown(theme, 'eomara chat', tui.html());
+      try {
+        await tui.until('/workflow GOAL'); await look('light');
+        tui.type('/effort high\r'); await tui.until('[high]');
+        tui.type('Which rate limit suits an API with many tenants?\r'); await tui.until('let requests through'); await pause(500); await look('light');
+        tui.type('/auto Refuse an empty name in greet.js.\r'); await tui.until('refuses an empty one'); await pause(500); await look('dark');
+        tui.type('/effort extra'); await pause(300); await look('dark');
+      } finally { tui.end(); }
       await tp.close();
     });
     await web.close();

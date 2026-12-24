@@ -6,7 +6,8 @@ Works with the engine of Eomara AI on this computer. Open the Eomara AI app firs
 - **Chat** in the same dropdown: asks about the open file or the selection. Nothing of this chat is stored.
 - **Documents:** *More*, *Write an architecture document*, or `/design-doc` in the chat. Below a long answer, one button opens it as a Markdown file with its preview, and another saves it as PDF. Whether the preview draws Mermaid depends on your VS Code and its extensions. The whole app always draws it.
 - **Memory:** `/remember` keeps a fact. The chat uses what the app remembers about you, as the app does. Switch it off in the app under More, Memory.
-- **`+`** below the message box: upload files or images, mention a file of the project, send the open file along or not, and think longer.
+- **`+`** below the message box: upload files or images, mention a file of the project, send the open file along or not, and *Plan, work, check* for a large task: one agent plans it, one does it, and one checks the changes.
+- **Effort** in the dropdown beside the model, or *Choose the Effort* in the Command Palette: how thorough the model is. It shows the levels that the model has. Without a choice, the setting of the app counts.
 - **Copy and Delete** below each message. A deleted message is gone for good. What an agent did stays in its history in the app, and its changes stay in your files.
 - **Model** in the dropdown beside the mode, or *Choose the Model* in the Command Palette: an Ollama model on this computer, or a model of Claude, OpenAI or Gemini if you stored a key in the app.
 - **Review My Changes** (Command Palette, or the button above Source Control): the findings appear beside the code and in the Problems list. Each has *Apply Suggested Fix*, *Ask a Follow-up* and *Dismiss*.

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status, 23 December 2026 | Partly built. [Section 0](#0-as-built) describes what runs today. Sections 1 to 9 are the plan it came from, and also name things that were never built. Where they differ, section 0 and the code are right. |
+| Status, 23 December 2026 | Partly built. [Section 0](#0-as-built) describes what runs today. Sections 1 to 9 are the plan it came from, and also name things that were never built. Where they differ, section 0 and the code are right. Sections 0.1 to 0.5 describe the earlier Go app. [Section 0.6](#06-rust-edition-effort-large-tasks-and-settings) describes the newest parts of the Rust edition in this repository. |
 | Legacy baseline | [EminentAiAgent](../EminentAiAgent), clean checkout at `a4aef6b` |
 | Target | Apple Silicon MacBook M2 family, 16 GiB unified memory, Docker Desktop |
 | Decision | Go 1.27 backend with a direct Ollama adapter, existing React/TypeScript UI, PostgreSQL 17 + Redis 8.x + Mailpit in Docker, native Ollama on macOS, Tauri desktop shell, official MCP Go SDK. Validate Eino for Plan/Agent. |
@@ -150,6 +150,122 @@ flowchart LR
 | Import from the old app | `cmd/importer` | Built as `host/import.sh` and the gateway's `import-legacy` command: chats, pictures and documents. No settings, passwords or agent runs |
 | Phone | Not planned | Built: local certificate or Cloudflare Tunnel, see [docs/phone.md](docs/phone.md) |
 | Hosting | Not planned | Built: Railway with cloud models, see [docs/railway.md](docs/railway.md) |
+
+### 0.6 Rust edition: effort, large tasks and settings
+
+Built in December 2026, version 1.1.0. Every app is a client of the same engine, `eomarad`, so a level, a workflow or a setting means the same in all of them.
+
+![Choosing a model and its effort](docs/assets/web-effort.gif)
+
+#### Effort
+
+A person picks one of five levels: Low, Medium, High, Extra (`xhigh` in the API) and Max. `effort.rs` decides which one a model gets.
+
+```mermaid
+flowchart LR
+  subgraph apps [Apps]
+    WEB["Web app, PWA, desktop app<br/>ModelMenu.tsx"]
+    VS["VS Code<br/>chat.ts, page.ts"]
+    CLI["eomara ask, chat, review<br/>main.rs, tui.rs"]
+  end
+  WEB -->|"effort"| CH
+  VS -->|"effort"| CH
+  CLI -->|"effort"| CH
+  subgraph engine [eomarad]
+    CH["effort::chosen<br/>request, then kind of work, then general setting"]
+    NE["nearest<br/>the same level, else the next lower, else the lowest"]
+    CH --> NE
+  end
+  SET[("preferences.effort<br/>preferences.work_efforts")] --> CH
+  NE -->|"output_config.effort"| CL["Claude"]
+  NE -->|"reasoning_effort"| OA["OpenAI, Gemini"]
+  NE -->|"think: true, false or a word"| OL["Ollama"]
+  NE -->|"a sentence in the request"| NO["Models without a setting"]
+```
+
+| `effort_by` of a model | Levels | What is sent |
+|---|---|---|
+| `model` | Those that the model has. Claude and Ollama say it in their list of models. For OpenAI and Gemini the name decides, because their lists do not say it | The level itself |
+| `thinking` | Low, Medium, High | Thinking on or off for Ollama. A number of tokens for older Claude models |
+| `guidance` | Low, Medium, High | Low asks for a brief answer, High for a thorough one |
+
+- **Agents** also get other limits for their steps: half at Low, one and a half times at High, twice at Extra, three times at Max, and never more than 100, unless the role itself has more. Rust counts them.
+- **Without a choice** nothing is sent, and the model does what it usually does.
+- **When OpenAI or Gemini refuses a level**, the engine tries the next lower one, and in the end sends the request without a level.
+- **What was used** is stored with each message, task, review and planned task (`schema_7.sql`), and shown below the answer.
+- **Reviews** use the level for cloud models only. A local model answers in a fixed form there.
+
+#### Large tasks: plan, work, check
+
+![A task that is planned, done and checked](docs/assets/web-workflow.gif)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor P as Person
+  participant W as Working agent
+  participant A as architect, only reads
+  participant C as code-reviewer, only reads
+  participant T as tools.rs
+  P->>W: Task with workflow: true
+  Note over W: stage planning
+  W->>A: The task
+  A->>T: list, read and search
+  A-->>W: Plan, marked as untrusted text
+  Note over W: stage working
+  W->>T: Read, change, run
+  T-->>P: Approval, as the mode of the task says
+  Note over W: stage checking, when files changed
+  W->>C: The task, the changed files and the answer
+  C->>T: read
+  C-->>W: PASS, or a list of problems, marked as untrusted text
+  opt Problems
+    W->>T: Correct them
+  end
+  W-->>P: Answer, with the plan and the check among the steps
+```
+
+- The helpers use the model and the effort of the task. The permission for the folder, also for cloud models, is read again before each of them.
+- A helper that fails does not end the task. The step says what went wrong.
+- There is one check, not a loop. A task that stops early, because it used its steps or repeats itself, has no check.
+- `workflow` works for roles that may change files, and not in the mode Plan first.
+
+#### Settings
+
+![The settings](docs/assets/web-settings.gif)
+
+| Part | Where it is kept | What obeys it |
+|---|---|---|
+| Look, transcript, keyboard | `preferences` in SQLite, so all devices of a person share it | The web app |
+| Effort and models for each kind of work | `preferences` | `effort.rs`, `agents.rs`, reviews |
+| Blocked websites, what may notify, branch prefix | Parts of the settings, checked in `prefs.rs` before they are saved | The engine: `web_fetch` refuses, notes are not written |
+| Banners, sound | This device | The web app and its service worker. Titles only |
+| Breaks and quiet hours | `wellbeing` | The web app. It reminds and never locks |
+| Desktop app | `desktop.json` in the data folder, because the window reads it before anybody signs in | The Tauri app looks every two seconds. `awake.rs` keeps the computer awake |
+
+| Address | What it does |
+|---|---|
+| `GET /api/models` | Also `efforts`, `effort` and `effort_by` of each model |
+| `GET /api/usage/report` | Use by model, effort and day, for the person who asks |
+| `GET /api/auth/sessions`, `DELETE /api/auth/sessions/{id}` | Devices that are signed in. The hash of a token never leaves the engine |
+| `GET /api/shares` | Every shared chat of the person |
+| `POST /api/memories/import` | A list of facts, with the same checks as `/remember` |
+| `GET` and `PUT /api/host/desktop` | Choices for the desktop app, only for the administrator |
+
+#### The other apps
+
+| App | Recording |
+|---|---|
+| VS Code: effort beside the model, and the three stages | ![VS Code](docs/assets/vscode-extension.gif) |
+| Command line and terminal app: `--effort`, `--workflow`, `/effort`, `/workflow`, `eomara usage` | ![Terminal](docs/assets/cli-tui.gif) |
+| Desktop app: its own settings | ![Desktop](docs/assets/desktop-app.gif) |
+| Phone (PWA): the same menu, as one column | ![Phone](docs/assets/pwa-ios-nav.gif) |
+
+`node scripts/record-gifs.mjs` makes all recordings. The web app and the terminal in them are the real programs. The models are stand-ins with prepared answers, and the windows around VS Code and the desktop app are drawn.
+
+#### What was left out on purpose
+
+Plans and payments, tasks in a cloud, other computers as a place to run, and a choice about training have no counterpart: there is no vendor account, and the engine runs on this computer.
 
 ## 1. Recommendation and latency review
 

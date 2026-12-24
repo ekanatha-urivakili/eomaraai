@@ -115,18 +115,36 @@ export const GUIDE_ITEMS: GuideItem[] = [
   {
     id: 'chat-streaming',
     category: 'chat',
-    title: 'Streaming chat, Thinking mode, branching & model comparison',
-    summary: 'Real-time SSE streaming that survives page reloads, optional reasoning trace (Think), message editing, version switching, and model-to-model regeneration.',
+    title: 'Streaming chat, thinking, branching & model comparison',
+    summary: 'Real-time SSE streaming that survives page reloads, optional reasoning trace, message editing, version switching, and model-to-model regeneration.',
     where: 'Chats tab',
     steps: [
-      'Pick an Ollama, OpenAI, or Claude model in the composer and toggle Think when the model supports reasoning.',
+      'Pick an Ollama, OpenAI, or Claude model beside the message box, and High effort when the model should think first.',
       'Send your prompt. You can press Stop at any time, reload the page mid-stream, or switch tabs without losing the reply.',
       'Click Answer again on any assistant message to try another model (for example compare local qwen3.5:4b vs anthropic/claude-opus-5-6) and flip between versions with < 1/2 >.',
       'Edit any earlier user message to branch the conversation without deleting previous replies, or delete a single message cleanly.',
     ],
     examples: [
-      { label: 'Reasoning prompt with Think enabled', kind: 'chat', text: 'Design a rate-limiter for a multi-tenant Go HTTP gateway. Compare token bucket vs sliding window in Redis and list failure modes.' },
+      { label: 'A hard question, with High effort', kind: 'chat', text: 'Design a rate-limiter for a multi-tenant Go HTTP gateway. Compare token bucket vs sliding window in Redis and list failure modes.' },
     ],
+  },
+  {
+    id: 'effort',
+    category: 'chat',
+    title: 'Effort: how much work a model puts into an answer',
+    summary: 'Low, Medium, High, Extra or Max. Higher is more thorough, and takes longer.',
+    where: 'Menu beside the message box → Effort · Settings → Models and effort',
+    steps: [
+      'Open the menu beside the message box, press Effort, and choose a level. It stays until you change it, on all your devices.',
+      'A model shows only the levels that it has. Many local models can only think or not think: there, High lets them think first.',
+      'The line below an answer says which level was used. Answer again offers the next one.',
+      'Settings → Models and effort sets one each for coding, reviews, thinking and design. Agents also get fewer or more steps.',
+    ],
+    examples: [
+      { label: 'High as the default, in the Terminal', kind: 'shell', text: './target/release/eomara effort high' },
+      { label: 'One hard question', kind: 'chat', text: 'Two services write to the same table. Which races can happen, and what is the smallest change that prevents each of them?' },
+    ],
+    note: 'With a cloud model, a higher level also costs more tokens.',
   },
   {
     id: 'attachments-vision',
@@ -339,6 +357,24 @@ export const GUIDE_ITEMS: GuideItem[] = [
     note: 'Allowed tools, limits for steps and time, and the closed secret files are enforced by the engine, not by the prompt.',
   },
   {
+    id: 'workflow',
+    category: 'agents',
+    title: 'Plan, work, check: large tasks with three agents',
+    summary: 'One agent plans, the one you chose works, and another checks the changes before you get the answer.',
+    where: 'Agents → Plan, work, check · Settings → Code',
+    steps: [
+      'Choose an agent that may change files, describe the task, and tick Plan, work, check.',
+      'The first agent reads the folder and makes a plan. You find it among the steps.',
+      'Yours does the work. It asks you as the mode says, for example Ask first or Auto.',
+      'When files changed, a third agent reads them and lists what is wrong. Yours corrects it and answers.',
+    ],
+    examples: [
+      { label: 'Large task', kind: 'agent', agent: 'engineer', text: 'Add discounts in percent to the invoices, refuse numbers that make no sense, and write tests for the edges.' },
+      { label: 'In the Terminal', kind: 'shell', text: './target/release/eomara ask --agent engineer --effort high --workflow "Add a dark theme"' },
+    ],
+    note: 'It takes about three times as long, so keep it for large tasks.',
+  },
+  {
     id: 'github',
     category: 'agents',
     title: 'GitHub: repositories for a time you choose, pull requests and tests (github-engineer, test-writer)',
@@ -467,6 +503,25 @@ export const GUIDE_ITEMS: GuideItem[] = [
     ],
     examples: [
       { label: 'A file for “Import jobs”', kind: 'config', text: '[{ "title": "Rust engineer", "company": "Example Ltd", "location": "Leeds",\n   "url": "https://example.com/jobs/1", "description": "Rust and SQL, hybrid" }]' },
+    ],
+  },
+  {
+    id: 'settings',
+    category: 'tools',
+    title: 'Settings: usage, look, notifications, privacy and wellbeing',
+    summary: 'Everything that you can choose, in parts, with a search over all of them.',
+    where: 'Your name at the foot of the sidebar → Settings · More → Settings on a phone',
+    steps: [
+      'Type a word into Find a setting, for example quiet or font, and press Return.',
+      'Usage counts messages and tokens by model and effort, on this computer only.',
+      'Voice and websites holds the websites that no agent may open.',
+      'Privacy lists every chat that is shared. Account lists where you are signed in, and signs out one device.',
+      'Wellbeing reminds you of breaks and quiet hours. It never locks anything.',
+      'Desktop app, for the owner of the Mac: start at login, icon in the menu bar, shortcut, downloads, and staying awake while an agent works.',
+    ],
+    examples: [
+      { label: 'What was used in the last week', kind: 'shell', text: './target/release/eomara usage --days 7' },
+      { label: 'Facts from another AI app', kind: 'shell', text: './target/release/eomara memory import facts.md' },
     ],
   },
   {

@@ -138,5 +138,21 @@ Branch `feat/gemma-memory-architecture`.
 - [x] The snapshot of a running answer carries the last `context` and `progress` event. Before, a page that began to listen a moment late lost the note about what did not fit
 - [x] Tried with a real `qwen3.5:4b`: whole documents (about five minutes each), their PDF, facts and recall between chats. One run failed in its last part, because another program loaded `gemma4:12b` at the same time and 16 GB were not enough. The finished parts were kept and the error was shown
 - [ ] One more whole document with the last change, relations from `_id` columns, which has only an automated test
-- [ ] New GIFs for the README (`scripts/record-gifs.mjs`)
+- [x] New GIFs for the README (`scripts/record-gifs.mjs`), with the eleventh part
 - [x] A new `eomara.vsix`. It is not installed, and the app on port 5310 was not started again, because both are for the owner
+
+## Eleventh part: effort, planned and checked tasks, settings, desktop choices
+
+Branch `feat/effort-and-settings`, on top of the tenth part. Version 1.1.0, extension 0.3.0.
+
+- [x] Effort (`effort.rs`, `schema_7.sql`): five levels, the nearest one for each model, checked against the documentation of Claude, OpenAI, Gemini and Ollama on 24 December 2026. Agents get other step limits, reviews use it for cloud models only
+- [x] Plan, work, check (`agents.rs`, `workflow_plan`, `workflow_check`): two helpers that only read, one check and no loop
+- [x] Settings in parts (`Settings.tsx`, `prefs.rs`), account menu, usage, signed-in devices, shared chats, blocked websites, quiet hours, breaks, code themes, transcript views, single keys, memory from a list
+- [x] Desktop app: `desktop.json`, start at login, icon, keys, question where to save, `awake.rs`
+- [x] Command line (`--effort`, `--workflow`, `effort`, `usage`, `memory import`), terminal app (`/effort`, `/workflow`), VS Code (dropdown, `+` menu, command)
+- [x] The recorder shows the real command line and terminal app now, not drawn text. It found two faults: VS Code had two dropdowns that both said Auto, and the menu with five levels was cut off
+- [x] Tried with the real `qwen3.5:4b`: Low and High, and the workflow twice. Once it went through all stages. Once, at Low, the model asked three times for a command that was refused, and was stopped before the check
+- [x] `eomarad` refuses words that it does not know. Before, `eomarad --version` started an engine on the data of the owner. That happened once here, on 24 December 2026: the database went to schema 7, which only adds columns, and nothing else changed
+- [ ] The desktop window by hand: start at login, icon, keys, question where to save
+- [ ] Effort with a real cloud model. There is no key on this Mac
+- [ ] A release 1.1.0. Only the owner decides that

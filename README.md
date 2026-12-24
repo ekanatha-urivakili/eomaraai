@@ -65,6 +65,9 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 - **Local-First by Default** — Runs on Ollama + SQLite with zero external infrastructure. Single-lane GPU/memory scheduling (`Llm::take_lane`) keeps chat, agents, reviews, and media generation smooth on a 16 GB Mac.
 - **Autonomous Coding Agents** — Role-scoped agents with step limits, tree-sitter symbol awareness (Rust, TypeScript, JavaScript, Python, Go), exact diff approval before any write, macOS `sandbox-exec` command sandboxing, and one-click Undo checkpoints.
 - **Five Ways to Work** — **Ask first**, **Accept edits**, **Plan first**, **Auto** (autonomous edits + safe sandboxed commands), and **Turbo** (fastest direct autonomous execution). Tasks run side by side, in a separate git worktree if you like, on a schedule, in VS Code, or from the CLI.
+- **Effort You Choose** — Low, Medium, High, Extra or Max for each chat, task and kind of work, from one menu beside the model. Each model gets the nearest level that it has, and every answer says which one it used.
+- **Plan, Work, Check** — For a large task, one agent plans, one works, and a third checks the changes before you get the result.
+- **Settings in One Place** — Usage, look, effort, notifications, privacy, wellbeing, code and the desktop app, with a search over all of them.
 - **Architecture Documents** — Ask for the architecture of a system and get HLD, LLD with numbered sequence diagrams, data model, APIs and detailed phases, in a live preview beside the chat. Save it as **Markdown** or **PDF**, and change any diagram with the drawing surface of **draw.io**.
 - **Memory You Control** — Facts you tell it (`/remember`) and matching parts of earlier chats help in new ones. Everything is listed, editable and local, and cloud models get none of it unless you say so.
 - **Models for Each Kind of Work** — Download Ollama models in the app, and choose one each for coding, code review, thinking and architecture.
@@ -84,6 +87,56 @@ Stream answers with collapsible reasoning traces, syntax-highlighted code blocks
 <p align="center">
   <img src="docs/assets/web-chat.gif" alt="Eomara AI Web Chat, Thinking and Mermaid Diagrams in Light and Dark themes" width="820" />
 </p>
+
+### 🎚 Effort: How Much Work Goes into an Answer (every app)
+Open the menu beside the message box, choose a model, and choose its effort. A quick question needs little, a hard one deserves more time.
+
+<p align="center">
+  <img src="docs/assets/web-effort.gif" alt="Choosing a model and its effort in Eomara AI, and the answer with its thinking" width="820" />
+</p>
+
+| Kind of model | What the levels do |
+|---|---|
+| Claude, OpenAI and Gemini models with such a setting | The level goes to the model. Only the levels that it has are shown |
+| Local models that can only think or not think, such as `qwen3.5` | **High** lets it think first. **Low** and **Medium** do not |
+| Local models that know words for it | The word goes to the model |
+| All others | The app asks for a brief or a thorough answer |
+
+Agents also get fewer or more steps. When nobody chooses, the setting for the kind of work counts, then the general one, then what the model does by itself. A higher level takes longer: in one test here, `qwen3.5:4b` answered in 7 seconds at Low, and in 117 seconds at High.
+
+| App | Where |
+|---|---|
+| Web app, desktop app, PWA | The menu beside the message box. **Answer again** offers the next level. Defaults: **Settings → Models and effort** |
+| VS Code | The dropdown beside the model, or **Eomara AI: Choose the Effort** |
+| Command line | `--effort high` with `ask`, `review`, `chat` and `design`, and `eomara effort high` for the default |
+| Terminal app | `/effort high`, `/effort auto`, and `/think` for High on and off |
+
+### 🧭 Plan, Work, Check: Large Tasks in Three Stages (every app)
+One agent reads the folder and makes a plan. The agent that you chose does the work. When it changed files, a third agent reads them and lists what is wrong, and the second one corrects it. You see each stage, the plan and the check. The helpers can only read, and your approvals stay as you set them. It takes about three times as long, so keep it for large tasks.
+
+<p align="center">
+  <img src="docs/assets/web-workflow.gif" alt="A task in Eomara AI that is planned, done and checked by three agents" width="820" />
+</p>
+
+Tick **Plan, work, check** in Agents, choose it from the effort menu of a chat, switch it on in the **`+`** menu of VS Code, or use `eomara ask --workflow "…"` and `/workflow …` in the terminal.
+
+### ⚙️ Settings, Usage and Wellbeing (Web, Desktop & PWA)
+Press your name at the foot of the sidebar, or <kbd>⌘</kbd> <kbd>,</kbd>. On a phone: **More → Settings**.
+
+<p align="center">
+  <img src="docs/assets/web-settings.gif" alt="The account menu and the settings of Eomara AI in light and dark" width="820" />
+</p>
+
+- **Account** — where you are signed in, and a button that signs out one device
+- **Usage** — messages, tokens and tasks by model and effort, counted on this computer
+- **Appearance** — themes, colours for code, fonts, width of a chat, contrast and motion
+- **Models and effort** — one for chats, and one each for coding, reviews, thinking and design
+- **Voice and websites** — and websites that no agent may open
+- **Notifications** — what you hear about, banners of the system, and sound
+- **Privacy** — shared chats in one list, your data, and memory from another AI app
+- **Wellbeing** — reminders for a break, quiet hours, and a report that only you can see
+- **Code** — how much of the thinking and the steps you see, and what a new task begins with
+- **Desktop app** — start at login, the icon in the menu bar, the shortcut, where downloads go, and staying awake while an agent works
 
 ### 🤖 Autonomous Coding Agents with Auto, Turbo & Diff Approvals (Web — Light & Dark)
 Grant explicit read or read/write access to specific project folders in Space. Run in **Ask**, **Accept edits**, **Plan**, **Auto**, or **Turbo** mode — with macOS `sandbox-exec` command sandboxing and one-click Undo checkpoints.
@@ -117,17 +170,18 @@ Manage project folders and documents in **Space**, connect **MCP Tool Servers**,
 </p>
 
 ### 🖥 Desktop App (macOS & Windows — Light & Dark)
-Native Tauri desktop wrapper around `eomarad` with the full local-first chat, autonomous agents (**Auto** & **Turbo**), code review, and creative studio experience.
+Native Tauri desktop wrapper around `eomarad` with the full local-first chat, autonomous agents (**Auto** & **Turbo**), code review, and creative studio experience. **Settings → Desktop app** has what a browser cannot do: start at login, an icon in the menu bar, a shortcut that opens the app from anywhere, a question where to save each download, and a computer that stays awake while an agent works.
 
 <p align="center">
   <img src="docs/assets/desktop-app.gif" alt="Eomara AI Desktop App in Light and Dark themes" width="820" />
 </p>
 
 ### 🧩 VS Code Extension (Light+ & Dark+)
-A quiet sidebar inside VS Code, with one message box and three dropdowns:
+A quiet sidebar inside VS Code, with one message box and three dropdowns, for the mode, the model and the effort:
 - **Mode dropdown** — **Chat** (changes nothing), **Ask first**, **Accept edits**, **Plan**, **Auto** (autonomous edits + safe sandboxed commands), and **Turbo** (fewest stops), each with one line that says what it may do
 - **Model dropdown** — models on this computer, and cloud models (`anthropic/`, `openai/`, `gemini/`) under a heading that says your code is sent there
-- **`+` menu** — upload files or images, mention a workspace file, send the open file along, and **Think longer**. Drag-and-drop, paste and `@` work too (secret files like `.env` and `*.pem` are blocked)
+- **Effort dropdown** — the levels of the chosen model, or as set in the app
+- **`+` menu** — upload files or images, mention a workspace file, send the open file along, and **Plan, work, check** for a large task. Drag-and-drop, paste and `@` work too (secret files like `.env` and `*.pem` are blocked)
 - **Copy or delete each message** — a deleted message is gone for good, and the rest of the chat stays
 - **Documents and memory** — `/design-doc` writes an architecture document that opens as a Markdown file or is saved as PDF, and `/remember` keeps a fact for later
 - **Inline Code Review** — line-pinned findings, Problems panel diagnostics, one-click suggested fix, and side-by-side proposed diffs
@@ -139,7 +193,7 @@ VS Code gives no sidebar access to the microphone, so voice dictation works in t
 </p>
 
 ### ⌨️ CLI & Interactive Terminal TUI (Dark & Light)
-Everything the VS Code extension does — autonomous coding (`--mode auto` / `--mode turbo`), interactive TUI (`eomara chat` with `/auto`, `/turbo`, `/attach`, `/think`, `/review`, `/model`), AI code review (`eomara review`), undo checkpoints (`eomara undo`), and MCP serving (`eomara mcp-serve`) — right from your terminal.
+Everything the VS Code extension does — autonomous coding (`--mode auto` / `--mode turbo`), interactive TUI (`eomara chat` with `/auto`, `/turbo`, `/workflow`, `/effort`, `/attach`, `/review`, `/model`), AI code review (`eomara review`), undo checkpoints (`eomara undo`), and MCP serving (`eomara mcp-serve`) — right from your terminal.
 
 <p align="center">
   <img src="docs/assets/cli-tui.gif" alt="Eomara AI CLI Setup and Interactive TUI in Dark and Light themes" width="820" />
@@ -197,12 +251,19 @@ export PATH="$HOME/.local/bin:$PATH"   # add to ~/.zshrc or ~/.bashrc
 Once set up (with `./start.sh` or `eomara serve` running), use the CLI for the exact same workflows as the VS Code extension:
 
 ```bash
-# Interactive Terminal TUI (chat, /auto, /turbo, /attach, /think, /review, /model, /mode)
+# Interactive Terminal TUI (chat, /auto, /turbo, /workflow, /effort, /attach, /review, /model, /mode)
 eomara chat
 
 # Run the coding agent autonomously (Auto or Turbo mode)
 eomara ask --agent engineer --mode auto "Add unit tests for auth.rs and run cargo test"
 eomara ask --agent engineer --mode turbo "Fix clippy warnings across the workspace"
+
+# A large task: one agent plans, one works, one checks
+eomara ask --agent engineer --mode auto --effort high --workflow "Add discounts to the invoices, with tests"
+
+# How much work goes into answers, and what was used
+eomara effort high                  # low, medium, high, extra or max, and --reset
+eomara usage --days 7
 
 # Plan-only mode (read-only, no edits)
 eomara ask --agent engineer --mode plan "Refactor the database layer"
@@ -225,6 +286,7 @@ eomara models free                  # take models out of memory now
 # Architecture document as Markdown or PDF, and what the app remembers
 eomara design "an e-commerce platform" --save design.md
 eomara memory list
+eomara memory import facts.md       # a list from another AI app
 
 # MCP tool servers and diagnostics
 eomara mcp list
@@ -246,6 +308,7 @@ eomara doctor
 | **Architecture document** | `eomara design "a booking system" --save design.pdf` |
 | **Folder for two hours** | `eomara folder add --hours 2 .` |
 | **Agent in the Terminal (Auto / Turbo / Plan)** | `eomara ask --agent engineer --mode auto "Add a dark theme"` |
+| **Large task: plan, work, check** | `eomara ask --effort high --workflow "Add a dark theme"` |
 | **Local Picture & Voice Engines (Whisper)** | `bash scripts/engines.sh` |
 
 ---
@@ -265,6 +328,7 @@ flowchart LR
         API["Axum HTTP / SSE / TLS\nAuth, Passkeys, Rate Limits"]
         Agents["Agents & Code Review\nDiff Approvals, Undo, Symbols"]
         Guard["Security Guard\nUntrusted Fencing, SSRF, Secret Filter"]
+        Effort["effort.rs\nLevel for each model"]
         Lane["Llm::take_lane\nSingle-Lane Scheduler"]
         DB[("SQLite\nUser-Scoped Storage")]
     end
@@ -278,14 +342,17 @@ flowchart LR
 
     Clients --> API
     API --> Guard --> Agents
-    API --> Lane
-    Agents --> Lane
+    API --> Effort
+    Agents --> Effort
+    Effort --> Lane
     API --> DB
     Lane --> Ollama
     Lane --> Cloud
     Lane --> Media
     Agents --> MCP
 ```
+
+How effort, large tasks and the settings work inside is in [ARCHITECTURE.md, section 0.6](ARCHITECTURE.md#06-rust-edition-effort-large-tasks-and-settings).
 
 ### Repository Layout
 
