@@ -213,7 +213,7 @@ impl Api {
     }
     /// The folder as the engine knows it. It is not added silently: that is a decision about privacy.
     async fn folder(&self, p: &PathBuf) -> Res<Value> {
-        let p = std::fs::canonicalize(p).map_err(|_| "There is no such folder.")?;
+        let p = eminent_core::tools::real(p).map_err(|_| "There is no such folder.")?;
         let w = self.get("/api/workspace").await?;
         w["folders"]
             .as_array()
@@ -414,7 +414,7 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
             }
         }
         Cmd::Folder(FolderCmd::Add { path, write, cloud }) => {
-            let p = std::fs::canonicalize(path).map_err(|_| "There is no such folder.")?;
+            let p = eminent_core::tools::real(path).map_err(|_| "There is no such folder.")?;
             let f = api.post("/api/workspace/folders", json!({ "path": p, "access": if write { "write" } else { "read" }, "cloud_allowed": cloud })).await?;
             println!(
                 "Agents may now {} {}.",
@@ -592,7 +592,7 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
             apply,
         } => {
             let full = |p: &PathBuf| {
-                std::fs::canonicalize(p).map_err(|_| format!("There is no {}.", p.display()))
+                eminent_core::tools::real(p).map_err(|_| format!("There is no {}.", p.display()))
             };
             let images = images.as_ref().map(full).transpose()?;
             let r = api
@@ -648,7 +648,7 @@ async fn standalone(cfg: Config, folder: &PathBuf, cloud: bool) -> Res<Api> {
         .exec("INSERT INTO users(id,email,password_hash,is_admin,created_at) VALUES('one','standalone','',1,?1)", [eminent_core::db::now()])
         .map_err(|e| e.msg)?;
     tokio::spawn(async move { axum::serve(l, eminent_core::server::router(app)).await });
-    let p = std::fs::canonicalize(folder).map_err(|_| "There is no such folder.")?;
+    let p = eminent_core::tools::real(folder).map_err(|_| "There is no such folder.")?;
     api.post(
         "/api/workspace/folders",
         json!({ "path": p, "access": "read", "cloud_allowed": cloud }),

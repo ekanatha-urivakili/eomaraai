@@ -6,7 +6,7 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use sha2::{Digest, Sha256};
-use std::{io::Write, os::unix::fs::OpenOptionsExt, path::Path};
+use std::{io::Write, path::Path};
 
 pub fn random<const N: usize>() -> [u8; N] {
     rand::random()
@@ -28,16 +28,22 @@ pub fn same(a: &str, b: &str) -> bool {
 }
 
 /// Reads a private file, or makes it with the given content, readable by its owner only.
+/// Keeps other accounts of this computer out of a folder. On Windows the profile folder of the person does that already.
+pub fn only_owner(_dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    std::fs::set_permissions(_dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(())
+}
 pub fn private_file(path: &Path, make: impl FnOnce() -> String) -> R<String> {
     if let Ok(s) = std::fs::read_to_string(path) {
         return Ok(s.trim().to_string());
     }
     let s = make();
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(path)?;
     f.write_all(s.as_bytes())?;
     Ok(s)
 }
@@ -80,7 +86,7 @@ impl Store for System {
 }
 /// Each data folder has a key of its own.
 fn account(data: &Path) -> String {
-    let p = std::fs::canonicalize(data).unwrap_or_else(|_| data.into());
+    let p = crate::tools::real(data).unwrap_or_else(|_| data.into());
     format!("secret.key of {}", p.display())
 }
 /// Moves the key between its file and the keychain. The old place is emptied only after the new one gave the key back.

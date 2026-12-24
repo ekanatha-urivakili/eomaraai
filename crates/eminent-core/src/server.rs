@@ -1,7 +1,7 @@
 //! The routes, and the checks that every request passes.
 use crate::{
-    agents, app::S, auth, buffer, carousel, chat, data, err::ApiError, import, jobs, mail, mcp,
-    mcp_auth, media, passkeys, review,
+    agents, app::S, auth, buffer, carousel, chat, data, err::ApiError, host, import, jobs, mail,
+    mcp, mcp_auth, media, models, passkeys, review, schedules, work,
 };
 use axum::{
     Router,
@@ -135,6 +135,28 @@ pub fn router(app: S) -> Router {
         )
         .route("/checkpoints", get(agents::checkpoints))
         .route("/checkpoints/{id}/undo", post(agents::undo))
+        .route("/agent/runs/{id}/bring", post(work::bring))
+        .route("/agent/runs/{id}/worktree", delete(work::discard))
+        .route("/changes", get(work::changes))
+        .route("/changes/stage", post(work::stage))
+        .route("/changes/commit", post(work::commit))
+        .route("/workspace/files", get(work::files))
+        .route("/workspace/file", get(host::file).put(host::save))
+        .route("/host", get(host::info))
+        .route("/host/extension", post(host::install_extension))
+        .route("/host/cli", post(host::install_cli))
+        .route("/host/pick-folder", post(host::pick))
+        .route("/host/command", post(host::command))
+        .route("/models/local", get(models::local))
+        .route("/models/pulls", post(models::pull))
+        .route("/models/pulls/stop", post(models::stop))
+        .route("/models/local/{*name}", delete(models::delete))
+        .route("/schedules", get(schedules::list).post(schedules::save))
+        .route(
+            "/schedules/{id}",
+            patch(schedules::patch).delete(schedules::delete),
+        )
+        .route("/schedules/{id}/run", post(schedules::now_))
         .route("/reviews", get(review::list).post(review::start))
         .route("/reviews/{id}", get(review::get).delete(review::delete))
         .route("/reviews/{id}/cancel", post(review::cancel))
@@ -331,6 +353,14 @@ fn caller(app: &S, req: &Request) -> Option<String> {
         return Some(ip.map_or("at the tunnel".into(), |ip| format!("at {ip}")));
     }
     (!is_local(name)).then(|| "at a proxy".into())
+}
+/// Whether the page was opened with an address of this very computer.
+pub fn from_here(h: &axum::http::HeaderMap) -> bool {
+    h.get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|h| is_local(host_only(&h.to_lowercase())))
+        && !h.contains_key("cf-connecting-ip")
+        && !h.contains_key("x-forwarded-for")
 }
 pub fn is_local(name: &str) -> bool {
     ["localhost", "127.0.0.1", "::1"].contains(&name)

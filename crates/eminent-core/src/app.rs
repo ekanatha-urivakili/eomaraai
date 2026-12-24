@@ -55,6 +55,20 @@ pub struct Config {
     /// An OpenTelemetry collector. Nothing is sent without it.
     pub otlp: Option<String>,
 }
+/// The home folder of the person.
+pub fn home() -> PathBuf {
+    let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(var)
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| ".".into(), PathBuf::from)
+}
+/// Where everything is kept without `EMINENT_DATA`.
+pub fn default_data() -> PathBuf {
+    match std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows)) {
+        Some(d) => PathBuf::from(d).join("EminentAI").join("data"),
+        None => home().join(".local/share/eminent"),
+    }
+}
 impl Config {
     /// Whether the app may be opened under this name. Others are refused, which stops DNS rebinding.
     pub fn knows(&self, host: &str) -> bool {
@@ -64,7 +78,7 @@ impl Config {
     }
     pub fn from_env() -> Self {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
-        let home = PathBuf::from(var("HOME").unwrap_or_else(|| ".".into()));
+        let home = home();
         let engine = var("EMINENT_ENGINE")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join("Library/Application Support/EminentAI"));
@@ -91,7 +105,7 @@ impl Config {
             port,
             data: var("EMINENT_DATA")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".local/share/eminent")),
+                .unwrap_or_else(default_data),
             ollama: var("OLLAMA_URL")
                 .unwrap_or_else(|| "http://127.0.0.1:11434".into())
                 .trim_end_matches('/')
@@ -107,7 +121,14 @@ impl Config {
                 .unwrap_or_default(),
             web: var("EMINENT_WEB").map(PathBuf::from),
             setup_token: var("EMINENT_SETUP_TOKEN"),
-            engine: engine.join("bin/sd-server").is_file().then_some(engine),
+            engine: engine
+                .join(if cfg!(windows) {
+                    "bin/sd-server.exe"
+                } else {
+                    "bin/sd-server"
+                })
+                .is_file()
+                .then_some(engine),
             whisper: var("EMINENT_WHISPER")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| "/opt/homebrew/bin/whisper-server".into()),
@@ -139,6 +160,7 @@ pub struct App {
     pub limits: crate::auth::Limits,
     pub buffer: crate::buffer::Buffer,
     pub sign_ins: crate::mcp_auth::SignIns,
+    pub pulls: crate::models::Pulls,
     pub started: Instant,
     pub cli_token: String,
     pub stopping: AtomicBool,
@@ -147,9 +169,8 @@ pub type S = Arc<App>;
 
 impl App {
     pub fn start(cfg: Config, logs: LogRing) -> R<S> {
-        use std::os::unix::fs::PermissionsExt;
         std::fs::create_dir_all(&cfg.data)?;
-        std::fs::set_permissions(&cfg.data, std::fs::Permissions::from_mode(0o700))?;
+        keys::only_owner(&cfg.data)?;
         let db = Db::open(&cfg.data.join("eminent.db"))?;
         let seal = SealBox::open(&cfg.data)?;
         let cli_token = keys::private_file(&cfg.data.join("cli.token"), keys::token)?;
@@ -195,6 +216,7 @@ impl App {
             limits: Default::default(),
             buffer: Default::default(),
             sign_ins: Default::default(),
+            pulls: Default::default(),
             started: Instant::now(),
             cli_token,
             stopping: AtomicBool::new(false),

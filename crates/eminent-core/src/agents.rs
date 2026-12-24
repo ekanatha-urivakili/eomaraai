@@ -64,6 +64,9 @@ impl Runs {
             c.cancel.cancel();
         }
     }
+    pub fn running(&self, id: &str) -> bool {
+        self.0.lock().unwrap().contains_key(id)
+    }
     fn of(&self, user: &str) -> usize {
         self.0
             .lock()
@@ -79,7 +82,7 @@ pub async fn roles(_u: User) -> Json<Value> {
         json!({ "agents": ROLES.iter().map(|r| json!({ "id": r.id, "name": r.name, "description": r.description, "step_budget": r.step_budget, "tools": tools::defs(&r.kind).into_iter().map(|t| t.name).collect::<Vec<_>>() })).collect::<Vec<_>>() }),
     )
 }
-const RUN: &str = "SELECT id,agent,model,folder,goal,created_at,state,tainted AS \"tainted!b\",final_answer AS \"final_answer!o\",halt_reason AS \"halt_reason!o\",pending AS \"pending_approval!j\" FROM runs";
+const RUN: &str = "SELECT id,agent,model,folder,goal,mode,parent_id AS \"parent_id!o\",worktree AS \"worktree!o\",branch AS \"branch!o\",brought_at AS \"brought_at!o\",created_at,state,tainted AS \"tainted!b\",final_answer AS \"final_answer!o\",halt_reason AS \"halt_reason!o\",pending AS \"pending_approval!j\" FROM runs";
 pub fn view(app: &S, user: &str, id: &str) -> R<Value> {
     let mut r = app
         .db
@@ -109,35 +112,92 @@ pub fn check_cloud(f: Option<&Folder>, model: &str) -> R<()> {
     match f { Some(f) if is_cloud(model) && !f.cloud => Err(ApiError::new(403, "This folder is kept on this computer. Allow cloud models for it on the Folders page, or choose a local model.").code("cloud_locked")), _ => Ok(()) }
 }
 pub async fn start(State(app): State<S>, u: User, b: Body) -> R<Response> {
-    let role = ROLES
+    let id = launch(&app, &u.id, &b).await?;
+    Ok((StatusCode::ACCEPTED, Json(view(&app, &u.id, &id)?)).into_response())
+}
+/// What a run goes on from: the goals and answers before it, oldest first, and whether text from outside was in them.
+fn before(app: &S, user: &str, parent: &str) -> R<(Vec<Msg>, bool, Value)> {
+    let (mut turns, mut tainted, mut at, mut first) =
+        (vec![], false, parent.to_string(), Value::Null);
+    for _ in 0..6 {
+        let r = view(app, user, &at)?;
+        if !["done", "halted"].contains(&r["state"].as_str().unwrap_or("")) {
+            return Err(ApiError::new(409, "The task before is still going on."));
+        }
+        tainted |= r["tainted"] == true;
+        let said = r["final_answer"]
+            .as_str()
+            .or(r["halt_reason"].as_str())
+            .unwrap_or("");
+        turns.push(Msg::assistant(clip(said, 8000)));
+        turns.push(Msg::user(clip(&s(&r["goal"]), 4000)));
+        let next = r["parent_id"].as_str().map(str::to_string);
+        if first.is_null() {
+            first = r;
+        }
+        match next {
+            Some(n) => at = n,
+            None => break,
+        }
+    }
+    turns.reverse();
+    Ok((turns, tainted, first))
+}
+/// Starts a run and returns its id.
+pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
+    let mut role = ROLES
         .iter()
         .find(|r| r.id == b.str("agent"))
-        .ok_or_else(|| bad("Choose an agent."))?;
+        .ok_or_else(|| bad("Choose an agent."))?
+        .clone();
     let goal = b.str("goal").trim().to_string();
     if goal.is_empty() || goal.chars().count() > 8000 {
         return Err(bad("The goal must have 1 to 8000 characters."));
     }
-    if app.runs.of(&u.id) >= 4 {
+    let mode = match b.0["mode"].as_str().unwrap_or("ask") {
+        m @ ("ask" | "edits" | "plan") => m.to_string(),
+        _ => return Err(bad("The mode must be ask, edits or plan.")),
+    };
+    if app.runs.of(user) >= 4 {
         return Err(ApiError::new(
             429,
             "Four runs are going on already. Wait for one to end.",
         ));
     }
-    let model = app.llm.pick(b.0["model"].as_str()).await?;
+    let chosen = b.0["model"]
+        .as_str()
+        .filter(|m| !m.is_empty())
+        .map(str::to_string);
+    let chosen =
+        chosen.or_else(|| crate::models::for_work(app, user, crate::models::work_of(&role.id)));
+    let model = app.llm.pick(chosen.as_deref()).await?;
     if !model.capabilities.iter().any(|c| c == "tools") {
         return Err(bad(format!(
             "{} cannot use tools. Choose another model.",
             model.name
         )));
     }
-    let name = b.str("folder");
-    let f = if name.is_empty() {
+    let parent = b.str("parent");
+    let (turns, tainted, last) = if parent.is_empty() {
+        (vec![], false, Value::Null)
+    } else {
+        before(app, user, &parent)?
+    };
+    let name = if last.is_null() {
+        b.str("folder")
+    } else {
+        s(&last["folder"])
+    };
+    let mut f = if name.is_empty() {
         None
     } else {
-        Some(tools::folder(&app, &u.id, &name)?)
+        Some(tools::folder(app, user, &name)?)
     };
     if f.is_none() && role.kind != "web" {
         return Err(bad("Choose a folder first. Add one on the Folders page."));
+    }
+    if mode == "plan" && role.kind == "write" {
+        role.kind = "read".into(); // a plan is made with the tools that only read
     }
     if role.kind == "write" && f.as_ref().is_some_and(|f| !f.writable) {
         return Err(
@@ -147,20 +207,59 @@ pub async fn start(State(app): State<S>, u: User, b: Body) -> R<Response> {
     }
     check_cloud(f.as_ref(), &model.name)?;
     let id = new_id();
-    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7)", (&id, &u.id, &role.id, &model.name, f.as_ref().map_or(String::new(), |f| f.root.display().to_string()), &goal, now()))?;
-    app.audit(&u.id, "agent.start", Some(&role.id), None, None);
-    let cancel = app.runs.begin(&id, &u.id);
+    let main = f
+        .as_ref()
+        .map_or(String::new(), |f| f.root.display().to_string());
+    let (mut branch, mut base) = (last["branch"].as_str().map(str::to_string), None);
+    if let Some(f) = &mut f {
+        if let Some(t) = last["worktree"].as_str() {
+            f.tree = Some(t.into());
+            *f = tools::again(app, user, f)?;
+            base = app
+                .db
+                .text("SELECT base FROM runs WHERE id=?1", [&parent])?;
+        } else if b.0["isolated"] == true && role.kind == "write" {
+            let (at, br, from) = crate::work::separate(app, f, &id).await?;
+            (branch, base) = (Some(br), Some(from));
+            f.root = at.clone();
+            f.tree = Some(at);
+        }
+    }
+    let tree = f
+        .as_ref()
+        .and_then(|f| f.tree.as_ref())
+        .map(|t| t.display().to_string());
+    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13)",
+        rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted])?;
+    app.audit(user, "agent.start", Some(&role.id), Some(&mode), None);
+    let cancel = app.runs.begin(&id, user);
     tokio::spawn(drive(
         app.clone(),
-        u.id.clone(),
-        id.clone(),
-        role.clone(),
-        f,
-        model.name,
-        goal,
+        Task {
+            user: user.into(),
+            id: id.clone(),
+            role,
+            f,
+            model: model.name,
+            goal,
+            mode,
+            turns,
+            tainted,
+        },
         cancel,
     ));
-    Ok((StatusCode::ACCEPTED, Json(view(&app, &u.id, &id)?)).into_response())
+    Ok(id)
+}
+struct Task {
+    user: String,
+    id: String,
+    role: Role,
+    f: Option<Folder>,
+    model: String,
+    goal: String,
+    mode: String,
+    turns: Vec<Msg>,
+    tainted: bool,
 }
 pub async fn cancel(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
     view(&app, &u.id, &id)?;
@@ -229,17 +328,8 @@ impl From<ApiError> for Halt {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn drive(
-    app: S,
-    user: String,
-    id: String,
-    role: Role,
-    f: Option<Folder>,
-    model: String,
-    goal: String,
-    cancel: CancellationToken,
-) {
+async fn drive(app: S, task: Task, cancel: CancellationToken) {
+    let Task { user, id, role, .. } = &task;
     let end = {
         let mut hub = Hub::default();
         let span = app.llm.trace.begin(
@@ -252,7 +342,7 @@ async fn drive(
         let r = tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(Halt("Stopped.".into())),
-            r = span.inside(async { hub = Hub::open(&app, &user).await; steps(&app, &user, &id, &role, f.as_ref(), &model, &goal, &hub).await }) => r,
+            r = span.inside(async { hub = Hub::open(&app, user).await; steps(&app, &task, &hub).await }) => r,
         };
         span.end(r.is_ok());
         hub.close().await;
@@ -260,19 +350,19 @@ async fn drive(
     };
     let (title, body) = match &end {
         Ok(answer) => {
-            let _ = app.db.exec("UPDATE runs SET state='done', final_answer=?2, pending=NULL, updated_at=?3 WHERE id=?1", (&id, answer, now()));
+            let _ = app.db.exec("UPDATE runs SET state='done', final_answer=?2, pending=NULL, updated_at=?3 WHERE id=?1", (id, answer, now()));
             (format!("{} is done", role.name), clip(answer, 300))
         }
         Err(Halt(why)) => {
-            let _ = app.db.exec("UPDATE runs SET state='halted', halt_reason=?2, pending=NULL, updated_at=?3 WHERE id=?1", (&id, why, now()));
+            let _ = app.db.exec("UPDATE runs SET state='halted', halt_reason=?2, pending=NULL, updated_at=?3 WHERE id=?1", (id, why, now()));
             (format!("{} stopped", role.name), why.clone())
         }
     };
     if !cancel.is_cancelled() {
-        app.notify(&user, "agent", &title, &body, Some(("agent_run", &id)));
+        app.notify(user, "agent", &title, &body, Some(("agent_run", id)));
     }
     app.audit(
-        &user,
+        user,
         "agent.end",
         Some(&role.id),
         Some(if end.is_ok() { "done" } else { "halted" }),
@@ -284,7 +374,7 @@ async fn drive(
         ok = end.is_ok(),
         "agent run ended"
     );
-    app.runs.end(&id);
+    app.runs.end(id);
 }
 
 fn rules_of(f: &Folder) -> String {
@@ -336,17 +426,15 @@ pub fn shrink(messages: &mut [Msg], room: usize) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn steps(
-    app: &S,
-    user: &str,
-    id: &str,
-    role: &Role,
-    f: Option<&Folder>,
-    model: &str,
-    goal: &str,
-    hub: &Hub,
-) -> Result<String, Halt> {
+async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
+    let Task {
+        id,
+        role,
+        model,
+        goal,
+        ..
+    } = task;
+    let f = task.f.as_ref();
     let info = app.llm.info(model).await?;
     let mut defs = if f.is_some() {
         tools::defs(&role.kind)
@@ -372,15 +460,26 @@ async fn steps(
         ));
         system.push_str(&rules_of(f));
     }
+    if task.mode == "plan" {
+        system.push_str("\nYou are planning only, and you cannot change anything. Read what matters first. Then answer with a plan that the person can approve: the goal in one sentence, numbered steps with the paths they touch, how to check the result, and open questions. No code longer than a few lines.");
+    }
     if !hub.failed.is_empty() {
         system.push_str(&format!(
             "\nThese tool servers did not answer: {}.",
             hub.failed.join(", ")
         ));
     }
-    let mut messages = vec![Msg::user(goal)];
+    let mut messages = task.turns.clone();
+    let files = f
+        .map(|f| crate::work::mentioned(goal, f))
+        .unwrap_or_default();
+    messages.push(Msg::user(if files.is_empty() {
+        goal.clone()
+    } else {
+        format!("{goal}\n\nThe files that are named with an @:\n{files}")
+    }));
     let (mut seq, mut tainted, mut same): (i64, bool, HashMap<String, u32>) =
-        (0, false, HashMap::new());
+        (0, task.tainted, HashMap::new());
     let mut nudged = false;
     for round in 0..role.step_budget {
         set(app, id, "thinking");
@@ -453,20 +552,7 @@ async fn steps(
                     "The agent asked for the same thing three times, so it was stopped.".into(),
                 ));
             }
-            let result = act(
-                app,
-                user,
-                id,
-                role,
-                f,
-                hub,
-                model,
-                &call,
-                seq,
-                &digest,
-                &mut tainted,
-            )
-            .await?;
+            let result = act(app, task, hub, &call, seq, &digest, &mut tainted).await?;
             messages.push(Msg {
                 role: "tool",
                 content: result,
@@ -567,7 +653,7 @@ async fn help(app: &S, user: &str, f: &Folder, model: &str, role: &Role, task: &
         });
         for call in reply.calls {
             // The permission is read again, as for any other call.
-            let done = match tools::folder(app, user, &f.id) {
+            let done = match tools::again(app, user, f) {
                 Err(e) => Err(e),
                 Ok(_) if !tools::defs("read").iter().any(|d| d.name == call.name) => {
                     Err(bad("There is no such tool."))
@@ -596,20 +682,23 @@ async fn help(app: &S, user: &str, f: &Folder, model: &str, role: &Role, task: &
 }
 
 /// Does one call. A refused or failed call is told to the model, so that it can go on in another way.
-#[allow(clippy::too_many_arguments)]
 async fn act(
     app: &S,
-    user: &str,
-    id: &str,
-    role: &Role,
-    f: Option<&Folder>,
+    task: &Task,
     hub: &Hub,
-    model: &str,
     call: &ToolCall,
     seq: i64,
     digest: &str,
     tainted: &mut bool,
 ) -> Result<String, Halt> {
+    let Task {
+        user,
+        id,
+        role,
+        model,
+        ..
+    } = task;
+    let f = task.f.as_ref();
     let step = new_id();
     let save = |decision: &str, result: Option<&str>| {
         app.db.exec("INSERT INTO run_steps(id,run_id,seq,tool,args,action_digest,decision,result,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)
@@ -640,7 +729,7 @@ async fn act(
     }
     // Re-read folder permissions from the database so revocations take effect immediately.
     let fresh_folder = if let Some(orig) = f {
-        let current = match tools::folder(app, user, &orig.id) {
+        let current = match tools::again(app, user, orig) {
             Ok(cur) => cur,
             Err(e) => return refuse(e.msg),
         };
@@ -668,7 +757,20 @@ async fn act(
         }
     }
     let mut why = tools::asks(&call.name).map(str::to_string);
+    if call.name == "run_command" && !tools::sandboxed() {
+        why = Some("It runs a program on this computer. This system has no fence for it, so it can reach your other files and the network.".into());
+    }
     let mut forced = false;
+    // The person let this run edit by itself. That ends when text from outside is in it, and it never covers files that start programs.
+    let alone = change
+        && task.mode == "edits"
+        && !*tainted
+        && plan.as_ref().zip(f).is_some_and(|((p, ..), f)| {
+            !tools::starts_programs(&p.strip_prefix(&f.root).unwrap_or(p).to_string_lossy())
+        });
+    if alone {
+        why = None;
+    }
     if let Some(t) = remote {
         let server = &hub.servers[t.server];
         if server.policy == "read_only" && !t.read_only {
@@ -752,7 +854,7 @@ async fn act(
     }
     // Re-verify folder permissions after any approval wait (which may last up to 30 minutes).
     let live_folder = if let Some(orig) = f {
-        let current = match tools::folder(app, user, &orig.id) {
+        let current = match tools::again(app, user, orig) {
             Ok(cur) => cur,
             Err(e) => return refuse(e.msg),
         };
@@ -768,7 +870,9 @@ async fn act(
     };
     let f = live_folder.as_ref();
     set(app, id, "executing");
-    let decision = if tools::asks(&call.name).is_some()
+    let decision = if alone {
+        "auto"
+    } else if tools::asks(&call.name).is_some()
         || forced
         || remote.is_some_and(|t| hub.servers[t.server].policy != "read_only")
     {
@@ -851,8 +955,8 @@ async fn act(
 const FOLDER: &str =
     "SELECT id,path,name,access,cloud_allowed AS \"cloud_allowed!b\",created_at FROM folders";
 fn home() -> std::path::PathBuf {
-    std::fs::canonicalize(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
-        .unwrap_or_else(|_| "/".into())
+    let h = crate::app::home();
+    tools::real(&h).unwrap_or(h)
 }
 pub async fn workspace(State(app): State<S>, u: User) -> R<Json<Value>> {
     Ok(Json(
@@ -869,7 +973,7 @@ pub async fn browse(
         .get("path")
         .filter(|p| !p.is_empty())
         .map_or_else(home, |p| home().join(p)); // relative to the home folder, or a whole path
-    let at = std::fs::canonicalize(&want).map_err(|_| gone("folder"))?;
+    let at = tools::real(&want).map_err(|_| gone("folder"))?;
     if !at.starts_with(home()) {
         return Err(bad("Choose a folder inside your home folder."));
     }
@@ -889,14 +993,15 @@ pub async fn browse(
 }
 pub async fn folder_new(State(app): State<S>, u: User, b: Body) -> R<Response> {
     u.admin()?;
-    let at = std::fs::canonicalize(home().join(b.str("path")))
-        .map_err(|_| bad("There is no such folder."))?;
+    let at =
+        tools::real(home().join(b.str("path"))).map_err(|_| bad("There is no such folder."))?;
     if !at.is_dir() {
         return Err(bad("There is no such folder."));
     }
-    let data = std::fs::canonicalize(&app.cfg.data).unwrap_or(app.cfg.data.clone());
+    let data = tools::real(&app.cfg.data).unwrap_or(app.cfg.data.clone());
     if home().starts_with(&at)
         || at.starts_with(home().join("Library"))
+        || at.starts_with(home().join("AppData"))
         || tools::is_secret(at.strip_prefix(home()).unwrap_or(&at))
         || data.starts_with(&at)
         || at.starts_with(&data)

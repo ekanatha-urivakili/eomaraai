@@ -14,8 +14,10 @@ pub fn load_keys(cfg: &Config) {
     let Ok(text) = std::fs::read_to_string(&p) else {
         return;
     };
-    use std::os::unix::fs::PermissionsExt;
-    if std::fs::metadata(&p).is_ok_and(|m| m.permissions().mode() & 0o077 != 0) {
+    #[cfg(unix)]
+    if std::fs::metadata(&p)
+        .is_ok_and(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o077 != 0)
+    {
         eprintln!(
             "{} can be read by other users of this computer. Run: chmod 600 {}",
             p.display(),
@@ -63,6 +65,7 @@ async fn serve() -> Result<(), String> {
         })?;
     let app = App::start(cfg, logs).map_err(|e| e.msg)?;
     tokio::spawn(jobs::clock(app.clone()));
+    tokio::spawn(eminent_core::schedules::clock(app.clone()));
     tracing::info!(
         event = "started",
         "EminentAI runs at http://localhost:{port}/app/"
@@ -96,9 +99,16 @@ async fn serve() -> Result<(), String> {
     let stop = app.clone();
     axum::serve(listen, server::router(app.clone()))
         .with_graceful_shutdown(async move {
-            let mut term =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                    .expect("signals");
+            let term = async {
+                #[cfg(unix)]
+                if let Ok(mut t) =
+                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                {
+                    t.recv().await;
+                    return;
+                }
+                std::future::pending::<()>().await;
+            };
             // The desktop app holds the other end of a pipe. It closes when that app ends, also when it crashes.
             let owner = async {
                 if std::env::var_os("EMINENT_OWNED").is_none() {
@@ -107,7 +117,7 @@ async fn serve() -> Result<(), String> {
                 let mut nothing = [0; 1];
                 while matches!(tokio::io::AsyncReadExt::read(&mut tokio::io::stdin(), &mut nothing).await, Ok(n) if n > 0) {}
             };
-            tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {}, () = owner => {} }
+            tokio::select! { _ = tokio::signal::ctrl_c() => {}, () = term => {}, () = owner => {} }
             tracing::info!(event = "stopping", "stopping");
             stop.stopping.store(true, Ordering::Relaxed);
             stop.gens.cancel_all(); // what was written so far is saved

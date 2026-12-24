@@ -83,6 +83,7 @@ async fn read(api: &Api, folder: &PathBuf, name: &str, args: &Value) -> Res<Stri
         root: t(&f["path"]).into(),
         writable: false,
         cloud: false,
+        tree: None,
     };
     tools::read_tool(&f, name, args).await.map_err(|e| e.msg)
 }

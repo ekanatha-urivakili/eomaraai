@@ -108,7 +108,8 @@ pub fn split(model: &str) -> (&'static str, &str) {
     ("ollama", model)
 }
 pub fn is_cloud(model: &str) -> bool {
-    split(model).0 != "ollama"
+    // Ollama passes models with such a tag on to its own servers.
+    split(model).0 != "ollama" || model.ends_with("-cloud") || model.ends_with(":cloud")
 }
 
 type Cached = Option<(Instant, Vec<Installed>)>;
@@ -393,6 +394,63 @@ impl Llm {
             ));
         }
         Ok(list)
+    }
+    pub fn forget_lists(&self) {
+        self.lists.lock().unwrap().clear();
+    }
+    /// The local models with their size in bytes, largest first.
+    pub async fn sizes(&self) -> R<Vec<Value>> {
+        let v = self
+            .get(
+                &format!("{}/api/tags", self.ollama),
+                "ollama",
+                Duration::from_secs(4),
+            )
+            .await?;
+        let mut l: Vec<Value> = v["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|m| json!({ "name": m["name"], "size": m["size"].as_u64().unwrap_or(0) }))
+            .collect();
+        l.sort_by_key(|m| std::cmp::Reverse(m["size"].as_u64()));
+        Ok(l)
+    }
+    pub async fn ollama_post(
+        &self,
+        path: &str,
+        body: &Value,
+        limit: Duration,
+    ) -> R<reqwest::Response> {
+        let r = self
+            .http
+            .post(format!("{}{path}", self.ollama))
+            .json(body)
+            .timeout(limit)
+            .send()
+            .await
+            .map_err(|_| down())?;
+        if r.status().is_success() {
+            Ok(r)
+        } else {
+            Err(explain("ollama", r).await)
+        }
+    }
+    pub async fn ollama_delete(&self, name: &str) -> R<()> {
+        let r = self
+            .http
+            .delete(format!("{}/api/delete", self.ollama))
+            .json(&json!({ "model": name }))
+            .timeout(Duration::from_secs(30))
+            .send()
+            .await
+            .map_err(|_| down())?;
+        self.forget_lists();
+        if r.status().is_success() {
+            Ok(())
+        } else {
+            Err(explain("ollama", r).await)
+        }
     }
     async fn list_claude(&self) -> R<Vec<Installed>> {
         if self.key("anthropic").is_none() {

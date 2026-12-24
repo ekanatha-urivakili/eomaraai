@@ -18,6 +18,7 @@ pub struct Db {
 const MIGRATIONS: &[&str] = &[
     include_str!("../data/schema_1.sql"),
     include_str!("../data/schema_2.sql"),
+    include_str!("../data/schema_3.sql"),
 ];
 
 /// Whether the pages of a database file fit together. The file is only read.

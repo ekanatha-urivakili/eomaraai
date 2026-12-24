@@ -591,7 +591,7 @@ async fn reed(key: &str, q: &Search) -> Result<Vec<Posting>, String> {
 
 // ---- the daily time ----
 impl Schedule {
-    fn parts(&self) -> R<(NaiveTime, Tz)> {
+    pub fn parts(&self) -> R<(NaiveTime, Tz)> {
         Ok((
             NaiveTime::parse_from_str(&self.time, "%H:%M")
                 .map_err(|_| bad("The time must look like 09:30."))?,

@@ -11,6 +11,9 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon"] }
 serde_json = "1"
 tauri-plugin-global-shortcut = "2"
+# One window for each person. macOS has this built in.
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-single-instance = "2"
 [profile.release]
 strip = true
 lto = "thin"

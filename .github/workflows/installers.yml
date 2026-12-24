@@ -1,0 +1,59 @@
+# Tests the engine on macOS and Windows, and builds the installers of the desktop app.
+# They are kept with the run for 14 days. Nothing is published, and no secret is used.
+name: installers
+on:
+  push:
+    branches: [main, "feat/**"]
+    paths-ignore: ["**.md", "docs/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Get the current Rust
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - name: Check the engine
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test the engine
+        run: cargo test --workspace --locked
+      - name: Build the installer
+        run: sh apps/desktop/build.sh
+      - name: Test the desktop app
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --release --locked
+      - name: Install it, start it and remove it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: apps/desktop/try-windows.ps1
+      - name: Start the app from the disk image
+        if: runner.os == 'macOS'
+        run: sh apps/desktop/try-mac.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: EminentAI-${{ runner.os }}
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
+            apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14

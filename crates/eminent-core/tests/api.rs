@@ -88,6 +88,8 @@ async fn fake() -> (F, String, So) {
         .route("/gemini/chat/completions", post(gemini))
         .route("/gemini/models", get(|| async { Json(json!({ "data": [{ "id": "models/gemini-test" }, { "id": "models/gemini-embedding-1" }, { "id": "models/imagen-9" }] })) }))
         .route("/api/version", get(|| async { Json(json!({ "version": "1" })) })).route("/api/tags", get(|| async { Json(json!({ "models": [{ "name": "test:1b", "digest": "a" }, { "name": "embed:1b", "digest": "b" }] })) }))
+        .route("/api/pull", post(|Json(b): Json<Value>| async move { let end = if b["model"] == "missing:1b" { json!({ "error": "pull model manifest: file does not exist" }) } else { json!({ "status": "success" }) }; lines(vec![json!({ "status": "pulling manifest" }), json!({ "status": "pulling a", "digest": "a", "total": 100, "completed": 60 }), json!({ "status": "pulling b", "digest": "b", "total": 10, "completed": 10 }), end]) }))
+        .route("/api/delete", axum::routing::delete(|Json(_): Json<Value>| async { "" }))
         .route("/api/embed", post(embed)).route("/api/show", post(|Json(b): Json<Value>| async move { Json(if b["model"] == "embed:1b" { json!({ "capabilities": ["embedding"] }) } else { json!({ "capabilities": ["completion", "tools", "thinking"] }) }) })).route("/api/ps", get(|| async { Json(json!({ "models": [{ "name": "test:1b", "context_length": 8192 }] })) }))
         .route("/api/chat", post(chat)).route("/v1/messages", post(claude)).route("/v1/chat/completions", post(openai))
         .route("/v1/models", get(|h: HeaderMap| async move { if h.contains_key("x-api-key") { Json(json!({ "data": [{ "id": "claude-test", "capabilities": { "thinking": { "types": { "adaptive": { "supported": true } } } } }] })) } else { Json(json!({ "data": [{ "id": "gpt-test" }, { "id": "text-embedding-x" }] })) } }))
@@ -239,7 +241,7 @@ impl Drop for Dir {
 fn repo() -> Dir {
     let d = std::env::temp_dir().join(format!("eminent-api-{}", eminent_core::db::new_id()));
     std::fs::create_dir_all(&d).unwrap();
-    let d = std::fs::canonicalize(d).unwrap();
+    let d = eminent_core::tools::real(d).unwrap();
     std::fs::write(d.join("a.txt"), "one\ntwo\nthree\n").unwrap();
     std::fs::write(d.join(".env"), "SECRET=1\n").unwrap();
     for a in [
@@ -2257,6 +2259,7 @@ async fn code_is_found_by_meaning() {
         root: std::fs::canonicalize(&root).unwrap(),
         writable: false,
         cloud: false,
+        tree: None,
     };
     let find = || eminent_core::tools::search_code(&t.app, &user, &f, "cat");
     assert!(find().await.unwrap().starts_with("--- b.txt:1"));
@@ -2325,4 +2328,359 @@ async fn default_model_pick_never_leaks_to_cloud() {
     assert!(!t.app.llm.models().await.is_empty());
     let err = t.app.llm.pick(None).await.unwrap_err();
     assert_eq!(err.status.as_u16(), 503);
+}
+
+fn git_in(d: &std::path::Path, a: &[&str]) -> String {
+    let o = std::process::Command::new("git")
+        .args(a)
+        .current_dir(d)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{a:?}: {o:?}");
+    String::from_utf8(o.stdout).unwrap()
+}
+impl T {
+    async fn folder(&self, d: &Dir) -> Value {
+        self.ok(
+            "POST",
+            "/api/workspace/folders",
+            json!({ "path": d.0, "access": "write" }),
+        )
+        .await["folder"]["id"]
+            .clone()
+    }
+    async fn task(&self, b: Value, state: &str) -> (String, Value) {
+        let r = self.ok("POST", "/api/agent/runs", b).await;
+        let path = format!("/api/agent/runs/{}", r["id"].as_str().unwrap());
+        let r = self.until(&path, |v| v["state"] == state).await;
+        (path, r)
+    }
+}
+#[tokio::test]
+async fn a_plan_changes_nothing_and_the_next_task_goes_on_from_it() {
+    let t = T::new().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    t.f.replies.lock().unwrap().extend([
+        call("write_file", json!({ "path": "b.txt", "content": "x" })),
+        json!({ "content": "1. Change a.txt" }),
+    ]);
+    let (_, plan) = t
+        .task(json!({ "agent": "engineer", "goal": "Look at @a.txt and @.env", "folder": f, "mode": "plan" }), "done")
+        .await;
+    assert_eq!(plan["steps"][0]["decision"], "denied");
+    assert!(!d.0.join("b.txt").exists());
+    {
+        let asked = t.f.asked.lock().unwrap();
+        let first = asked[0].to_string();
+        assert!(
+            first.contains("three") && !first.contains("SECRET=1"),
+            "{first}"
+        );
+        assert!(!first.contains("\"write_file\""));
+    }
+    // Edits go through alone now. A file that starts programs is still shown first, and so is a command.
+    t.f.asked.lock().unwrap().clear();
+    t.f.replies.lock().unwrap().extend([
+        call(
+            "edit_file",
+            json!({ "path": "a.txt", "old_text": "two", "new_text": "2" }),
+        ),
+        call(
+            "write_file",
+            json!({ "path": "package.json", "content": "{}" }),
+        ),
+    ]);
+    let (path, r) = t
+        .task(
+            json!({ "agent": "engineer", "goal": "Do it", "mode": "edits", "parent": plan["id"] }),
+            "awaiting_approval",
+        )
+        .await;
+    assert_eq!(r["steps"][0]["decision"], "auto");
+    assert_eq!(r["pending_approval"]["args"]["path"], "package.json");
+    assert_eq!(r["parent_id"], plan["id"]);
+    assert!(
+        t.f.asked.lock().unwrap()[0]
+            .to_string()
+            .contains("1. Change a.txt")
+    );
+    assert_eq!(
+        std::fs::read_to_string(d.0.join("a.txt")).unwrap(),
+        "one\n2\nthree\n"
+    );
+    t.ok("POST", &format!("{path}/cancel"), json!({})).await;
+    let bad = json!({ "agent": "engineer", "goal": "x", "folder": f, "mode": "all" });
+    assert_eq!(t.call("POST", "/api/agent/runs", bad).await.0, 400);
+}
+#[tokio::test]
+async fn a_task_in_its_own_copy_is_brought_over_and_committed() {
+    let t = T::new().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    t.f.replies.lock().unwrap().extend([
+        call(
+            "write_file",
+            json!({ "path": "new.txt", "content": "fresh\n" }),
+        ),
+        call(
+            "edit_file",
+            json!({ "path": "a.txt", "old_text": "two", "new_text": "2" }),
+        ),
+        json!({ "content": "Done." }),
+    ]);
+    let (path, r) = t
+        .task(json!({ "agent": "engineer", "goal": "g", "folder": f, "mode": "edits", "isolated": true }), "done")
+        .await;
+    let id = r["id"].as_str().unwrap();
+    assert!(r["branch"].as_str().unwrap().starts_with("eminent/"));
+    assert!(
+        !d.0.join("new.txt").exists(),
+        "the folder itself is untouched"
+    );
+    let c = t
+        .ok("GET", &format!("/api/changes?run={id}"), Value::Null)
+        .await;
+    assert_eq!(c["files"].as_array().unwrap().len(), 2);
+    let diff = c["diff"].as_str().unwrap();
+    assert!(diff.contains("+fresh") && diff.contains("-two"), "{diff}");
+    // Another person can neither see nor move it.
+    let other = client();
+    t.as_(
+        &other,
+        "POST",
+        "/api/auth/register",
+        json!({ "email": "b@example.test", "password": "test-password-2" }),
+    )
+    .await;
+    assert_eq!(
+        t.as_(
+            &other,
+            "GET",
+            &format!("/api/changes?run={id}"),
+            Value::Null
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        t.as_(&other, "POST", &format!("{path}/bring"), json!({}))
+            .await
+            .0,
+        404
+    );
+    // A change in the same place stops it, and nothing is half done.
+    std::fs::write(d.0.join("a.txt"), "one\nmine\nthree\n").unwrap();
+    assert_eq!(
+        t.call("POST", &format!("{path}/bring"), json!({})).await.0,
+        409
+    );
+    assert!(!d.0.join("new.txt").exists());
+    std::fs::write(d.0.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    let r = t.ok("POST", &format!("{path}/bring"), json!({})).await;
+    assert!(r["brought_at"].is_string());
+    assert_eq!(
+        std::fs::read_to_string(d.0.join("new.txt")).unwrap(),
+        "fresh\n"
+    );
+    let tree = PathBuf::from(r["worktree"].as_str().unwrap());
+    let r = t
+        .ok("DELETE", &format!("{path}/worktree"), Value::Null)
+        .await;
+    assert!(r["worktree"].is_null() && !tree.exists());
+    assert!(!git_in(&d.0, &["branch"]).contains("eminent/"));
+    // Stage one of the two files and commit it.
+    git_in(&d.0, &["config", "user.name", "t"]);
+    git_in(&d.0, &["config", "user.email", "t@example.test"]);
+    let stage = |p: &'static str, on: bool| {
+        t.call(
+            "POST",
+            "/api/changes/stage",
+            json!({ "folder": f, "paths": [p], "staged": on }),
+        )
+    };
+    assert_eq!(stage(".env", true).await.0, 400);
+    assert_eq!(stage("../x", true).await.0, 400);
+    assert_eq!(stage("a.txt", true).await.0, 200);
+    assert_eq!(stage("a.txt", false).await.0, 200);
+    let commit = || {
+        t.call(
+            "POST",
+            "/api/changes/commit",
+            json!({ "folder": f, "message": "Add new.txt" }),
+        )
+    };
+    assert_eq!(commit().await.0, 400);
+    assert_eq!(stage("new.txt", true).await.0, 200);
+    let done = commit().await;
+    assert_eq!((done.0, &done.1["files"]), (200, &json!(1)), "{done:?}");
+    assert_eq!(
+        git_in(&d.0, &["show", "--name-only", "--format=%s"]).trim(),
+        "Add new.txt\n\nnew.txt"
+    );
+    // A secret that was staged elsewhere is not committed.
+    git_in(&d.0, &["add", "-f", ".env"]);
+    let c = commit().await;
+    assert!(c.0 == 400 && c.1.to_string().contains("secrets"), "{c:?}");
+}
+#[tokio::test]
+async fn models_are_downloaded_and_chosen_for_each_kind_of_work() {
+    let t = T::new().await;
+    let pull = |m: &'static str| t.call("POST", "/api/models/pulls", json!({ "model": m }));
+    assert_eq!(pull("evil.example/a/b").await.0, 400);
+    assert_eq!(pull("gpt-oss:20b-cloud").await.0, 400);
+    assert_eq!(pull("qwen3.5:9b").await.0, 200);
+    let l = t
+        .until("/api/models/local", |v| v["pulls"][0]["ended"] == true)
+        .await;
+    let p = &l["pulls"][0];
+    assert!(
+        p["error"].is_null() && p["done"] == 70 && p["total"] == 110,
+        "{p}"
+    );
+    assert!(l["suggested"].as_array().unwrap().len() > 3);
+    assert_eq!(pull("missing:1b").await.0, 200);
+    let l = t
+        .until("/api/models/local", |v| {
+            v["pulls"][0]["ended"] == true && v["pulls"][0]["name"] == "missing:1b"
+        })
+        .await;
+    assert!(
+        l["pulls"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("does not exist")
+    );
+    t.ok("DELETE", "/api/models/local/x/flux2-klein:4b", Value::Null)
+        .await;
+    // The choice for reviews is used when a request names no model. This one does not exist, which shows it.
+    t.ok(
+        "PUT",
+        "/api/settings",
+        json!({ "preferences": { "work_models": { "review": "gone:1b" } } }),
+    )
+    .await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let ask = |a: &'static str| {
+        t.call(
+            "POST",
+            "/api/agent/runs",
+            json!({ "agent": a, "goal": "g", "folder": f }),
+        )
+    };
+    assert!(ask("code-reviewer").await.1.to_string().contains("gone:1b"));
+    assert_eq!(ask("architect").await.0, 202);
+}
+#[tokio::test]
+async fn planned_tasks_start_once_a_day() {
+    let t = T::new().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let plan = |days: Value, at: &str| json!({ "name": "Morning", "agent": "explorer", "goal": "Look", "folder_id": f, "days": days, "at": at, "zone": "Europe/London" });
+    assert_eq!(
+        t.call("POST", "/api/schedules", plan(json!([]), "08:00"))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(
+        t.call("POST", "/api/schedules", plan(json!([1]), "8 o'clock"))
+            .await
+            .0,
+        400
+    );
+    let s = t
+        .ok("POST", "/api/schedules", plan(json!([1, 2]), "08:00"))
+        .await;
+    let runs = async || {
+        t.ok("GET", "/api/agent/runs", Value::Null).await["runs"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let tick = async |x: &str| eminent_core::schedules::tick(&t.app, x.parse().unwrap()).await;
+    tick("2030-01-07T07:59:00Z").await; // a Monday, too early
+    assert_eq!(runs().await, 0);
+    tick("2030-01-07T08:01:00Z").await;
+    tick("2030-01-07T08:02:00Z").await;
+    assert_eq!(runs().await, 1);
+    tick("2030-01-09T08:01:00Z").await; // not on a Wednesday
+    assert_eq!(runs().await, 1);
+    let id = s["id"].as_str().unwrap();
+    t.ok(
+        "PATCH",
+        &format!("/api/schedules/{id}"),
+        json!({ "enabled": false }),
+    )
+    .await;
+    tick("2030-01-08T08:01:00Z").await;
+    assert_eq!(runs().await, 1);
+    t.ok("DELETE", &format!("/api/schedules/{id}"), Value::Null)
+        .await;
+}
+#[tokio::test]
+async fn the_terminal_and_files_are_for_the_owner_at_this_computer() {
+    let t = T::with(|c| c.hosts = vec!["far.example.test".into()]).await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let line = json!({ "folder": f, "command": if cfg!(windows) { "Get-Content a.txt" } else { "cat a.txt | head -1" } });
+    let r = t.ok("POST", "/api/host/command", line.clone()).await;
+    assert!(
+        r["output"].as_str().unwrap().contains("exit code: 0")
+            && r["output"].as_str().unwrap().contains("one"),
+        "{r}"
+    );
+    let far = t
+        .http
+        .post(format!("{}/api/host/command", t.base))
+        .header("host", "far.example.test")
+        .json(&line)
+        .send()
+        .await
+        .unwrap();
+    assert!([401, 403].contains(&far.status().as_u16()));
+    let via = t
+        .http
+        .post(format!("{}/api/host/command", t.base))
+        .header("cf-connecting-ip", "203.0.113.5")
+        .json(&line)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(via.status(), 403);
+    let other = client();
+    t.as_(
+        &other,
+        "POST",
+        "/api/auth/register",
+        json!({ "email": "b@example.test", "password": "test-password-2" }),
+    )
+    .await;
+    assert_eq!(
+        t.as_(&other, "POST", "/api/host/command", line).await.0,
+        403
+    );
+    // Files are found, opened and saved, and a file that changed meanwhile is not overwritten.
+    let get = |p: &str| {
+        format!(
+            "/api/workspace/file?folder={}&path={p}",
+            f.as_str().unwrap()
+        )
+    };
+    let l = t
+        .ok(
+            "GET",
+            &format!("/api/workspace/files?folder={}&q=A.T", f.as_str().unwrap()),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(l["files"], json!(["a.txt"]));
+    assert_eq!(t.call("GET", &get(".env"), Value::Null).await.0, 400);
+    let o = t.ok("GET", &get("a.txt"), Value::Null).await;
+    let save = json!({ "folder": f, "path": "a.txt", "text": "new\n", "hash": o["hash"] });
+    t.ok("PUT", "/api/workspace/file", save.clone()).await;
+    assert_eq!(std::fs::read_to_string(d.0.join("a.txt")).unwrap(), "new\n");
+    assert_eq!(t.call("PUT", "/api/workspace/file", save).await.0, 409);
 }

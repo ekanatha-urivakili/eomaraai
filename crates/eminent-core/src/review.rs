@@ -217,7 +217,12 @@ pub async fn start(State(app): State<S>, u: User, b: Body) -> R<Response> {
     if !["working", "staged", "branch"].contains(&mode.as_str()) {
         return Err(bad("The mode must be working, staged or branch."));
     }
-    let model = app.llm.pick(b.0["model"].as_str()).await?;
+    let chosen = b.0["model"]
+        .as_str()
+        .filter(|m| !m.is_empty())
+        .map(str::to_string);
+    let chosen = chosen.or_else(|| crate::models::for_work(&app, &u.id, "review"));
+    let model = app.llm.pick(chosen.as_deref()).await?;
     check_cloud(Some(&f), &model.name)?;
     let files = parse(&diff_of(&f, &mode, &b.str("base")).await?);
     if files.is_empty() {

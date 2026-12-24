@@ -4,7 +4,6 @@ use eminent_core::{app::Config, media};
 use serde_json::Value;
 use std::{
     io::IsTerminal,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
@@ -52,7 +51,11 @@ fn works(program: &str, args: &[&str]) -> bool {
         .is_ok_and(|s| s.success())
 }
 fn private(p: &Path) -> bool {
-    std::fs::metadata(p).is_ok_and(|m| m.permissions().mode() & 0o077 == 0)
+    #[cfg(unix)]
+    return std::fs::metadata(p)
+        .is_ok_and(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o077 == 0);
+    #[cfg(not(unix))]
+    p.exists() // it is in the profile folder, which other accounts cannot open
 }
 async fn get(http: &reqwest::Client, url: &str) -> Option<Value> {
     let r = http.get(url).send().await.ok()?;
@@ -100,7 +103,11 @@ pub async fn run(cfg: &Config) -> Res<()> {
         works("git", &["--version"]),
         "Git",
         "is installed",
-        "is missing. Code reviews need it: xcode-select --install",
+        if cfg!(windows) {
+            "is missing. Code reviews need it: https://git-scm.com/download/win"
+        } else {
+            "is missing. Code reviews need it: xcode-select --install"
+        },
     );
     if cfg!(target_os = "macos") {
         r.check(

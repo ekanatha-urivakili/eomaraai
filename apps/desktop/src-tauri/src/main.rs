@@ -48,6 +48,7 @@ fn ready() -> bool {
 fn data(app: &AppHandle) -> tauri::Result<PathBuf> {
     Ok(match std::env::var_os("EMINENT_DATA") {
         Some(d) => PathBuf::from(d),
+        None if cfg!(windows) => app.path().local_data_dir()?.join("EminentAI").join("data"),
         None => app.path().home_dir()?.join(".local/share/eminent"),
     })
 }
@@ -60,12 +61,23 @@ fn start(app: &AppHandle) -> Result<Child, Box<dyn std::error::Error>> {
         .append(true)
         .open(data.join("engine.log"))?;
     // A program that starts from the Dock gets a very short PATH. Agents need git and the tools of the person.
-    let path = format!(
-        "/opt/homebrew/bin:/usr/local/bin:{}",
-        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into())
-    );
-    Ok(Command::new(inside.join("engine/eminent"))
-        .arg("serve")
+    let path = if cfg!(target_os = "macos") {
+        format!(
+            "/opt/homebrew/bin:/usr/local/bin:{}",
+            std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into())
+        )
+    } else {
+        std::env::var("PATH").unwrap_or_default()
+    };
+    let name = if cfg!(windows) {
+        "eminent.exe"
+    } else {
+        "eminent"
+    };
+    let mut c = Command::new(inside.join("engine").join(name));
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000); // no console window
+    Ok(c.arg("serve")
         .env("PATH", path)
         .env("EMINENT_WEB", inside.join("web"))
         .env("EMINENT_OWNED", "1") // it ends when this pipe closes
@@ -80,7 +92,15 @@ fn ours(u: &Url) -> bool {
 /// Other websites open in the browser of the person, not in this window.
 fn outside(u: &Url) {
     if matches!(u.scheme(), "http" | "https" | "mailto") {
+        // The address is one argument and no shell reads it.
+        #[cfg(windows)]
+        let _ = Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", u.as_str()])
+            .spawn();
+        #[cfg(target_os = "macos")]
         let _ = Command::new("open").arg(u.as_str()).spawn();
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = Command::new("xdg-open").arg(u.as_str()).spawn();
     }
 }
 fn window(app: &AppHandle, works: bool) -> tauri::Result<()> {
@@ -195,8 +215,11 @@ fn listen(app: &AppHandle) {
 }
 
 fn main() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+    let app = tauri::Builder::default();
+    // A second start shows the window that is there. macOS does this by itself.
+    #[cfg(windows)]
+    let app = app.plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)));
+    app.plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let h = app.handle();
             let mut works = ready();
@@ -239,6 +262,7 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("the app could not start")
         .run(|app, e| match e {
+            #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => show(app),
             RunEvent::Exit => {
                 let Some(engine) = app.try_state::<Engine>() else {
@@ -248,6 +272,8 @@ fn main() {
                     return;
                 };
                 // A polite end first, so that running work can stop properly.
+                drop(child.stdin.take()); // the engine ends when this pipe closes
+                #[cfg(unix)]
                 let _ = Command::new("kill").arg(child.id().to_string()).status();
                 let begun = Instant::now();
                 while begun.elapsed() < Duration::from_secs(5) {

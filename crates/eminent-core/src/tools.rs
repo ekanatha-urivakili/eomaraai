@@ -25,11 +25,84 @@ pub struct Folder {
     pub root: PathBuf,
     pub writable: bool,
     pub cloud: bool,
+    /// The worktree of a task, which it uses in place of the folder.
+    pub tree: Option<PathBuf>,
+}
+/// Reads the permission of a folder again, for the same place.
+pub fn again(app: &S, user: &str, f: &Folder) -> R<Folder> {
+    let mut now = folder(app, user, &f.id)?;
+    if let Some(t) = &f.tree {
+        now.root = real(t).map_err(|_| bad("The copy of this task does not exist any more."))?;
+        now.tree = f.tree.clone();
+    }
+    Ok(now)
+}
+/// A path with its links followed. Windows adds a prefix to such paths that most programs do not understand, so it goes away.
+pub fn real(p: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+    let r = std::fs::canonicalize(p)?;
+    #[cfg(windows)]
+    if let Some(t) = r.to_str().and_then(|t| t.strip_prefix(r"\\?\"))
+        && t.as_bytes().get(1) == Some(&b':')
+    {
+        return Ok(t.into());
+    }
+    Ok(r)
+}
+/// What a program started here may know of the environment. Keys of this app are never among it.
+pub const ENV: &[&str] = if cfg!(windows) {
+    &[
+        "PATH",
+        "PATHEXT",
+        "SystemRoot",
+        "SystemDrive",
+        "ComSpec",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "ProgramData",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "USERNAME",
+    ]
+} else {
+    &["PATH", "HOME", "LANG", "TMPDIR", "USER"]
+};
+/// Whether commands run behind a fence that keeps them in the folder. Only macOS has one here.
+pub fn sandboxed() -> bool {
+    Path::new("/usr/bin/sandbox-exec").exists()
+}
+/// Keeps Windows from opening a console window for each program.
+pub fn no_window(_c: &mut tokio::process::Command) {
+    #[cfg(windows)]
+    _c.creation_flags(0x0800_0000);
+}
+/// On Windows, programs such as npm are scripts with an ending that has to be named.
+pub fn program(name: &str) -> PathBuf {
+    if cfg!(windows)
+        && !name.contains(['/', '\\', ':'])
+        && Path::new(name).extension().is_none()
+        && let Some(path) = std::env::var_os("PATH")
+    {
+        for d in std::env::split_paths(&path).filter(|d| d.is_absolute()) {
+            for e in ["exe", "cmd", "bat"] {
+                let p = d.join(format!("{name}.{e}"));
+                if p.is_file() {
+                    return p;
+                }
+            }
+        }
+    }
+    name.into()
 }
 pub fn folder(app: &S, user: &str, id_or_path: &str) -> R<Folder> {
     let f = app.db.row("SELECT id,path,access,cloud_allowed AS \"cloud!b\" FROM folders WHERE user_id=?1 AND (id=?2 OR path=?2)", (user, id_or_path))?.ok_or_else(|| gone("folder"))?;
-    let root = std::fs::canonicalize(s(&f["path"]))
-        .map_err(|_| bad("This folder does not exist any more."))?;
+    let root = real(s(&f["path"])).map_err(|_| bad("This folder does not exist any more."))?;
     // A folder that was moved and replaced by a link is not the folder that the person allowed.
     if root != Path::new(&s(&f["path"])) {
         return Err(bad("This folder was moved. Add it again."));
@@ -39,6 +112,7 @@ pub fn folder(app: &S, user: &str, id_or_path: &str) -> R<Folder> {
         root,
         writable: f["access"] == "write",
         cloud: f["cloud"] == true,
+        tree: None,
     })
 }
 
@@ -98,11 +172,19 @@ pub fn resolve(root: &Path, rel: &str) -> R<PathBuf> {
     }) {
         return Err(bad("The path must be inside the folder."));
     }
+    // Windows drops a dot or space at the end of a name and reads a colon as another stream of the same file.
+    #[cfg(windows)]
+    if given.components().any(|c| {
+        let n = c.as_os_str().to_string_lossy();
+        matches!(c, Component::Normal(_)) && (n.contains(':') || n.ends_with(['.', ' ']))
+    }) {
+        return Err(bad("The path is not valid."));
+    }
     let full: PathBuf = root.join(given).components().collect();
     let (mut there, mut rest) = (full.clone(), vec![]);
     let real = loop {
         // the deepest part that exists, with its links followed
-        match std::fs::canonicalize(&there) {
+        match real(&there) {
             Ok(p) => break p,
             Err(_) => {
                 if std::fs::symlink_metadata(&there).is_ok() {
@@ -136,7 +218,12 @@ pub fn resolve(root: &Path, rel: &str) -> R<PathBuf> {
     Ok(real)
 }
 fn show(root: &Path, p: &Path) -> String {
-    p.strip_prefix(root).unwrap_or(p).display().to_string()
+    let t = p.strip_prefix(root).unwrap_or(p).display().to_string();
+    if cfg!(windows) {
+        t.replace('\\', "/")
+    } else {
+        t
+    }
 }
 fn walk(root: &Path, at: &Path) -> impl Iterator<Item = PathBuf> {
     let root = root.to_path_buf();
@@ -161,12 +248,52 @@ fn walk(root: &Path, at: &Path) -> impl Iterator<Item = PathBuf> {
         .map(|e| e.into_path())
         .filter(move |p| !is_secret(p.strip_prefix(&root).unwrap_or(p)))
 }
+/// The paths of all files, at most so many.
+pub fn names(root: &Path, most: usize) -> Vec<String> {
+    walk(root, root)
+        .take(most)
+        .map(|p| show(root, &p))
+        .collect()
+}
+/// Whether a file can start a program later, so that a change to it is always shown first.
+pub fn starts_programs(rel: &str) -> bool {
+    let low = rel.replace('\\', "/").to_lowercase();
+    let name = low.rsplit('/').next().unwrap_or("");
+    low.split('/').any(|p| p.starts_with('.') && p.len() > 1)
+        || [
+            "makefile",
+            "justfile",
+            "dockerfile",
+            "package.json",
+            "build.rs",
+            "setup.py",
+            "conftest.py",
+            "gemfile",
+            "rakefile",
+        ]
+        .contains(&name)
+        || [
+            ".sh",
+            ".bash",
+            ".zsh",
+            ".ps1",
+            ".bat",
+            ".cmd",
+            ".command",
+            ".gradle",
+            ".config.js",
+            ".config.ts",
+            ".config.mjs",
+        ]
+        .iter()
+        .any(|e| name.ends_with(e))
+}
 /// The text files under a path, without the ones with secrets.
 pub fn texts(root: &Path, at: &Path) -> impl Iterator<Item = (String, String)> {
     let r = root.to_path_buf();
     walk(root, at).filter_map(move |p| Some((show(&r, &p), text_file(&p)?)))
 }
-fn text_file(p: &Path) -> Option<String> {
+pub fn text_file(p: &Path) -> Option<String> {
     if std::fs::metadata(p).ok()?.len() > 1_000_000 {
         return None;
     }
@@ -371,11 +498,15 @@ fn swap(p: &Path, data: &[u8]) -> R<()> {
 }
 /// Takes a change back, unless the file was changed again since.
 pub fn undo(app: &S, user: &str, id: &str) -> R<String> {
-    let c = app.db.row("SELECT folder_id,path,after_hash,undone_at,before IS NULL AS \"created!b\" FROM checkpoints WHERE id=?1 AND user_id=?2", (id, user))?.ok_or_else(|| gone("change"))?;
+    let c = app.db.row("SELECT folder_id,path,after_hash,undone_at,before IS NULL AS \"created!b\",(SELECT worktree FROM runs WHERE id=run_id) AS worktree FROM checkpoints WHERE id=?1 AND user_id=?2", (id, user))?.ok_or_else(|| gone("change"))?;
     if !c["undone_at"].is_null() {
         return Err(bad("This change was already taken back."));
     }
-    let f = folder(app, user, &s(&c["folder_id"]))?;
+    let mut f = folder(app, user, &s(&c["folder_id"]))?;
+    if let Some(t) = c["worktree"].as_str() {
+        f.tree = Some(t.into());
+        f = again(app, user, &f)?;
+    }
     if !f.writable {
         return Err(bad("This folder is read only for agents."));
     }
@@ -432,6 +563,35 @@ pub async fn git(root: &Path, args: &[&str]) -> R<String> {
     .env("LC_ALL", "C")
     .stdin(Stdio::null())
     .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        // Git cannot start there without these, and line ends follow the person's own setting.
+        for k in ["SystemRoot", "TEMP", "TMP"] {
+            if let Ok(v) = std::env::var(k) {
+                c.env(k, v);
+            }
+        }
+        static ENDS: tokio::sync::OnceCell<String> = tokio::sync::OnceCell::const_new();
+        let ends = ENDS
+            .get_or_init(|| async {
+                let mut g = tokio::process::Command::new("git");
+                g.args(["config", "--get", "core.autocrlf"])
+                    .stdin(Stdio::null());
+                no_window(&mut g);
+                let o = g
+                    .output()
+                    .await
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+                o.ok()
+                    .filter(|o| ["true", "input"].contains(&o.as_str()))
+                    .unwrap_or_else(|| "false".into())
+            })
+            .await;
+        c.env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "core.autocrlf")
+            .env("GIT_CONFIG_VALUE_0", ends);
+    }
+    no_window(&mut c);
     let o = tokio::time::timeout(Duration::from_secs(30), c.output())
         .await
         .map_err(|_| bad("git took too long."))??;
@@ -453,8 +613,8 @@ fn profile(root: &Path, data: &Path, network: bool) -> String {
                 .replace('"', "\\\"")
         )
     };
-    let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
-    let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| "/private/tmp".into());
+    let home = crate::app::home();
+    let tmp = real(std::env::temp_dir()).unwrap_or_else(|_| "/private/tmp".into());
     let mut out = format!(
         "(version 1)(allow default)(deny file-write*)(allow file-write* (subpath {}) (subpath {}) (subpath \"/private/tmp\") (subpath \"/dev\"))",
         q(root),
@@ -465,7 +625,7 @@ fn profile(root: &Path, data: &Path, network: bool) -> String {
     }
     out.push_str(&format!(
         "(deny file-read* (subpath {}))",
-        q(&std::fs::canonicalize(data).unwrap_or(data.into()))
+        q(&real(data).unwrap_or(data.into()))
     ));
     if !network {
         out.push_str("(deny network*)");
@@ -482,15 +642,14 @@ pub async fn run_command(root: &Path, data: &Path, a: &Value) -> R<String> {
     }
     let args: Vec<String> = a["args"].as_array().into_iter().flatten().map(s).collect();
     let limit = a["timeout_seconds"].as_u64().unwrap_or(120).clamp(1, 600);
-    let sandbox = Path::new("/usr/bin/sandbox-exec");
-    let mut c = if sandbox.exists() {
-        let mut c = tokio::process::Command::new(sandbox);
+    let mut c = if sandboxed() {
+        let mut c = tokio::process::Command::new("/usr/bin/sandbox-exec");
         c.arg("-p")
             .arg(profile(root, data, a["network"] == true))
             .arg(program);
         c
     } else {
-        tokio::process::Command::new(program)
+        tokio::process::Command::new(self::program(program))
     };
     c.args(&args)
         .current_dir(root)
@@ -498,9 +657,11 @@ pub async fn run_command(root: &Path, data: &Path, a: &Value) -> R<String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
         .kill_on_drop(true);
-    for k in ["PATH", "HOME", "LANG", "TMPDIR", "USER"] {
+    #[cfg(unix)]
+    c.process_group(0);
+    no_window(&mut c);
+    for k in ENV {
         if let Ok(v) = std::env::var(k) {
             c.env(k, v);
         }
@@ -512,6 +673,16 @@ pub async fn run_command(root: &Path, data: &Path, a: &Value) -> R<String> {
     struct Group(i32);
     impl Drop for Group {
         fn drop(&mut self) {
+            #[cfg(windows)]
+            if self.0 > 1 {
+                let _ = std::process::Command::new("taskkill")
+                    .args(["/T", "/F", "/PID", &self.0.to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn();
+            }
+            #[cfg(unix)]
             if self.0 > 1 {
                 unsafe {
                     libc::kill(-self.0, libc::SIGKILL);
@@ -561,7 +732,7 @@ pub async fn run_command(root: &Path, data: &Path, a: &Value) -> R<String> {
 }
 
 /// Strips diff sections for files matched by `is_secret`.
-fn filter_diff_secrets(diff: &str) -> String {
+pub fn filter_diff_secrets(diff: &str) -> String {
     let mut out = String::new();
     let mut keep = true;
     for line in diff.split_inclusive('\n') {
@@ -786,7 +957,7 @@ mod tests {
     fn dir() -> PathBuf {
         let d = std::env::temp_dir().join(format!("eminent-test-{}", new_id()));
         std::fs::create_dir_all(d.join("src")).unwrap();
-        std::fs::canonicalize(d).unwrap()
+        real(d).unwrap()
     }
     #[test]
     fn paths_stay_inside() {

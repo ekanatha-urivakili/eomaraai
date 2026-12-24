@@ -76,12 +76,13 @@ async fn connect(app: &S, p: &Value) -> R<RunningService<RoleClient, ()>> {
             if words.is_empty() || words[0].is_empty() {
                 return Err(bad("This server has no command."));
             }
-            let mut cmd = tokio::process::Command::new(words.remove(0));
+            let mut cmd = tokio::process::Command::new(crate::tools::program(&words.remove(0)));
+            crate::tools::no_window(&mut cmd);
             cmd.args(words)
                 .env_clear()
                 .stderr(Stdio::null())
                 .kill_on_drop(true);
-            for k in ["PATH", "HOME", "LANG", "TMPDIR", "USER"] {
+            for k in crate::tools::ENV {
                 if let Ok(v) = std::env::var(k) {
                     cmd.env(k, v);
                 }
