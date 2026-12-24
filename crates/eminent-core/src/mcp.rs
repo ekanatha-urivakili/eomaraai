@@ -471,6 +471,7 @@ pub async fn patch(
     Ok(Json(json!({ "plugin": plugin(&app, &u.id, &id)? })))
 }
 pub async fn delete(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
+    u.admin()?;
     if plugin(&app, &u.id, &id)?["transport"] == "builtin" {
         return Err(bad("Buffer stays in the list. Disconnect it instead."));
     }

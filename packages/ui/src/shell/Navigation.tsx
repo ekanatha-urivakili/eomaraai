@@ -28,7 +28,8 @@ const useTab = () => routeOf(useStore(app, (s) => s.path)).tab;
 
 /** Floats over the content on a phone. It gets smaller while the content moves down, as in iOS 26. */
 export function TabBar() {
-  const current = useTab();
+  const path = useStore(app, (s) => s.path);
+  const current = routeOf(path).tab;
   const [small, setSmall] = useState(false);
   useEffect(() => {
     setSmall(false);
@@ -43,7 +44,7 @@ export function TabBar() {
     };
     document.addEventListener('scroll', onScroll, { capture: true, passive: true }); // scroll does not bubble
     return () => document.removeEventListener('scroll', onScroll, { capture: true });
-  }, [current]);
+  }, [path]);
   return <nav className={'tabbar' + (small ? ' small' : '')} aria-label="Main">{TABS.map((t) => <TabLink key={t} tab={t} current={current} />)}</nav>;
 }
 

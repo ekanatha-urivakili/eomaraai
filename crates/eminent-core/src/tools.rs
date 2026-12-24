@@ -477,6 +477,9 @@ pub async fn run_command(root: &Path, data: &Path, a: &Value) -> R<String> {
         .as_str()
         .filter(|p| !p.trim().is_empty())
         .ok_or_else(|| bad("program is missing."))?;
+    if program.starts_with('-') {
+        return Err(bad("program cannot start with '-'."));
+    }
     let args: Vec<String> = a["args"].as_array().into_iter().flatten().map(s).collect();
     let limit = a["timeout_seconds"].as_u64().unwrap_or(120).clamp(1, 600);
     let sandbox = Path::new("/usr/bin/sandbox-exec");
@@ -557,6 +560,24 @@ pub async fn run_command(root: &Path, data: &Path, a: &Value) -> R<String> {
     ))
 }
 
+/// Strips diff sections for files matched by `is_secret`.
+fn filter_diff_secrets(diff: &str) -> String {
+    let mut out = String::new();
+    let mut keep = true;
+    for line in diff.split_inclusive('\n') {
+        if let Some(rest) = line.strip_prefix("diff --git ") {
+            let mut parts = rest.trim().splitn(2, " b/");
+            let a = parts.next().unwrap_or("").trim_start_matches("a/");
+            let b = parts.next().unwrap_or(a);
+            keep = !is_secret(Path::new(a)) && !is_secret(Path::new(b));
+        }
+        if keep {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
 /// Runs a tool that only reads.
 pub async fn read_tool(f: &Folder, tool: &str, a: &Value) -> R<String> {
     let root = f.root.clone();
@@ -590,6 +611,7 @@ pub async fn read_tool(f: &Folder, tool: &str, a: &Value) -> R<String> {
                 ":(exclude,glob)**/*.key",
             ]);
             let d = git(&root, &args).await?;
+            let d = filter_diff_secrets(&d);
             Ok(if d.is_empty() {
                 "There are no changes.".into()
             } else {
@@ -856,5 +878,13 @@ mod tests {
                 .contains("a.rs")
         );
         std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn git_diff_strips_all_secret_files() {
+        let diff = "diff --git a/src/app.rs b/src/app.rs\n+ok\ndiff --git a/secrets.json b/secrets.json\n+api_key=123\ndiff --git a/config/credentials.json b/config/credentials.json\n+secret\ndiff --git a/README.md b/README.md\n+hello\n";
+        let clean = filter_diff_secrets(diff);
+        assert!(clean.contains("src/app.rs") && clean.contains("README.md"));
+        assert!(!clean.contains("secrets.json") && !clean.contains("api_key=123"));
+        assert!(!clean.contains("credentials.json") && !clean.contains("+secret"));
     }
 }

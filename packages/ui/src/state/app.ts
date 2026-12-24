@@ -202,8 +202,9 @@ export function modelCan(model: string, what: string): boolean {
 }
 
 export async function refreshModels(): Promise<void> {
+  const user = app.get().user?.id;
   const models = await api<ModelList>('/api/models').catch(() => null);
-  if (models) app.set({ models });
+  if (models && app.get().user?.id === user) app.set({ models });
 }
 
 // ---- Chats ----
@@ -218,9 +219,11 @@ export async function loadConvs(archived: boolean): Promise<Conversation[]> {
   }
 }
 export async function refreshConvs(): Promise<void> {
+  const user = app.get().user?.id;
   const writing = new Set(app.get().convs?.filter((c) => c.generating).map((c) => c.id));
   try {
     const convs = await loadConvs(false);
+    if (app.get().user?.id !== user) return;
     app.set({ convs });
     const open = routeOf(app.get().path).chat;
     const done = convs.filter((c) => writing.has(c.id) && !c.generating && c.id !== open);
@@ -269,7 +272,11 @@ export const searchMessages = async (q: string) => (await api<{ results: SearchH
 // ---- Projects ----
 
 export async function refreshProjects(): Promise<void> {
-  try { app.set({ projects: (await api<{ projects: Project[] | null }>('/api/projects')).projects ?? [] }); }
+  const user = app.get().user?.id;
+  try {
+    const projects = (await api<{ projects: Project[] | null }>('/api/projects')).projects ?? [];
+    if (app.get().user?.id === user) app.set({ projects });
+  }
   catch (err) { if (app.get().phase === 'ready') toast('Could not load projects: ' + messageOf(err)); }
 }
 export async function saveProject(values: Omit<Project, 'id'>, project?: Project): Promise<Project> {
@@ -290,8 +297,9 @@ export function deleteProject(project: Project): void {
 
 /** Posting needs Buffer to be connected, switched on, and set to ask. The gateway checks it again. */
 export async function refreshPlugins(): Promise<void> {
+  const user = app.get().user?.id;
   const list = (await api<{ plugins: Plugin[] | null }>('/api/plugins').catch(() => null))?.plugins;
-  if (list) app.set({ canPost: list.some((p) => p.config.slug === 'buffer' && p.connected && p.enabled && p.policy_profile === 'ask') });
+  if (list && app.get().user?.id === user) app.set({ canPost: list.some((p) => p.config.slug === 'buffer' && p.connected && p.enabled && p.policy_profile === 'ask') });
 }
 
 // ---- Session ----

@@ -381,10 +381,11 @@ export const GUIDE_ITEMS: GuideItem[] = [
     steps: [
       'Security: add a passkey (Touch ID) or codes of an authenticator app in More → Security, and save the recovery codes.',
       'Mac Dock: open http://localhost:5310/app/ in Safari (File → Add to Dock) or Chrome (install icon in the address bar).',
-      'The engine listens only on this Mac. For a phone it needs a private https address in front, such as Tailscale Serve, and that host name in EMINENT_HOSTS.',
+      'The engine listens only on this Mac. For a phone, a script makes an https address on your Wi-Fi, or a Cloudflare Tunnel leads to the app from anywhere. The steps are in docs/PHONE.md.',
       'Backup: stop the engine and copy the folder ~/.local/share/eminent. It holds everything, also the key that opens stored API keys.',
     ],
     examples: [
+      { label: 'Phone on your own Wi-Fi', kind: 'shell', text: 'bash scripts/https.sh\n./start.sh' },
       { label: 'Phone, through your own Tailscale network', kind: 'shell', text: 'tailscale serve --bg 5310\nEMINENT_HOSTS=your-mac.your-network.ts.net ./start.sh' },
       { label: 'Check the engine', kind: 'shell', text: './target/release/eminent status' },
     ],
@@ -467,8 +468,8 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'iphone-options',
     q: 'How can I use the app on my iPhone?',
-    a: 'The engine listens only on this Mac. Put a private https address in front, for example with Tailscale Serve, and name it in EMINENT_HOSTS. The Mac has to be awake, because the models, chats and files stay on it.',
-    tags: ['iphone', 'phone', 'mobile', 'https', 'remote', 'tailscale'],
+    a: 'At home, run bash scripts/https.sh on the Mac and install the certificate it makes on the iPhone. Away from home, use a Cloudflare Tunnel with scripts/tunnel.sh, or Tailscale Serve. docs/PHONE.md has every step. New accounts need the setup token from keys.env. The Mac has to be awake, because the models, chats and files stay on it.',
+    tags: ['iphone', 'phone', 'mobile', 'https', 'remote', 'tailscale', 'tunnel', 'cloudflare'],
   },
   {
     id: 'pwa-offline',

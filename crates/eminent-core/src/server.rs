@@ -225,7 +225,11 @@ async fn guard(State(app): State<S>, req: Request, next: Next) -> Response {
     let https = req
         .headers()
         .get(header::ORIGIN)
-        .is_some_and(|o| o.as_bytes().starts_with(b"https://"));
+        .is_some_and(|o| o.as_bytes().starts_with(b"https://"))
+        || req
+            .extensions()
+            .get::<axum::extract::ConnectInfo<crate::lan::Peer>>()
+            .is_some();
     let from = guessing(&req).then(|| caller(&app, &req)).flatten();
     if let Some(f) = &from
         && let Err(e) = app.limits.check_at(f)
@@ -239,11 +243,28 @@ async fn guard(State(app): State<S>, req: Request, next: Next) -> Response {
         app.limits.failed(f);
     }
     let h = r.headers_mut();
-    if https
-        && let Some(c) = h.get(header::SET_COOKIE)
-        && let Ok(c) = HeaderValue::from_bytes(&[c.as_bytes(), b"; Secure"].concat())
-    {
-        h.insert(header::SET_COOKIE, c);
+    if https {
+        let cookies: Vec<HeaderValue> = h
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|c| {
+                if c.as_bytes()
+                    .windows(8)
+                    .any(|w| w.eq_ignore_ascii_case(b"; secure"))
+                {
+                    c.clone()
+                } else {
+                    HeaderValue::from_bytes(&[c.as_bytes(), b"; Secure"].concat())
+                        .unwrap_or_else(|_| c.clone())
+                }
+            })
+            .collect();
+        if !cookies.is_empty() {
+            h.remove(header::SET_COOKIE);
+            for c in cookies {
+                h.append(header::SET_COOKIE, c);
+            }
+        }
     }
     for (k, v) in [
         ("x-content-type-options", "nosniff"),

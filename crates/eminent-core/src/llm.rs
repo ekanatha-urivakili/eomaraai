@@ -538,7 +538,17 @@ impl Llm {
         if let Ok(m) = self.info(&self.default_model).await {
             return Ok(m);
         }
-        self.models().await.into_iter().next().ok_or_else(|| ApiError::new(503, "There is no model yet. Start Ollama and pull one, or add a key for Claude, OpenAI or Gemini in Settings."))
+        // A key alone never moves a local chat to a cloud: fall back only to local Ollama models.
+        self.list("ollama")
+            .await
+            .ok()
+            .and_then(|l| l.into_iter().next())
+            .ok_or_else(|| {
+                ApiError::new(
+                    503,
+                    "There is no local model yet. Start Ollama and pull one, or choose a cloud model explicitly.",
+                )
+            })
     }
     pub async fn up(&self) -> bool {
         self.get(
@@ -1009,6 +1019,9 @@ impl Parser {
                 .sum();
             }
             "content_block_start" => {
+                if i >= 256 {
+                    return Ok(());
+                }
                 while self.blocks.len() <= i {
                     self.blocks.push(Value::Null);
                     self.partial.push(String::new());
@@ -1275,5 +1288,20 @@ mod tests {
         assert_eq!(split("x/flux2-klein:4b").0, "ollama");
         assert!(check_base("http://127.0.0.1:1234/v1").is_ok());
         assert!(check_base("http://example.com/v1").is_err());
+    }
+    #[test]
+    fn claude_ignores_huge_block_index() {
+        let r = feed(
+            "anthropic",
+            &[
+                r#"data: {"type":"content_block_start","index":99999999,"content_block":{"type":"text","text":""}}"#,
+                r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+                r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}"#,
+                r#"data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"#,
+                r#"data: {"type":"message_stop"}"#,
+            ],
+        )
+        .unwrap();
+        assert_eq!(r.text, "ok");
     }
 }

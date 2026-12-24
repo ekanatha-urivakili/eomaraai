@@ -935,7 +935,11 @@ pub async fn events(
             _ => {
                 let (n, snap) = g.snapshot();
                 // The end is sent as an event of its own, because the page waits for it.
-                let n = if g.ended() { n - 1 } else { n };
+                let n = if snap["status"] != "running" {
+                    n.saturating_sub(1)
+                } else {
+                    n
+                };
                 yield Ok::<_, Infallible>(Event::default().id(n.to_string()).event("snapshot").data(snap.to_string()));
                 n
             }

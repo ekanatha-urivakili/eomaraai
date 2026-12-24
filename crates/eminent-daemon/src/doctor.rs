@@ -229,7 +229,7 @@ async fn media(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
         r.say(
             Is::Off,
             "Pictures",
-            "are not set up. The picture engine is not installed",
+            "are not set up. To add them: bash scripts/engines.sh flux",
         );
     } else {
         r.say(Is::Good, "Pictures", &names.join(", "));
@@ -242,7 +242,7 @@ async fn media(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
         if video {
             "are ready"
         } else {
-            "are not set up. The video model is not installed"
+            "are not set up. To add them: bash scripts/engines.sh video"
         },
     );
     r.say(
@@ -251,13 +251,17 @@ async fn media(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
         if voice {
             "is ready"
         } else {
-            "is not set up. whisper.cpp or its model is not installed"
+            "is not set up. To add it: bash scripts/engines.sh voice"
         },
     );
 }
 fn phone(r: &mut Report, cfg: &Config) {
     match &cfg.lan {
-        None => r.say(Is::Off, "Phone at home", "is off"),
+        None => r.say(
+            Is::Off,
+            "Phone at home",
+            "is off. To use it: bash scripts/https.sh",
+        ),
         Some(l) => {
             let crt: PathBuf = cfg.data.join("tls/server.crt");
             let lasts = works(
@@ -275,16 +279,36 @@ fn phone(r: &mut Report, cfg: &Config) {
                 lasts,
                 "Phone at home",
                 &format!("https://{}:{}/app/", l.name, l.port),
-                "the certificate is missing or runs out within a week",
+                "the certificate is missing or runs out within a week. Run: bash scripts/https.sh renew",
             );
         }
     }
-    if let Some(name) = &cfg.tunnel {
-        r.say(
-            Is::Good,
+    match &cfg.tunnel {
+        None => r.say(
+            Is::Off,
             "Tunnel",
-            &format!("https://{name}/app/ may be used"),
-        );
+            "is off. To use the app away from home, see docs/PHONE.md",
+        ),
+        Some(name) => {
+            let up = works(
+                "docker",
+                &[
+                    "exec",
+                    "eomaraai-cloudflared-1",
+                    "cloudflared",
+                    "tunnel",
+                    "--metrics",
+                    "127.0.0.1:20241",
+                    "ready",
+                ],
+            );
+            r.check(
+                up,
+                "Tunnel",
+                &format!("https://{name}/app/"),
+                "is not connected. Run: bash scripts/tunnel.sh start",
+            );
+        }
     }
     if (cfg.lan.is_some() || cfg.tunnel.is_some()) && cfg.setup_token.is_none() {
         r.say(

@@ -12,7 +12,11 @@ export function followStream(url: string, on: StreamHandlers, open: (url: string
   const close = () => { live = false; source.close(); };
   const end = (outcome: Outcome) => { if (!live) return; close(); on.end(outcome, reply); };
   const listen = (name: string, fn: (data: Record<string, unknown>) => void) =>
-    source.addEventListener(name, (e) => { if (live) fn(JSON.parse((e as MessageEvent<string>).data)); });
+    source.addEventListener(name, (e) => {
+      if (!live) return;
+      try { fn(JSON.parse((e as MessageEvent<string>).data)); }
+      catch { reply.error = 'Received malformed stream data.'; end('error'); }
+    });
   const text = (v: unknown) => (typeof v === 'string' ? v : '');
   const inner = (e: Record<string, unknown>) => (e.data ?? {}) as Record<string, unknown>;
   const saved = (d: Record<string, unknown>) => { reply.savedId = text((d.saved as Record<string, unknown> | undefined)?.message_id); };
@@ -31,7 +35,11 @@ export function followStream(url: string, on: StreamHandlers, open: (url: string
   // The gateway sends "error" events with data. The browser uses the same name, without data, for the connection.
   source.addEventListener('error', (e) => {
     const data = (e as MessageEvent<string>).data;
-    if (data) { const d = inner(JSON.parse(data)); reply.error = text(d.error) || 'The reply failed.'; saved(d); end('error'); }
+    if (data) {
+      try { const d = inner(JSON.parse(data)); reply.error = text(d.error) || 'The reply failed.'; saved(d); }
+      catch { reply.error = 'The reply failed.'; }
+      end('error');
+    }
     else if (source.readyState === 2) end('lost');
   });
   return close;

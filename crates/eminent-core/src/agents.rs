@@ -638,6 +638,20 @@ async fn act(
     {
         return refuse(e.msg);
     }
+    // Re-read folder permissions from the database so revocations take effect immediately.
+    let fresh_folder = if let Some(orig) = f {
+        let current = match tools::folder(app, user, &orig.id) {
+            Ok(cur) => cur,
+            Err(e) => return refuse(e.msg),
+        };
+        if let Err(e) = check_cloud(Some(&current), model) {
+            return refuse(e.msg);
+        }
+        Some(current)
+    } else {
+        None
+    };
+    let f = fresh_folder.as_ref();
     // A change is worked out first, so that a bad one never reaches the person and a good one is shown as a diff.
     let mut plan = None;
     if change {
@@ -736,6 +750,23 @@ async fn act(
         }
         save("approved", None)?;
     }
+    // Re-verify folder permissions after any approval wait (which may last up to 30 minutes).
+    let live_folder = if let Some(orig) = f {
+        let current = match tools::folder(app, user, &orig.id) {
+            Ok(cur) => cur,
+            Err(e) => return refuse(e.msg),
+        };
+        if let Err(e) = check_cloud(Some(&current), model) {
+            return refuse(e.msg);
+        }
+        if change && !current.writable {
+            return refuse("This folder is read only for agents.".into());
+        }
+        Some(current)
+    } else {
+        None
+    };
+    let f = live_folder.as_ref();
     set(app, id, "executing");
     let decision = if tools::asks(&call.name).is_some()
         || forced
@@ -865,7 +896,7 @@ pub async fn folder_new(State(app): State<S>, u: User, b: Body) -> R<Response> {
     }
     let data = std::fs::canonicalize(&app.cfg.data).unwrap_or(app.cfg.data.clone());
     if home().starts_with(&at)
-        || at == home().join("Library")
+        || at.starts_with(home().join("Library"))
         || tools::is_secret(at.strip_prefix(home()).unwrap_or(&at))
         || data.starts_with(&at)
         || at.starts_with(&data)
@@ -924,10 +955,13 @@ pub async fn folder_delete(
     Path(id): Path<String>,
 ) -> R<Json<Value>> {
     u.admin()?;
-    app.db.exec(
+    if app.db.exec(
         "DELETE FROM folders WHERE id=?1 AND user_id=?2",
         (id, &u.id),
-    )?;
+    )? == 0
+    {
+        return Err(gone("folder"));
+    }
     Ok(Json(json!({ "ok": true })))
 }
 pub async fn checkpoints(

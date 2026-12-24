@@ -253,6 +253,10 @@ pub async fn start(
     }
     let (state, verifier) = (token(), token());
     let mut url = Url::parse(&page).map_err(|_| down("address"))?;
+    let ep_url = Url::parse(&endpoint).map_err(|_| down("address"))?;
+    if !local(&ep_url) && (url.scheme() != "https" || local(&url)) {
+        return Err(down("address"));
+    }
     url.query_pairs_mut()
         .append_pair("response_type", "code")
         .append_pair("client_id", &id_there)

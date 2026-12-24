@@ -45,7 +45,8 @@ Provider keys come from the environment, from `~/.local/share/eminent/keys.env`,
 ## Known limits
 
 - Mailpit has no password. Only this computer can open it, but every program here can read the mail in it, and that includes links for a new password.
-- `EMINENT_LAN_URL` opens the app to the whole network over https. It is off, and it was never tried.
+- `scripts/https.sh` opens the sign-in page to every device on your network. It is off until you run it. New accounts then need the setup token. The certificate authority can sign only for the name of this Mac. `ca.key` next to it is secret.
+- A Cloudflare Tunnel puts the app on the internet, and Cloudflare can read the traffic. Protect the address with Cloudflare Access first. Its container can reach other programs on this Mac too, so whoever controls your Cloudflare account could point the tunnel at them.
 - `CF-Connecting-IP` is trusted only for the host in `EMINENT_TUNNEL_URL`. Do not set that name without a tunnel in front.
 - An approved command can still read most of your files. The sandbox uses `sandbox-exec`, which Apple calls deprecated, and there is none on other systems.
 - Tool servers that you add run with your rights, without the sandbox.
