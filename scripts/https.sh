@@ -19,12 +19,14 @@ NEW_KEY=(-newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:
 say() { [ "${MODE}" = renew ] || echo "$@"; }
 
 phone_steps() {
+  local ca # a certificate from before the app was renamed has the earlier name, and the iPhone shows that one
+  ca="$(openssl x509 -in "$DIR/ca.crt" -noout -subject -nameopt multiline | sed -n 's/^ *commonName *= *//p')"
   cat <<TEXT
 
 On the iPhone, on the same Wi-Fi:
   1. Send yourself the file $DIR/ca.crt with AirDrop and accept it. It holds no secret.
-  2. Settings → General → VPN & Device Management → Eomara AI Rust CA → Install.
-  3. Settings → General → About → Certificate Trust Settings → turn on Eomara AI Rust CA.
+  2. Settings → General → VPN & Device Management → $ca → Install.
+  3. Settings → General → About → Certificate Trust Settings → turn on $ca.
   4. Open $(key_get EOMARA_LAN_URL)/app/ in Safari, tap Share, then Add to Home Screen.
 TEXT
   if [ "$(uname -s)" = Darwin ] && [ -t 1 ]; then open -R "$DIR/ca.crt" || true; fi

@@ -25,6 +25,7 @@ Read this first when work resumes. Update it after each step.
 ## Logo and icons
 
 - 24 Dec 2026, logo: the orbit mark replaces the star in the web app, the PWA, the VS Code extension and the desktop app. All pictures are drawn by `packages/ui/e2e/icons.mjs`; change the shapes there and run it.
+- 24 Dec 2026, sign-in and phone: one `Logo` component on every screen before the sign-in, in the sidebar and on shared chats. The https port sends plain http on to the right address and logs `lan_refused`. `start.sh` names the old engine that holds the port. Not tried with a real iPhone yet.
 
 ## Not done or not testable
 

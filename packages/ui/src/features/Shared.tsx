@@ -3,6 +3,7 @@ import type { Shared as SharedChat } from '../api/types';
 import { readReply } from '../api/client';
 import { Markdown } from '../markdown/Markdown';
 import { Icon } from '../shell/Icon';
+import { Logo } from '../shell/Logo';
 
 /** The frozen copy of a chat, for anyone with the link. It reads nothing else, and needs no account. */
 export function Shared({ token }: { token: string }) {
@@ -16,7 +17,7 @@ export function Shared({ token }: { token: string }) {
   return (
     <div className="shared">
       <main className="thread">
-        <header className="shared-head"><h1>{gone ? 'This link is not available' : copy ? copy.title || 'Shared chat' : 'Shared chat'}</h1>
+        <header className="shared-head"><Logo /><h1>{gone ? 'This link is not available' : copy ? copy.title || 'Shared chat' : 'Shared chat'}</h1>
           <p className="muted small">{gone ? 'The owner may have stopped sharing it, or this device cannot reach the app.' : copy ? 'A copy made on ' + new Date(copy.created_at).toLocaleString() + '. Later messages are not in it.' : 'Loading…'}</p></header>
         {copy?.messages.map((m, i) => (
           <article key={i} className={'msg ' + (m.role === 'user' ? 'user' : 'assistant')} aria-label={m.role === 'user' ? 'Question' : 'Eomara AI'}>

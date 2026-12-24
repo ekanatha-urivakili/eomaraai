@@ -25,6 +25,8 @@ The Mac has to be awake and running the app. Chats, pictures and models stay on 
 2. Send `~/.local/share/eomara/tls/ca.crt` to the iPhone with AirDrop. The script shows it in Finder. Send only this file: `ca.key` next to it is secret.
 3. On the iPhone, open **Settings → General → VPN & Device Management**, choose **Eomara AI Rust CA** and tap **Install**.
 4. Open **Settings → General → About → Certificate Trust Settings** and turn on **Eomara AI Rust CA**. Without this step Safari says that the connection is not private.
+
+   A certificate from before December 2026 is called **EminentAI Rust CA**. It still works. `bash scripts/https.sh phone` prints the name that yours has.
 5. On the same Wi-Fi, open the address in Safari. Tap **Share → Add to Home Screen**, keep **Open as Web App** on, and tap **Add**.
 6. Open the new icon and sign in. The installed app has its own session.
 
@@ -75,6 +77,9 @@ To stop, run `bash scripts/tunnel.sh off` and delete the tunnel in the dashboard
 | What you see | What to do |
 | --- | --- |
 | "This connection is not private" | Do step 4 of the certificate setup. |
+| Safari cannot open the page, or the connection was lost | Type the whole address, with `https://` and with the name of the Mac, not its IP address. |
+| It still does not open | Look under More, Logs on the Mac. `lan_refused` means that the phone reached the Mac but did not accept the certificate: do steps 3 and 4 again. No such line means that the phone does not reach the Mac: check the Wi-Fi, a VPN and the firewall, as below. |
+| The Home Screen icon is still the old one | iOS keeps the picture from the day you added it. Remove the icon and add it again. |
 | Safari cannot find the server | Use the same Wi-Fi and turn off a VPN. Guest networks often block devices from each other. |
 | The page loads on the Mac but not on the phone | Allow `eomara` in **System Settings → Network → Firewall**. |
 | Error 1033 from Cloudflare | The Mac is not connected. Wake it and run `./start.sh`. **Networking → Tunnels** shows the status. Some networks block the outgoing port 7844. |

@@ -16,6 +16,7 @@ import { chat } from '../state/chat';
 import { useStore } from '../state/store';
 import { Dialogs } from './Dialogs';
 import { later } from './later';
+import { Logo } from './Logo';
 import { Sidebar, TabBar } from './Navigation';
 
 // Seldom opened, so they do not make the start slower.
@@ -95,10 +96,10 @@ function Waiting({ phase }: { phase: 'starting' | 'unreachable' | 'no-accounts' 
     const timer = setInterval(() => { if (!document.hidden) void start(); }, 5000);
     return () => clearInterval(timer);
   }, [phase]);
-  if (phase === 'starting') return <div className="waiting" aria-busy="true"><span className="spinner" role="img" aria-label="Starting" /></div>;
+  if (phase === 'starting') return <div className="waiting" aria-busy="true"><Logo /><span className="spinner" role="img" aria-label="Starting" /></div>;
   return (
     <main className="waiting">
-      <div className="logo" role="img" aria-label="Eomara AI Agent" />
+      <Logo />
       {phase === 'unreachable' ? <>
         <h1>Your Mac cannot be reached</h1>
         <p>Eomara AI runs on your Mac. Check that it is awake, that the app is started, and that this device is online. This page connects by itself.</p>

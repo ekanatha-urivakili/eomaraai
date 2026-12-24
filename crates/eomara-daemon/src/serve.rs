@@ -80,8 +80,12 @@ async fn serve() -> Result<(), String> {
     }
     if let Some(at) = app.cfg.lan.clone() {
         // The app on this computer has to work also when the network part does not.
-        match eomara_core::lan::Lan::open((at.bind, at.port).into(), &app.cfg.data.join("tls"))
-            .await
+        match eomara_core::lan::Lan::open(
+            (at.bind, at.port).into(),
+            &app.cfg.data.join("tls"),
+            &at.name,
+        )
+        .await
         {
             Ok(l) => {
                 tracing::info!(

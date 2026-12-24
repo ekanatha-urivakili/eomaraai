@@ -2134,7 +2134,7 @@ async fn phones_get_https_with_the_made_certificate() {
         });
     })
     .await;
-    let lan = eomara_core::lan::Lan::open(([127, 0, 0, 1], 0).into(), &tls)
+    let lan = eomara_core::lan::Lan::open(([127, 0, 0, 1], 0).into(), &tls, &name)
         .await
         .unwrap();
     let at = axum::serve::Listener::local_addr(&lan).unwrap();
@@ -2166,6 +2166,18 @@ async fn phones_get_https_with_the_made_certificate() {
             .ends_with("; Secure")
     );
     assert_eq!(r.status().as_u16(), 200);
+    // an address typed without https:// leads to the right one, whatever name the phone used
+    let typed = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let r = typed
+        .get(format!("http://{at}/app/more"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status().as_u16(), 307);
+    assert_eq!(r.headers()["location"], format!("{base}/app/more"));
     // a device that does not trust the authority refuses the certificate
     let stranger = reqwest::Client::builder()
         .resolve(&name, at)

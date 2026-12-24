@@ -27,6 +27,34 @@ test('signs up, chats, and finds the chat again', async ({ page }) => {
   await expect(page.getByRole('link', { name: /hello there/ }).filter({ visible: true })).toBeVisible();
 });
 
+test('every screen before the sign-in shows the logo of the theme', async ({ page }) => {
+  const logo = page.getByRole('img', { name: 'Eomara AI Agent' });
+  const shown = async (theme: string) => {
+    await expect(logo).toBeInViewport({ ratio: 1 });
+    const url = (await logo.evaluate((el) => getComputedStyle(el).backgroundImage)).slice(5, -2);
+    expect(url).toContain(`/app/icons/logo-${theme}.svg`);
+    // the picture itself, because a missing background is no error for the page
+    expect(await page.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); return i.naturalWidth > 0; }, url)).toBe(true);
+  };
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.goto('/app/');
+    await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
+    await shown(theme);
+    await page.getByRole('button', { name: 'Create an account' }).click();
+    await expect(page.getByRole('heading', { name: 'Create your account' })).toBeVisible();
+    await shown(theme);
+    await page.getByRole('button', { name: 'Back to sign in' }).click();
+    await page.getByRole('button', { name: 'Forgot password?' }).click();
+    await expect(page.getByRole('heading', { name: 'Reset your password' })).toBeVisible();
+    await shown(theme);
+    await page.goto('/app/reset#made-up');
+    await page.reload(); // only the part after # may have changed
+    await expect(page.getByRole('heading', { name: 'Choose a new password' })).toBeVisible();
+    await shown(theme);
+  }
+});
+
 test('answers again, switches versions, edits and deletes', async ({ page }) => {
   await signUp(page);
   await ask(page, 'first');
