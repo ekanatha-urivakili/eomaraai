@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { api, messageOf } from '../api/client';
 import type { Plugin } from '../api/types';
 import { Modal } from '../shell/Dialogs';
+import { SecretField } from '../shell/SecretField';
 import { toast } from '../state/app';
 import { saysNothing, type useSecured } from './Security';
 
@@ -25,15 +26,15 @@ export const words = (line: string) => [...line.matchAll(/"([^"]*)"|'([^']*)'|(\
 /** What a tool does when it has no permission of its own. The engine decides the same way. */
 export const byServer = (policy: string, reads: boolean) => policy === 'blocked' || (policy === 'read_only' && !reads) ? 'Block' : policy === 'ask' ? 'Ask' : 'Allow';
 
-function Secret({ label, value, required, change }: { label: string; value: string; required?: boolean; change(value: string): void }) {
-  return <label className="field">{label}<input className="input" type="password" autoComplete="off" required={required} value={value} onChange={(e) => change(e.target.value)} /></label>;
+function Secret({ label, what, value, required, change }: { label: string; what: string; value: string; required?: boolean; change(value: string): void }) {
+  return <SecretField label={label} what={what} autoComplete="off" required={required} value={value} onValue={change} />;
 }
 function OwnApp({ id, secret, required, change }: { id: string; secret: string; required?: boolean; change(patch: { client_id?: string; client_secret?: string }): void }) {
   return <>
     <p className="small">Give the app that you register this address to come back to:</p>
     <pre className="code-mini"><code>{backTo()}</code></pre>
     <label className="field">Client ID<input className="input" value={id} required={required} maxLength={500} autoCapitalize="none" autoComplete="off" spellCheck={false} onChange={(e) => change({ client_id: e.target.value })} /></label>
-    <Secret label="Client secret" value={secret} change={(client_secret) => change({ client_secret })} />
+    <Secret label="Client secret" what="secret" value={secret} change={(client_secret) => change({ client_secret })} />
   </>;
 }
 
@@ -68,7 +69,7 @@ export function Connect({ from, secured, onClose, onAdded }: { from: Suggested; 
         <p className="muted small">This app will contact:</p>
         <pre className="code-mini"><code>{endpoint}</code></pre>
         {from.needs && <p className="small">It needs {from.needs}.</p>}
-        {from.access === 'token' && <Secret label="Access token" value={form.token} required change={(token) => setForm({ ...form, token })} />}
+        {from.access === 'token' && <Secret label="Access token" what="token" value={form.token} required change={(token) => setForm({ ...form, token })} />}
         {from.access === 'own_app' && <OwnApp id={form.client_id} secret={form.client_secret} required change={(p) => setForm({ ...form, ...p })} />}
         {from.reading && <label className="row small"><input type="checkbox" checked={form.reading} onChange={(e) => setForm({ ...form, reading: e.target.checked })} />Only let it read</label>}
         <p className="muted small">{signsIn && `You sign in at ${from.name} in the browser. `}The server stays off until you have looked at its tools, and agents then ask before each call.</p>
@@ -129,10 +130,10 @@ export function ServerForm({ from, found, edit, secured, onClose, onSaved }: { f
         <label className="field">Description<input className="input" value={form.description} maxLength={300} onChange={(e) => set({ description: e.target.value })} /></label>
         {local ? <details open={open}><summary className="small">It needs a secret</summary>
           {vars.map((v, i) => <div key={i} className="pair"><label className="field">Name of the variable<input className="input" value={v.name} autoCapitalize="none" spellCheck={false} onChange={(e) => setVar(i, { name: e.target.value })} /></label>
-            <Secret label="Value" value={v.value} change={(value) => setVar(i, { value })} /></div>)}
+            <Secret label="Value" what="value" value={v.value} change={(value) => setVar(i, { value })} /></div>)}
           <button className="btn sm" type="button" onClick={() => setVars([...vars, { name: '', value: '' }])}>Another variable</button>
         </details> : <>
-          <details open={found && open}><summary className="small">It needs an access token</summary><Secret label="Access token" value={form.token} change={(token) => set({ token })} /></details>
+          <details open={found && open}><summary className="small">It needs an access token</summary><Secret label="Access token" what="token" value={form.token} change={(token) => set({ token })} /></details>
           <details open={!!edit?.config.client_id}><summary className="small">It needs an app that you registered</summary>
             <OwnApp id={form.client_id} secret={form.client_secret} change={set} />
             <label className="field">Scopes<input className="input" value={form.scope} maxLength={2000} autoCapitalize="none" spellCheck={false} placeholder="Empty: what the server asks for" onChange={(e) => set({ scope: e.target.value })} /></label>

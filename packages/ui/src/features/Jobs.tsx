@@ -3,6 +3,7 @@ import { api, messageOf } from '../api/client';
 import type { JobResult, JobRun, Jobs as State, JobSearch } from '../api/types';
 import { readAsDataURL, saveFile, shortDate } from '../lib/util';
 import { Icon } from '../shell/Icon';
+import { SecretField } from '../shell/SecretField';
 import { ask, toast } from '../state/app';
 import { Failure, SubPage, Switch } from './parts';
 
@@ -180,7 +181,7 @@ function Setup({ state, changed }: { state: State; changed(): Promise<unknown> }
         <div className="cell job-source"><Icon name="search" /><span className="cell-main"><b>Reed</b><small>{state.has_key ? 'Your key is stored, encrypted.' : state.can_keep_key ? <>Needs a free key from <a href="https://www.reed.co.uk/developers/jobseeker" target="_blank" rel="noopener noreferrer">reed.co.uk/developers</a>. Your job titles, skills and place are sent to Reed.</> : 'The engine cannot store a key.'}</small></span>
           {state.has_key ? <button className="btn sm" type="button" disabled={busy} onClick={() => ask({ title: 'Remove the key?', text: 'Reed is not searched any more. Jobs that were found stay.', ok: 'Remove', danger: true, run: async () => { await api('/api/jobs/reed-key', 'DELETE'); await changed(); } })}>Remove</button>
             : state.can_keep_key && <form className="row" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('/api/jobs/reed-key', 'PUT', { key }); setKey(''); return 'The key is stored'; }); }}>
-              <input className="input" type="password" autoComplete="off" aria-label="Reed key" placeholder="Key" value={key} onChange={(e) => setKey(e.target.value)} /><button className="btn" type="submit" disabled={busy || !key.trim()}>Add</button></form>}</div>
+              <SecretField label="Reed key" quietLabel what="key" autoComplete="off" placeholder="Key" value={key} onValue={setKey} /><button className="btn" type="submit" disabled={busy || !key.trim()}>Add</button></form>}</div>
         <button className="cell" type="button" disabled={busy} onClick={() => jobs.current?.click()}><Icon name="download" /><span className="cell-main"><b>Import jobs</b><small>A JSON file with a list of jobs, for example from Indeed. Each needs a title and a company.</small></span></button>
         <button className="cell" type="button" disabled={busy} onClick={() => cv.current?.click()}><Icon name="file" /><span className="cell-main"><b>{state.cv ? 'Your CV: ' + state.cv.name : 'Add your CV'}</b><small>{state.cv ? 'Choose another file to replace it. It is listed under Your data, where you can delete it.' : 'PDF, Word or text. Its words are compared with each job, here on this machine.'}</small></span></button>
       </div>

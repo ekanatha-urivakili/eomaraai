@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, messageOf } from '../api/client';
 import type { Provider, Providers } from '../api/types';
 import { Icon } from '../shell/Icon';
+import { SecretField } from '../shell/SecretField';
 import { app, ask, refreshModels, toast } from '../state/app';
 import { useStore } from '../state/store';
 import { LocalModels } from './LocalModels';
@@ -62,7 +63,7 @@ function ProviderCard({ provider: p, models, changed }: { provider: Provider; mo
     <form className="card stack" onSubmit={submit} aria-label={NAMES[p.name]}>
       <div className="row space-between wrap"><h3 className="card-title">{NAMES[p.name]}</h3><span className={'pill' + (p.has_key ? ' done' : '')}>{p.has_key ? `Key ends in ${p.tail}` : 'No key'}</span></div>
       {p.from_env ? <p className="muted small">The key comes from the environment of the engine. Change it there.</p> : <>
-        <label className="field">API key<input className="input" type="password" autoComplete="off" spellCheck={false} value={key} placeholder={p.has_key ? 'Paste a new key to replace it' : 'Paste your key'} onChange={(e) => setKey(e.target.value)} /></label>
+        <SecretField label="API key" what="key" autoComplete="off" value={key} onValue={setKey} placeholder={p.has_key ? 'Paste a new key to replace it' : 'Paste your key'} />
         <details><summary className="small">Another address</summary>
           <label className="field">Address<input className="input" type="url" value={base} placeholder={p.default_base_url} autoCapitalize="none" spellCheck={false} onChange={(e) => setBase(e.target.value)} /></label>
           <p className="muted small">For a compatible service. Leave it empty for the usual one. The key is sent to this address.</p>

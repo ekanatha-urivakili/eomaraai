@@ -45,6 +45,8 @@ const PATHS = {
   'speaker': <><path d="M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 010 7M19 5a10 10 0 010 14"/></>,
   'mail': <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M4 7l8 6 8-6"/></>,
   'work': <><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 012-2h2a2 2 0 012 2v2M3 12.5h18"/></>,
+  'eye': <><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></>,
+  'eye-off': <><path d="M9.9 5.24A9.7 9.7 0 0112 5c6.4 0 10 7 10 7a17 17 0 01-2.7 3.6M6.6 6.6A16.5 16.5 0 002 12s3.6 7 10 7a9.7 9.7 0 005.4-1.6M9.9 9.9a3 3 0 004.2 4.2M3 3l18 18"/></>,
   'arrow-up-right': <><path d="M7 17L17 7M9 7h8v8"/></>,
 } satisfies Record<string, ReactNode>;
 
