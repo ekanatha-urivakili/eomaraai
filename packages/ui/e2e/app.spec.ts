@@ -55,6 +55,35 @@ test('every screen before the sign-in shows the logo of the theme', async ({ pag
   }
 });
 
+test('what is typed as a password can be shown, and is hidden again when it is sent', async ({ page }) => {
+  await page.goto('/app/');
+  const field = page.getByLabel('Password', { exact: true });
+  const show = page.getByRole('button', { name: 'Show password' }), hide = page.getByRole('button', { name: 'Hide password' });
+  await page.getByLabel('Email').fill('nobody@example.com');
+  await field.fill('not the password');
+  await expect(field).toHaveAttribute('type', 'password');
+  await show.click();
+  await expect(field).toHaveAttribute('type', 'text');
+  await expect(field).toHaveValue('not the password');
+  await expect(field).toBeFocused();
+  await hide.click();
+  await expect(field).toHaveAttribute('type', 'password');
+  await show.click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByText('That email and password do not match.')).toBeVisible();
+  await expect(field).toHaveAttribute('type', 'password');
+
+  // each field has its own button
+  await page.getByRole('button', { name: 'Create an account' }).click();
+  await expect(show).toHaveCount(2);
+  await show.last().click();
+  await expect(page.getByLabel('Repeat the password')).toHaveAttribute('type', 'text');
+  await expect(field).toHaveAttribute('type', 'password');
+  await page.goto('/app/reset#made-up');
+  await page.reload();
+  await expect(show).toHaveCount(2);
+});
+
 test('answers again, switches versions, edits and deletes', async ({ page }) => {
   await signUp(page);
   await ask(page, 'first');

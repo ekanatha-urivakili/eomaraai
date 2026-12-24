@@ -102,6 +102,7 @@ test.describe('with replies that the test makes up', () => {
     await page.getByRole('button', { name: 'Set up an authenticator app' }).click();
     const dialog = page.getByRole('dialog');
     await dialog.getByLabel('Password').fill('password1');
+    await expect(dialog.getByRole('button', { name: 'Show password' })).toBeVisible();
     await dialog.getByRole('button', { name: 'Continue' }).click();
     await expect(dialog.getByRole('img', { name: 'QR code for the authenticator app' })).toBeVisible();
     await dialog.getByLabel('The code that the app shows').fill('000');
@@ -137,6 +138,9 @@ test('changes the password', async ({ page }) => {
   await page.getByLabel('Current password').fill('password1');
   await page.getByLabel('New password', { exact: true }).fill('password2');
   await page.getByLabel('Repeat the new password').fill('other');
+  await expect(page.getByRole('button', { name: 'Show password' })).toHaveCount(3);
+  await page.getByRole('button', { name: 'Show password' }).nth(1).click();
+  await expect(page.getByLabel('New password', { exact: true })).toHaveAttribute('type', 'text');
   await page.getByRole('button', { name: 'Change password' }).click();
   await expect(page.getByText('The new passwords do not match.')).toBeVisible();
   await page.getByLabel('Repeat the new password').fill('password2');
@@ -196,6 +200,8 @@ test('suggested tool servers fill in the form, and add nothing by themselves', a
   await page.getByRole('button', { name: 'Connect Slack' }).click();
   await expect(dialog).toContainText(new URL(page.url()).origin + '/app/connect/server');
   await expect(dialog.getByLabel('Client ID')).toHaveAttribute('required');
+  await dialog.getByRole('button', { name: 'Show secret' }).click();
+  await expect(dialog.getByLabel('Client secret')).toHaveAttribute('type', 'text');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('switch', { name: 'Use Slack' })).toHaveCount(0);
   // Servers of other apps are only offered, without the values of their secrets.
@@ -205,6 +211,8 @@ test('suggested tool servers fill in the form, and add nothing by themselves', a
   await fits(page);
   await page.getByRole('button', { name: 'Add Papers from Cursor' }).click();
   await expect(dialog.getByLabel('Name of the variable')).toHaveValue('PAPERS_TOKEN');
+  await dialog.getByRole('button', { name: 'Show value' }).click();
+  await expect(dialog.getByLabel('Value')).toHaveAttribute('type', 'text');
   await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeDisabled();
   await dialog.getByLabel('Command').fill('npx -y papers@1.0.0');
   await expect(dialog.getByRole('button', { name: 'Add', exact: true })).toBeEnabled();
@@ -286,6 +294,8 @@ test('models and keys: a key that is wrong is not hidden, and never shown again'
   await card.getByText('Another address').click();
   await card.getByLabel('Address').fill(process.env.E2E_MODEL + '/v1');
   await card.getByLabel('API key').fill('test-key-for-the-fake-9876');
+  await card.getByRole('button', { name: 'Show key' }).click();
+  await expect(card.getByLabel('API key')).toHaveAttribute('type', 'text');
   await card.getByRole('button', { name: 'Save and check' }).click();
   await expect(card).toContainText('1 models are available');
   await expect(card).toContainText('Key ends in 9876');
@@ -359,6 +369,8 @@ test('jobs: imports, sorts by the rules, and keeps what was marked', async ({ pa
 
   await choose(page, 'Your search');
   await page.getByLabel('Reed key').fill('a-key');
+  await page.getByRole('button', { name: 'Show key' }).click();
+  await expect(page.getByLabel('Reed key')).toHaveAttribute('type', 'text');
   await page.getByRole('button', { name: 'Add', exact: true }).click();
   await expect(page.getByText('Your key is stored, encrypted.')).toBeVisible();
   await page.getByRole('button', { name: 'Remove' }).click();
