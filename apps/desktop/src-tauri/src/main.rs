@@ -370,14 +370,14 @@ fn main() {
             window(h, works, !quiet)?;
             let open = MenuItem::with_id(h, "open", "Open Eomara AI", true, None::<&str>)?;
             let quit = MenuItem::with_id(h, "quit", "Quit", true, None::<&str>)?;
-            TrayIconBuilder::with_id("main")
-                // The menu bar of macOS gives a template its colour, light or dark. The tray of Windows shows the app icon.
-                .icon(if cfg!(target_os = "macos") {
-                    tauri::include_image!("icons/tray.png")
-                } else {
-                    app.default_window_icon().expect("icon").clone()
-                })
-                .icon_as_template(cfg!(target_os = "macos"))
+            // The menu bar of macOS gives a template its colour, light or dark. The tray of Windows shows the app icon.
+            let icon = TrayIconBuilder::with_id("main");
+            let icon = if cfg!(target_os = "macos") {
+                icon.icon_templated(tauri::include_image!("icons/tray.png"))
+            } else {
+                icon.icon(app.default_window_icon().expect("icon").clone())
+            };
+            icon
                 .tooltip("Eomara AI")
                 .menu(&Menu::with_items(h, &[&open, &quit])?)
                 .on_menu_event(|app, e| match e.id().as_ref() {
