@@ -1894,6 +1894,76 @@ async fn a_permission_holds_only_for_the_tool_that_the_owner_saw() {
     }
 }
 
+/// Adds a tool server that wants a sign-in, and gives the path for that.
+async fn guarded(t: &T, name: &str, at: &str) -> String {
+    let p = t.ok("POST", "/api/plugins", json!({ "name": name, "transport": "streamable_http", "config": { "endpoint": format!("{at}/mcp") } })).await;
+    format!(
+        "/api/plugins/{}/sign-in",
+        p["plugin"]["id"].as_str().unwrap()
+    )
+}
+/// What the page sends when the person comes back from the sign-in.
+fn back(state: &str) -> Value {
+    json!({ "code": "good", "state": state })
+}
+const BACK: &str = "/api/plugins/sign-in/complete";
+#[tokio::test]
+async fn two_sign_ins_to_tool_servers_at_the_same_time() {
+    let t = T::new().await;
+    let at = guarded_tools().await;
+    let (one, two) = (guarded(&t, "One", &at).await, guarded(&t, "Two", &at).await);
+    let first = url_of(&t.ok("POST", &one, json!({})).await);
+    let second = url_of(&t.ok("POST", &two, json!({})).await);
+    for (url, name) in [(&first, "One"), (&second, "Two")] {
+        let (code, v) = t.call("POST", BACK, back(&url["state"])).await;
+        assert_eq!((code, &v["name"]), (200, &json!(name)), "{v}");
+    }
+    for url in [&first, &second] {
+        let (code, _) = t.call("POST", BACK, back(&url["state"])).await;
+        assert_eq!(code, 400, "a sign-in works once");
+    }
+}
+#[tokio::test]
+async fn the_sign_in_of_someone_else_is_refused_and_stays() {
+    let t = T::new().await;
+    let at = guarded_tools().await;
+    let path = guarded(&t, "Mine", &at).await;
+    let url = url_of(&t.ok("POST", &path, json!({})).await);
+    let b = client();
+    let who = json!({ "email": "b@example.test", "password": "test-password-2" });
+    assert_eq!(t.as_(&b, "POST", "/api/auth/register", who).await.0, 201);
+    assert_eq!(
+        t.as_(&b, "POST", BACK, back(&url["state"])).await.0,
+        403,
+        "only for administrators"
+    );
+    // A second administrator gets as far as the state, and that one is not theirs.
+    t.app
+        .db
+        .exec(
+            "UPDATE users SET is_admin=1 WHERE email='b@example.test'",
+            [],
+        )
+        .unwrap();
+    let (code, v) = t.as_(&b, "POST", BACK, back(&url["state"])).await;
+    assert!(code == 400 && v.to_string().contains("expired"), "{v}");
+    assert_eq!(t.call("POST", BACK, back(&url["state"])).await.0, 200);
+}
+#[tokio::test]
+async fn only_the_latest_sign_ins_wait() {
+    let t = T::new().await;
+    let at = guarded_tools().await;
+    let path = guarded(&t, "Often", &at).await;
+    let mut all = vec![];
+    for _ in 0..11 {
+        all.push(url_of(&t.ok("POST", &path, json!({})).await)["state"].clone());
+    }
+    assert_eq!(t.call("POST", BACK, back(&all[0])).await.0, 400);
+    for state in &all[1..] {
+        assert_eq!(t.call("POST", BACK, back(state)).await.0, 200);
+    }
+}
+
 /// A server like those of Google: it answers the first question without a sign-in, calls itself by a shorter name, and wants a
 /// secret from the app. With `registers` an app can register itself, and gets a secret.
 async fn strict_tools(registers: bool) -> String {

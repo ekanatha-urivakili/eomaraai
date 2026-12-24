@@ -22,7 +22,6 @@ use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as B64URL};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -51,6 +50,7 @@ impl Known {
     }
 }
 struct SignIn {
+    user: String,
     plugin: String,
     endpoint: String,
     resource: String,
@@ -62,12 +62,37 @@ struct SignIn {
     token_url: String,
     until: Instant,
 }
-/// Sign-ins that are under way, one for each person.
+/// So many sign-ins of one person can wait. One more takes the place of the oldest.
+const MOST_WAITING: usize = 10;
+/// Sign-ins that are under way, the oldest first. A person can have several, for example in two tabs.
 #[derive(Default)]
 pub struct SignIns {
-    pending: Mutex<HashMap<String, SignIn>>,
+    pending: Mutex<Vec<SignIn>>,
     /// A refresh token often works once, so two refreshes must not overlap.
     refresh: tokio::sync::Mutex<()>,
+}
+impl SignIns {
+    fn add(&self, new: SignIn) {
+        let mut all = self.pending.lock().unwrap();
+        all.retain(|x| x.until > Instant::now());
+        if all.iter().filter(|x| x.user == new.user).count() >= MOST_WAITING
+            && let Some(oldest) = all.iter().position(|x| x.user == new.user)
+        {
+            all.remove(oldest);
+        }
+        all.push(new);
+    }
+    /// Takes out the sign-in of this person with this state, so that it works once. One that does not fit stays.
+    fn take(&self, user: &str, state: &str, iss: &str) -> Option<SignIn> {
+        let mut all = self.pending.lock().unwrap();
+        let at = all.iter().position(|x| {
+            x.user == user
+                && x.until > Instant::now()
+                && same(&x.state, state)
+                && (iss.is_empty() || iss == x.issuer)
+        })?;
+        Some(all.remove(at))
+    }
 }
 fn down(step: &str) -> ApiError {
     tracing::warn!(event = "mcp_sign_in_failed", step, "mcp");
@@ -349,23 +374,19 @@ pub async fn start(
             .append_pair("access_type", "offline")
             .append_pair("prompt", "consent");
     }
-    let mut all = app.sign_ins.pending.lock().unwrap();
-    all.retain(|_, x| x.until > Instant::now());
-    all.insert(
-        u.id,
-        SignIn {
-            plugin: id,
-            endpoint,
-            resource: found.resource,
-            state,
-            verifier,
-            client: known,
-            redirect,
-            issuer: found.issuer,
-            token_url,
-            until: Instant::now() + Duration::from_secs(600),
-        },
-    );
+    app.sign_ins.add(SignIn {
+        user: u.id,
+        plugin: id,
+        endpoint,
+        resource: found.resource,
+        state,
+        verifier,
+        client: known,
+        redirect,
+        issuer: found.issuer,
+        token_url,
+        until: Instant::now() + Duration::from_secs(600),
+    });
     Ok(Json(json!({ "url": url.as_str() })))
 }
 async fn grant(
@@ -440,15 +461,11 @@ fn keep(app: &S, id: &str, endpoint: &str, g: &Value) -> R<()> {
 /// Ends the sign-in. The page sends the code itself, as for Buffer.
 pub async fn complete(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     u.admin()?;
-    let found = {
-        let mut all = app.sign_ins.pending.lock().unwrap();
-        let good = all.get(&u.id).is_some_and(|x| {
-            x.until > Instant::now()
-                && !b.str("code").is_empty()
-                && same(&x.state, &b.str("state"))
-                && (b.str("iss").is_empty() || b.str("iss") == x.issuer)
-        });
-        if good { all.remove(&u.id) } else { None }
+    let code = b.str("code");
+    let found = if code.is_empty() {
+        None
+    } else {
+        app.sign_ins.take(&u.id, &b.str("state"), &b.str("iss"))
     };
     let x = found.ok_or_else(|| {
         bad("This sign-in has expired or was started somewhere else. Press Sign in again.")
@@ -462,7 +479,7 @@ pub async fn complete(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> 
         None,
         &[
             ("grant_type", "authorization_code"),
-            ("code", &b.str("code")),
+            ("code", &code),
             ("code_verifier", &x.verifier),
             ("redirect_uri", &x.redirect),
         ],
@@ -573,6 +590,47 @@ mod tests {
             "client_secret_basic"
         );
         assert_eq!(m(Value::Null, true), "client_secret_post");
+    }
+    #[test]
+    fn a_waiting_sign_in_is_for_one_person_one_service_and_a_short_time() {
+        let all = SignIns::default();
+        let add = |user: &str, state: &str, secs| {
+            all.add(SignIn {
+                user: user.into(),
+                plugin: String::new(),
+                endpoint: String::new(),
+                resource: String::new(),
+                state: state.into(),
+                verifier: String::new(),
+                client: Known {
+                    id: String::new(),
+                    secret: None,
+                    method: "none".into(),
+                },
+                redirect: String::new(),
+                issuer: "https://a.example".into(),
+                token_url: String::new(),
+                until: Instant::now() + Duration::from_secs(secs),
+            })
+        };
+        add("a", "late", 0);
+        assert!(all.take("a", "late", "").is_none());
+        add("a", "s1", 600);
+        assert!(all.take("b", "s1", "").is_none());
+        assert!(all.take("a", "s2", "").is_none());
+        assert!(all.take("a", "s1", "https://evil.example").is_none());
+        // None of these used it up.
+        assert!(all.take("a", "s1", "https://a.example").is_some());
+        assert!(all.take("a", "s1", "").is_none());
+        // Many sign-ins of one person push out only their own.
+        add("b", "other", 600);
+        for i in 0..=MOST_WAITING {
+            add("a", &format!("n{i}"), 600);
+        }
+        assert_eq!(all.pending.lock().unwrap().len(), MOST_WAITING + 1);
+        assert!(all.take("a", "n0", "").is_none());
+        assert!(all.take("a", "n1", "").is_some());
+        assert!(all.take("b", "other", "").is_some());
     }
     #[tokio::test]
     async fn a_server_cannot_send_us_into_this_machine() {

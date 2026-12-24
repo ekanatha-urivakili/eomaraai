@@ -36,6 +36,7 @@ See `docs/STATUS.md`.
 - 24 Dec 2026, first window: the Rust core compiles (all modules in crates/eomara-core/src), 43 tests pass (`cargo test`), the web app builds, `start.sh` exists. Next: UI pages (Code, Models, Plugins as MCP servers, folder cloud switch, diff in approvals), start the daemon on 5310, browser check with the real model, then docs/STATUS.md and correcting the guideline files.
 - 24 Dec 2026, second part: browser suite adapted and passing, GIFs, videos, new sets and `mcp-serve` added, guideline files corrected, `docs/STATUS.md` written.
 - 24 Dec 2026, releases: a version tag on `main` makes `installers.yml` publish both installers with checksums. The app is 1.0.1 now, because the release 1.0.0 was made by hand before that and has no files. Next: after the merge, push the tag 1.0.1 (`docs/STATUS.md`, “A new release”), then compare the files with the run.
+- 24 Dec 2026, sign-ins to tool servers: a second sign-in of the same person no longer ends the first (`SignIns` in `mcp_auth.rs`). `buffer.rs` has the same pattern and is unchanged: the owner decides if it gets the same fix.
 
 ## Second part (from 24 Dec 2026, 00:25)
 
