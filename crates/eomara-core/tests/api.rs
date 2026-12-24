@@ -1058,6 +1058,11 @@ async fn a_review_with_a_change_that_is_applied() {
         .await["folder"]["id"]
         .clone();
     let x = |l: i64| json!({ "line": l, "end_line": l, "severity": "high", "category": "correctness", "title": "Wrong case", "explanation": "It shouts.", "original": "TWO", "replacement": "two" });
+    // The first answer is broken, so the engine asks once more.
+    t.f.replies
+        .lock()
+        .unwrap()
+        .push_back(json!({ "content": "{ \"findings\": [ {" }));
     t.f.replies
         .lock()
         .unwrap()
@@ -2527,7 +2532,9 @@ async fn a_task_in_its_own_copy_is_brought_over_and_committed() {
     let r = t.ok("POST", &format!("{path}/bring"), json!({})).await;
     assert!(r["brought_at"].is_string());
     assert_eq!(
-        std::fs::read_to_string(d.0.join("new.txt")).unwrap(),
+        std::fs::read_to_string(d.0.join("new.txt"))
+            .unwrap()
+            .replace("\r\n", "\n"), // git on Windows can be set to write these
         "fresh\n"
     );
     let tree = PathBuf::from(r["worktree"].as_str().unwrap());

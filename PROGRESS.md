@@ -81,6 +81,6 @@ The features that were missing after the first part. Use made-up data and local 
 - [x] Screens: `Agents`, `Work`, `Planned`, `LocalModels`, `Computer`, with `e2e/work.spec.ts`
 - [x] VS Code extension 0.2.0 with the agent
 - [x] Command line: `eomara ask --mode --copy --after`, `eomara pull`, `/mode` in `eomara chat`
-- [ ] Mac installer, tried from the disk image
+- [x] Mac installer, tried from the disk image
 - [ ] Windows installer, built and tried by GitHub (`.github/workflows/installers.yml`)
 - [ ] Full test run, restart on 5310, report

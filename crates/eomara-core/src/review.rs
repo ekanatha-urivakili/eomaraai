@@ -300,8 +300,12 @@ async fn work(
                 }),
                 ..Default::default()
             };
-            let r = app.llm.run(&req, &mut |_| {}).await?;
-            let Some(v) = json_in(&r.text) else {
+            // A small model sometimes breaks the form of its answer. One more try mostly helps.
+            let mut read = json_in(&app.llm.run(&req, &mut |_| {}).await?.text);
+            if read.is_none() {
+                read = json_in(&app.llm.run(&req, &mut |_| {}).await?.text);
+            }
+            let Some(v) = read else {
                 unread += 1;
                 continue;
             };

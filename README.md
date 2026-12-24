@@ -47,14 +47,14 @@ Stream answers with collapsible reasoning traces, syntax-highlighted code blocks
 Grant explicit read or read/write access to specific project folders in Space. Agents inspect code, propose exact file diffs for your approval before touching disk, run commands inside macOS `sandbox-exec`, and record checkpoints you can undo at any time.
 
 <p align="center">
-  <img src="docs/assets/web-agents.gif" alt="Eomara AI Autonomous Coding Agents and Approval Diffs" width="820" />
+  <img src="docs/assets/web-agents.gif" alt="An agent in Eomara AI writes a plan and carries it out" width="820" />
 </p>
 
 ### 🔍 AI Code Review & One-Click Fix (Web)
 Review uncommitted changes or branch diffs with findings pinned strictly to real diff lines. Apply suggested fixes in one click and roll back anytime from the checkpoint list.
 
 <p align="center">
-  <img src="docs/assets/web-code-review.gif" alt="Eomara AI AI Code Review and One-Click Apply Fix" width="820" />
+  <img src="docs/assets/web-code-review.gif" alt="Code review in Eomara AI, with a finding of a local model" width="820" />
 </p>
 
 ### 🎨 Create Studio & Carousel Studio (Web)
@@ -68,7 +68,7 @@ Generate pictures, style transfers, remixes, looping GIFs, and portrait videos l
 Manage project folders and documents in **Space**, connect **MCP Tool Servers**, configure local & cloud models, and customize appearance across Light, Dark, Midnight, Sepia, and High-Contrast themes.
 
 <p align="center">
-  <img src="docs/assets/web-space-mcp.gif" alt="Eomara AI Space, MCP Tool Servers, Models and Themes" width="820" />
+  <img src="docs/assets/web-space-mcp.gif" alt="Eomara AI Space, MCP Tool Servers and Themes" width="820" />
 </p>
 
 ---
