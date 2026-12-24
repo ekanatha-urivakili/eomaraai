@@ -10,7 +10,7 @@ use crate::{
     http::Body,
     keys::sha,
     llm::{Msg, Req, ToolCall, is_cloud, s},
-    mcp::Hub,
+    mcp::{self, Hub, Rule},
     prompt::tokens,
     tools::{self, Folder},
 };
@@ -469,6 +469,12 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
             hub.failed.join(", ")
         ));
     }
+    if !hub.cut.is_empty() {
+        system.push_str(&format!(
+            "\nThese tool servers have more tools than you were given: {}. If you miss one, say that the person can block others under Tool servers.",
+            hub.cut.join(", ")
+        ));
+    }
     let mut messages = task.turns.clone();
     let files = f
         .map(|f| crate::work::mentioned(goal, f))
@@ -681,6 +687,9 @@ async fn help(app: &S, user: &str, f: &Folder, model: &str, role: &Role, task: &
     Err(bad("The agent used all of its steps."))
 }
 
+fn blocked(server: &str) -> String {
+    format!("The owner does not allow this tool of the server {server}.")
+}
 /// Does one call. A refused or failed call is told to the model, so that it can go on in another way.
 async fn act(
     app: &S,
@@ -773,22 +782,26 @@ async fn act(
     }
     if let Some(t) = remote {
         let server = &hub.servers[t.server];
-        if server.policy == "read_only" && !t.read_only {
-            return refuse(format!(
-                "The server {} is set to read only, and this tool is not marked as reading only.",
-                server.name
-            ));
-        }
-        if server.policy != "read_only" {
-            why = Some(format!("It uses a tool of the server {}.", server.name));
-        } else if *tainted {
-            why = Some(format!(
-                "Text from outside is in this run, and this sends data to the server {}.",
-                server.name
-            ));
-            forced = true;
+        match mcp::rule(app, user, server, t)? {
+            Rule::Block => return refuse(blocked(&server.name)),
+            Rule::Ask => why = Some(format!("It uses a tool of the server {}.", server.name)),
+            Rule::Unseen => {
+                why = Some(format!(
+                    "It uses a tool of the server {} that is new, or was changed since you looked at it.",
+                    server.name
+                ))
+            }
+            Rule::Allow if *tainted => {
+                why = Some(format!(
+                    "Text from outside is in this run, and this sends data to the server {}.",
+                    server.name
+                ));
+                forced = true;
+            }
+            Rule::Allow => {}
         }
     }
+    let asked = why.is_some();
     if let Some(reason) = why {
         save("pending", None)?;
         let mut p = json!({ "step_id": step, "tool": call.name, "args": call.args, "action_digest": digest, "reason": reason, "taint_forced": forced || *tainted, "expires_at": after(1800) });
@@ -852,6 +865,12 @@ async fn act(
         }
         save("approved", None)?;
     }
+    // The owner may have blocked the tool or switched the server off while the question waited.
+    if let Some(t) = remote
+        && mcp::rule(app, user, &hub.servers[t.server], t)? == Rule::Block
+    {
+        return refuse(blocked(&hub.servers[t.server].name));
+    }
     // Re-verify folder permissions after any approval wait (which may last up to 30 minutes).
     let live_folder = if let Some(orig) = f {
         let current = match tools::again(app, user, orig) {
@@ -870,16 +889,7 @@ async fn act(
     };
     let f = live_folder.as_ref();
     set(app, id, "executing");
-    let decision = if alone {
-        "auto"
-    } else if tools::asks(&call.name).is_some()
-        || forced
-        || remote.is_some_and(|t| hub.servers[t.server].policy != "read_only")
-    {
-        "approved"
-    } else {
-        "auto"
-    };
+    let decision = if asked { "approved" } else { "auto" };
     let span = app.llm.trace.begin(
         format!("execute_tool {}", call.name),
         &[

@@ -446,6 +446,9 @@ kbd { padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px; backg
 .log-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; } .log-dot.ok { background: var(--ok); } .log-dot.warn { background: var(--warn); } .log-dot.error { background: var(--danger); }
 .log code { font: .8rem/1.45 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
 .plugin-row { align-items: center; } .plugin-row .access { width: auto; min-height: 44px; padding: 0 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--input); }
+.tool-rule { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 14px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); } .tool-rule:first-child { border-top: 0; }
+.tool-rule code, .found code { overflow-wrap: anywhere; } .tool-rule .access { width: auto; min-height: 44px; } .catalog-find { margin: 10px 0 12px; } .found { margin-top: 14px; } .found .card > div { min-width: 0; }
+@media (max-width: 860px) { .tool-rule { grid-template-columns: minmax(0, 1fr); } }
 .shared { position: fixed; inset: 0; overflow-y: auto; padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l); }
 .shared-head .logo { width: 138px; margin-bottom: 16px; }
 .shared-head { padding: 24px 0 8px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } .shared-head p { padding: 4px 0 12px; }
@@ -470,7 +473,8 @@ kbd { padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px; backg
 .pill.medium { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 
 /* Titles inside cards */
-.card h3.card-title, .card h2.card-title { margin: 0; } .card ul.plain { margin: 0; }
+.card h3.card-title, .card h2.card-title { margin: 0; }
+[id^='server-'] h2.card-title { font-size: 1.08rem; font-weight: 650; padding: 0; color: var(--text); } .callout + .card { margin-top: 14px; } .card ul.plain { margin: 0; }
 
 /* Agents: plans, copies, project */
 .agent-answer + .row, .days { border: 0; padding: 0; margin: 0; }

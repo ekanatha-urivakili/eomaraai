@@ -18,6 +18,7 @@ const TEXT: Record<string, string> = {
   'auth.password_change': 'Changed the password', 'auth.password_reset': 'Reset the password', 'auth.logout_others': 'Signed out other devices',
   'auth.totp_enable': 'Turned on the authenticator app', 'auth.totp_remove': 'Removed the authenticator app', 'auth.recovery_codes': 'Created new recovery codes',
   'auth.passkey_add': 'Added a passkey', 'auth.passkey_remove': 'Removed a passkey', 'conversations.delete_all': 'Deleted all chats',
+  'mcp.add': 'Added a tool server', 'mcp.change': 'Changed a tool server', 'mcp.permissions': 'Changed what tools of a server may do', 'mcp.remove': 'Removed a tool server',
   'connector.connect': 'Connected a plugin', 'connector.disconnect': 'Disconnected a plugin', 'buffer.post.draft': 'Sent a draft to Buffer', 'buffer.post.queue': 'Added a post to the Buffer queue',
   'agent.approve': 'Approved an agent step', 'agent.reject': 'Rejected an agent step', 'jobs.key_save': 'Saved the key of a job board', 'jobs.key_remove': 'Removed the key of a job board',
   'inbox.read': 'Read a message in the inbox', 'import.chats': 'Imported chats of the earlier app',

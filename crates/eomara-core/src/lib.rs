@@ -26,6 +26,7 @@ pub mod logs;
 pub mod mail;
 pub mod mcp;
 pub mod mcp_auth;
+pub mod mcp_found;
 pub mod meaning;
 pub mod media;
 pub mod models;

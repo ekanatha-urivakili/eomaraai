@@ -17,6 +17,9 @@ for project in phone desktop; do # folders for each browser
   (cd "$E2E_HOME/review-$project"; echo start > notes.txt; git init -q; git add .; git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm first; echo 'teh end' >> notes.txt)
   (cd "$E2E_HOME/work-$project"; echo start > notes.txt; git init -q -b main; git config user.name t; git config user.email t@example.com; git config commit.gpgsign false; git add .; git commit -qm first)
 done
+# Another app with tool servers, which are only offered. The secret in it must not show up anywhere.
+mkdir -p "$E2E_HOME/.cursor"
+echo '{"mcpServers":{"Papers":{"command":"npx","args":["-y","papers@1.0.0","--api-key","not-to-be-seen"],"env":{"PAPERS_TOKEN":"not-to-be-seen"}}}}' > "$E2E_HOME/.cursor/mcp.json"
 # A picture engine that only looks like one.
 engine="$work/engine"; mkdir -p "$engine/bin"
 printf '#!/bin/sh\nwhile [ "$1" != "--listen-port" ]; do shift; done\nexec "%s" "%s" "$2"\n' "$(command -v node)" "$PWD/packages/ui/e2e/fake-ollama.mjs" > "$engine/bin/sd-server"; chmod +x "$engine/bin/sd-server"

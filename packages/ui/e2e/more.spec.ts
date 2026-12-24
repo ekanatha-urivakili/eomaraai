@@ -136,13 +136,36 @@ test('signs in to a tool server on the web', async ({ page }, info) => {
   await dialog.getByLabel('Name', { exact: true }).fill(name);
   await dialog.getByLabel('Kind').selectOption('streamable_http');
   await dialog.getByRole('textbox', { name: 'Address' }).fill(process.env.E2E_MODEL + '/tools');
-  await dialog.getByRole('button', { name: 'Add' }).click();
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
   const card = page.getByRole('article', { name });
   await card.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByText(`Signed in to ${name}.`)).toBeVisible();
-  await card.getByRole('button', { name: 'Show tools' }).click();
-  await expect(card).toContainText('look_up');
+  await expect(card).toContainText('look_up'); // its tools are shown at once
   await card.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Sign out' }).click();
   await expect(card.getByRole('button', { name: 'Sign in' })).toBeVisible();
+});
+
+test('connects an app of the catalog in one go: consent, sign-in, tools, on', async ({ page }, info) => {
+  const name = 'Example ' + info.project.name;
+  // A stand-in for a known app, because no test may reach a real one.
+  await page.route('**/api/connectors/catalog', (r) => r.fulfill({ json: { connectors: [{ id: 'x', name, category: 'Projects', transport: 'streamable_http', access: 'sign_in', policy: 'ask', description: 'Only for the test.', endpoint: process.env.E2E_MODEL + '/tools?' + info.project.name }] } }));
+  await page.goto('/app/');
+  await page.getByLabel('Email').fill(`admin-${info.project.name}@example.com`);
+  await page.getByLabel('Password').fill('password1');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await more(page, 'Tool servers');
+  await page.getByRole('button', { name: 'Connect ' + name }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Connect and sign in' }).click();
+  await expect(page.getByText(`Signed in to ${name}.`)).toBeVisible();
+  const card = page.getByRole('article', { name });
+  await expect(card).toContainText('look_up');
+  await expect(card.getByRole('switch')).not.toBeChecked();
+  await card.getByRole('button', { name: 'Save and switch on' }).click();
+  await expect(card.getByRole('switch')).toBeChecked();
+  await expect(page.getByRole('button', { name: 'Connect ' + name })).toHaveCount(0); // no longer offered
+  await card.getByRole('button', { name: 'Remove' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(card.getByRole('switch')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Connect ' + name })).toBeVisible(); // offered again
 });

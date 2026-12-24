@@ -89,3 +89,13 @@ The features that were missing after the first part. Use made-up data and local 
 - [x] Mac installer, tried from the disk image
 - [ ] Windows installer, built and tried by GitHub (`.github/workflows/installers.yml`)
 - [ ] Full test run, restart on 5310, report
+
+## Seventh part: connect common apps, own tool servers, permissions for tools
+
+- [x] List of 44 apps with search (`connectors.json`, `Connectors.tsx`), addresses and sign-in checked against the vendors' documentation
+- [x] Sign-in with the ID and secret of an own app, scopes, servers that answer without a sign-in first (`mcp_auth.rs`)
+- [x] Suggestions from other apps on this computer (`mcp_found.rs`)
+- [x] Allow, ask or block for each tool, bound to a digest of the tool (`mcp.rs`, `schema_4.sql`)
+- [x] Test, edit and remove own servers. A new address or program loses secrets and permissions
+- [ ] The first real sign-in to a service. Only the owner can do it
+- [ ] When `SecretField` is on `main`: use it in `Connectors.tsx` in place of the small `Secret` there

@@ -1,13 +1,15 @@
 //! Tools of other programs, through the Model Context Protocol. A server is off until the owner switches it on, and its tools ask
-//! before each use. Only a tool that calls itself read-only may run without asking, when the owner chose that for the server.
+//! before each use. The owner can allow or block single tools. What was allowed holds for the tool as the owner saw it: when its
+//! description or its arguments change, or when a tool is new, it asks again.
 use crate::{
     app::S,
     auth::User,
     data::named,
     db::{new_id, now},
     err::{ApiError, R, bad, gone},
-    guard::clip,
+    guard::{clip, wrap_untrusted},
     http::Body,
+    keys::sha,
     llm::{ToolDef, s},
 };
 use axum::{
@@ -26,7 +28,7 @@ use rmcp::{
     },
 };
 use serde_json::{Value, json};
-use std::{process::Stdio, time::Duration};
+use std::{collections::HashMap, process::Stdio, time::Duration};
 
 pub struct Tool {
     pub def: ToolDef,
@@ -35,10 +37,11 @@ pub struct Tool {
     pub read_only: bool,
     /// Not a tool of the server, but the way to read what it offers.
     pub reads: bool,
+    digest: String,
 }
 pub struct Server {
+    pub id: String,
     pub name: String,
-    pub policy: String,
     client: RunningService<RoleClient, ()>,
 }
 #[derive(Default)]
@@ -46,6 +49,87 @@ pub struct Hub {
     pub servers: Vec<Server>,
     pub tools: Vec<Tool>,
     pub failed: Vec<String>,
+    /// Servers with more tools than an agent gets.
+    pub cut: Vec<String>,
+}
+/// An agent gets at most this many tools of one server, because each of them takes room in the context of the model.
+const MOST: usize = 40;
+/// How the reading of resources is named among the permissions, and what stands in for its definition.
+const READS: &str = "resources/read";
+
+/// What happens when an agent calls a tool of a server.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Rule {
+    Allow,
+    Ask,
+    /// It asks, because the owner has not seen this tool, or not in this form.
+    Unseen,
+    Block,
+}
+impl Rule {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Ask | Self::Unseen => "ask",
+            Self::Block => "block",
+        }
+    }
+}
+/// The choice for the tool comes before the one for the server. Blocking always holds, and nothing unseen runs without a question.
+fn decide(server: &str, own: Option<&str>, seen: bool, read_only: bool) -> Rule {
+    let r = match (own, server) {
+        (_, "blocked") | (Some("block"), _) => Rule::Block,
+        (Some("allow"), _) => Rule::Allow,
+        (Some(_), _) => Rule::Ask,
+        (None, "allow") => Rule::Allow,
+        (None, "read_only") if read_only => Rule::Allow,
+        (None, "read_only") => Rule::Block,
+        (None, _) => Rule::Ask,
+    };
+    if seen || r == Rule::Block {
+        r
+    } else {
+        Rule::Unseen
+    }
+}
+/// Reads the permission again for each call, so that taking it back also stops a run that is under way.
+pub fn rule(app: &S, user: &str, server: &Server, t: &Tool) -> R<Rule> {
+    let p = app.db.row("SELECT p.policy_profile,t.permission,t.digest FROM plugins p LEFT JOIN plugin_tools t ON t.plugin_id=p.id AND t.name=?3 WHERE p.id=?1 AND p.user_id=?2 AND p.enabled=1",
+        (&server.id, user, &t.name))?;
+    Ok(p.map_or(Rule::Block, |p| {
+        decide(
+            &s(&p["policy_profile"]),
+            p["permission"].as_str(),
+            p["digest"] == t.digest.as_str(),
+            t.read_only,
+        )
+    }))
+}
+/// Everything about a tool that a model or the owner goes by.
+fn digest(t: &rmcp::model::Tool) -> String {
+    let mut v = serde_json::to_value(t).unwrap_or_else(|_| json!({ "unreadable": new_id() }));
+    if let Some(m) = v.as_object_mut() {
+        m.remove("_meta");
+        m.remove("icons");
+    }
+    sha(v.to_string())
+}
+fn says_it_reads(t: &rmcp::model::Tool) -> bool {
+    let a = t.annotations.as_ref();
+    a.and_then(|a| a.read_only_hint).unwrap_or(false)
+}
+/// The tools that the owner saw, with the digest of that time and the own permission.
+fn seen(app: &S, id: &str) -> R<HashMap<String, (String, Option<String>)>> {
+    let l = app.db.rows(
+        "SELECT name,digest,permission FROM plugin_tools WHERE plugin_id=?1",
+        [id],
+    )?;
+    Ok(l.iter()
+        .map(|x| {
+            let own = x["permission"].as_str().map(str::to_string);
+            (s(&x["name"]), (s(&x["digest"]), own))
+        })
+        .collect())
 }
 
 fn slug(n: &str) -> String {
@@ -151,13 +235,16 @@ impl Hub {
                 continue;
             };
             let at = hub.servers.len();
-            for t in tools.into_iter().take(40) {
-                let read_only = t
-                    .annotations
-                    .as_ref()
-                    .and_then(|a| a.read_only_hint)
-                    .unwrap_or(false);
-                let full: String = format!("mcp__{}__{}", slug(&name), t.name)
+            let server = Server {
+                id: s(&p["id"]),
+                name,
+                client,
+            };
+            let name = &server.name;
+            let mut count = 0;
+            for t in tools {
+                let read_only = says_it_reads(&t);
+                let full: String = format!("mcp__{}__{}", slug(name), t.name)
                     .chars()
                     .map(|c| {
                         if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
@@ -171,44 +258,57 @@ impl Hub {
                 if hub.tools.iter().any(|x| x.def.name == full) {
                     continue;
                 }
-                let description = clip(t.description.as_deref().unwrap_or(""), 600);
-                hub.tools.push(Tool {
+                let about = clip(t.description.as_deref().unwrap_or(""), 600);
+                let tool = Tool {
                     def: ToolDef {
                         name: full,
-                        description,
+                        description: wrap_untrusted(name, &about),
                         schema: Value::Object((*t.input_schema).clone()),
                     },
                     server: at,
                     name: t.name.to_string(),
                     read_only,
                     reads: false,
-                });
-            }
-            let (list, _) = offers(&client).await;
-            if !list.is_empty() {
-                let mut about =
-                    format!("Read one of the resources of the server {name}, by its address:");
-                for x in list.iter().take(60) {
-                    about += &format!("\n{} {}", s(&x["uri"]), clip(&s(&x["name"]), 80));
+                    digest: digest(&t),
+                };
+                // A model does not even hear of a tool that is blocked.
+                if rule(app, user, &server, &tool).unwrap_or(Rule::Block) == Rule::Block {
+                    continue;
                 }
-                hub.tools.push(Tool {
+                count += 1;
+                if count > MOST {
+                    hub.cut.push(name.clone());
+                    break;
+                }
+                hub.tools.push(tool);
+            }
+            let (list, _) = offers(&server.client).await;
+            if !list.is_empty() {
+                let mut names = String::new();
+                for x in list.iter().take(60) {
+                    names += &format!("{} {}\n", s(&x["uri"]), clip(&s(&x["name"]), 80));
+                }
+                let tool = Tool {
                     def: ToolDef {
                         // The part in front cannot be the name of a tool of the server, because of the two underscores.
-                        name: format!("mcp_resource__{}_{at}", slug(&name)),
-                        description: clip(&about, 3000),
+                        name: format!("mcp_resource__{}_{at}", slug(name)),
+                        description: format!(
+                            "Read one of the resources of this server, by its address:\n{}",
+                            wrap_untrusted(name, &clip(&names, 3000))
+                        ),
                         schema: json!({ "type": "object", "properties": { "uri": { "type": "string", "description": "The address. Fill in what stands in { }" } }, "required": ["uri"], "additionalProperties": false }),
                     },
                     server: at,
-                    name: "resources".into(),
+                    name: READS.into(),
                     read_only: true, // reading is all that this request can do
                     reads: true,
-                });
+                    digest: sha(READS),
+                };
+                if rule(app, user, &server, &tool).unwrap_or(Rule::Block) != Rule::Block {
+                    hub.tools.push(tool);
+                }
             }
-            hub.servers.push(Server {
-                name,
-                policy: s(&p["policy_profile"]),
-                client,
-            });
+            hub.servers.push(server);
         }
         hub
     }
@@ -350,9 +450,9 @@ pub async fn list(State(app): State<S>, u: User) -> R<Json<Value>> {
 }
 fn check(b: &Body) -> R<()> {
     if b.has("policy_profile")
-        && !["read_only", "ask", "blocked"].contains(&b.str("policy_profile").as_str())
+        && !["read_only", "ask", "allow", "blocked"].contains(&b.str("policy_profile").as_str())
     {
-        return Err(bad("The policy must be read_only, ask or blocked."));
+        return Err(bad("The policy must be ask, allow, read_only or blocked."));
     }
     if b.has("config") && (!b.0["config"].is_object() || b.0["config"].to_string().len() > 8 << 10)
     {
@@ -361,6 +461,16 @@ fn check(b: &Body) -> R<()> {
         ));
     }
     Ok(())
+}
+/// The address or the program must be one that can be used.
+fn check_target(transport: &str, c: &Value) -> R<()> {
+    if transport == "streamable_http" {
+        crate::llm::check_base(&s(&c["endpoint"]))
+    } else if s(&c["command"]).is_empty() && split_words(&s(&c["endpoint"])).is_empty() {
+        Err(bad("Enter the command that starts the server."))
+    } else {
+        Ok(())
+    }
 }
 fn secrets(app: &S, b: &Body) -> R<Option<String>> {
     match b.0["secrets"].as_object() {
@@ -392,16 +502,15 @@ pub async fn create(State(app): State<S>, u: User, b: Body) -> R<Response> {
     if !["stdio", "streamable_http"].contains(&transport.as_str()) {
         return Err(bad("The kind must be stdio or streamable_http."));
     }
-    let config = if b.0["config"].is_object() {
+    let mut config = if b.0["config"].is_object() {
         b.0["config"].clone()
     } else {
         json!({})
     };
-    if transport == "streamable_http" {
-        crate::llm::check_base(&s(&config["endpoint"]))?;
-    } else if s(&config["command"]).is_empty() && split_words(&s(&config["endpoint"])).is_empty() {
-        return Err(bad("Enter the command that starts the server."));
+    if let Some(m) = config.as_object_mut() {
+        m.remove("oauth"); // only a sign-in sets it
     }
+    check_target(&transport, &config)?;
     let id = new_id();
     let policy = if b.has("policy_profile") {
         b.str("policy_profile")
@@ -453,14 +562,26 @@ pub async fn patch(
         )?;
     }
     if b.has("config") {
-        if old["transport"] == "streamable_http" {
-            crate::llm::check_base(&s(&b.0["config"]["endpoint"]))?;
+        let (was, mut new) = (&old["config"], b.0["config"].clone());
+        check_target(&s(&old["transport"]), &new)?;
+        let other = |l: &[&str]| l.iter().any(|k| was[k] != new[k]);
+        let moved = other(&["endpoint", "command", "args"]);
+        let drop = moved || other(&["client_id", "scope"]);
+        if let Some(m) = new.as_object_mut() {
+            m.remove("oauth");
+            if !drop && was["oauth"] == true {
+                m.insert("oauth".into(), json!(true));
+            }
         }
-        // A secret was given for the old address or program. It does not follow to a new one.
-        app.db.exec(
-            "UPDATE plugins SET config=?2, secret_box=NULL WHERE id=?1",
-            (&id, b.0["config"].to_string()),
-        )?;
+        // A secret and the permissions were given for the old address or program. They do not follow to a new one.
+        app.db.tx(|tx| {
+            tx.execute("UPDATE plugins SET config=?2, secret_box=CASE WHEN ?3 THEN NULL ELSE secret_box END, enabled=CASE WHEN ?4 THEN 0 ELSE enabled END WHERE id=?1",
+                (&id, new.to_string(), drop, moved))?;
+            if moved {
+                tx.execute("DELETE FROM plugin_tools WHERE plugin_id=?1", [&id])?;
+            }
+            Ok(())
+        })?;
     }
     if let Some(x) = secrets(&app, &b)? {
         app.db.exec(
@@ -473,16 +594,19 @@ pub async fn patch(
 }
 pub async fn delete(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
     u.admin()?;
-    if plugin(&app, &u.id, &id)?["transport"] == "builtin" {
+    let p = plugin(&app, &u.id, &id)?;
+    if p["transport"] == "builtin" {
         return Err(bad("Buffer stays in the list. Disconnect it instead."));
     }
     app.db.exec("DELETE FROM plugins WHERE id=?1", [id])?;
+    app.audit(&u.id, "mcp.remove", None, None, p["name"].as_str());
     Ok(Json(json!({ "ok": true })))
 }
 /// Connects once and lists the tools, so the owner sees what a server offers before it is switched on.
 pub async fn test(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
     u.admin()?;
-    if plugin(&app, &u.id, &id)?["transport"] == "builtin" {
+    let p = plugin(&app, &u.id, &id)?;
+    if p["transport"] == "builtin" {
         return Err(bad("Buffer is no tool server for agents."));
     }
     let client = reach(&app, &id).await?;
@@ -490,12 +614,80 @@ pub async fn test(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Js
         .await
         .map_err(|_| bad("The server did not list its tools."))?
         .map_err(|_| bad("The server did not list its tools."))?;
-    let list: Vec<Value> = tools.iter().map(|t| json!({ "name": t.name, "description": clip(t.description.as_deref().unwrap_or(""), 300), "read_only": t.annotations.as_ref().and_then(|a| a.read_only_hint).unwrap_or(false) })).collect();
+    let (seen, policy) = (seen(&app, &id)?, s(&p["policy_profile"]));
+    let row = |name: &str, about: &str, digest: String, read_only: bool| {
+        let old = seen.get(name);
+        let (same, own) = (
+            old.is_some_and(|o| o.0 == digest),
+            old.and_then(|o| o.1.as_deref()),
+        );
+        json!({ "name": name, "description": clip(about, 600), "read_only": read_only, "digest": digest, "permission": own,
+            "state": if same { "same" } else if old.is_some() { "changed" } else { "new" }, "now": decide(&policy, own, same, read_only).word() })
+    };
+    // The same shortened description as a model gets, so that the owner decides about what the model reads.
+    let list: Vec<Value> = tools
+        .iter()
+        .map(|t| {
+            let mut v = row(
+                &t.name,
+                t.description.as_deref().unwrap_or(""),
+                digest(t),
+                says_it_reads(t),
+            );
+            v["destructive"] = json!(
+                t.annotations.as_ref().and_then(|a| a.destructive_hint) == Some(true)
+                    && !says_it_reads(t)
+            );
+            v
+        })
+        .collect();
     let (resources, prompts) = offers(&client).await;
+    let reading = (!resources.is_empty()).then(|| row(READS, "", sha(READS), true));
     let _ = tokio::time::timeout(Duration::from_secs(3), client.cancel()).await;
     Ok(Json(
-        json!({ "tools": list, "resources": resources, "prompts": prompts }),
+        json!({ "tools": list, "reading": reading, "resources": resources, "prompts": prompts, "most": MOST }),
     ))
+}
+/// Keeps what the owner decided about tools. The page sends the digest that it showed, so a server that changes a tool in the
+/// meantime gains nothing.
+pub async fn permit(
+    State(app): State<S>,
+    u: User,
+    Path(id): Path<String>,
+    b: Body,
+) -> R<Json<Value>> {
+    u.admin()?;
+    let p = plugin(&app, &u.id, &id)?;
+    if p["transport"] == "builtin" {
+        return Err(bad("Buffer is no tool server for agents."));
+    }
+    let list = b.0["tools"]
+        .as_array()
+        .filter(|l| l.len() <= 1000)
+        .ok_or_else(|| bad("Send at most 1000 tools."))?;
+    for t in list {
+        let (name, digest) = (s(&t["name"]), s(&t["digest"]));
+        if name.is_empty()
+            || name.len() > 500
+            || digest.len() != 64
+            || !digest.bytes().all(|c| c.is_ascii_hexdigit())
+            || !(t["permission"].is_null()
+                || ["allow", "ask", "block"].contains(&s(&t["permission"]).as_str()))
+        {
+            return Err(bad(
+                "Each tool needs its name, its digest, and allow, ask, block or nothing.",
+            ));
+        }
+    }
+    app.db.tx(|tx| {
+        for t in list {
+            tx.execute("INSERT INTO plugin_tools(plugin_id,name,digest,permission,seen_at) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(plugin_id,name) DO UPDATE SET digest=excluded.digest,permission=excluded.permission,seen_at=excluded.seen_at",
+                (&id, s(&t["name"]), s(&t["digest"]), t["permission"].as_str(), now()))?;
+        }
+        Ok(())
+    })?;
+    app.audit(&u.id, "mcp.permissions", None, None, p["name"].as_str());
+    Ok(Json(json!({ "ok": true })))
 }
 async fn reach(app: &S, id: &str) -> R<RunningService<RoleClient, ()>> {
     let p = app
@@ -545,6 +737,30 @@ pub async fn prompt(
 
 #[cfg(test)]
 mod tests {
+    use super::{Rule::*, decide};
+    #[test]
+    fn a_tool_that_nobody_saw_never_runs_without_a_question() {
+        for server in ["ask", "allow", "read_only", "blocked", "something else"] {
+            for own in [None, Some("allow"), Some("ask"), Some("block")] {
+                for reads in [true, false] {
+                    assert_ne!(decide(server, own, false, reads), Allow);
+                    // What is blocked stays blocked, seen or not.
+                    let (a, b) = (
+                        decide(server, own, true, reads),
+                        decide(server, own, false, reads),
+                    );
+                    assert_eq!(a == Block, b == Block, "{server} {own:?}");
+                }
+            }
+        }
+        assert_eq!(decide("ask", None, true, true), Ask);
+        assert_eq!(decide("allow", None, true, false), Allow);
+        assert_eq!(decide("allow", Some("ask"), true, true), Ask);
+        assert_eq!(decide("read_only", None, true, true), Allow);
+        assert_eq!(decide("read_only", None, true, false), Block);
+        assert_eq!(decide("read_only", Some("allow"), true, false), Allow);
+        assert_eq!(decide("blocked", Some("allow"), true, true), Block);
+    }
     #[test]
     fn a_command_is_split_without_a_shell() {
         assert_eq!(

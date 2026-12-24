@@ -33,7 +33,7 @@ By default, **everything stays on your machine** using [Ollama](https://ollama.c
 - **Models for Each Kind of Work** — Download Ollama models in the app, and choose one each for coding, code review, thinking and architecture.
 - **Line-Pinned AI Code Review** — Reviews git diffs against real changed lines, applies verified fixes with undo checkpoints, and exports SARIF.
 - **Create Studio** — Local image generation, style transfer, remixing, looping GIFs, short videos, readable text cards, and **Carousel Studio** for Instagram slides (with optional Buffer publishing).
-- **MCP Client & Server** — Connect external Model Context Protocol servers (including OAuth 2.1 + PKCE sign-in and curated catalog) or expose Eomara AI's own workspace tools to other editors via `eomara mcp-serve`.
+- **MCP Client & Server** — Connect external Model Context Protocol servers (a searchable list of 44 common apps, OAuth 2.1 + PKCE sign-in, your own local or web servers, and allow, ask or block for each tool) or expose Eomara AI's own workspace tools to other editors via `eomara mcp-serve`.
 - **iOS-Style Mobile PWA** — Installable on iPhone/iPad and Mac Dock with an **iOS floating Liquid Glass bottom navigation bar** that shrinks smoothly on scroll, respects safe areas, hides cleanly for the virtual keyboard, and opens offline without caching private data.
 - **Hardened Security** — Passkeys (WebAuthn / Touch ID), TOTP 2FA + recovery codes, per-user row isolation, prompt-injection fencing (`guard::wrap_untrusted`), SSRF-pinned `web_fetch`, secret redaction in diffs/URLs/logs, and optional macOS Keychain secret storage.
 
