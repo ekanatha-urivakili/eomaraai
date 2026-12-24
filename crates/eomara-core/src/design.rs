@@ -101,30 +101,51 @@ pub fn wanted(text: &str) -> Option<Vec<Part>> {
     }
     Some(parts(start))
 }
+static RE_HIGH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(hlds?|high[- ]level)\b").expect("pattern"));
+static RE_LOW: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(llds?|low[- ]level)\b").expect("pattern"));
+static RE_SEQ: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(sequence\s+diagrams?)\b").expect("pattern"));
+static RE_DATA: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(data\s+models?|er\s+diagrams?|database\s+(design|schema)|schemas?)\b")
+        .expect("pattern")
+});
+static RE_IFACE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(apis?|endpoints?|events?)\b").expect("pattern"));
+static RE_OPS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(security|scaling|scalability|deployment|operations|monitoring)\b")
+        .expect("pattern")
+});
+static RE_PHASES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(phases?|phase\s?-?wise|roadmap|implementation\s+(plan|details?))\b")
+        .expect("pattern")
+});
+static RE_RISKS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(risks?|trade-?offs?|decisions?)\b").expect("pattern"));
 fn parts(text: &str) -> Vec<Part> {
-    let has = |p: &str| Regex::new(&format!(r"(?i)\b({p})\b")).is_ok_and(|r| r.is_match(text));
     let mut out = vec![];
-    if has(r"hlds?|high[- ]level") {
+    if RE_HIGH.is_match(text) {
         out.push(High);
     }
-    if has(r"llds?|low[- ]level") {
+    if RE_LOW.is_match(text) {
         out.extend([Low, Data, Interfaces]);
-    } else if has(r"sequence\s+diagrams?") {
+    } else if RE_SEQ.is_match(text) {
         out.push(Low);
     }
-    if has(r"data\s+models?|er\s+diagrams?|database\s+(design|schema)|schemas?") {
+    if RE_DATA.is_match(text) {
         out.push(Data);
     }
-    if has(r"apis?|endpoints?|events?") {
+    if RE_IFACE.is_match(text) {
         out.push(Interfaces);
     }
-    if has(r"security|scaling|scalability|deployment|operations|monitoring") {
+    if RE_OPS.is_match(text) {
         out.push(Operations);
     }
-    if has(r"phases?|phase\s?-?wise|roadmap|implementation\s+(plan|details?)") {
+    if RE_PHASES.is_match(text) {
         out.push(Phases);
     }
-    if has(r"risks?|trade-?offs?|decisions?") {
+    if RE_RISKS.is_match(text) {
         out.push(Risks);
     }
     // One extra word such as "secure API" does not narrow a request for a whole architecture.
@@ -200,9 +221,16 @@ static BOXED: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// `1. ` before the text of a message, which autonumber shows a second time.
 static NUMBERED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(\s*[^:]*?--?(?:>>?|x|\))[^:]*:\s*)(?:(?:step\s+)?\d+\s*[.):]\s+)")
+    Regex::new(r"(?i)^(\s*[^:]*?--?(?:>>?|x|\))[^:]*:\s*)(?:(?:step\s+)?\d+\s*[.):]\s+)")
         .expect("pattern")
 });
+/// Extracts the outermost JSON object from text that may be wrapped in a markdown fence.
+fn json_object(text: &str) -> &str {
+    text.find('{')
+        .zip(text.rfind('}'))
+        .filter(|(a, b)| a < b)
+        .map_or(text.trim(), |(a, b)| &text[a..=b])
+}
 const MAP: &str = "Here is the plan for an architecture. List 8 to 16 connections between its components, in the order in which the most important request travels. It begins at User and goes through a client and the edge to the services, and from them to the data and the outside systems. Every component has at least one connection. The label says in at most four words what goes over the connection.";
 const TABLES: &str = "Here is the plan for an architecture. Give its data model: 5 to 7 tables with singular names, each with 3 to 6 of its most important columns, and the relations between the tables. Write each column as name, type and key, for example: id uuid primary, or: customer_id uuid foreign, or: total decimal. Every table has at least one relation. In a relation of kind one to many, from is the one, and to is the many. The label is a verb. In the relations, write the names of the tables exactly as before.";
 const KINDS: [(&str, &str); 3] = [
@@ -238,7 +266,7 @@ fn word(v: &Value) -> String {
 }
 /// The data model as a diagram, or nothing when the answer has too few tables or relations.
 fn data_model(answer: &str) -> Option<String> {
-    let v: Value = serde_json::from_str(answer.trim()).ok()?;
+    let v: Value = serde_json::from_str(json_object(answer)).ok()?;
     let mut names: Vec<String> = vec![];
     // Each column that ends in `_id`, with the number of its table.
     let mut pointers: Vec<(usize, String)> = vec![];
@@ -367,9 +395,17 @@ impl Plan {
                 .iter()
                 .filter(|x| named(x))
                 .take(5)
-                .map(|f| {
+                .enumerate()
+                .map(|(i, f)| {
+                    let raw = line(&f["name"], 60);
+                    let clean = PHASE.replace_all(&raw, "").trim().to_string();
+                    let name = if clean.is_empty() {
+                        format!("Phase {}", i + 1)
+                    } else {
+                        clean
+                    };
                     (
-                        PHASE.replace_all(&line(&f["name"], 60), "").into_owned(),
+                        name,
                         line(&f["goal"], 200),
                         f["weeks"].as_i64().unwrap_or(3).clamp(1, 52),
                     )
@@ -465,7 +501,7 @@ impl Plan {
     }
     /// The overview as a diagram, or nothing when the answer connects too few of the components.
     fn overview(&self, answer: &str) -> Option<String> {
-        let v: Value = serde_json::from_str(answer.trim()).ok()?;
+        let v: Value = serde_json::from_str(json_object(answer)).ok()?;
         let find = |x: &Value| {
             let n = letters(&s(x));
             if n == letters(USER) {
@@ -662,25 +698,31 @@ pub async fn write(app: &S, job: Job<'_>, out: &mut (dyn FnMut(Out) + Send)) -> 
                 max_tokens: Some(room as u32),
                 ..Default::default()
             };
-            let r = app.llm.run(&req, &mut |_| {}).await?;
-            spent += r.output_tokens;
-            let made = if *part == High {
-                plan.overview(&r.text).map(|d| {
-                    (plan.links_in_words(&d), d, "Describe step by step how the main request travels through these parts, and say how the parts talk to each other and why.")
-                })
-            } else {
-                data_model(&r.text).map(|d| {
-                    (d.clone(), d, "Give a table with columns Table, Purpose, Store, Keys and indexes, with exactly the tables of the diagram. Then say how data is split, cached and kept consistent.")
-                })
-            };
-            if let Some((shown, d, rest)) = made {
-                out(Out::Text(&d));
-                // It was made from the answer of a model, so it goes back marked as such.
-                task = format!(
-                    "The diagram for this part is in the document already, so do not draw or repeat it. It shows:\n{}\n{rest}",
-                    wrap_untrusted("your diagram", &shown)
-                );
-                drawn = true;
+            match app.llm.run(&req, &mut |_| {}).await {
+                Ok(r) => {
+                    spent += r.output_tokens;
+                    let made = if *part == High {
+                        plan.overview(&r.text).map(|d| {
+                            (plan.links_in_words(&d), d, "Describe step by step how the main request travels through these parts, and say how the parts talk to each other and why.")
+                        })
+                    } else {
+                        data_model(&r.text).map(|d| {
+                            (d.clone(), d, "Give a table with columns Table, Purpose, Store, Keys and indexes, with exactly the tables of the diagram. Then say how data is split, cached and kept consistent.")
+                        })
+                    };
+                    if let Some((shown, d, rest)) = made {
+                        out(Out::Text(&d));
+                        // It was made from the answer of a model, so it goes back marked as such.
+                        task = format!(
+                            "The diagram for this part is in the document already, so do not draw or repeat it. It shows:\n{}\n{rest}",
+                            wrap_untrusted("your diagram", &shown)
+                        );
+                        drawn = true;
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("diagram step failed, letting model draw it: {e:?}");
+                }
             }
         }
         let rules = match part {
@@ -699,7 +741,17 @@ pub async fn write(app: &S, job: Job<'_>, out: &mut (dyn FnMut(Out) + Send)) -> 
             "You are writing an architecture document in Markdown, one part at a time, after this plan:\n{known}\nNow write only the part \"{label}\". {task} Use the components of the plan by their names. {rules} Start with the content itself: no title, no remark about the task. These have parts of their own, so leave them out: {others}. Use ### for headings."
         );
         let budget = job.context.saturating_sub(room);
-        let (turns, _) = prompt::fit(job.system, job.turns, Some(&guidance), "", budget, job.near);
+        let (turns, fit) = prompt::fit(
+            job.system,
+            job.turns,
+            Some(&guidance),
+            job.extra,
+            budget,
+            job.near,
+        );
+        if fit.dropped_messages > 0 || fit.shortened_messages > 0 || !fit.unread_files.is_empty() {
+            out(Out::Fit(&fit));
+        }
         let req = Req {
             model: job.model.into(),
             system: job.system.into(),
@@ -751,7 +803,8 @@ pub struct Tidy {
     held: String,
     /// The kind of the open code block.
     fence: Option<String>,
-    wrapped: bool,
+    fence_len: usize,
+    wrap_len: usize,
     sequence: bool,
     /// The heading that was written already, when this is one part of a document.
     part: Option<String>,
@@ -798,28 +851,36 @@ impl Tidy {
             out = self.line(&rest);
         }
         if self.fence.take().is_some() {
-            out.push_str("```\n");
+            let close = "`".repeat(self.fence_len.max(3));
+            self.fence_len = 0;
+            out.push_str(&format!("{close}\n"));
         }
         out
     }
     fn line(&mut self, l: &str) -> String {
         let t = l.trim();
-        if let Some(kind) = t.strip_prefix("```") {
+        let ticks = t.chars().take_while(|c| *c == '`').count();
+        if ticks >= 3 {
+            let kind = t[ticks..].trim().to_lowercase();
             if self.fence.is_some() {
-                self.fence = None;
-                self.sequence = false;
-                return "```\n".into();
+                if kind.is_empty() && ticks >= self.fence_len {
+                    self.fence = None;
+                    self.fence_len = 0;
+                    self.sequence = false;
+                    return format!("{}\n", "`".repeat(ticks));
+                }
+                return format!("{l}\n");
             }
-            let kind = kind.trim().to_lowercase();
-            if ["markdown", "md"].contains(&kind.as_str()) {
-                self.wrapped = true;
+            if ["markdown", "md"].contains(&kind.as_str()) && self.wrap_len == 0 {
+                self.wrap_len = ticks;
                 return String::new();
             }
-            if kind.is_empty() && self.wrapped {
-                self.wrapped = false;
+            if kind.is_empty() && self.wrap_len > 0 && ticks >= self.wrap_len {
+                self.wrap_len = 0;
                 return String::new();
             }
             self.fence = Some(kind);
+            self.fence_len = ticks;
             self.started = true;
             return format!("{t}\n");
         }
@@ -878,7 +939,7 @@ mod tests {
                 { "from": "Order \"API\"", "to": "Events", "label": "order made" }, { "from": "Nobody", "to": "Events", "label": "x" },
             ]
         });
-        let d = p.overview(&answer.to_string()).unwrap();
+        let d = p.overview(&format!("```json\n{answer}\n```")).unwrap();
         for has in [
             "  c0([\"User\"])\n",
             "  subgraph clients [\"Clients\"]\n    c1[\"Web App\"]\n  end\n",
@@ -913,7 +974,7 @@ mod tests {
             ]
         });
         assert_eq!(
-            data_model(&answer.to_string()).unwrap(),
+            data_model(&format!("```json\n{answer}\n```")).unwrap(),
             "\n```mermaid\nerDiagram\n  USER ||--o{ ORDER_ITEM : \"buys 'it'\"\n  ORDER_ITEM ||--o{ PAYMENT : \"has\"\n  USER {\n    uuid id PK\n    varchar e_mail\n  }\n  ORDER_ITEM {\n    uuid id PK\n    text user_id FK\n  }\n  PAYMENT {\n    uuid id PK\n    uuid order_item_id FK\n    uuid payment_id\n    uuid shop_id FK\n  }\n```\n"
         );
         assert!(data_model("{}").is_none());
@@ -934,6 +995,7 @@ mod tests {
             ("Phase 2 - Core (4 weeks)", "Core"),
             ("Scale Weeks count: 10 weeks", "Scale"),
             ("Two weeks: hardening", "Two weeks: hardening"),
+            ("Phase 1: (3 weeks)", "Phase 1"),
             ("Launch", "Launch"),
         ] {
             let said = json!({ "phases": [{ "name": said, "goal": "x", "weeks": 2 }] });
@@ -943,10 +1005,10 @@ mod tests {
     #[test]
     fn messages_are_not_numbered_twice() {
         let mut t = Tidy::whole();
-        let out = t.push("```mermaid\nsequenceDiagram\n  A->>B: 1. Buy 2. things\n  B-->>A: 2) ok\n  A->>B: 3 items\n  Note over A: 4. stays\n  participant C as [Order API]\n  participant D as Billing (new)\n```\n");
+        let out = t.push("```mermaid\nsequenceDiagram\n  A->>B: 1. Buy 2. things\n  B-->>A: 2) ok\n  A->>B: Step 3: Pay\n  A->>B: 3 items\n  Note over A: 4. stays\n  participant C as [Order API]\n  participant D as Billing (new)\n```\n");
         assert!(
             out.contains(
-                "A->>B: Buy 2. things\n  B-->>A: ok\n  A->>B: 3 items\n  Note over A: 4. stays\n  participant C as Order API\n  participant D as Billing (new)\n"
+                "A->>B: Buy 2. things\n  B-->>A: ok\n  A->>B: Pay\n  A->>B: 3 items\n  Note over A: 4. stays\n  participant C as Order API\n  participant D as Billing (new)\n"
             ),
             "{out}"
         );
@@ -1009,6 +1071,11 @@ mod tests {
         assert_eq!(
             tidy(Tidy::part("X"), wrapped),
             "Hello\n```json\n{}\n```\nBye\n"
+        );
+        let four = "````mermaid\nsequenceDiagram\n  A->>B: hi\n````\n";
+        assert_eq!(
+            tidy(Tidy::whole(), four),
+            "````mermaid\nsequenceDiagram\n  autonumber\n  A->>B: hi\n````\n"
         );
     }
     #[test]

@@ -1,6 +1,6 @@
 //! Diagrams that were changed in the draw.io editor of the chat. They are kept as a draw.io file inside the message.
 use crate::{
-    docs::{strip_xml, unescape},
+    docs::unescape,
     err::{ApiError, R, bad},
 };
 use regex::Regex;
@@ -57,6 +57,8 @@ static CELL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)<(mxCell|UserObject|object)\b([^>]*)>").expect("pattern"));
 static ATTR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"([\w-]+)="([^"]*)""#).expect("pattern"));
+static HTML_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)</?[a-zA-Z][a-zA-Z0-9]*\b[^>]*>").expect("pattern"));
 
 /// A draw.io file is long, and says little to a model. It reads the boxes and arrows as Mermaid instead.
 pub fn for_model(text: &str) -> String {
@@ -89,14 +91,16 @@ fn short(xml: &str) -> Option<String> {
             .collect();
         let get = |k: &str| a.get(k).copied().unwrap_or("").to_string();
         if &c[1] != "mxCell" {
-            around = Some((get("id"), get("label")));
+            if !c[2].trim_end().ends_with('/') {
+                around = Some((get("id"), get("label")));
+            }
             continue;
         }
         let (id, value) = around.take().unwrap_or_else(|| (get("id"), get("value")));
         let html = unescape(&value)
             .replace("<br", " <br")
             .replace("<div", " <div");
-        let label = strip_xml(&format!("<p>{html}</p>"));
+        let label = HTML_TAG.replace_all(&html, "");
         let label = unescape(&label).replace(['"', '|', '\n'], " ");
         let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
         if get("vertex") == "1" {
@@ -157,6 +161,13 @@ mod tests {
         assert_eq!(
             for_model("```drawio\n<mxfile>packed</mxfile>\n```"),
             "[a draw.io diagram]"
+        );
+        let with_lt = r#"```drawio
+<mxfile><diagram><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><UserObject id="u" label="empty"/><mxCell id="a" value="Latency &lt; 50ms" vertex="1" parent="1"/></root></mxGraphModel></diagram></mxfile>
+```"#;
+        assert_eq!(
+            for_model(with_lt),
+            "```mermaid\nflowchart TB\n  n1[\"Latency < 50ms\"]\n```"
         );
         assert_eq!(for_model("plain ```x```"), "plain ```x```");
     }

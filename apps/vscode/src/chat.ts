@@ -155,13 +155,21 @@ export class Chat implements vscode.WebviewViewProvider {
   async savePdf(id: string): Promise<void> {
     const content = this.messages.find((m) => m.id === id)?.content;
     if (!content) return;
-    const title = /^#\s+(.+)$/m.exec(content)?.[1]?.trim() ?? 'Document';
+    let title = 'Document';
+    let inCode = false;
+    for (const line of content.replace(/\r\n?/g, '\n').split('\n')) {
+      if (/^ {0,3}(?:```|~~~)/.test(line)) inCode = !inCode;
+      else if (!inCode) {
+        const h = /^#{1,3}\s+(.+?)\s*#*$/.exec(line);
+        if (h?.[1]) { title = h[1].replace(/[*_`]/g, '').trim() || 'Document'; break; }
+      }
+    }
     const name = (title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'document') + '.pdf';
     const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
     const to = await vscode.window.showSaveDialog({ filters: { PDF: ['pdf'] }, ...(folder ? { defaultUri: vscode.Uri.joinPath(folder, name) } : {}) });
     if (!to) return;
     await vscode.workspace.fs.writeFile(to, await pdf(title, content));
-    void vscode.window.showInformationMessage(`Saved ${name}.${/^```(mermaid|drawio)/m.test(content) ? ' Its diagrams are text. The app can save them as pictures.' : ''}`);
+    void vscode.window.showInformationMessage(`Saved ${basename(to.fsPath)}.${/^```(mermaid|drawio)/m.test(content) ? ' Its diagrams are text. The app can save them as pictures.' : ''}`);
   }
 
   /** Loads installed & cloud models and voice capability from the local engine. */
@@ -244,6 +252,16 @@ export class Chat implements vscode.WebviewViewProvider {
         continue;
       }
       if (item.kind === 'image' && item.dataUrl) {
+        const m = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(item.dataUrl);
+        if (!m?.[2]) {
+          this.error = `Skipped ${item.name}: only PNG, JPEG, WebP and GIF images are supported.`;
+          continue;
+        }
+        const bytes = Math.floor((m[2].length * 3) / 4);
+        if (bytes > MAX_IMAGE_BYTES) {
+          this.error = `Skipped ${item.name}: images must be under 8 MB.`;
+          continue;
+        }
         const att: Attachment = { id: newId(), name: item.name, kind: 'image', dataUrl: item.dataUrl };
         this.attachments.push(att);
         added.push(att);

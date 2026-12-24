@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, messageOf } from '../api/client';
 import type { Memory } from '../api/types';
 import { shortDate } from '../lib/util';
@@ -17,16 +17,20 @@ export function MemoryPage() {
   const [error, setError] = useState('');
   const [text, setText] = useState('');
   const [editing, setEditing] = useState<Memory | null>(null);
+  const [saving, setSaving] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   const load = useCallback(async () => { try { setList((await api<{ memories: Memory[] }>('/api/memories')).memories); setError(''); } catch (err) { setError(messageOf(err)); } }, []);
   useEffect(() => { void load(); }, [load]);
   const save = (patch: Partial<Remember>) => saveDoc('memory', { ...app.get().memory, ...patch }).catch((err) => toast('Could not save: ' + messageOf(err)));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!text.trim()) return;
+    if (!text.trim() || saving) return;
+    setSaving(true);
     try {
       if (editing) await api('/api/memories/' + editing.id, 'PATCH', { text }); else await api('/api/memories', 'POST', { text });
       setText(''); setEditing(null); await load();
     } catch (err) { toast(messageOf(err)); }
+    setSaving(false);
   };
   const remove = async (m: Memory) => { try { await api('/api/memories/' + m.id, 'DELETE'); if (editing?.id === m.id) { setEditing(null); setText(''); } await load(); } catch (err) { toast(messageOf(err)); } };
   const clear = () => ask({ title: 'Forget everything?', text: 'All entries on this page are removed for good. Your chats stay.', ok: 'Forget', danger: true, run: async () => { await api('/api/memories', 'DELETE'); await load(); } });
@@ -39,15 +43,15 @@ export function MemoryPage() {
       </div>}
       <h2>Saved</h2>
       <form className="row memory-add" onSubmit={(e) => void submit(e)}>
-        <input className="input grow" aria-label={editing ? 'Change this entry' : 'Something to remember'} placeholder="I prefer answers with code first" value={text} maxLength={MOST} onChange={(e) => setText(e.target.value)} />
-        <button className="btn primary" type="submit" disabled={!text.trim()}>{editing ? 'Save' : 'Add'}</button>
+        <input ref={inputRef} className="input grow" aria-label={editing ? 'Change this entry' : 'Something to remember'} placeholder="I prefer answers with code first" value={text} maxLength={MOST} onChange={(e) => setText(e.target.value)} />
+        <button className="btn primary" type="submit" disabled={!text.trim() || saving}>{editing ? 'Save' : 'Add'}</button>
         {editing && <button className="btn" type="button" onClick={() => { setEditing(null); setText(''); }}>Cancel</button>}
       </form>
       {error && <Failure text={error} retry={() => void load()} />}
       {list && <div className="group">
         {list.map((m) => <div key={m.id} className="cell"><span className="cell-main memory"><b>{m.text}</b><small>{m.learned ? 'From a chat' : 'Saved by you'}, {shortDate(m.updated_at)}
           {m.conversation_id && <> · <button className="text-btn" type="button" onClick={() => navigate('/app/c/' + m.conversation_id)}>Open the chat</button></>}</small></span>
-          <button className="icon-btn" type="button" aria-label={'Change: ' + m.text} onClick={() => { setEditing(m); setText(m.text); }}><Icon name="pencil" size="sm" /></button>
+          <button className="icon-btn" type="button" aria-label={'Change: ' + m.text} onClick={() => { setEditing(m); setText(m.text); inputRef.current?.focus(); inputRef.current?.scrollIntoView({ block: 'nearest' }); }}><Icon name="pencil" size="sm" /></button>
           <button className="icon-btn" type="button" aria-label={'Forget: ' + m.text} onClick={() => void remove(m)}><Icon name="trash" size="sm" /></button></div>)}
         {!list.length && <div className="cell muted">Nothing yet. Add something above, or write /remember in a chat.</div>}
       </div>}

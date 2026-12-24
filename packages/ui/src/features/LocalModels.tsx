@@ -31,8 +31,21 @@ export function LocalModels() {
   const submit = (e: FormEvent) => { e.preventDefault(); if (name.trim()) void pull(name.trim()); };
   const remove = (model: string) => ask({ title: 'Remove model?', text: `${model} is deleted from this computer. You can download it again.`, ok: 'Remove', danger: true,
     run: async () => { await api('/api/models/local/' + model, 'DELETE'); await load(); await refreshModels(); toast('Removed'); } });
-  const turn = async (model: string, on: boolean) => { try { await api('/api/models/switch', 'PUT', { model, on }); await load(); await refreshModels(); } catch (err) { toast(messageOf(err)); } };
-  const free = async () => { try { await api('/api/models/free', 'POST', {}); await load(); toast('The memory is free again'); } catch (err) { toast(messageOf(err)); } };
+  const [pending, setPending] = useState<string[]>([]);
+  const [freeing, setFreeing] = useState(false);
+  const turn = async (model: string, on: boolean) => {
+    setPending((p) => (p.includes(model) ? p : [...p, model]));
+    try { await api('/api/models/switch', 'PUT', { model, on }); await load(); await refreshModels(); }
+    catch (err) { toast(messageOf(err)); }
+    finally { setPending((p) => p.filter((x) => x !== model)); }
+  };
+  const free = async () => {
+    if (freeing) return;
+    setFreeing(true);
+    try { await api('/api/models/free', 'POST', {}); await load(); toast('The memory is free again'); }
+    catch (err) { toast(messageOf(err)); }
+    finally { setFreeing(false); }
+  };
   const toggle = (m: Info['installed'][number]) => {
     if (m.on || m.fits) { void turn(m.name, !m.on); return; }
     ask({ title: `Switch on ${m.name}?`, ok: 'Switch on', run: () => turn(m.name, true),
@@ -44,12 +57,12 @@ export function LocalModels() {
   return <>
     <div className="group">
       {info.installed.map((m) => <div key={m.name} className="cell"><span className="cell-main"><b>{m.name}</b><small>{gb(m.size)}{m.name === models?.default ? ', the default' : ''}{m.loaded ? ', in memory now' : ''}.{m.about && ` ${m.about}`}{!m.fits && ' Larger than what this computer can hold well.'}</small></span>
-        {info.can_manage && <input className="toggle" type="checkbox" role="switch" aria-label={'Use ' + m.name} checked={m.on} onChange={() => toggle(m)} />}
-        {info.can_manage && <button className="icon-btn" type="button" aria-label={'Remove ' + m.name} onClick={() => remove(m.name)}><Icon name="trash" size="sm" /></button>}</div>)}
+        {info.can_manage && <input className="toggle" type="checkbox" role="switch" aria-label={'Use ' + m.name} checked={m.on} disabled={pending.includes(m.name)} onChange={() => toggle(m)} />}
+        {info.can_manage && <button className="icon-btn" type="button" aria-label={'Remove ' + m.name} disabled={pending.includes(m.name)} onClick={() => remove(m.name)}><Icon name="trash" size="sm" /></button>}</div>)}
       {!info.installed.length && <div className="cell muted">{info.up ? 'No model yet. Get one below.' : 'Ollama does not run. Get it from ollama.com, start it, and refresh.'}</div>}
     </div>
     {info.can_manage && <div className="row wrap"><p className="muted small grow">A model that is off stays on the disk, and nothing uses it. {busy.length ? `${busy.map((m) => m.name).join(', ')} ${busy.length > 1 ? 'take' : 'takes'} memory now, until some minutes after the last answer.` : 'No model takes memory now.'}</p>
-      {busy.length > 0 && <button className="btn sm" type="button" onClick={() => void free()}>Free memory</button>}</div>}
+      {busy.length > 0 && <button className="btn sm" type="button" disabled={freeing} onClick={() => void free()}>{freeing ? 'Freeing…' : 'Free memory'}</button>}</div>}
     {info.pulls.map((p) => <div key={p.name} className="card stack-sm" role="group" aria-label={'Download of ' + p.name}>
       <div className="row space-between"><b>{p.name}</b>{p.ended ? <span className={'pill ' + (p.error ? 'halted' : 'done')}>{p.error ? 'Not downloaded' : 'Ready'}</span> : <button className="btn sm danger" type="button" onClick={() => void api('/api/models/pulls/stop', 'POST', { model: p.name }).then(load, (err) => toast(messageOf(err)))}>Stop</button>}</div>
       {!p.ended && <progress max={p.total || undefined} value={p.total ? p.done : undefined} aria-label="Progress" />}
@@ -63,7 +76,11 @@ export function LocalModels() {
     </>}
     <h3>A model for each kind of work</h3>
     <p className="muted small">Used when a task or review is set to Automatic. A cloud model can be chosen here once its key is saved.</p>
-    <div className="group">{info.work.map((w) => <label key={w} className="cell"><span className="cell-main"><b>{WORK[w]?.[0] ?? w}</b><small>{WORK[w]?.[1]}</small></span>
-      <select className="access" aria-label={'Model for ' + w} value={chosen?.[w] ?? ''} onChange={(e) => setPrefs({ work_models: { ...chosen, [w]: e.target.value } })}><option value="">Default</option>{models?.models.map((m) => <option key={m} value={m}>{m}</option>)}</select></label>)}</div>
+    <div className="group">{info.work.map((w) => {
+      const sel = chosen?.[w] ?? '';
+      const off = !!sel && !models?.models.includes(sel);
+      return <label key={w} className="cell"><span className="cell-main"><b>{WORK[w]?.[0] ?? w}</b><small>{WORK[w]?.[1]}</small></span>
+        <select className="access" aria-label={'Model for ' + w} value={sel} onChange={(e) => setPrefs({ work_models: { ...chosen, [w]: e.target.value } })}><option value="">Default</option>{off && <option value={sel} disabled>{sel} (off)</option>}{models?.models.map((m) => <option key={m} value={m}>{m}</option>)}</select></label>;
+    })}</div>
   </>;
 }

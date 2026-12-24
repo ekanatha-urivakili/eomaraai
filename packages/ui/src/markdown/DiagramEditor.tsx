@@ -21,23 +21,34 @@ export function DiagramEditor({ code, save, close }: { code: string; save(file: 
   };
   const latest = useRef({ save, close });
   latest.current = { save, close };
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
   useEffect(() => {
     const hear = async (e: MessageEvent<Said>) => {
-      if (!frame.current || e.source !== frame.current.contentWindow) return;
+      if (!frame.current || e.source !== frame.current.contentWindow || !e.data || typeof e.data !== 'object') return;
       const { editor, state: now, saved, failed } = e.data;
       if (editor === true) tell({ edit: code });
       else if (editor === false) setError('The diagram editor is not part of this build.');
       if (now) setState(now);
-      if (failed) { setError(`The diagram could not be opened: ${failed}.`); setBusy(false); }
-      if (saved) {
-        try { await latest.current.save(saved.file); latest.current.close(); toast('Diagram saved'); }
-        catch (err) { setBusy(false); toast('Could not save: ' + messageOf(err)); }
+      if (typeof failed === 'string' && failed) { setError(`The diagram could not be opened: ${failed}.`); setBusy(false); }
+      if (saved && typeof saved.file === 'string') {
+        try {
+          await latest.current.save(saved.file);
+          if (!mounted.current) return;
+          latest.current.close();
+          toast('Diagram saved');
+        } catch (err) {
+          if (!mounted.current) return;
+          setBusy(false);
+          toast('Could not save: ' + messageOf(err));
+        }
       }
     };
     addEventListener('message', hear);
     return () => removeEventListener('message', hear);
   }, [code]);
   const leave = () => {
+    if (busy) return;
     if (!state?.changed) { close(); return; }
     ask({ title: 'Discard your changes?', text: 'The diagram in the chat stays as it was.', ok: 'Discard', danger: true, run: close });
   };
@@ -45,7 +56,7 @@ export function DiagramEditor({ code, save, close }: { code: string; save(file: 
   return (
     <Modal title="Edit diagram" onClose={leave} className="editor">
       <div className="editor-bar">
-        <button className="btn sm" type="button" onClick={leave}>Cancel</button>
+        <button className="btn sm" type="button" disabled={busy} onClick={leave}>Cancel</button>
         <b className="grow">Edit diagram</b>
         <button className="btn sm primary" type="button" disabled={!ready || !state.changed} onClick={() => { setBusy(true); act('save'); }}>{busy ? 'Saving…' : 'Save'}</button>
       </div>

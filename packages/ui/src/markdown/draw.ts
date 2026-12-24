@@ -32,7 +32,7 @@ function openFrame(): Promise<Frame> {
   const close = () => { removeEventListener('message', hear); el.remove(); if (frame === opened) frame = null; };
   const ready = new Promise<Frame>((resolve, reject) => {
     hear = (e) => {
-      if (e.source !== el.contentWindow) return;
+      if (e.source !== el.contentWindow || !e.data || typeof e.data !== 'object') return;
       if (e.data.ready === true) resolve({ to: el.contentWindow!, close });
       else if (e.data.ready === false) reject(new Error('the diagram viewer is not part of this build'));
       else if (e.data.id !== undefined) waiting.get(e.data.id)?.(e.data);

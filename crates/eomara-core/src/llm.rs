@@ -367,7 +367,10 @@ impl Llm {
                 if self.is_on(&item.name, item.size, &chosen) {
                     out.push(item);
                 }
-            } else if embedder.is_none() && item.capabilities.iter().any(|c| c == "embedding") {
+            } else if embedder.is_none()
+                && item.capabilities.iter().any(|c| c == "embedding")
+                && self.is_on(&item.name, item.size, &chosen)
+            {
                 embedder = Some(item.name);
             }
         }
@@ -692,6 +695,9 @@ impl Llm {
             .await
             .expect("the lane is never closed")
     }
+    pub fn try_take_lane(&self) -> Option<OwnedSemaphorePermit> {
+        self.lane.clone().try_acquire_owned().ok()
+    }
     pub fn lane_busy(&self) -> bool {
         self.lane.available_permits() == 0
     }
@@ -734,16 +740,20 @@ impl Llm {
         }
         4096
     }
+    /// Frees the memory of one loaded Ollama model.
+    pub async fn unload_one(&self, name: &str) {
+        let _ = self
+            .http
+            .post(format!("{}/api/generate", self.ollama))
+            .json(&json!({ "model": name, "keep_alive": 0 }))
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await;
+    }
     /// Frees the memory of every loaded chat model, for the picture engine or another model.
     pub async fn unload(&self) {
         for (name, _) in self.loaded().await {
-            let _ = self
-                .http
-                .post(format!("{}/api/generate", self.ollama))
-                .json(&json!({ "model": name, "keep_alive": 0 }))
-                .timeout(Duration::from_secs(20))
-                .send()
-                .await;
+            self.unload_one(&name).await;
         }
     }
 

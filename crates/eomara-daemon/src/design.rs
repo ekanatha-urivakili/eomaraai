@@ -102,14 +102,24 @@ pub async fn run(api: &Api, goal: &str, file: Option<PathBuf>, model: Option<Str
     .await;
     // What was written before a problem is not thrown away.
     if !text.trim().is_empty() {
-        match &file {
-            Some(p) => println!("{}", save(api, &text, p).await?),
-            None => println!("{}", safe(&text)),
-        }
+        let saved = match &file {
+            Some(p) => match save(api, &text, p).await {
+                Ok(m) => {
+                    println!("{m}");
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            },
+            None => {
+                println!("{}", safe(&text));
+                Ok(())
+            }
+        };
         eprintln!(
             "Its diagrams: {}/app/c/{id}",
             api.base.replace("127.0.0.1", "localhost")
         );
+        saved?;
     }
     if !whole? {
         return Err("Stopped before the document was complete.".into());

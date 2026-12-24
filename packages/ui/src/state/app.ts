@@ -169,9 +169,20 @@ function savePrefs(): void {
   }, 300);
 }
 
-export async function saveDoc<K extends keyof Docs>(name: K, value: Docs[K]): Promise<void> {
-  await api('/api/settings', 'PUT', { [name]: value });
+const docQueue = new Map<string, Promise<void>>();
+export function saveDoc<K extends keyof Docs>(name: K, value: Docs[K]): Promise<void> {
+  const prev = app.get()[name];
   app.set({ [name]: value });
+  const run = (docQueue.get(name) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    try {
+      await api('/api/settings', 'PUT', { [name]: value });
+    } catch (err) {
+      if (app.get()[name] === value) app.set({ [name]: prev });
+      throw err;
+    }
+  });
+  docQueue.set(name, run);
+  return run;
 }
 export async function saveName(name: string): Promise<void> {
   await api('/api/settings', 'PUT', { profile: { display_name: name } });

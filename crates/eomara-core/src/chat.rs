@@ -1016,7 +1016,8 @@ impl<'a> Sender<'a> {
     }
 }
 async fn answer(app: &S, g: &Arc<Gen>, a: Asked) -> R<i64> {
-    let local = a.model.provider.is_none();
+    let cloud = crate::llm::is_cloud(&a.model.name);
+    let local = !cloud;
     if a.document.is_some() {
         g.emit("document", json!({}));
     }
@@ -1045,7 +1046,7 @@ async fn answer(app: &S, g: &Arc<Gen>, a: Asked) -> R<i64> {
         Recall::default()
     } else {
         let room = (budget / 5).min(4000);
-        memory::recall(app, &a.user, &a.conv, &a.words, !local, room)
+        memory::recall(app, &a.user, &a.conv, &a.words, cloud, room)
     };
     let report = |fit: &Fit| {
         let mut fit = fit.clone();
@@ -1113,8 +1114,11 @@ async fn answer(app: &S, g: &Arc<Gen>, a: Asked) -> R<i64> {
             (Delta::Text(t), Some(tidy)) => out.push(false, &tidy.push(t)),
         })
         .await;
+    let cut = r
+        .as_ref()
+        .is_ok_and(|r| matches!(r.stop.as_str(), "length" | "max_tokens"));
     if let Some(mut t) = tidy {
-        out.push(false, &t.end(false));
+        out.push(false, &t.end(cut));
     }
     out.flush();
     Ok(r?.output_tokens)

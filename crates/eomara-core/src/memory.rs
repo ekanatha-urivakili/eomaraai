@@ -54,7 +54,7 @@ fn all(app: &S, user: &str) -> R<Vec<Value>> {
 }
 /// A password has no form of its own, so the words around it tell.
 static PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(pass(word|code|phrase)|pwd|pin([ -]?(code|number))?|(api|access|secret|private)[ _-]?(key|token))\s*((for|of|to)\s+(\S+\s+){1,3}?)?([:=]|is\b)\s*\S|\b(secret|token)\s*[:=]\s*\S").expect("pattern")
+    Regex::new(r"(?i)(?:^|[^a-z0-9])(pass(word|code|phrase)|pwd|pin([ -]?(code|number))?|(?:(?:api|access|secret|private|auth|bearer)[ _-]?){1,3}(key|token))\s*((for|of|to)\s+(\S+\s+){1,3}?)?([:=]|is\b)\s*\S|(?:^|[^a-z0-9])(secret|token)\s*[:=]\s*\S").expect("pattern")
 });
 fn checked(text: &str) -> R<String> {
     let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -306,13 +306,20 @@ pub fn recall(app: &S, user: &str, conv: &str, question: &str, cloud: bool, room
             if most < 300 {
                 break;
             }
+            let mut excerpt = passages(&part, question, most, &Near::new());
+            if excerpt.trim().is_empty() {
+                excerpt = crate::guard::clip(part.trim(), most);
+            }
+            if excerpt.trim().is_empty() {
+                continue;
+            }
             let title = s(&chat["title"]);
             let block = wrap_untrusted(
                 &format!(
                     "an earlier chat, “{title}”, of {}",
                     chat["day"].as_str().unwrap_or("")
                 ),
-                &passages(&part, question, most, &Near::new()),
+                &excerpt,
             );
             if out.chats.is_empty() {
                 out.text.push_str(
@@ -417,6 +424,11 @@ mod tests {
             "the PIN is 4711",
             "api key = abcdef",
             "token: x1",
+            "DB_PASSWORD=hunter2",
+            "OPENAI_API_KEY=custom-key-value",
+            "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "AUTH_TOKEN=xyz123",
+            "SSH_PRIVATE_KEY=abc",
         ] {
             assert!(checked(t).is_err(), "{t}");
         }

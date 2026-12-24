@@ -17,18 +17,22 @@ export const canBeDocument = (m: Message) => m.role === 'assistant' && m.content
 function SaveButtons({ text, pdf }: { text: string; pdf: boolean }) {
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState<{ text: string; blob: Blob; name: string; note: string } | null>(null);
+  const alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
   const asPdf = async () => {
     setBusy(true);
     try {
       const pdf = made?.text === text ? made : { ...await makePdf(text), text };
+      if (!alive.current) return;
       setMade(pdf);
       await saveDocument(pdf.blob, pdf.name);
       if (pdf.note) toast(pdf.note);
     } catch (err) {
+      if (!alive.current) return;
       // An iPhone opens the share sheet only right after a tap, and drawing took longer. The next tap has the file at hand.
       toast((err as Error).name === 'NotAllowedError' ? 'The PDF is ready. Tap “Save PDF” again.' : 'Could not save the PDF: ' + messageOf(err));
     }
-    setBusy(false);
+    if (alive.current) setBusy(false);
   };
   const asMarkdown = () => void saveMarkdown(text).catch(() => toast('Could not save the file.'));
   return <>
@@ -74,7 +78,8 @@ function Panel({ id }: { id: string }) {
   const save = useCallback((before: string, after: string) => saveDiagram(id, before, after), [id]);
   const close = () => panel.set({ open: '' });
   const box = useRef<HTMLElement>(null);
-  useEffect(() => { if (!writing) box.current?.focus({ preventScroll: true }); }, [writing]);
+  useEffect(() => { if (!writing && at < 0) panel.set({ open: '' }); }, [writing, at]);
+  useEffect(() => { if (!writing) box.current?.focus({ preventScroll: true }); }, [writing, id]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) panel.set({ open: '' }); };
     document.addEventListener('keydown', key);

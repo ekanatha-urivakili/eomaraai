@@ -17,6 +17,10 @@ it('puts a changed diagram in place of the old one, and only that', () => {
   expect(now).toContain('```drawio\n<mxfile>$&</mxfile>\n```');
   expect(now).toContain('sequenceDiagram');
   expect(withDiagram(DOC, 'something else', 'x')).toBe(DOC);
+  // CRLF and embedded triple backticks stay intact without breaking the fence.
+  const crlf = DOC.replace(/\n/g, '\r\n');
+  const safe = withDiagram(crlf, 'flowchart TB\n  a --> b', '<mxfile>```</mxfile>');
+  expect(safe).toContain('````drawio\n<mxfile>```</mxfile>\n````');
 });
 
 it('sends the diagrams of a PDF as pictures, and keeps the text of one that cannot be drawn', async () => {

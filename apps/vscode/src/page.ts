@@ -324,7 +324,7 @@ addEventListener('message',({data:m})=>{
     $('steps').replaceChildren(...m.steps.map((s)=>{const e=document.createElement('li');e.textContent=s.tool+(s.detail?' '+s.detail:'')+(['denied','rejected'].includes(s.decision)?' (refused)':'');return e;}));
     $('wait').hidden=!m.wait;
     if(m.wait){$('what').textContent=m.wait.what;$('why').textContent=m.wait.reason;$('diff').hidden=!m.wait.file;}
-    if(m.error)$('error').textContent=m.error;
+    $('error').textContent=m.error||'';
     down();
   }
   if(m.type==='part'){

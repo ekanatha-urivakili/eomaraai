@@ -148,7 +148,8 @@ function follow(conv: Conversation, started: { id: string; events_url: string },
     if (mine !== visit) return;
     if (thread?.generation_id && thread.messages?.at(-1)?.role === 'user' && losses < 5) { applyThread(thread); follow(conv, eventsOf(thread.generation_id), losses + 1); return; }
     if (thread) applyThread(thread);
-    stayOpen(reply.savedId);
+    const last = thread?.messages?.at(-1);
+    stayOpen(reply.savedId || (last?.role === 'assistant' ? last.id : ''));
     const unanswered = chat.get().messages.at(-1)?.role === 'user';
     chat.set({ busy: false, replyId: '', error: reply.error || (outcome === 'lost' && unanswered ? 'The connection was lost.' : '') });
     live.set(QUIET);
@@ -364,6 +365,7 @@ export function deleteMessage(m: Message): void {
   const answering = busy && messages.at(-1)?.id === m.id; // its reply is being written now
   if (temporary) {
     if (answering) { letGo(); chat.set({ busy: false, replyId: '' }); }
+    if (panel.get().open === m.id) panel.set({ open: '' });
     chat.set((s) => ({ messages: s.messages.filter((x) => x.id !== m.id), error: '' }));
     return;
   }
@@ -376,7 +378,11 @@ export function deleteMessage(m: Message): void {
       if (chat.get().messages.at(-1)?.id === m.id) making.get(conv.id)?.drop();
       await api(`/api/messages/${m.id}`, 'DELETE'); // the server stops the reply to it
       const thread = await threadOf(conv); // the server picks what shows next, such as another version
-      if (mine === visit) { applyThread(thread); chat.set({ error: '' }); }
+      if (mine === visit) {
+        if (panel.get().open === m.id) panel.set({ open: '' });
+        applyThread(thread);
+        chat.set({ error: '' });
+      }
       void refreshConvs(); // the chat may have been named after it
     },
   });

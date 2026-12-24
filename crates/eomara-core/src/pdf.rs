@@ -78,6 +78,13 @@ impl Picture {
                 at += 1;
                 continue;
             }
+            if kind == 0x01 || (0xd0..=0xd8).contains(&kind) {
+                at += 2;
+                continue;
+            }
+            if kind == 0xd9 || kind == 0xda {
+                break;
+            }
             let two = |i: usize| u16::from_be_bytes([data[i], data[i + 1]]);
             if (0xc0..=0xcf).contains(&kind) && ![0xc4, 0xc8, 0xcc].contains(&kind) {
                 let (high, wide, colors) = (two(at + 5), two(at + 7), data[at + 9]);
@@ -243,6 +250,8 @@ static BREAK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^<br\s*/?>").e
 fn inline(text: &str, base: Font, lost: &mut Lost) -> Signs {
     let mut out = vec![];
     let (mut bold, mut slanted) = (false, false);
+    let (mut no_bold_star, mut no_bold_under, mut no_star, mut no_under) =
+        (false, false, false, false);
     let mut plain = String::new();
     let mut rest = text;
     let mut before = ' ';
@@ -261,16 +270,34 @@ fn inline(text: &str, base: Font, lost: &mut Lost) -> Signs {
         if c == '\\' && next.is_ascii_punctuation() {
             plain.push(next);
             step += next.len_utf8();
-        } else if c == '`'
-            && let ticks = rest.chars().take_while(|x| *x == '`').count()
-            && let Some(end) = rest[ticks..].find(&"`".repeat(ticks))
-        {
-            encode(&std::mem::take(&mut plain), font, lost, &mut out);
-            encode(rest[ticks..ticks + end].trim(), Code, lost, &mut out);
-            step = 2 * ticks + end;
+        } else if c == '`' {
+            let ticks = rest.chars().take_while(|x| *x == '`').count();
+            if let Some(end) = rest[ticks..].find(&"`".repeat(ticks)) {
+                encode(&std::mem::take(&mut plain), font, lost, &mut out);
+                encode(rest[ticks..ticks + end].trim(), Code, lost, &mut out);
+                step = 2 * ticks + end;
+            } else {
+                plain.push_str(&rest[..ticks]);
+                step = ticks;
+            }
         } else if mark && c == '*' || mark && (bold || !word) {
             let after = rest[2..].chars().next().unwrap_or(' ');
-            if bold || (!after.is_whitespace() && rest[2..].contains(&rest[..2])) {
+            let miss = if c == '*' {
+                &mut no_bold_star
+            } else {
+                &mut no_bold_under
+            };
+            let has_close = if bold {
+                true
+            } else if *miss || after.is_whitespace() {
+                false
+            } else if rest[2..].contains(&rest[..2]) {
+                true
+            } else {
+                *miss = true;
+                false
+            };
+            if has_close {
                 encode(&std::mem::take(&mut plain), font, lost, &mut out);
                 bold = !bold;
             } else {
@@ -281,7 +308,21 @@ fn inline(text: &str, base: Font, lost: &mut Lost) -> Signs {
             && (if slanted {
                 !before.is_whitespace() && !next.is_alphanumeric()
             } else {
-                !word && !next.is_whitespace() && rest[1..].contains(c)
+                let miss = if c == '*' {
+                    &mut no_star
+                } else {
+                    &mut no_under
+                };
+                if !word && !next.is_whitespace() && !*miss {
+                    if rest[1..].contains(c) {
+                        true
+                    } else {
+                        *miss = true;
+                        false
+                    }
+                } else {
+                    false
+                }
             })
         {
             encode(&std::mem::take(&mut plain), font, lost, &mut out);
@@ -383,8 +424,9 @@ fn blocks(text: &str) -> Vec<Block> {
         let was = std::mem::replace(&mut open, false);
         if t.is_empty() {
         } else if ticks >= 3 {
+            let close = "`".repeat(ticks);
             let mut code = vec![];
-            while i < lines.len() && !lines[i].trim().starts_with(&"`".repeat(ticks)) {
+            while i < lines.len() && !lines[i].trim().starts_with(&close) {
                 code.push(lines[i].to_string());
                 i += 1;
             }
@@ -645,15 +687,20 @@ impl Paper {
         self.gap(2.0);
         let cut: Vec<Vec<Vec<Signs>>> = made
             .iter()
-            .map(|r| (0..n).map(|c| wrap(&r[c], SIZE, wide[c] - 9.0)).collect())
+            .map(|r| {
+                (0..n)
+                    .map(|c| wrap(&r[c], SIZE, (wide[c] - 9.0).max(1.0)))
+                    .collect()
+            })
             .collect();
+        let head_cap = ((H - 2.0 * EDGE) / (3.0 * LINE)).max(1.0) as usize;
         for (i, row) in cut.iter().enumerate() {
             let lines = row.iter().map(Vec::len).max().unwrap_or(1);
             let whole = lines as f64 * LINE + 6.0;
             if whole < H / 2.0 && self.y + whole > H - EDGE {
                 self.turn();
                 if i > 0 {
-                    self.row(&cut[0], &wide, 0, 40, true, SIZE, LINE);
+                    self.row(&cut[0], &wide, 0, head_cap, true, SIZE, LINE);
                 }
             }
             // A very long row goes on over the next page.
@@ -816,16 +863,20 @@ fn bookmarks(marks: &[(usize, Signs, usize, f64)], at: usize, first_page: usize)
         .collect();
     let children =
         |p: Option<usize>| -> Vec<usize> { (0..marks.len()).filter(|i| parent[*i] == p).collect() };
-    let ends = |k: &[usize]| match (k.first(), k.last()) {
-        (Some(a), Some(b)) => format!(
-            " /First {} 0 R /Last {} 0 R /Count {}",
-            id(*a),
-            id(*b),
-            k.len()
-        ),
+    let mut desc = vec![0usize; marks.len()];
+    for i in (0..marks.len()).rev() {
+        if let Some(p) = parent[i] {
+            desc[p] += 1 + desc[i];
+        }
+    }
+    let ends = |k: &[usize], total: usize| match (k.first(), k.last()) {
+        (Some(a), Some(b)) => format!(" /First {} 0 R /Last {} 0 R /Count {total}", id(*a), id(*b)),
         _ => String::new(),
     };
-    let mut out = vec![format!("<< /Type /Outlines{} >>", ends(&children(None)))];
+    let mut out = vec![format!(
+        "<< /Type /Outlines{} >>",
+        ends(&children(None), marks.len())
+    )];
     for (i, (_, title, page, y)) in marks.iter().enumerate() {
         let kin = children(parent[i]);
         let me = kin.iter().position(|k| *k == i).unwrap_or(0);
@@ -842,7 +893,7 @@ fn bookmarks(marks: &[(usize, Signs, usize, f64)], at: usize, first_page: usize)
         if let Some(next) = kin.get(me + 1) {
             let _ = write!(o, " /Next {} 0 R", id(*next));
         }
-        o.push_str(&ends(&children(Some(i))));
+        o.push_str(&ends(&children(Some(i)), desc[i]));
         o.push_str(" >>");
         out.push(o);
     }
@@ -890,6 +941,8 @@ mod tests {
         assert!(
             raw.contains("/Title (Shop \\(new\\))") && raw.matches("/Type /Page ").count() >= 4
         );
+        // Root outline /Count must reflect all 3 nested headings (# -> ## -> ###).
+        assert!(raw.contains("/Type /Outlines") && raw.contains("/Count 3 >>"));
     }
     #[test]
     fn letters_it_does_not_know_are_not_dropped_silently() {
@@ -923,6 +976,15 @@ mod tests {
         let table = format!("| a | b |\n|---|---|\n| {} | x |", "text ".repeat(4000));
         write("", &table, vec![]).unwrap();
         write("", &"x".repeat(5000), vec![]).unwrap();
+        // Adversarial unmatched backticks and emphasis must stay linear, not O(N^2).
+        let ticks = "`".repeat(50_000);
+        write("", &ticks, vec![]).unwrap();
+        let stars = "**a ".repeat(10_000);
+        write("", &stars, vec![]).unwrap();
+        // JPEG with standalone RST marker before SOF0.
+        let mut jpg = jpeg(16, 16);
+        jpg.splice(2..2, [0xff, 0xd0]);
+        assert!(Picture::read(jpg).is_some());
         assert!(Picture::read(vec![0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]).is_none());
         assert!(Picture::read(b"GIF89a".to_vec()).is_none());
     }

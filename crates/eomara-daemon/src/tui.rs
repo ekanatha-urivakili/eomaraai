@@ -43,6 +43,8 @@ enum Ev {
     Say(Who, String),
     Ask(Wait, String),
     Chat(String),
+    Model(String),
+    Attached(String, String),
     /// Which part of a document is being written.
     Step(String),
     Done,
@@ -290,9 +292,20 @@ pub async fn events(
             return Err("The connection to the engine ended.".into());
         };
         held.extend(part.map_err(|_| "The connection to the engine ended.")?);
-        while let Some(end) = held.windows(2).position(|w| w == b"\n\n") {
+        while let Some((end, sep)) = held
+            .windows(2)
+            .position(|w| w == b"\n\n")
+            .map(|p| (p, 2))
+            .into_iter()
+            .chain(
+                held.windows(4)
+                    .position(|w| w == b"\r\n\r\n")
+                    .map(|p| (p, 4)),
+            )
+            .min_by_key(|x| x.0)
+        {
             let block = String::from_utf8_lossy(&held[..end]).into_owned();
-            held.drain(..end + 2);
+            held.drain(..end + sep);
             let of = |k: &str| {
                 block
                     .lines()
@@ -491,33 +504,33 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
         };
         match e {
             Ev::Term(Event::Paste(p)) if v.wait.is_none() => v.input.push_str(&safe(&p)),
-            Ev::Term(Event::Key(k)) => match v.key(k) {
-                Do::Nothing => {}
-                Do::Quit => break Ok(()),
-                Do::Stop => stop.cancel(),
-                Do::Answer(w, yes) => {
-                    v.say(Who::Note, if yes { "Allowed." } else { "Refused." });
-                    let (api, to) = (api.clone(), to.clone());
-                    tokio::spawn(async move {
-                        let r = api
-                            .post(
-                                &format!("{}/approvals/{}", w.path, w.step),
-                                json!({ "action_digest": w.digest, "approved": yes }),
-                            )
-                            .await;
-                        if let Err(e) = r {
-                            let _ = to.send(Ev::Say(Who::Problem, e));
-                        }
-                    });
-                }
-                Do::Send(text) => {
-                    v.say(Who::Me, format!("> {text}"));
-                    let (cmd, rest) = text.split_once(' ').unwrap_or((&text, ""));
-                    let rest = rest.trim();
-                    let id = folder.as_ref().map(|f| f["id"].clone());
-                    let need =
-                        "Start this in a folder that agents may use, or name one with --folder.";
-                    match cmd {
+            Ev::Term(Event::Key(k)) => {
+                match v.key(k) {
+                    Do::Nothing => {}
+                    Do::Quit => break Ok(()),
+                    Do::Stop => stop.cancel(),
+                    Do::Answer(w, yes) => {
+                        v.say(Who::Note, if yes { "Allowed." } else { "Refused." });
+                        let (api, to) = (api.clone(), to.clone());
+                        tokio::spawn(async move {
+                            let r = api
+                                .post(
+                                    &format!("{}/approvals/{}", w.path, w.step),
+                                    json!({ "action_digest": w.digest, "approved": yes }),
+                                )
+                                .await;
+                            if let Err(e) = r {
+                                let _ = to.send(Ev::Say(Who::Problem, e));
+                            }
+                        });
+                    }
+                    Do::Send(text) => {
+                        v.say(Who::Me, format!("> {text}"));
+                        let (cmd, rest) = text.split_once(' ').unwrap_or((&text, ""));
+                        let rest = rest.trim();
+                        let id = folder.as_ref().map(|f| f["id"].clone());
+                        let need = "Start this in a folder that agents may use, or name one with --folder.";
+                        match cmd {
                         "/quit" | "/exit" => break Ok(()),
                         "/help" => v.say(Who::Note, HELP),
                         "/new" => {
@@ -526,36 +539,66 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
                             v.say(Who::Note, "A new chat.");
                         }
                         "/models" => {
-                            let l: Vec<&str> = models["models"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .map(t)
-                                .collect();
-                            v.say(Who::Note, l.join("\n"));
-                        }
-                        "/model"
-                            if models["models"]
-                                .as_array()
-                                .is_some_and(|l| l.iter().any(|m| m == rest)) =>
-                        {
-                            v.model = rest.into()
+                            let (api, to) = (api.clone(), to.clone());
+                            tokio::spawn(async move {
+                                match api.get("/api/models").await {
+                                    Ok(m) => {
+                                        let l: Vec<String> = m["models"]
+                                            .as_array()
+                                            .into_iter()
+                                            .flatten()
+                                            .map(|x| t(x).to_string())
+                                            .collect();
+                                        let _ = to.send(Ev::Say(Who::Note, l.join("\n")));
+                                    }
+                                    Err(e) => {
+                                        let _ = to.send(Ev::Say(Who::Problem, e));
+                                    }
+                                }
+                            });
                         }
                         "/model" => {
-                            v.say(Who::Problem, "There is no such model. /models lists them.")
+                            let (api, to, wanted) = (api.clone(), to.clone(), rest.to_string());
+                            tokio::spawn(async move {
+                                match api.get("/api/models").await {
+                                    Ok(m)
+                                        if m["models"]
+                                            .as_array()
+                                            .is_some_and(|l| l.iter().any(|x| x == wanted.as_str())) =>
+                                    {
+                                        let _ = to.send(Ev::Model(wanted));
+                                    }
+                                    Ok(_) => {
+                                        let _ = to.send(Ev::Say(
+                                            Who::Problem,
+                                            "There is no such model. /models lists them.".into(),
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        let _ = to.send(Ev::Say(Who::Problem, e));
+                                    }
+                                }
+                            });
                         }
-                        "/agents" => match api.get("/api/agents").await {
-                            Ok(a) => {
-                                let l: Vec<String> = a["agents"]
-                                    .as_array()
-                                    .into_iter()
-                                    .flatten()
-                                    .map(|a| format!("{}  {}", t(&a["id"]), t(&a["description"])))
-                                    .collect();
-                                v.say(Who::Note, l.join("\n"));
-                            }
-                            Err(e) => v.say(Who::Problem, e),
-                        },
+                        "/agents" => {
+                            let (api, to) = (api.clone(), to.clone());
+                            tokio::spawn(async move {
+                                match api.get("/api/agents").await {
+                                    Ok(a) => {
+                                        let l: Vec<String> = a["agents"]
+                                            .as_array()
+                                            .into_iter()
+                                            .flatten()
+                                            .map(|a| format!("{}  {}", t(&a["id"]), t(&a["description"])))
+                                            .collect();
+                                        let _ = to.send(Ev::Say(Who::Note, l.join("\n")));
+                                    }
+                                    Err(e) => {
+                                        let _ = to.send(Ev::Say(Who::Problem, e));
+                                    }
+                                }
+                            });
+                        }
                         "/mode" if ["ask", "edits", "plan", "auto", "turbo"].contains(&rest) => {
                             mode = rest.into();
                             v.mode = mode.clone();
@@ -585,47 +628,83 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
                                 format!("Skipped {rest}: secret files stay off prompts."),
                             );
                         }
-                        "/attach" => match std::fs::read_to_string(rest) {
-                            Ok(body) => {
-                                let clipped: String = body.chars().take(16_000).collect();
-                                attached.push((rest.to_string(), clipped));
-                                v.attached_count = attached.len();
-                                v.say(Who::Note, format!("Attached {rest}."));
-                            }
-                            Err(e) => v.say(Who::Problem, format!("Could not read {rest}: {e}")),
-                        },
+                        "/attach" => {
+                            let (path, to) = (rest.to_string(), to.clone());
+                            tokio::spawn(async move {
+                                let p = path.clone();
+                                match tokio::task::spawn_blocking(move || std::fs::read_to_string(&p))
+                                    .await
+                                {
+                                    Ok(Ok(body)) => {
+                                        let clipped: String = body.chars().take(16_000).collect();
+                                        let _ = to.send(Ev::Attached(path, clipped));
+                                    }
+                                    Ok(Err(e)) => {
+                                        let _ = to.send(Ev::Say(
+                                            Who::Problem,
+                                            format!("Could not read {path}: {e}"),
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        let _ = to.send(Ev::Say(
+                                            Who::Problem,
+                                            format!("Could not read {path}: {e}"),
+                                        ));
+                                    }
+                                }
+                            });
+                        }
                         "/save" => match v.said.iter().rfind(|x| x.0 == Who::Model) {
                             _ if rest.is_empty() => {
                                 v.say(Who::Problem, "Write /save notes.md or /save notes.pdf")
                             }
                             None => v.say(Who::Problem, "There is no answer to save yet."),
                             Some((_, text)) => {
-                                let r = crate::design::save(&api, text, rest.as_ref()).await;
-                                match r {
-                                    Ok(m) => v.say(Who::Note, m),
-                                    Err(e) => v.say(Who::Problem, e),
-                                }
-                            }
-                        },
-                        "/memory" => match api.get("/api/memories").await {
-                            Ok(m) => {
-                                let l: Vec<String> = m["memories"]
-                                    .as_array()
-                                    .into_iter()
-                                    .flatten()
-                                    .map(|m| format!("· {}", t(&m["text"])))
-                                    .collect();
-                                v.say(
-                                    Who::Note,
-                                    if l.is_empty() {
-                                        "Nothing yet. Write /remember and what to keep.".into()
-                                    } else {
-                                        l.join("\n")
-                                    },
+                                let (api, to, text, path) = (
+                                    api.clone(),
+                                    to.clone(),
+                                    text.clone(),
+                                    std::path::PathBuf::from(rest),
                                 );
+                                tokio::spawn(async move {
+                                    match crate::design::save(&api, &text, &path).await {
+                                        Ok(m) => {
+                                            let _ = to.send(Ev::Say(Who::Note, m));
+                                        }
+                                        Err(e) => {
+                                            let _ = to.send(Ev::Say(Who::Problem, e));
+                                        }
+                                    }
+                                });
                             }
-                            Err(e) => v.say(Who::Problem, e),
                         },
+                        "/memory" => {
+                            let (api, to) = (api.clone(), to.clone());
+                            tokio::spawn(async move {
+                                match api.get("/api/memories").await {
+                                    Ok(m) => {
+                                        let l: Vec<String> = m["memories"]
+                                            .as_array()
+                                            .into_iter()
+                                            .flatten()
+                                            .map(|m| format!("· {}", t(&m["text"])))
+                                            .collect();
+                                        let _ = to.send(Ev::Say(
+                                            Who::Note,
+                                            if l.is_empty() {
+                                                "Nothing yet. Write /remember and what to keep."
+                                                    .into()
+                                            } else {
+                                                l.join("\n")
+                                            },
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        let _ = to.send(Ev::Say(Who::Problem, e));
+                                    }
+                                }
+                            });
+                        }
                         "/design" | "/remember" if rest.is_empty() => {
                             v.say(Who::Problem, format!("Write what it is about after {cmd}."))
                         }
@@ -702,16 +781,34 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
                             });
                         }
                     }
+                    }
                 }
-            },
+            }
             Ev::Term(_) => {}
             Ev::Answer(text, whole) => {
+                let text = safe(&text);
                 if whole {
-                    v.said.push((Who::Model, String::new()));
+                    if matches!(v.said.last(), Some((Who::Model, _))) {
+                        if let Some(l) = v.said.last_mut() {
+                            l.1 = text;
+                        }
+                    } else {
+                        v.said.push((Who::Model, text));
+                    }
+                } else {
+                    if !matches!(v.said.last(), Some((Who::Model, _))) {
+                        v.said.push((Who::Model, String::new()));
+                    }
+                    if let Some(l) = v.said.last_mut() {
+                        l.1.push_str(&text);
+                    }
                 }
-                if let Some(l) = v.said.last_mut() {
-                    l.1.push_str(&safe(&text));
-                }
+            }
+            Ev::Model(m) => v.model = m,
+            Ev::Attached(path, clipped) => {
+                attached.push((path.clone(), clipped));
+                v.attached_count = attached.len();
+                v.say(Who::Note, format!("Attached {path}."));
             }
             Ev::Say(w, text) => v.say(w, text),
             Ev::Ask(w, text) => {

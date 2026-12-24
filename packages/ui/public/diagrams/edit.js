@@ -33,6 +33,7 @@
   }
 
   async function open(code) {
+    if (typeof code !== 'string' || code.length > (code.startsWith('<') ? MAX_FILE : MAX_CODE)) throw new Error('the diagram is too long');
     if (graph) { graph.destroy(); stage.replaceChildren(); }
     const doc = mxUtils.parseXml(toXml(code));
     if (doc.getElementsByTagName('parsererror').length || doc.documentElement.nodeName !== 'mxGraphModel') throw new Error('this is not a draw.io diagram');

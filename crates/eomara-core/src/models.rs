@@ -382,20 +382,23 @@ pub async fn switch(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
         None,
         Some(&name),
     );
-    if !on && !app.llm.lane_busy() && app.llm.loaded().await.iter().any(|l| l.0 == name) {
-        app.llm.unload().await;
+    if !on
+        && let Some(_lane) = app.llm.try_take_lane()
+        && app.llm.loaded().await.iter().any(|l| l.0 == name)
+    {
+        app.llm.unload_one(&name).await;
     }
     Ok(Json(json!({ "ok": true })))
 }
 /// Takes every model out of memory now, in place of some minutes after its last answer.
 pub async fn free(State(app): State<S>, u: User) -> R<Json<Value>> {
     u.admin()?;
-    if app.llm.lane_busy() {
+    let Some(_lane) = app.llm.try_take_lane() else {
         return Err(ApiError::new(
             409,
             "A model is working right now. Try again when it is done.",
         ));
-    }
+    };
     app.llm.unload().await;
     Ok(Json(json!({ "ok": true })))
 }
