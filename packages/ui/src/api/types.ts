@@ -87,7 +87,7 @@ export interface Project { id: string; name: string; description: string; instru
 /** An entry of Dot. The app writes some itself: resource_type is then jobs or agent_run. */
 export interface Note { id: string; title: string; body: string; kind: string; resource_type?: string; read_at: string | null; created_at: string }
 
-export interface Plugin { id: string; name: string; transport: string; config: { slug?: string; description?: string; endpoint?: string }; enabled: boolean; policy_profile: string; connected: boolean }
+export interface Plugin { id: string; name: string; transport: string; config: { slug?: string; description?: string; endpoint?: string; command?: string; args?: string[]; client_id?: string; scope?: string }; enabled: boolean; policy_profile: string; connected: boolean }
 
 /** count: how often the same thing happened. detail is empty unless the person is the admin. */
 export interface LogEntry { time: string; level: string; event: string; detail?: string; count: number }

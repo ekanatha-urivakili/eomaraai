@@ -1,7 +1,7 @@
 //! The routes, and the checks that every request passes.
 use crate::{
     agents, app::S, auth, buffer, carousel, chat, data, err::ApiError, host, import, jobs, mail,
-    mcp, mcp_auth, media, models, passkeys, review, schedules, work,
+    mcp, mcp_auth, mcp_found, media, models, passkeys, review, schedules, work,
 };
 use axum::{
     Router,
@@ -115,7 +115,9 @@ pub fn router(app: S) -> Router {
         .route("/plugins", get(mcp::list).post(mcp::create))
         .route("/plugins/{id}", patch(mcp::patch).delete(mcp::delete))
         .route("/plugins/{id}/test", post(mcp::test))
+        .route("/plugins/{id}/tools", put(mcp::permit))
         .route("/plugins/{id}/prompt", post(mcp::prompt))
+        .route("/plugins/found", get(mcp_found::found))
         .route(
             "/plugins/{id}/sign-in",
             post(mcp_auth::start).delete(mcp_auth::forget),

@@ -350,7 +350,9 @@ export const GUIDE_ITEMS: GuideItem[] = [
     steps: [
       'Space → Documents: upload what you use often, then press Use in chat.',
       'Projects: press + next to Projects in the chat list. The model gets the instructions of a project with every message in its chats.',
-      'Tool servers (More → Tool servers): add a server that speaks the Model Context Protocol, look at its tools, and switch it on. Agents can then use them, and read the resources of the server. Its prompts have a button Use, which puts the text into the form for agents. For a web server that wants an account, press Sign in first.',
+      'Connect an app (More → Tool servers): search for it, for example Notion or Linear, press Connect and sign in there. Look at its tools, and press Save and switch on. Agents can then use them, and ask before each call.',
+      'Your own tool server (More → Tool servers → Add): enter a web address or a command that speaks the Model Context Protocol. Look in other apps on this computer finds the ones that you set up there. Prompts of a server have a button Use, which puts the text into the form for agents.',
+      'Permissions of tools (Tools and permissions): allow, ask or block for the whole server and for each tool. A tool that is new, or that the server changed, asks until you have looked at it.',
       'Buffer (More → Tool servers → Connect): sign in at Buffer once. Then open a picture in a chat and press Post with Buffer. Nothing goes out before you confirm it.',
       'Terminal: eomara chat opens a chat in the Terminal, where agents ask you before each change.',
       'Dot (More → Dot): short notes to yourself, and from the app about jobs, reviews and agents that wait for you.',

@@ -28,6 +28,14 @@ For the command line, use `./target/release/eomara --help`.
 
 **Buffer:** More, Tool servers, Connect. Then open a picture in a chat and press Post with Buffer.
 
+**Tool servers (MCP):** More, Tool servers.
+
+1. Search the list under “Connect an app” and press Connect. The window shows the address before anything is contacted. Most services then open their own sign-in page. Some need an access token, or an app that you register with them. The window says which, and links to their page about it.
+2. Look at the tools. Each one follows the server, or gets its own choice: Allow, Ask or Block.
+3. Press “Save and switch on”. Without another choice, agents ask before each call.
+
+“Add” takes any other server: a web address, or a program on this computer, with or without secrets. “Look in other apps on this computer” lists the servers that Claude Desktop, Claude Code, VS Code, Cursor, Windsurf or Gemini CLI already use, as suggestions. Servers from before this version ask until you have looked at their tools once and saved.
+
 **Search by meaning** needs a small embedding model, and none is installed yet. This downloads one from Ollama (some hundred megabytes), and the engine finds it by itself:
 
 ```bash
@@ -131,7 +139,8 @@ bash scripts/engines.sh
 | Commands of agents: approval each time, macOS sandbox, no network by default | Automated |
 | Code review: findings on real lines only, apply, SARIF, command line | Automated, browser, real model |
 | Tool servers (MCP), as a client and as a server: tools, resources, prompts | Automated, browser, with stand-in servers |
-| Sign-in to tool servers on the web (OAuth) | Automated, browser, with a stand-in |
+| Permissions for each tool: allow, ask, block, and a question again when the server changes a tool | Automated, browser, with a stand-in server, and a task with the real `qwen3.5:4b` |
+| Sign-in to tool servers on the web (OAuth), also with the ID and secret of your own app | Automated, browser, with a stand-in |
 | Terminal app, and code review without a running engine | Automated, and by a script with the real `qwen3.5:4b` |
 | Protecting key in the macOS keychain | Automated with a stand-in. The real keychain was not touched |
 | Pictures, photo changes, styles, GIFs, videos, new sets | Browser with a stand-in engine, and the engines on this Mac |
@@ -142,7 +151,8 @@ bash scripts/engines.sh
 | Carousel Studio | Browser with a fake model, real `qwen3.5:4b` for a brief. Google Trends and X were not called |
 | Hints for the form of an answer to code, design and photo questions | Automated, real `qwen3.5:4b` |
 | Web addresses with a key, a card number, a phone number or an email address are refused before an agent asks for them | Automated |
-| Suggested tool servers, which only fill in the form | Automated, browser. No suggested server was connected |
+| List of 44 apps and servers to connect | Automated, browser, with a stand-in. The addresses and sign-in methods come from the documentation of each vendor, read on 24 Dec 2026. Nobody signed in to a real one, so the first connection is the real test |
+| Tool servers of other apps on this computer, as suggestions | Automated, browser, with made-up settings files on a Mac. The places for Windows were not tried |
 | Mailpit: test mail, new password, digest | The real Mailpit in Docker, browser |
 | Import of chats, pictures and documents from the first EminentAiAgent | Automated and by command, with a made-up database |
 | Health check, `eomara doctor` | By command on this Mac |
@@ -167,7 +177,7 @@ bash scripts/engines.sh
 - **Set aside until there is an API key:** OpenRouter and other cloud services, cost limits for cloud models, and running on a server without Ollama.
 - **An installer for Linux, for Macs with Intel, and for Windows on ARM.**
 - **From the Claude and Codex apps:** tasks that run in a cloud, control of the screen and other programs, connections to GitHub pull requests, and suggestions while you type in the editor.
-- **The rest of MCP:** a tool server cannot ask the person a question or use the model of this app. Tool servers that do not let an app register itself need an access token instead of the sign-in.
+- **The rest of MCP:** a tool server cannot ask the person a question or use the model of this app. Services that accept only apps that they have approved, such as Vercel, Square and the web server of Figma, cannot be connected and are not in the list. Canva, Zapier and PayPal are not in it either, because their documentation did not give an address that could be confirmed.
 
 ## Different from the documents
 

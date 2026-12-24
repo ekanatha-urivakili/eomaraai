@@ -2,6 +2,8 @@
 //!
 //! The server names the place where the person signs in. A server is not trusted, so the addresses it names must be on the
 //! public internet, unless the server itself runs on this computer.
+//!
+//! Most servers let this app register itself. For the others the owner registers an app there, and enters its client ID and secret.
 use crate::{
     app::S,
     auth::User,
@@ -26,12 +28,35 @@ use std::{
 };
 use url::Url;
 
+/// How this app is known at a sign-in service.
+#[derive(Clone)]
+struct Known {
+    id: String,
+    secret: Option<String>,
+    /// none, client_secret_post or client_secret_basic
+    method: String,
+}
+impl Known {
+    /// Takes the first way that the service offers. One that says nothing gets the plain way of apps without a secret.
+    fn method(meta: &Value, secret: bool) -> &'static str {
+        let l = meta["token_endpoint_auth_methods_supported"].as_array();
+        let can = |m: &str| l.is_some_and(|l| l.iter().any(|x| x == m));
+        if !secret && (l.is_none() || can("none")) {
+            "none"
+        } else if can("client_secret_basic") && !can("client_secret_post") {
+            "client_secret_basic"
+        } else {
+            "client_secret_post"
+        }
+    }
+}
 struct SignIn {
     plugin: String,
     endpoint: String,
+    resource: String,
     state: String,
     verifier: String,
-    client: String,
+    client: Known,
     redirect: String,
     issuer: String,
     token_url: String,
@@ -118,6 +143,8 @@ fn well_known(base: &str, name: &str, before: bool) -> R<String> {
 }
 struct Found {
     meta: Value,
+    /// How the server calls itself. A token is asked for this name.
+    resource: String,
     issuer: String,
     scope: String,
 }
@@ -130,9 +157,7 @@ async fn discover(endpoint: &str) -> R<Found> {
         .send()
         .await
         .map_err(|_| down("server"))?;
-    if r.status().is_success() {
-        return Err(bad("This server needs no sign-in."));
-    }
+    let open = r.status().is_success();
     let says = r
         .headers()
         .get("www-authenticate")
@@ -158,6 +183,10 @@ async fn discover(endpoint: &str) -> R<Found> {
                 break;
             }
         }
+    }
+    // Some, like those of Google, answer the first question without a sign-in and want one for the tools.
+    if open && resource.is_null() {
+        return Err(bad("This server needs no sign-in."));
     }
     // Servers from before mid 2025 sign in at their own address.
     let issuer = resource["authorization_servers"][0]
@@ -194,6 +223,7 @@ async fn discover(endpoint: &str) -> R<Found> {
         }
         return Ok(Found {
             issuer: s(&meta["issuer"]),
+            resource: resource["resource"].as_str().unwrap_or(endpoint).into(),
             meta,
             scope,
         });
@@ -202,7 +232,7 @@ async fn discover(endpoint: &str) -> R<Found> {
         "This server does not say where to sign in. If it gave you an access token, add the server again with that.",
     ))
 }
-fn server(app: &S, user: &str, id: &str) -> R<(String, String)> {
+fn server(app: &S, user: &str, id: &str) -> R<(String, Value)> {
     let p = app
         .db
         .row(
@@ -210,7 +240,47 @@ fn server(app: &S, user: &str, id: &str) -> R<(String, String)> {
             (id, user),
         )?
         .ok_or_else(|| gone("server"))?;
-    Ok((s(&p["name"]), s(&p["config"]["endpoint"])))
+    Ok((s(&p["name"]), p["config"].clone()))
+}
+/// Makes this app known at the sign-in service.
+async fn register(endpoint: &str, found: &Found, redirect: &str) -> R<Known> {
+    let method = Known::method(&found.meta, false);
+    let here = Url::parse(redirect).is_ok_and(|u| local(&u));
+    let (http, at) = client(endpoint, &s(&found.meta["registration_endpoint"])).await?;
+    let r = http
+        .post(at)
+        .json(&json!({ "client_name": "Eomara AI", "redirect_uris": [redirect], "token_endpoint_auth_method": method,
+            "application_type": if here { "native" } else { "web" },
+            "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"], "scope": found.scope }))
+        .send()
+        .await
+        .map_err(|_| down("register"))?;
+    if !r.status().is_success() {
+        tracing::warn!(
+            event = "mcp_sign_in_failed",
+            step = "register",
+            status = r.status().as_u16(),
+            "mcp"
+        );
+        return Err(ApiError::new(
+            502,
+            "This server did not accept Eomara AI as a new app. It may only take apps that it knows. If it lets you register an app of your own, enter its client ID under Edit.",
+        ));
+    }
+    let v = json_of(r, "register").await?;
+    let id = s(&v["client_id"]);
+    if id.is_empty() {
+        return Err(down("register"));
+    }
+    let method = v["token_endpoint_auth_method"].as_str().unwrap_or(method);
+    let secret = v["client_secret"]
+        .as_str()
+        .filter(|x| !x.is_empty() && method != "none");
+    Ok(Known {
+        id,
+        method: if secret.is_some() { method } else { "none" }.into(),
+        secret: secret.map(str::to_string),
+    })
 }
 pub async fn start(
     State(app): State<S>,
@@ -219,8 +289,13 @@ pub async fn start(
     h: HeaderMap,
 ) -> R<Json<Value>> {
     u.admin()?;
-    let (_, endpoint) = server(&app, &u.id, &id)?;
-    let found = discover(&endpoint).await?;
+    let (_, config) = server(&app, &u.id, &id)?;
+    let endpoint = s(&config["endpoint"]);
+    let mut found = discover(&endpoint).await?;
+    // The owner or the catalog can ask for less than everything that the server knows.
+    if let Some(x) = config["scope"].as_str().filter(|x| !x.trim().is_empty()) {
+        found.scope = x.trim().into();
+    }
     let origin = h
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
@@ -228,29 +303,26 @@ pub async fn start(
         .unwrap_or_else(|| format!("http://localhost:{}", app.cfg.port));
     let redirect = format!("{}/app/connect/server", origin.trim_end_matches('/'));
     let place = |k: &str| s(&found.meta[k]);
-    if place("registration_endpoint").is_empty() {
+    let own = s(&config["client_id"]);
+    let known = if !own.trim().is_empty() {
+        let secret = stored(&app, &id)?["client_secret"]
+            .as_str()
+            .map(str::to_string);
+        Known {
+            id: own.trim().into(),
+            method: Known::method(&found.meta, secret.is_some()).into(),
+            secret,
+        }
+    } else if place("registration_endpoint").is_empty() {
         return Err(bad(
-            "This server does not let new apps sign in by themselves. Create an access token there, and add the server again with it.",
+            "This server does not let new apps register themselves. Register an app there, then press Edit here and enter its client ID and secret. An access token works too, if the server gives you one.",
         ));
-    }
-    let (http, at) = client(&endpoint, &place("registration_endpoint")).await?;
-    let r = http
-        .post(at)
-        .json(&json!({ "client_name": "Eomara AI", "redirect_uris": [redirect], "token_endpoint_auth_method": "none",
-            "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"], "scope": found.scope }))
-        .send()
-        .await
-        .map_err(|_| down("register"))?;
-    if !r.status().is_success() {
-        return Err(down("register"));
-    }
-    let id_there = s(&json_of(r, "register").await?["client_id"]);
+    } else {
+        register(&endpoint, &found, &redirect).await?
+    };
     let (page, token_url) = (place("authorization_endpoint"), place("token_endpoint"));
     check_base(&page)?; // the browser goes there, so it must be a web address
     check_base(&token_url)?;
-    if id_there.is_empty() {
-        return Err(down("register"));
-    }
     let (state, verifier) = (token(), token());
     let mut url = Url::parse(&page).map_err(|_| down("address"))?;
     let ep_url = Url::parse(&endpoint).map_err(|_| down("address"))?;
@@ -259,7 +331,7 @@ pub async fn start(
     }
     url.query_pairs_mut()
         .append_pair("response_type", "code")
-        .append_pair("client_id", &id_there)
+        .append_pair("client_id", &known.id)
         .append_pair("redirect_uri", &redirect)
         .append_pair("state", &state)
         .append_pair(
@@ -267,9 +339,15 @@ pub async fn start(
             &B64URL.encode(Sha256::digest(verifier.as_bytes())),
         )
         .append_pair("code_challenge_method", "S256")
-        .append_pair("resource", &endpoint);
+        .append_pair("resource", &found.resource);
     if !found.scope.is_empty() {
         url.query_pairs_mut().append_pair("scope", &found.scope);
+    }
+    if found.issuer.trim_end_matches('/') == "https://accounts.google.com" {
+        // Google gives lasting access only when it is asked in its own way.
+        url.query_pairs_mut()
+            .append_pair("access_type", "offline")
+            .append_pair("prompt", "consent");
     }
     let mut all = app.sign_ins.pending.lock().unwrap();
     all.retain(|_, x| x.until > Instant::now());
@@ -278,9 +356,10 @@ pub async fn start(
         SignIn {
             plugin: id,
             endpoint,
+            resource: found.resource,
             state,
             verifier,
-            client: id_there,
+            client: known,
             redirect,
             issuer: found.issuer,
             token_url,
@@ -291,25 +370,35 @@ pub async fn start(
 }
 async fn grant(
     endpoint: &str,
+    resource: &str,
     token_url: &str,
-    id: &str,
+    known: &Known,
     old: Option<&str>,
     form: &[(&str, &str)],
 ) -> R<Value> {
     let mut all = form.to_vec();
-    all.extend([("client_id", id), ("resource", endpoint)]);
+    all.push(("resource", resource));
+    let secret = known.secret.as_deref().unwrap_or("");
+    let basic = known.method == "client_secret_basic" && !secret.is_empty();
+    if !basic {
+        all.push(("client_id", &known.id));
+        if !secret.is_empty() {
+            all.push(("client_secret", secret));
+        }
+    }
     let body = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(all)
         .finish();
     let (http, at) = client(endpoint, token_url).await?;
-    let r = http
+    let mut ask = http
         .post(at)
         .header("accept", "application/json")
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(body)
-        .send()
-        .await
-        .map_err(|_| down("token"))?;
+        .header("content-type", "application/x-www-form-urlencoded");
+    if basic {
+        let part = |x: &str| url::form_urlencoded::byte_serialize(x.as_bytes()).collect::<String>();
+        ask = ask.basic_auth(part(&known.id), Some(part(secret)));
+    }
+    let r = ask.body(body).send().await.map_err(|_| down("token"))?;
     let refused = r.status().is_client_error();
     let v = json_of(r, "token").await?;
     if refused && (v["error"] == "invalid_grant" || v["error"] == "invalid_client") {
@@ -324,11 +413,24 @@ async fn grant(
         .filter(|n| *n > 0)
         .map(|n| chrono::Utc::now().timestamp() + n);
     Ok(
-        json!({ "token": access, "oauth": { "client": id, "token_url": token_url, "endpoint": endpoint, "refresh": v["refresh_token"].as_str().or(old), "until": until } }),
+        json!({ "token": access, "oauth": { "client": known.id, "client_secret": known.secret, "method": known.method, "token_url": token_url, "endpoint": endpoint, "resource": resource, "refresh": v["refresh_token"].as_str().or(old), "until": until } }),
     )
 }
-/// Keeps the grant, unless the address of the server was changed in the meantime.
+/// The secrets of a server as they are stored.
+fn stored(app: &S, id: &str) -> R<Value> {
+    let b = app
+        .db
+        .text("SELECT secret_box FROM plugins WHERE id=?1", [id])?;
+    Ok(b.and_then(|b| app.seal.unseal(&b).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(json!({})))
+}
+/// Keeps the grant, unless the address of the server was changed in the meantime. The secret of an app that the owner registered stays.
 fn keep(app: &S, id: &str, endpoint: &str, g: &Value) -> R<()> {
+    let (mut g, old) = (g.clone(), stored(app, id)?);
+    if old["client_secret"].is_string() {
+        g["client_secret"] = old["client_secret"].clone();
+    }
     let n = app.db.exec(
         "UPDATE plugins SET secret_box=?3, config=json_set(config,'$.oauth',json('true')) WHERE id=?1 AND json_extract(config,'$.endpoint')=?2",
         (id, endpoint, app.seal.seal(&g.to_string())?),
@@ -354,6 +456,7 @@ pub async fn complete(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> 
     let (name, _) = server(&app, &u.id, &x.plugin)?;
     let g = grant(
         &x.endpoint,
+        &x.resource,
         &x.token_url,
         &x.client,
         None,
@@ -367,40 +470,38 @@ pub async fn complete(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> 
     .await?;
     keep(&app, &x.plugin, &x.endpoint, &g)?;
     app.audit(&u.id, "connector.connect", None, None, Some(&name));
-    Ok(Json(json!({ "connected": true, "name": name })))
+    Ok(Json(
+        json!({ "connected": true, "name": name, "id": x.plugin }),
+    ))
 }
 /// Forgets the access to a server.
 pub async fn forget(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
     u.admin()?;
     let (name, _) = server(&app, &u.id, &id)?;
+    let left = match stored(&app, &id)?["client_secret"].as_str() {
+        Some(x) => Some(app.seal.seal(&json!({ "client_secret": x }).to_string())?),
+        None => None,
+    };
     app.db.exec(
-        "UPDATE plugins SET secret_box=NULL, config=json_remove(config,'$.oauth') WHERE id=?1",
-        [&id],
+        "UPDATE plugins SET secret_box=?2, config=json_remove(config,'$.oauth') WHERE id=?1",
+        (&id, left),
     )?;
     app.audit(&u.id, "connector.disconnect", None, None, Some(&name));
     Ok(Json(json!({ "connected": false })))
 }
 /// The secrets of a server, with an access token that is still valid.
 pub async fn fresh(app: &S, id: &str) -> R<Value> {
-    let load = || -> R<Value> {
-        let b = app
-            .db
-            .text("SELECT secret_box FROM plugins WHERE id=?1", [id])?;
-        Ok(b.and_then(|b| app.seal.unseal(&b).ok())
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or(json!({})))
-    };
     let old = |v: &Value| {
         v["oauth"]["until"]
             .as_i64()
             .is_some_and(|t| t < chrono::Utc::now().timestamp() + 60)
     };
-    let v = load()?;
+    let v = stored(app, id)?;
     if !old(&v) {
         return Ok(v);
     }
     let _one = app.sign_ins.refresh.lock().await;
-    let v = load()?;
+    let v = stored(app, id)?;
     if !old(&v) {
         return Ok(v);
     }
@@ -410,10 +511,16 @@ pub async fn fresh(app: &S, id: &str) -> R<Value> {
         let o = &v["oauth"];
         let r = o["refresh"].as_str().ok_or_else(again)?;
         let endpoint = s(&o["endpoint"]);
+        let known = Known {
+            id: s(&o["client"]),
+            secret: o["client_secret"].as_str().map(str::to_string),
+            method: s(&o["method"]),
+        };
         let g = grant(
             &endpoint,
+            o["resource"].as_str().unwrap_or(&endpoint),
             &s(&o["token_url"]),
-            &s(&o["client"]),
+            &known,
             Some(r),
             &[("grant_type", "refresh_token"), ("refresh_token", r)],
         )
@@ -446,6 +553,26 @@ mod tests {
             w("https://a.example", true),
             "https://a.example/.well-known/openid-configuration"
         );
+    }
+    #[test]
+    fn the_way_to_prove_who_we_are_follows_the_service() {
+        let m = |l: Value, secret| {
+            Known::method(
+                &json!({ "token_endpoint_auth_methods_supported": l }),
+                secret,
+            )
+        };
+        assert_eq!(m(Value::Null, false), "none");
+        assert_eq!(m(json!(["client_secret_basic", "none"]), false), "none");
+        assert_eq!(
+            m(json!(["client_secret_basic", "client_secret_post"]), false),
+            "client_secret_post"
+        );
+        assert_eq!(
+            m(json!(["client_secret_basic", "none"]), true),
+            "client_secret_basic"
+        );
+        assert_eq!(m(Value::Null, true), "client_secret_post");
     }
     #[tokio::test]
     async fn a_server_cannot_send_us_into_this_machine() {

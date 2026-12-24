@@ -7,12 +7,7 @@ import { app, ask, navigate, refreshPlugins, toast } from '../state/app';
 import { useStore } from '../state/store';
 import { Failure, SubPage } from './parts';
 import { saysNothing, useSecured } from './Security';
-
-const POLICIES = [['ask', 'Ask before each call'], ['read_only', 'Reading tools only'], ['blocked', 'Blocked']] as const;
-type Tool = { name: string; description: string; read_only: boolean };
-type Prompt = { name: string; description: string; arguments: { name: string; description: string; required: boolean }[] };
-type Suggested = { id: string; name: string; transport: string; access: string; policy: string; description: string; endpoint?: string; needs?: string; secret_name?: string };
-type Offer = { tools: Tool[]; resources: { uri: string; name: string; description: string }[]; prompts: Prompt[] };
+import { Catalog, Connect, POLICIES, ServerForm, ToolRules, type Found, type Offer, type Prompt, type Suggested } from './Connectors';
 
 /** Servers of the Model Context Protocol. Their tools join the built-in tools of agents. */
 export function Plugins() {
@@ -22,7 +17,8 @@ export function Plugins() {
   const [tools, setTools] = useState<Record<string, Offer | string>>({});
   const [picked, setPicked] = useState<{ server: Plugin; prompt: Prompt } | null>(null);
   const [error, setError] = useState('');
-  const [adding, setAdding] = useState<true | Suggested | null>(null);
+  const [form, setForm] = useState<{ from?: Suggested; found?: Found; edit?: Plugin } | null>(null);
+  const [connecting, setConnecting] = useState<Suggested | null>(null);
   const [catalog, setCatalog] = useState<Suggested[]>([]);
   useEffect(() => { api<{ connectors: Suggested[] }>('/api/connectors/catalog').then((r) => setCatalog(r.connectors), () => {}); }, []);
   const load = useCallback(async () => {
@@ -30,6 +26,11 @@ export function Plugins() {
   }, []);
   useEffect(() => { void load(); }, [load]);
   const [busy, setBusy] = useState(false);
+  const show = useCallback(async (id: string) => {
+    setTools((t) => ({ ...t, [id]: 'Connecting…' }));
+    try { const r = await secured<Offer>(`/api/plugins/${id}/test`, 'POST', {}); setTools((t) => ({ ...t, [id]: r })); }
+    catch (err) { setTools((t) => ({ ...t, [id]: saysNothing(err) ? '' : messageOf(err) })); }
+  }, [secured]);
   useEffect(() => { // Buffer sends the browser back with a code. It leaves the address at once.
     const from = location.pathname;
     if (from !== '/app/connect/buffer' && from !== '/app/connect/server') return;
@@ -37,16 +38,16 @@ export function Plugins() {
     navigate('/app/plugins', true);
     if (from === '/app/connect/server') {
       if (!q.get('code')) { toast('You are not signed in to the server.'); return; }
-      api<{ name: string }>('/api/plugins/sign-in/complete', 'POST', { code: q.get('code'), state: q.get('state') ?? '', iss: q.get('iss') ?? '' })
-        .then((r) => toast(`Signed in to ${r.name}. Look at its tools, then switch it on.`), (err) => toast('Not signed in: ' + messageOf(err)))
-        .then(load);
+      api<{ name: string; id: string }>('/api/plugins/sign-in/complete', 'POST', { code: q.get('code'), state: q.get('state') ?? '', iss: q.get('iss') ?? '' })
+        .then(async (r) => { toast(`Signed in to ${r.name}. Look at its tools, then switch it on.`); await load(); await show(r.id); document.getElementById('server-' + r.id)?.scrollIntoView({ block: 'start' }); },
+          (err) => { toast('Not signed in: ' + messageOf(err)); return load(); });
       return;
     }
     if (!q.get('code')) { toast('Buffer was not connected.'); return; }
     api('/api/buffer/complete', 'POST', { code: q.get('code'), state: q.get('state') ?? '' })
       .then(() => toast('Buffer is connected. Open a picture in a chat to post it.'), (err) => toast('Buffer was not connected: ' + messageOf(err)))
       .then(() => Promise.all([load(), refreshPlugins()]));
-  }, [load]);
+  }, [load, show]);
   const connect = async () => {
     setBusy(true);
     try { location.assign((await api<{ url: string }>('/api/buffer/connect', 'POST', {})).url); } catch (err) { setBusy(false); toast(messageOf(err)); }
@@ -65,36 +66,38 @@ export function Plugins() {
   });
   const buffer = plugins?.find((p) => p.config.slug === 'buffer');
   const others = plugins?.filter((p) => p !== buffer);
-  const open = catalog.filter((c) => !plugins?.some((p) => p.name === c.name || (!!c.endpoint && p.config.endpoint === c.endpoint)));
+  const open = catalog.filter((c) => !plugins?.some((p) => p.name === c.name || (!!p.config.endpoint && [c.endpoint, c.reading].includes(p.config.endpoint))));
   const change = async (p: Plugin, patch: { enabled?: boolean; policy_profile?: string }) => {
     try { await secured('/api/plugins/' + p.id, 'PATCH', patch); } catch (err) { if (!saysNothing(err)) toast('Could not change the server: ' + messageOf(err)); }
     await Promise.all([load(), refreshPlugins()]);
   };
-  const test = async (p: Plugin) => {
-    setTools((t) => ({ ...t, [p.id]: 'Connecting…' }));
-    try { const r = await secured<Offer>(`/api/plugins/${p.id}/test`, 'POST', {}); setTools((t) => ({ ...t, [p.id]: r })); }
-    catch (err) { setTools((t) => ({ ...t, [p.id]: saysNothing(err) ? '' : messageOf(err) })); }
+  const saved = async (p: Plugin, on: boolean) => {
+    if (on) await change(p, { enabled: true });
+    await show(p.id);
+    toast(on ? `${p.name} is on` : 'Permissions saved');
   };
   return (
-    <SubPage title="Tool servers" note="Agents can use tools of servers that speak the Model Context Protocol (MCP)." action={admin && <button className="btn sm" type="button" onClick={() => setAdding(true)}><Icon name="plus" size="sm" />Add</button>}>
-      {adding && <NewServer from={adding === true ? undefined : adding} onClose={() => setAdding(null)} onSaved={load} secured={secured} />}
+    <SubPage title="Tool servers" note="Agents can use tools of servers that speak the Model Context Protocol (MCP)." action={admin && <button className="btn sm" type="button" onClick={() => setForm({})}><Icon name="plus" size="sm" />Add</button>}>
+      {form && <ServerForm {...form} secured={secured} onClose={() => setForm(null)} onSaved={async () => { const id = form.edit?.id; if (id) setTools((t) => ({ ...t, [id]: '' })); await Promise.all([load(), refreshPlugins()]); }} />}
+      {connecting && <Connect from={connecting} secured={secured} onClose={() => setConnecting(null)} onAdded={async (id) => { await load(); if (id) await show(id); }} />}
       {error && <Failure text={error} retry={() => void load()} />}
-      <div className="callout warn"><Icon name="shield" /><p className="small">Add only servers that you trust. A local program runs with your rights on this Mac. What a server returns is treated as untrusted text, and after it an agent asks before every step that could send or change something.</p></div>
+      <div className="callout warn"><Icon name="shield" /><p className="small">Add only servers that you trust. A local program runs with your rights on this computer. What a server returns is treated as untrusted text, and after it an agent asks before every step that could send or change something.</p></div>
       {!plugins && !error && <p className="muted" aria-busy="true">Loading…</p>}
       {others && !others.length && <div className="card"><p className="muted">No server yet. Agents work with their built-in tools.</p></div>}
       {others?.map((p) => { const seen = tools[p.id]; return (
-        <article key={p.id} className="card stack" aria-label={p.name}>
+        <article key={p.id} id={'server-' + p.id} className="card stack" aria-label={p.name}>
           <div className="row space-between wrap"><div><h2 className="card-title">{p.name}</h2><p className="muted small">{p.config.description || (p.transport === 'stdio' ? 'Local program' : 'Web address')}</p></div>
             <input className="toggle" type="checkbox" role="switch" disabled={!admin} aria-label={'Use ' + p.name} checked={p.enabled} onChange={(e) => void change(p, { enabled: e.target.checked })} /></div>
           <pre className="code-mini"><code>{p.config.endpoint}</code></pre>
           {admin && <div className="row wrap">
             <select className="input access" aria-label={'Policy of ' + p.name} value={p.policy_profile} onChange={(e) => void change(p, { policy_profile: e.target.value })}>{POLICIES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
-            <button className="btn sm" type="button" onClick={() => void test(p)}>Show tools</button>
+            <button className="btn sm" type="button" onClick={() => void show(p.id)}>Tools and permissions</button>
             {p.transport === 'streamable_http' && <button className="btn sm" type="button" disabled={busy} onClick={() => p.connected ? signOut(p) : void signIn(p)}>{p.connected ? 'Sign out' : 'Sign in'}</button>}
+            <button className="btn sm" type="button" onClick={() => setForm({ edit: p })}>Edit</button>
             <button className="btn sm danger" type="button" onClick={() => ask({ title: 'Remove server?', text: `Agents can no longer use “${p.name}”.`, ok: 'Remove', danger: true, run: async () => { await api('/api/plugins/' + p.id, 'DELETE'); await load(); } })}>Remove</button>
           </div>}
           {typeof seen === 'string' ? seen && <p className="small" role="status">{seen}</p> : seen && <>
-            <ul className="plain">{seen.tools.map((t) => <li key={t.name}><code>{t.name}</code>{t.read_only && ' (says it only reads)'} <span className="muted small">{t.description}</span></li>)}</ul>
+            <ToolRules key={JSON.stringify([seen.tools, seen.reading])} server={p} offer={seen} onSaved={(on) => saved(p, on)} />
             {seen.resources.length > 0 && <><h3 className="card-title">Resources that agents can read</h3>
               <ul className="plain">{seen.resources.map((r) => <li key={r.uri}><code>{r.uri}</code> <span className="muted small">{r.name}</span></li>)}</ul></>}
             {seen.prompts.length > 0 && <><h3 className="card-title">Prompts</h3>
@@ -116,14 +119,7 @@ export function Plugins() {
           {buffer.connected && <p className="muted small">{buffer.enabled && buffer.policy_profile === 'ask' ? 'Open a picture in a saved chat, and press Post with Buffer.' : 'To post, switch it on and allow posting.'}</p>}
         </article>
       </section>}
-      {plugins && open.length > 0 && <section aria-label="Suggested">
-        <h2>Suggested</h2>
-        <p className="muted small">Nothing here runs or is contacted before you add it, look at its tools and switch it on.</p>
-        {open.map((c) => <article key={c.id} className="card row space-between" aria-label={c.name}>
-          <div><h3 className="card-title">{c.name}</h3><p className="muted small">{c.description}{c.access === 'sign_in' && ' You sign in in the browser.'}{c.needs && ` Needs ${c.needs}.`}</p></div>
-          {c.transport === 'builtin' ? <span className="pill done">Built in</span> : admin && <button className="btn sm" type="button" aria-label={'Add ' + c.name} onClick={() => setAdding(c)}>Add</button>}
-        </article>)}
-      </section>}
+      {plugins && open.length > 0 && <Catalog list={open} admin={!!admin} pick={(c) => c.transport === 'stdio' ? setForm({ from: c }) : setConnecting(c)} pickFound={(found) => setForm({ found })} />}
       {picked && <UsePrompt server={picked.server} prompt={picked.prompt} onClose={() => setPicked(null)} />}
       {prompt}
     </SubPage>
@@ -154,45 +150,6 @@ function UsePrompt({ server, prompt, onClose }: { server: Plugin; prompt: Prompt
         {prompt.arguments.map((a) => <label key={a.name} className="field">{a.name}<input className="input" required={a.required} maxLength={2000} placeholder={a.description} value={values[a.name] ?? ''} onChange={(e) => setValues({ ...values, [a.name]: e.target.value })} /></label>)}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="dlg-foot"><button className="btn" type="button" onClick={onClose}>Cancel</button><button className="btn primary" type="submit" disabled={busy}>Continue</button></div>
-      </form>
-    </Modal>
-  );
-}
-
-function NewServer({ from, onClose, onSaved, secured }: { from?: Suggested; onClose(): void; onSaved(): Promise<void>; secured: ReturnType<typeof useSecured>['secured'] }) {
-  const [form, setForm] = useState({ name: from?.name ?? '', transport: from?.transport ?? 'stdio', description: from?.description ?? '', target: from?.endpoint ?? '', secret_name: from?.secret_name ?? '', secret: '' });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const local = form.transport === 'stdio';
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (busy) return;
-    setBusy(true); setError('');
-    const target = form.target.trim();
-    // Words, with "quotes" for one that has a space.
-    const words = [...target.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? '');
-    const config = local ? { command: words[0], args: words.slice(1), endpoint: target, description: form.description.trim() } : { endpoint: target, description: form.description.trim() };
-    const secrets = !form.secret ? undefined : local ? { [form.secret_name.trim()]: form.secret } : { token: form.secret };
-    try { await secured('/api/plugins', 'POST', { name: form.name.trim(), transport: form.transport, policy_profile: from?.policy ?? 'ask', enabled: false, config, secrets }); onClose(); await onSaved(); toast('Added. Look at its tools, then switch it on.'); }
-    catch (err) { if (!saysNothing(err)) setError(messageOf(err)); setBusy(false); }
-  };
-  const set = (patch: Partial<typeof form>) => setForm({ ...form, ...patch });
-  return (
-    <Modal title="Add a tool server" onClose={onClose}>
-      <form className="dlg" onSubmit={submit}>
-        <h2>Add a tool server</h2>
-        {from?.needs && <p className="muted small">It needs {from.needs}.</p>}
-        <label className="field">Name<input className="input" value={form.name} maxLength={80} required autoFocus onChange={(e) => set({ name: e.target.value })} /></label>
-        <label className="field">Kind<select className="input" value={form.transport} onChange={(e) => set({ transport: e.target.value })}><option value="stdio">Program on this Mac</option><option value="streamable_http">Web address</option></select></label>
-        <label className="field">{local ? 'Command' : 'Address'}<input className="input" value={form.target} required maxLength={500} autoCapitalize="none" spellCheck={false} placeholder={local ? '/path/to/server --option' : 'https://'} onChange={(e) => set({ target: e.target.value })} /></label>
-        <label className="field">Description<input className="input" value={form.description} maxLength={300} onChange={(e) => set({ description: e.target.value })} /></label>
-        <details open={from?.access === 'token' || from?.access === 'secret'}><summary className="small">It needs a secret</summary>
-          {local && <label className="field">Name of the variable<input className="input" value={form.secret_name} autoCapitalize="none" spellCheck={false} onChange={(e) => set({ secret_name: e.target.value })} /></label>}
-          <label className="field">{local ? 'Value' : 'Access token'}<input className="input" type="password" autoComplete="off" value={form.secret} onChange={(e) => set({ secret: e.target.value })} /></label>
-          <p className="muted small">It is stored encrypted, and given only to this server.</p>
-        </details>
-        {error && <p className="error" role="alert">{error}</p>}
-        <div className="dlg-foot"><button className="btn" type="button" onClick={onClose}>Cancel</button><button className="btn primary" type="submit" disabled={busy || !form.name.trim() || !form.target.trim() || (local && !!form.secret && !form.secret_name.trim())}>Add</button></div>
       </form>
     </Modal>
   );

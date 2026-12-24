@@ -18,8 +18,10 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 | Planned tasks | Work like tasks that you start: the same folder permission, and every question waits for you |
 | Downloading models | Only the administrator, only names of the Ollama library or Hugging Face, and never models that run in a cloud |
 | Agent to web | Asks every time. Private and local addresses are refused, also after a redirect |
-| MCP servers | Untrusted until you approve the exact command or address. Their results count as untrusted |
-| Sign-in to MCP servers | OAuth 2.1 with PKCE. A server on the internet cannot name addresses inside this Mac or your network. The access is stored encrypted, belongs to one address, and is dropped when that address changes |
+| MCP servers | Off until you switch them on, and nothing is started or contacted before you press a button. You decide for each server, and for each tool if you want: allow, ask or block. The rule is read again for every call, in Rust. Tool descriptions and results count as untrusted |
+| MCP tools that change | A permission holds for the tool as you saw it: its name, description, arguments and hints, kept as a digest. A new or changed tool asks until you have looked at it. Another address or program switches the server off and forgets its permissions and secrets |
+| MCP servers found in other apps | Only the administrator, only at this computer, and only after a press of the button. The app reads their settings files and shows name, address and the names of secrets, never the values. Nothing is taken over by itself |
+| Sign-in to MCP servers | OAuth 2.1 with PKCE. A server on the internet cannot name addresses inside this Mac or your network. The access is stored encrypted, belongs to one address, and is dropped when that address changes. For a service that does not let apps register themselves, you can enter the client ID and secret of your own app. The secret is stored the same way |
 | Helper agents | Another agent can ask them, but they get only the tools that read, in the same folder, with a step limit. They cannot ask others |
 | Model to page | Markdown is rendered without raw HTML. Diagrams are drawn in a sandboxed frame without a session or a network |
 | Posting to Buffer | Only the person can post: no model and no agent reaches it. The sign-in uses OAuth with PKCE, and the grant is stored encrypted. Each post goes to a channel that the grant holds, and pictures go only to the upload service of Buffer |
@@ -32,10 +34,10 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 
 | Risk | What this app does |
 |---|---|
-| ASI01 Goal hijack | Untrusted text is wrapped. Changes and commands always ask. After a run has read outside text, tools of read-only MCP servers ask too |
+| ASI01 Goal hijack | Untrusted text is wrapped. Changes and commands always ask. After a run has read outside text, allowed tools of MCP servers ask too |
 | ASI02 Tool misuse | Fewest tools for each role, checked arguments, approval bound to a digest of the exact action |
 | ASI03 Identity and privilege abuse | Folder permission is read again for every call, so taking it back stops a running agent |
-| ASI04 Supply chain | `Cargo.lock` and `package-lock.json`, npm scripts off, MCP servers need trust |
+| ASI04 Supply chain | `Cargo.lock` and `package-lock.json`, npm scripts off, MCP servers need trust, and a changed MCP tool asks again |
 | ASI05 Unexpected code execution | No shell strings, approval for each command, sandbox, time limit |
 | ASI06 Memory and context poisoning | No memory shared between chats. Recalled text is marked as untrusted |
 | ASI07 Communication between agents | Agents do not talk to each other |
@@ -55,8 +57,10 @@ Provider keys come from the environment, from `~/.local/share/eomara/keys.env`, 
 - `CF-Connecting-IP` is trusted only for the host in `EOMARA_TUNNEL_URL`. Do not set that name without a tunnel in front.
 - An approved command can still read most of your files. The sandbox uses `sandbox-exec`, which Apple calls deprecated. On Windows and Linux there is none: an approved command, and the terminal, can do all that you can do there.
 - The installers are not signed by a known publisher. macOS and Windows warn about that, and cannot tell a changed file from ours. Use only files from this repository or your own build.
-- Tool servers that you add run with your rights, without the sandbox.
-- Agents read the resources of a server that is set to read only without asking, until text from outside is in the run. A prompt of a server only fills in the form for agents. You read it before you start.
+- Local tool servers that you add run with your rights, without the sandbox.
+- A tool server says itself whether a tool only reads. The app cannot check that, so allow only tools of servers that you trust. The digest covers what a server says about a tool, not what the server does.
+- The descriptions of single arguments reach the model without the mark for untrusted text, because they are part of the format for tools. A change in them makes the tool ask again.
+- Agents read the resources of a server without asking when you have allowed it, or when the server is set to reading only and you have looked at its tools. When text from outside is in the run, they ask. A prompt of a server only fills in the form for agents. You read it before you start.
 - Traces leave the engine only when `EOMARA_OTLP_URL` is set, and hold names, times and counts.
 - Chats are not encrypted on disk. Use FileVault.
 - The numbers for the search by meaning are stored in the database. They can reveal roughly what a text was about.

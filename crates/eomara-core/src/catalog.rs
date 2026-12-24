@@ -113,11 +113,36 @@ mod tests {
     }
     #[test]
     fn suggested_servers_are_complete() {
+        let mut ids = std::collections::HashSet::new();
         for c in CONNECTORS.as_array().unwrap() {
+            assert!(ids.insert(c["id"].as_str().unwrap()), "twice: {c}");
+            assert!(c["category"].is_string(), "{c}");
+            // A new server asks. Only the owner makes that less.
+            assert!(
+                ["ask", "read_only"].contains(&c["policy"].as_str().unwrap()),
+                "{c}"
+            );
             assert!(!c["id"].as_str().unwrap().is_empty() && c["description"].is_string());
             let e = c["endpoint"].as_str().unwrap_or("");
             match c["transport"].as_str().unwrap() {
-                "streamable_http" => assert!(e.starts_with("https://"), "{c}"),
+                "streamable_http" => {
+                    let here = e.starts_with("http://127.0.0.1:");
+                    assert!(e.starts_with("https://") || here, "{c}");
+                    assert!(c["docs"].as_str().unwrap().starts_with("https://"), "{c}");
+                    let how = c["access"].as_str().unwrap();
+                    assert!(
+                        ["sign_in", "own_app", "token", "none"].contains(&how),
+                        "{c}"
+                    );
+                    // What the owner has to bring is said before the person starts.
+                    assert!(
+                        !["own_app", "token"].contains(&how) || c["needs"].is_string(),
+                        "{c}"
+                    );
+                    if let Some(r) = c["reading"].as_str() {
+                        assert!(r.starts_with(e.trim_end_matches('/')), "{c}");
+                    }
+                }
                 "stdio" => assert!(
                     !e.contains("://")
                         && (!e.contains("npx") || e.rsplit('@').next().unwrap().contains('.')),
