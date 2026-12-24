@@ -10,8 +10,9 @@ use crate::{
     err::{ApiError, R, bad, gone, internal},
     fetch,
     http::Body,
-    keys::{same, token},
+    keys::token,
     llm::{check_base, s},
+    waiting::Waiting,
 };
 use axum::{
     Json,
@@ -21,11 +22,7 @@ use axum::{
 use base64::{Engine, prelude::BASE64_URL_SAFE_NO_PAD as B64URL};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::time::Duration;
 use url::Url;
 
 /// How this app is known at a sign-in service.
@@ -54,18 +51,15 @@ struct SignIn {
     plugin: String,
     endpoint: String,
     resource: String,
-    state: String,
     verifier: String,
     client: Known,
     redirect: String,
     issuer: String,
     token_url: String,
-    until: Instant,
 }
-/// Sign-ins that are under way, one for each person.
 #[derive(Default)]
 pub struct SignIns {
-    pending: Mutex<HashMap<String, SignIn>>,
+    pending: Waiting<SignIn>,
     /// A refresh token often works once, so two refreshes must not overlap.
     refresh: tokio::sync::Mutex<()>,
 }
@@ -349,23 +343,17 @@ pub async fn start(
             .append_pair("access_type", "offline")
             .append_pair("prompt", "consent");
     }
-    let mut all = app.sign_ins.pending.lock().unwrap();
-    all.retain(|_, x| x.until > Instant::now());
-    all.insert(
-        u.id,
-        SignIn {
-            plugin: id,
-            endpoint,
-            resource: found.resource,
-            state,
-            verifier,
-            client: known,
-            redirect,
-            issuer: found.issuer,
-            token_url,
-            until: Instant::now() + Duration::from_secs(600),
-        },
-    );
+    let new = SignIn {
+        plugin: id,
+        endpoint,
+        resource: found.resource,
+        verifier,
+        client: known,
+        redirect,
+        issuer: found.issuer,
+        token_url,
+    };
+    app.sign_ins.pending.add(&u.id, state, new);
     Ok(Json(json!({ "url": url.as_str() })))
 }
 async fn grant(
@@ -440,16 +428,10 @@ fn keep(app: &S, id: &str, endpoint: &str, g: &Value) -> R<()> {
 /// Ends the sign-in. The page sends the code itself, as for Buffer.
 pub async fn complete(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     u.admin()?;
-    let found = {
-        let mut all = app.sign_ins.pending.lock().unwrap();
-        let good = all.get(&u.id).is_some_and(|x| {
-            x.until > Instant::now()
-                && !b.str("code").is_empty()
-                && same(&x.state, &b.str("state"))
-                && (b.str("iss").is_empty() || b.str("iss") == x.issuer)
-        });
-        if good { all.remove(&u.id) } else { None }
-    };
+    let (code, iss) = (b.str("code"), b.str("iss"));
+    let found = app.sign_ins.pending.take(&u.id, &b.str("state"), |x| {
+        !code.is_empty() && (iss.is_empty() || iss == x.issuer)
+    });
     let x = found.ok_or_else(|| {
         bad("This sign-in has expired or was started somewhere else. Press Sign in again.")
     })?;
@@ -462,7 +444,7 @@ pub async fn complete(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> 
         None,
         &[
             ("grant_type", "authorization_code"),
-            ("code", &b.str("code")),
+            ("code", &code),
             ("code_verifier", &x.verifier),
             ("redirect_uri", &x.redirect),
         ],
