@@ -66,7 +66,7 @@ open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"
 **A new release:** raise the version in `Cargo.toml` (also in the `eomara-core` line of `crates/eomara-daemon/Cargo.toml`), and in `apps/desktop` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`. When that is on `main`, push a tag with the same number. The workflow `installers.yml` builds and tries both installers again and publishes them. It refuses a tag that does not name the version of the app or is not on `main`, and never replaces a file of a published release.
 
 ```bash
-git fetch origin && git tag -m "Eomara AI 1.0.1" 1.0.1 origin/main && git push origin 1.0.1
+git fetch origin && git tag -m "Eomara AI 1.0.2" 1.0.2 origin/main && git push origin 1.0.2
 ```
 
 Neither installer is signed by a known publisher, because that needs paid accounts. So macOS and Windows warn before the first start. On a Mac, open System Settings, Privacy & Security, and press Open Anyway. On Windows, press More info, then Run anyway. Do this only with a file of a release of this repository or one that you built.
