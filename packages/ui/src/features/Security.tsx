@@ -5,6 +5,7 @@ import { createPasskey, passkeysHere, type NewPasskey } from '../lib/passkeys';
 import { copyText, saveFile, shortDate } from '../lib/util';
 import { Modal } from '../shell/Dialogs';
 import { Icon } from '../shell/Icon';
+import { SecretField } from '../shell/SecretField';
 import { app, ask, toast } from '../state/app';
 import { Failure, SubPage } from './parts';
 
@@ -41,7 +42,7 @@ function Password({ onDone }: { onDone(ok: boolean): void }) {
       <form className="dlg" onSubmit={submit}>
         <h2>Enter your password</h2>
         <p className="muted">An open browser alone is not enough for this. It is not asked again for 10 minutes.</p>
-        <label className="field">Password<input className="input" type="password" autoComplete="current-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+        <SecretField label="Password" autoComplete="current-password" autoFocus value={password} onValue={setPassword} />
         {error && <p className="error" role="alert">{error}</p>}
         <div className="dlg-foot"><button className="btn" type="button" onClick={() => onDone(false)}>Cancel</button><button className="btn primary" type="submit" disabled={busy || !password}>Continue</button></div>
       </form>
@@ -190,7 +191,7 @@ function ChangePassword() {
     setBusy(false);
   };
   const field = (label: string, value: string, set: (v: string) => void, complete: string) => (
-    <label className="field">{label}<input className="input" type="password" autoComplete={complete} required value={value} onChange={(e) => set(e.target.value)} /></label>
+    <SecretField label={label} autoComplete={complete} required value={value} onValue={set} />
   );
   return (
     <section aria-label="Password">

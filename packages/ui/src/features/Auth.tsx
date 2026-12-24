@@ -5,6 +5,7 @@ import { passkeysHere, usePasskey } from '../lib/passkeys';
 import { isIOS } from '../pwa';
 import { Icon } from '../shell/Icon';
 import { Logo } from '../shell/Logo';
+import { SecretField } from '../shell/SecretField';
 import { enter } from '../state/app';
 
 const explain = (err: unknown) => {
@@ -101,10 +102,10 @@ export function Auth() {
           {pane === 'forgot' && canMail && <p className="muted small">Or have a link sent to your address:</p>}
           {pane === 'forgot' && canMail && mailbox && <p className="muted small">Mail of this app stays on this Mac. Read it in <a href={mailbox} target="_blank" rel="noreferrer">Mailpit</a>.</p>}
           {(pane === 'signin' || pane === 'signup' || (pane === 'forgot' && canMail)) && field('Email', email, setEmail, { type: 'email', name: 'email', autoComplete: 'username', autoCapitalize: 'none', spellCheck: false })}
-          {pane === 'signin' && field('Password', password, setPassword, { type: 'password', name: 'password', autoComplete: 'current-password' })}
+          {pane === 'signin' && <SecretField label="Password" value={password} onValue={setPassword} name="password" autoComplete="current-password" />}
           {(pane === 'signup' || pane === 'reset') && <>
-            {field('Password', password, setPassword, { type: 'password', autoComplete: 'new-password' })}
-            {field('Repeat the password', again, setAgain, { type: 'password', autoComplete: 'new-password' })}
+            <SecretField label="Password" value={password} onValue={setPassword} autoComplete="new-password" />
+            <SecretField label="Repeat the password" value={again} onValue={setAgain} autoComplete="new-password" />
             {needsToken && field('Setup token', token, setToken, { autoComplete: 'off', autoCapitalize: 'none', spellCheck: false })}
           </>}
           {pane === 'step' && byCode && field(step.totp ? '6-digit or recovery code' : 'Recovery code', code, setCode, { autoComplete: 'one-time-code', autoCapitalize: 'none', spellCheck: false, autoFocus: true })}

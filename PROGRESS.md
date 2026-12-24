@@ -37,6 +37,7 @@ See `docs/STATUS.md`.
 - 24 Dec 2026, second part: browser suite adapted and passing, GIFs, videos, new sets and `mcp-serve` added, guideline files corrected, `docs/STATUS.md` written.
 - 24 Dec 2026, releases: a version tag on `main` makes `installers.yml` publish both installers with checksums. The app is 1.0.1 now, because the release 1.0.0 was made by hand before that and has no files. Next: after the merge, push the tag 1.0.1 (`docs/STATUS.md`, “A new release”), then compare the files with the run.
 - 24 Dec 2026, sign-ins to tool servers and to Buffer: a second sign-in of the same person no longer ends the first. Both keep the waiting ones in `waiting.rs`.
+- 24 Dec 2026, show password: every field for a password or a key is a `SecretField` (`shell/SecretField.tsx`), and `secrets.test.ts` fails for one that is not.
 
 ## Second part (from 24 Dec 2026, 00:25)
 
