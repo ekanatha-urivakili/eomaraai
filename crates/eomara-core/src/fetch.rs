@@ -53,7 +53,8 @@ pub async fn find(url: &url::Url) -> R<(String, Vec<SocketAddr>)> {
     }
     Ok((host, found))
 }
-pub async fn get(address: &str, most: usize) -> R<(Vec<u8>, String)> {
+/// Reads an address, unless it, or one it leads to, is on a website that the person blocked.
+pub async fn get(address: &str, most: usize, blocked: &[String]) -> R<(Vec<u8>, String)> {
     let mut url = url::Url::parse(address.trim()).map_err(|_| bad("The address is not valid."))?;
     for _ in 0..5 {
         if !matches!(url.scheme(), "http" | "https")
@@ -61,6 +62,12 @@ pub async fn get(address: &str, most: usize) -> R<(Vec<u8>, String)> {
             || url.password().is_some()
         {
             return Err(bad("Only plain http and https addresses can be read."));
+        }
+        if let Some(h) = url
+            .host_str()
+            .filter(|h| crate::prefs::is_blocked(h, blocked))
+        {
+            return Err(bad(format!("You blocked the website {h} in Settings.")));
         }
         let (host, found) = find(&url).await?;
         // The connection goes to the address that was checked, whatever the name says a moment later.
@@ -161,9 +168,14 @@ mod tests {
     }
     #[tokio::test]
     async fn refuses_this_machine() {
-        assert!(get("http://127.0.0.1:11434/", 100).await.is_err());
-        assert!(get("file:///etc/passwd", 100).await.is_err());
-        assert!(get("http://localhost/", 100).await.is_err());
+        assert!(get("http://127.0.0.1:11434/", 100, &[]).await.is_err());
+        assert!(get("file:///etc/passwd", 100, &[]).await.is_err());
+        assert!(get("http://localhost/", 100, &[]).await.is_err());
+    }
+    #[tokio::test]
+    async fn a_blocked_website_is_not_even_looked_up() {
+        let e = get("https://www.shop.test/x", 100, &["shop.test".into()]).await;
+        assert!(e.unwrap_err().msg.contains("You blocked"));
     }
     #[test]
     fn text_of_a_page() {

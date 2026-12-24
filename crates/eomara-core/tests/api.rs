@@ -55,14 +55,23 @@ async fn fake() -> (F, String, So) {
         f.asked.lock().unwrap().push(b);
         [json!({ "type": "message_start", "message": { "usage": { "input_tokens": 3 } } }), json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } }), json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "I am Claude." } }), json!({ "type": "message_delta", "delta": { "stop_reason": "end_turn" }, "usage": { "output_tokens": 4 } }), json!({ "type": "message_stop" })].iter().map(|x| format!("event: x\ndata: {x}\n\n")).collect()
     }
-    async fn openai(State(f): State<F>, h: HeaderMap, Json(b): Json<Value>) -> String {
+    async fn openai(
+        State(f): State<F>,
+        h: HeaderMap,
+        Json(b): Json<Value>,
+    ) -> Result<String, (axum::http::StatusCode, String)> {
         f.headers.lock().unwrap().push(h);
+        let level = b["reasoning_effort"].as_str().map(str::to_string);
         f.asked.lock().unwrap().push(b);
-        format!(
+        if level.is_some_and(|l| l != "low" && l != "medium") {
+            let e = json!({ "error": { "message": "Unsupported value: 'reasoning_effort' does not support this value with this model.", "code": "unsupported_value" } });
+            return Err((axum::http::StatusCode::BAD_REQUEST, e.to_string()));
+        }
+        Ok(format!(
             "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
             json!({ "choices": [{ "delta": { "content": "I am GPT." } }] }),
             json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] })
-        )
+        ))
     }
     /// Gemini speaks as OpenAI does, but signs its calls and leaves out their number.
     async fn gemini(State(f): State<F>, h: HeaderMap, Json(b): Json<Value>) -> String {
@@ -92,7 +101,7 @@ async fn fake() -> (F, String, So) {
         .route("/api/delete", axum::routing::delete(|Json(_): Json<Value>| async { "" }))
         .route("/api/embed", post(embed)).route("/api/show", post(|Json(b): Json<Value>| async move { Json(if b["model"] == "embed:1b" { json!({ "capabilities": ["embedding"] }) } else { json!({ "capabilities": ["completion", "tools", "thinking"] }) }) })).route("/api/ps", get(|| async { Json(json!({ "models": [{ "name": "test:1b", "context_length": 8192 }] })) }))
         .route("/api/chat", post(chat)).route("/v1/messages", post(claude)).route("/v1/chat/completions", post(openai))
-        .route("/v1/models", get(|h: HeaderMap| async move { if h.contains_key("x-api-key") { Json(json!({ "data": [{ "id": "claude-test", "capabilities": { "thinking": { "types": { "adaptive": { "supported": true } } } } }] })) } else { Json(json!({ "data": [{ "id": "gpt-test" }, { "id": "text-embedding-x" }] })) } }))
+        .route("/v1/models", get(|h: HeaderMap| async move { if h.contains_key("x-api-key") { Json(json!({ "data": [{ "id": "claude-test", "capabilities": { "thinking": { "types": { "adaptive": { "supported": true } } }, "effort": { "supported": true, "low": { "supported": true }, "medium": { "supported": true }, "high": { "supported": true }, "xhigh": null, "max": { "supported": true } } } }] })) } else { Json(json!({ "data": [{ "id": "gpt-test" }, { "id": "gpt-5-test" }, { "id": "text-embedding-x" }] })) } }))
         .with_state(f.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = format!("http://{}", l.local_addr().unwrap());
@@ -997,7 +1006,12 @@ async fn claude_and_openai_with_keys() {
     let m = t.ok("GET", "/api/models", Value::Null).await;
     assert_eq!(
         m["models"],
-        json!(["test:1b", "anthropic/claude-test", "openai/gpt-test"])
+        json!([
+            "test:1b",
+            "anthropic/claude-test",
+            "openai/gpt-test",
+            "openai/gpt-5-test"
+        ])
     );
     let c = t.chat().await;
     t.say(
@@ -3460,7 +3474,7 @@ async fn a_folder_closes_when_its_time_is_over() {
     );
 
     // The time runs out while a change waits: the change is not written, and the run ends with the reason.
-    let goal = json!({ "agent": "engineer", "goal": "Change two", "folder": f["id"] });
+    let goal = json!({ "agent": "engineer", "goal": "Change two", "folder": f });
     t.replies([call(
         "write_file",
         json!({ "path": "b.txt", "content": "x" }),
@@ -3783,7 +3797,7 @@ async fn an_agent_commits_pushes_and_opens_a_pull_request() {
     ]);
     let (path, r) = t
         .task(
-            json!({ "agent": "github-engineer", "goal": "Shout", "folder": f["id"] }),
+            json!({ "agent": "github-engineer", "goal": "Shout", "folder": f }),
             "awaiting_approval",
         )
         .await;
@@ -3859,7 +3873,7 @@ async fn a_commit_is_only_what_was_shown() {
     std::fs::write(at.join("a.txt"), "shown\n").unwrap();
     std::fs::write(at.join("other.txt"), "staged by the person\n").unwrap();
     git_in(&at, &["add", "other.txt"]);
-    let goal = json!({ "agent": "github-engineer", "goal": "Commit", "folder": f["id"] });
+    let goal = json!({ "agent": "github-engineer", "goal": "Commit", "folder": f });
     let commit = |paths: Value| {
         call(
             "git_commit",
@@ -3905,7 +3919,8 @@ async fn no_mode_commits_by_itself() {
     let at = PathBuf::from(f["path"].as_str().unwrap());
     std::fs::write(at.join("a.txt"), "x\n").unwrap();
     for mode in ["edits", "auto", "turbo"] {
-        let goal = json!({ "agent": "github-engineer", "goal": "Commit", "folder": f["id"], "mode": mode });
+        let goal =
+            json!({ "agent": "github-engineer", "goal": "Commit", "folder": f, "mode": mode });
         for wish in [
             call(
                 "git_commit",
@@ -3935,7 +3950,7 @@ async fn no_mode_commits_by_itself() {
         json!({ "content": "Done." }),
     ]);
     t.task(
-        json!({ "agent": "engineer", "goal": "Add it", "folder": f["id"], "mode": "turbo" }),
+        json!({ "agent": "engineer", "goal": "Add it", "folder": f, "mode": "turbo" }),
         "done",
     )
     .await;
@@ -3950,7 +3965,7 @@ async fn a_failed_command_is_not_called_a_success() {
     let (t, _h, f, _place) = with_shop("write").await;
     let at = PathBuf::from(f["path"].as_str().unwrap());
     std::fs::write(at.join("a.txt"), "x\n").unwrap();
-    let goal = json!({ "agent": "github-engineer", "goal": "Check it", "folder": f["id"] });
+    let goal = json!({ "agent": "github-engineer", "goal": "Check it", "folder": f });
     let run = |args: Value| call("run_command", json!({ "program": "git", "args": args }));
     // The name of the program as its first argument goes back to the model, and nobody is asked.
     t.replies([
@@ -4069,7 +4084,7 @@ async fn a_pull_request_is_read_reviewed_and_commented_on() {
     ]);
     let (_, r) = t
         .task(
-            json!({ "agent": "github-engineer", "goal": "Read 7", "folder": f["id"] }),
+            json!({ "agent": "github-engineer", "goal": "Read 7", "folder": f }),
             "done",
         )
         .await;
@@ -4580,4 +4595,407 @@ async fn a_model_is_switched_off_without_deleting_it() {
     .await;
     t.say(&c, "hi", json!({ "model": "test:1b" })).await;
     t.ok("POST", "/api/models/free", json!({})).await;
+}
+
+/// The last thing that a model was asked.
+fn last_asked(t: &T) -> Value {
+    t.f.asked.lock().unwrap().last().unwrap().clone()
+}
+#[tokio::test]
+async fn effort_reaches_every_kind_of_model() {
+    let t = T::new().await;
+    for (name, key, base) in [
+        ("anthropic", "test-key-anthropic-0001", t.model_url.clone()),
+        (
+            "openai",
+            "test-key-openai-0002",
+            format!("{}/v1", t.model_url),
+        ),
+    ] {
+        t.ok(
+            "PUT",
+            &format!("/api/providers/{name}"),
+            json!({ "key": key, "base_url": base }),
+        )
+        .await;
+    }
+    let m = t.ok("GET", "/api/models", Value::Null).await;
+    let of = |n: &str| {
+        let l = m["installed"].as_array().unwrap();
+        l.iter().find(|x| x["name"] == n).unwrap().clone()
+    };
+    assert_eq!(of("test:1b")["efforts"], json!(["low", "medium", "high"]));
+    assert_eq!(of("test:1b")["effort_by"], "thinking");
+    assert_eq!(
+        of("anthropic/claude-test")["efforts"],
+        json!(["low", "medium", "high", "max"])
+    );
+    assert_eq!(of("anthropic/claude-test")["effort_by"], "model");
+    assert_eq!(of("openai/gpt-test")["effort_by"], "guidance");
+
+    // A local model that can only think or not: a high level lets it think, and it is told to be thorough.
+    let c = t.chat().await;
+    t.say(&c, "Why?", json!({ "effort": "high" })).await;
+    let a = last_asked(&t);
+    assert_eq!(a["think"], true);
+    assert!(a["messages"].to_string().contains("Be thorough"));
+    let th = t.thread(&c).await;
+    assert_eq!(th["messages"][1]["effort"], "high");
+    assert!(
+        !th["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Be thorough")
+    );
+    t.say(&c, "Why?", json!({ "effort": "low" })).await;
+    assert_eq!(last_asked(&t)["think"], false);
+
+    // Claude has no level "extra" here, so it gets the next lower one, and the chat says which.
+    let claude = "anthropic/claude-test";
+    t.say(&c, "Why?", json!({ "effort": "extra", "model": claude }))
+        .await;
+    let a = last_asked(&t);
+    assert_eq!(a["output_config"]["effort"], "high");
+    assert!(!a["messages"].to_string().contains("Be thorough"));
+    t.say(&c, "Why?", json!({ "effort": "max", "model": claude }))
+        .await;
+    let a = last_asked(&t);
+    assert_eq!(
+        (&a["output_config"]["effort"], &a["max_tokens"]),
+        (&json!("max"), &json!(64_000))
+    );
+
+    // This model refuses the level that its name suggests. The next lower one is tried, and shown.
+    let before = t.f.asked.lock().unwrap().len();
+    t.say(
+        &c,
+        "Why?",
+        json!({ "effort": "high", "model": "openai/gpt-5-test" }),
+    )
+    .await;
+    assert_eq!(t.f.asked.lock().unwrap().len(), before + 2);
+    assert_eq!(last_asked(&t)["reasoning_effort"], "medium");
+    let th = t.thread(&c).await;
+    let last = th["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        (&last["content"], &last["effort"]),
+        (&json!("I am GPT."), &json!("medium"))
+    );
+
+    let (code, e) = t
+        .call(
+            "POST",
+            &format!("/api/branches/{c}/generations"),
+            json!({ "content": "x", "effort": "huge" }),
+        )
+        .await;
+    assert_eq!((code, &e["code"]), (400, &json!("bad_effort")), "{e}");
+}
+#[tokio::test]
+async fn a_saved_effort_is_used_when_a_request_names_none() {
+    let t = T::new().await;
+    let save = |v: Value| t.ok("PUT", "/api/settings", json!({ "preferences": v }));
+    save(json!({ "effort": "high" })).await;
+    let c = t.chat().await;
+    t.say(&c, "Why?", json!({})).await;
+    assert_eq!(last_asked(&t)["think"], true);
+    // An empty level is the default of the model, and an app that knows only the switch keeps what it had.
+    t.say(&c, "Why?", json!({ "effort": "" })).await;
+    assert_eq!(last_asked(&t)["think"], false);
+    t.say(&c, "Why?", json!({ "think": false })).await;
+    assert_eq!(last_asked(&t)["think"], false);
+    // The level for a kind of work goes before the general one.
+    let d = repo();
+    let f = t.folder(&d).await;
+    save(json!({ "work_efforts": { "coding": "low" } })).await;
+    let (_, r) = t
+        .task(
+            json!({ "agent": "engineer", "goal": "Look", "folder": f }),
+            "done",
+        )
+        .await;
+    assert_eq!(
+        (&r["effort"], &r["step_budget"]),
+        (&json!("low"), &json!(13))
+    );
+    assert_eq!(last_asked(&t)["think"], false);
+    let (_, r) = t
+        .task(
+            json!({ "agent": "engineer", "goal": "Look", "folder": f, "effort": "max" }),
+            "done",
+        )
+        .await;
+    assert_eq!(
+        (&r["effort"], &r["step_budget"]),
+        (&json!("high"), &json!(37))
+    );
+    let (code, _) = t
+        .call(
+            "PUT",
+            "/api/settings",
+            json!({ "preferences": { "effort": "huge" } }),
+        )
+        .await;
+    assert_eq!(code, 400);
+}
+#[tokio::test]
+async fn a_large_task_is_planned_done_and_checked() {
+    let t = T::new().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let write = |text: &str| json!({ "content": "", "tool_calls": [{ "function": { "name": "write_file", "arguments": { "path": "new.txt", "content": text } } }] });
+    for r in [
+        json!({ "content": "1. Create new.txt" }),
+        write("wrong"),
+        json!({ "content": "I wrote it." }),
+        json!({ "content": "new.txt:1 says wrong." }),
+        write("right"),
+        json!({ "content": "Corrected new.txt." }),
+    ] {
+        t.f.replies.lock().unwrap().push_back(r);
+    }
+    let (_, r) = t
+        .task(
+            json!({ "agent": "engineer", "goal": "Create new.txt", "folder": f, "mode": "edits", "workflow": true }),
+            "done",
+        )
+        .await;
+    let tools: Vec<&str> = r["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["tool"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        tools,
+        [
+            "workflow_plan",
+            "write_file",
+            "workflow_check",
+            "write_file"
+        ]
+    );
+    assert_eq!(r["workflow"], true);
+    assert_eq!(r["final_answer"], "Corrected new.txt.");
+    assert_eq!(
+        std::fs::read_to_string(d.0.join("new.txt")).unwrap(),
+        "right"
+    );
+    let asked = t.f.asked.lock().unwrap().clone();
+    // The plan and the check are words of a model, so they come back marked, and both agents could only read.
+    assert!(
+        asked[1]["messages"]
+            .to_string()
+            .contains("source=\\\"the plan\\\"")
+    );
+    assert!(
+        asked[4]["messages"]
+            .to_string()
+            .contains("source=\\\"the check\\\"")
+    );
+    for i in [0, 3] {
+        assert!(!asked[i]["tools"].to_string().contains("write_file"), "{i}");
+    }
+
+    // A check that finds nothing ends the task, and one without changes is not checked.
+    t.f.asked.lock().unwrap().clear();
+    for r in [
+        json!({ "content": "1. Nothing to do" }),
+        json!({ "content": "All is well." }),
+    ] {
+        t.f.replies.lock().unwrap().push_back(r);
+    }
+    let (_, r) = t
+        .task(
+            json!({ "agent": "engineer", "goal": "Look", "folder": f, "mode": "edits", "workflow": true }),
+            "done",
+        )
+        .await;
+    assert_eq!(r["steps"].as_array().unwrap().len(), 1);
+    assert_eq!(t.f.asked.lock().unwrap().len(), 2);
+}
+#[tokio::test]
+async fn blocked_websites_stay_closed_for_agents() {
+    let t = T::new().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let v = t
+        .ok(
+            "PUT",
+            "/api/settings",
+            json!({ "sites": { "blocked": ["https://Shop.test/a"] } }),
+        )
+        .await;
+    assert_eq!(v["settings"]["sites"]["blocked"], json!(["shop.test"]));
+    t.f.replies.lock().unwrap().push_back(json!({ "content": "", "tool_calls": [{ "function": { "name": "web_fetch", "arguments": { "url": "https://www.shop.test/x" } } }] }));
+    let (_, r) = t
+        .task(
+            json!({ "agent": "engineer", "goal": "Look", "folder": f, "web": true }),
+            "done",
+        )
+        .await;
+    // It is refused at once, without a question to the person.
+    assert_eq!(r["steps"][0]["decision"], "denied");
+    assert!(
+        r["steps"][0]["result"]
+            .as_str()
+            .unwrap()
+            .contains("blocked this website")
+    );
+    let (code, e) = t
+        .call(
+            "POST",
+            "/api/images/import",
+            json!({ "url": "https://shop.test/a.png" }),
+        )
+        .await;
+    assert!(
+        code == 400 && e["error"].as_str().unwrap().contains("You blocked"),
+        "{e}"
+    );
+}
+#[tokio::test]
+async fn sign_ins_are_listed_and_ended_one_by_one() {
+    let t = T::new().await;
+    let phone = client();
+    let login = json!({ "email": "a@example.test", "password": "test-password-1" });
+    let r = phone
+        .post(format!("{}/api/auth/login", t.base))
+        .header("user-agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 20_0 like Mac OS X) AppleWebKit/605 (KHTML, like Gecko) Version/20.0 Mobile/15E148 Safari/604.1")
+        .json(&login)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let l = t.ok("GET", "/api/auth/sessions", Value::Null).await;
+    let l = l["sessions"].as_array().unwrap();
+    assert_eq!(l.len(), 2);
+    let theirs = l.iter().find(|s| s["current"] == false).unwrap();
+    assert_eq!(theirs["device"], "Safari on iPhone");
+    assert!(theirs.get("token_hash").is_none());
+    let path = format!("/api/auth/sessions/{}", theirs["id"].as_str().unwrap());
+    // Another account can neither see nor end it.
+    let other = client();
+    t.as_(
+        &other,
+        "POST",
+        "/api/auth/register",
+        json!({ "email": "b@example.test", "password": "test-password-2" }),
+    )
+    .await;
+    assert_eq!(t.as_(&other, "DELETE", &path, Value::Null).await.0, 404);
+    t.ok("DELETE", &path, Value::Null).await;
+    assert_eq!(
+        t.as_(&phone, "GET", "/api/auth/me", Value::Null).await.0,
+        401
+    );
+    assert_eq!(t.call("GET", "/api/auth/me", Value::Null).await.0, 200);
+}
+#[tokio::test]
+async fn memories_come_from_the_list_of_another_assistant() {
+    let t = T::new().await;
+    let text = "# About me\n- [2026-01-02] - I work with Rust\n2. I like short answers\n\n* My password is hunter2\n- I work with Rust\n";
+    let r = t
+        .ok("POST", "/api/memories/import", json!({ "text": text }))
+        .await;
+    assert_eq!((&r["added"], &r["known"]), (&json!(2), &json!(1)), "{r}");
+    assert!(
+        r["skipped"][0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("password"),
+        "{r}"
+    );
+    let l = t.ok("GET", "/api/memories", Value::Null).await;
+    let texts: Vec<&str> = l["memories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["text"].as_str().unwrap())
+        .collect();
+    assert!(texts.contains(&"I work with Rust") && texts.contains(&"I like short answers"));
+    assert_eq!(
+        t.call("POST", "/api/memories/import", json!({ "text": "# x\n" }))
+            .await
+            .0,
+        400
+    );
+}
+#[tokio::test]
+async fn the_report_counts_only_what_is_mine() {
+    let t = T::new().await;
+    let c = t.chat().await;
+    t.say(&c, "One", json!({ "effort": "high" })).await;
+    t.say(&c, "Two", json!({})).await;
+    let r = t
+        .ok("GET", "/api/usage/report?days=7&offset=60", Value::Null)
+        .await;
+    assert_eq!(r["per_day"][0]["messages"], 2);
+    assert_eq!(r["per_hour"][0]["messages"], 2);
+    assert_eq!(
+        (&r["models"][0]["model"], &r["models"][0]["replies"]),
+        (&json!("test:1b"), &json!(2))
+    );
+    assert_eq!(r["efforts"].as_array().unwrap().len(), 2);
+    let other = client();
+    t.as_(
+        &other,
+        "POST",
+        "/api/auth/register",
+        json!({ "email": "b@example.test", "password": "test-password-2" }),
+    )
+    .await;
+    let (_, r) = t.as_(&other, "GET", "/api/usage/report", Value::Null).await;
+    assert_eq!(r["per_day"], json!([]));
+}
+#[tokio::test]
+async fn choices_for_the_desktop_app_are_checked_and_kept() {
+    let d = Dir(temp().join(format!("eomara-desk-{}", eomara_core::db::new_id())));
+    std::fs::create_dir_all(&d.0).unwrap();
+    let at = d.0.clone();
+    let t = T::with(move |c| c.data = at).await;
+    let r = t.ok("GET", "/api/host/desktop", Value::Null).await;
+    assert_eq!(
+        (&r["desktop"]["tray"], &r["desktop"]["login"]),
+        (&json!(true), &json!(false))
+    );
+    let r = t
+        .ok(
+            "PUT",
+            "/api/host/desktop",
+            json!({ "shortcut": "Cmd+Shift+E", "login": true }),
+        )
+        .await;
+    assert_eq!(r["desktop"]["shortcut"], "Cmd+Shift+E");
+    let kept: Value =
+        serde_json::from_str(&std::fs::read_to_string(d.0.join("desktop.json")).unwrap()).unwrap();
+    assert_eq!(kept["login"], true);
+    for wrong in [
+        json!({ "shortcut": "E" }),
+        json!({ "login": "yes" }),
+        json!({ "other": true }),
+    ] {
+        assert_eq!(t.call("PUT", "/api/host/desktop", wrong).await.0, 400);
+    }
+}
+#[tokio::test]
+async fn a_copy_gets_the_branch_name_that_the_person_chose() {
+    let t = T::new().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    t.ok(
+        "PUT",
+        "/api/settings",
+        json!({ "preferences": { "branch_prefix": "mine" } }),
+    )
+    .await;
+    let (path, r) = t
+        .task(
+            json!({ "agent": "engineer", "goal": "Look", "folder": f, "isolated": true }),
+            "done",
+        )
+        .await;
+    assert!(r["branch"].as_str().unwrap().starts_with("mine/"), "{r}");
+    t.ok("DELETE", &format!("{path}/worktree"), Value::Null)
+        .await;
 }

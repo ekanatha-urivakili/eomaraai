@@ -223,6 +223,7 @@ pub async fn start(State(app): State<S>, u: User, b: Body) -> R<Response> {
         .map(str::to_string);
     let chosen = chosen.or_else(|| crate::models::for_work(&app, &u.id, "review"));
     let model = app.llm.pick(chosen.as_deref()).await?;
+    let effort = crate::effort::chosen(&app, &u.id, &b, Some("review"))?;
     check_cloud(Some(&f), &model.name)?;
     let (mut base, mut number, mut head) = (b.str("base"), None, None);
     let mut here = true; // whether the files in the folder are the ones of the change
@@ -244,13 +245,13 @@ pub async fn start(State(app): State<S>, u: User, b: Body) -> R<Response> {
         return Err(bad("There are no changes to review."));
     }
     let id = new_id();
-    app.db.exec("INSERT INTO reviews(id,user_id,folder_id,mode,base,model,status,files,created_at,pr,head) VALUES(?1,?2,?3,?4,?5,?6,'running',?7,?8,?9,?10)", (&id, &u.id, &f.id, &mode, &base, &model.name, files.len() as i64, now(), number, &head))?;
+    app.db.exec("INSERT INTO reviews(id,user_id,folder_id,mode,base,model,status,files,created_at,pr,head,effort) VALUES(?1,?2,?3,?4,?5,?6,'running',?7,?8,?9,?10,?11)", (&id, &u.id, &f.id, &mode, &base, &model.name, files.len() as i64, now(), number, &head, at_level(&model, effort).map(|e| e.name())))?;
     app.audit(&u.id, "review.start", None, None, None);
     let cancel = app.runs.begin(&id, &u.id);
     let (a, rid, user) = (app.clone(), id.clone(), u.id.clone());
     tokio::spawn(async move {
         let span = a.llm.trace.begin("review_code", &[]);
-        let r = tokio::select! { biased; _ = cancel.cancelled() => Err(bad("Stopped.")), r = span.inside(work(&a, &rid, &model, here.then_some(f.root.as_path()), files)) => r };
+        let r = tokio::select! { biased; _ = cancel.cancelled() => Err(bad("Stopped.")), r = span.inside(work(&a, &rid, &model, effort, here.then_some(f.root.as_path()), files)) => r };
         span.end(r.is_ok());
         let (status, error, summary) = match r {
             Ok(t) => ("done", None, t),
@@ -260,7 +261,7 @@ pub async fn start(State(app): State<S>, u: User, b: Body) -> R<Response> {
             "UPDATE reviews SET status=?2,error=?3,summary=?4,finished_at=?5 WHERE id=?1",
             (&rid, status, error, &summary, now()),
         );
-        if status == "done" {
+        if status == "done" && crate::prefs::wants(&a, &user, "reviews") {
             a.notify(
                 &user,
                 "review",
@@ -273,10 +274,18 @@ pub async fn start(State(app): State<S>, u: User, b: Body) -> R<Response> {
     });
     Ok((StatusCode::ACCEPTED, Json(view(&app, &u.id, &id)?)).into_response())
 }
+/// A local model gets no level here: its thoughts would use up the short room of a finding, and it would find nothing.
+fn at_level(
+    model: &crate::llm::Installed,
+    wanted: Option<crate::effort::Effort>,
+) -> Option<crate::effort::Effort> {
+    model.at(wanted.filter(|_| model.provider.is_some()))
+}
 async fn work(
     app: &S,
     id: &str,
     model: &crate::llm::Installed,
+    effort: Option<crate::effort::Effort>,
     root: Option<&std::path::Path>,
     files: Vec<FileDiff>,
 ) -> R<String> {
@@ -315,11 +324,16 @@ async fn work(
                 system: PROMPT.into(),
                 messages: vec![Msg::user(ask)],
                 schema: Some(schema()),
-                max_tokens: Some(if model.provider.is_some() {
-                    16_000
-                } else {
-                    1500
-                }),
+                effort: at_level(model, effort),
+                max_tokens: Some(
+                    if effort > Some(crate::effort::Effort::High) && model.provider.is_some() {
+                        48_000
+                    } else if model.provider.is_some() {
+                        16_000
+                    } else {
+                        1500
+                    },
+                ),
                 ..Default::default()
             };
             // A small model sometimes breaks the form of its answer. One more try mostly helps.

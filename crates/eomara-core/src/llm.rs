@@ -3,6 +3,7 @@
 //! A model of Ollama has its plain name. A cloud model is `anthropic/<id>` or `openai/<id>`.
 use crate::{
     db::{Db, now},
+    effort::{self, By, Effort},
     err::{ApiError, R, bad},
     keys::SealBox,
 };
@@ -66,7 +67,9 @@ pub struct Req {
     pub system: String,
     pub messages: Vec<Msg>,
     pub tools: Vec<ToolDef>,
+    /// For apps that know only this switch. A level of effort goes before it.
     pub think: bool,
+    pub effort: Option<Effort>,
     pub schema: Option<Value>,
     pub max_tokens: Option<u32>,
 }
@@ -79,6 +82,8 @@ pub struct Reply {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub stop: String,
+    /// The level that the model really worked with.
+    pub effort: Option<Effort>,
 }
 pub enum Delta<'a> {
     Text(&'a str),
@@ -92,6 +97,14 @@ pub struct Installed {
     pub capabilities: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<&'static str>,
+    /// The levels of effort it has, the one it uses by itself, and who makes them.
+    pub efforts: Vec<Effort>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
+    pub effort_by: By,
+    /// The most tokens of one answer, or 0 when that is not known.
+    #[serde(skip)]
+    pub output: u32,
     #[serde(skip)]
     pub context: usize,
     #[serde(skip)]
@@ -99,6 +112,29 @@ pub struct Installed {
     /// Bytes on disk, which is about what it takes in memory. 0 for a cloud model.
     #[serde(skip)]
     pub size: u64,
+}
+
+impl Installed {
+    /// The level this model works with when that one is wanted.
+    pub fn at(&self, wanted: Option<Effort>) -> Option<Effort> {
+        wanted.and_then(|e| e.nearest(&self.efforts))
+    }
+    /// What it has to be told, because it has no such setting.
+    pub fn told(&self, wanted: Option<Effort>) -> &'static str {
+        self.at(wanted)
+            .filter(|_| self.effort_by != By::Model)
+            .map_or("", effort::guidance)
+    }
+    /// Whether it thinks before it answers.
+    fn thinks_at(&self, r: &Req) -> bool {
+        match self.at(r.effort) {
+            None => r.think,
+            // It decides itself how much, by the level.
+            Some(_) if self.thinks == "adaptive" && self.effort_by == By::Model => true,
+            Some(e) if self.thinks == "budget" => effort::budget(e) > 0,
+            Some(e) => e >= Effort::High,
+        }
+    }
 }
 
 pub const CLOUD: [&str; 3] = ["anthropic", "openai", "gemini"];
@@ -346,15 +382,24 @@ impl Llm {
                         .flatten()
                         .map(s)
                         .collect::<Vec<_>>();
-                    let thinks = if caps.iter().any(|c| c == "thinking") {
-                        "switch"
-                    } else {
-                        ""
+                    let words = effort::ollama(&show);
+                    let (thinks, by) = match caps.iter().any(|c| c == "thinking") {
+                        true if !words.is_empty() => ("words", By::Model),
+                        true => ("switch", By::Thinking),
+                        false => ("", By::Guidance),
                     };
+                    let own = by != By::Model;
                     let i = Installed {
                         name: s(&m["name"]),
                         capabilities: caps,
                         provider: None,
+                        effort: show["thinking"]["default"]
+                            .as_str()
+                            .and_then(Effort::read)
+                            .or(own.then_some(Effort::Medium)),
+                        efforts: if own { effort::OWN.to_vec() } else { words },
+                        effort_by: by,
+                        output: 0,
                         context: 0,
                         thinks,
                         size: m["size"].as_u64().unwrap_or(0),
@@ -531,10 +576,23 @@ impl Llm {
                 if !thinks.is_empty() {
                     caps.push("thinking".into());
                 }
+                let (mut efforts, mut level) = effort::claude(&s(&m["id"]), &m["capabilities"]);
+                let by = match (efforts.is_empty(), thinks) {
+                    (false, _) => By::Model,
+                    (true, "") => By::Guidance,
+                    (true, _) => By::Thinking,
+                };
+                if by != By::Model {
+                    (efforts, level) = (effort::OWN.to_vec(), Some(Effort::Medium));
+                }
                 Installed {
                     name: format!("anthropic/{}", s(&m["id"])),
                     capabilities: caps,
                     provider: Some("anthropic"),
+                    efforts,
+                    effort: level,
+                    effort_by: by,
+                    output: m["max_tokens"].as_u64().unwrap_or(0) as u32,
                     context: m["max_input_tokens"].as_u64().unwrap_or(200_000) as usize,
                     thinks,
                     size: 0,
@@ -579,13 +637,26 @@ impl Llm {
             .map(|m| s(&m["id"]).trim_start_matches("models/").to_string())
             .filter(|id| p != "gemini" || id.starts_with("gemini-") || id.starts_with("gemma-"))
             .filter(|id| !skip.iter().any(|w| id.contains(w)))
-            .map(|id| Installed {
-                name: format!("{p}/{id}"),
-                capabilities: vec!["completion".into(), "tools".into(), "vision".into()],
-                provider: Some(p),
-                context: 128_000,
-                thinks: "",
-                size: 0,
+            .map(|id| {
+                let words = if p == "gemini" {
+                    effort::gemini(&id)
+                } else {
+                    effort::openai(&id)
+                };
+                let own = words.is_empty();
+                Installed {
+                    name: format!("{p}/{id}"),
+                    capabilities: vec!["completion".into(), "tools".into(), "vision".into()],
+                    provider: Some(p),
+                    efforts: if own { effort::OWN.to_vec() } else { words },
+                    // Gemini decides by itself when nobody chooses.
+                    effort: (own || p == "openai").then_some(Effort::Medium),
+                    effort_by: if own { By::Guidance } else { By::Model },
+                    output: 0,
+                    context: 128_000,
+                    thinks: "",
+                    size: 0,
+                }
             })
             .collect();
         out.sort_by(|a, b| b.name.cmp(&a.name));
@@ -784,21 +855,22 @@ impl Llm {
         let (url, mut body) = match p {
             "anthropic" => (
                 format!("{}/v1/messages", self.base(p)),
-                claude_body(id, req, info.thinks),
+                claude_body(id, req, &info),
             ),
             "openai" | "gemini" => (
                 format!("{}/chat/completions", self.base(p)),
-                openai_body(p, id, req),
+                openai_body(p, id, req, &info),
             ),
             _ => (
                 format!("{}/api/chat", self.ollama),
-                ollama_body(id, req, info.thinks),
+                ollama_body(id, req, &info),
             ),
         };
         if p == "ollama" && crate::models::heavy(info.size, crate::models::memory()) {
             // Ollama keeps a model for five minutes. A large one gives the memory back sooner.
             body["keep_alive"] = json!("2m");
         }
+        let mut used = info.at(req.effort);
         let mut tries = 0;
         let resp = loop {
             let sent = self.auth(self.http.post(&url), p)?.json(&body).send().await;
@@ -806,6 +878,23 @@ impl Llm {
                 Ok(r) if r.status().is_success() => break r,
                 Ok(r) => {
                     let code = r.status().as_u16();
+                    if code == 400 && !body["reasoning_effort"].is_null() {
+                        // The name of a model only suggests its levels. When this one is not among them, the next lower one may be.
+                        let (e, about_it) = explain_with(p, r, "reasoning_effort").await;
+                        if !about_it {
+                            return Err(e);
+                        }
+                        used = used.and_then(Effort::below);
+                        match used {
+                            Some(e) => body["reasoning_effort"] = json!(e),
+                            None => {
+                                if let Some(b) = body.as_object_mut() {
+                                    b.remove("reasoning_effort");
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     if p == "ollama" || tries == 2 || !(code == 429 || code >= 500) {
                         return Err(explain(p, r).await);
                     }
@@ -831,7 +920,10 @@ impl Llm {
             }
             tries += 1;
         };
-        let mut out = Reply::default();
+        let mut out = Reply {
+            effort: used,
+            ..Default::default()
+        };
         let mut parse = Parser::new(p);
         let mut stream = resp.bytes_stream();
         let mut buf: Vec<u8> = vec![];
@@ -871,9 +963,16 @@ fn down() -> ApiError {
 }
 /// Turns a failed answer into a sentence for the person. The answer may repeat a key, so a refused key gets fixed words.
 async fn explain(p: &str, resp: reqwest::Response) -> ApiError {
+    explain_with(p, resp, "\0").await.0
+}
+/// The same, and whether the answer names a certain field.
+async fn explain_with(p: &str, resp: reqwest::Response, field: &str) -> (ApiError, bool) {
     let status = resp.status().as_u16();
     let text = resp.text().await.unwrap_or_default();
-    let v: Value = serde_json::from_str(&text).unwrap_or_default();
+    (explain_text(p, status, &text), text.contains(field))
+}
+fn explain_text(p: &str, status: u16, text: &str) -> ApiError {
+    let v: Value = serde_json::from_str(text).unwrap_or_default();
     let said = v["error"]["message"]
         .as_str()
         .or(v["error"].as_str())
@@ -904,7 +1003,7 @@ async fn explain(p: &str, resp: reqwest::Response) -> ApiError {
 }
 
 // ---- request bodies ----
-fn ollama_body(model: &str, r: &Req, thinks: &str) -> Value {
+fn ollama_body(model: &str, r: &Req, info: &Installed) -> Value {
     let mut msgs = vec![];
     if !r.system.is_empty() {
         msgs.push(json!({ "role": "system", "content": r.system }));
@@ -928,8 +1027,15 @@ fn ollama_body(model: &str, r: &Req, thinks: &str) -> Value {
         msgs.push(v);
     }
     let mut b = json!({ "model": model, "messages": msgs, "stream": true });
-    if thinks == "switch" {
-        b["think"] = json!(r.think);
+    match info.thinks {
+        "switch" => b["think"] = json!(info.thinks_at(r)),
+        "words" => {
+            // Without a level the model takes its own.
+            if let Some(e) = info.at(r.effort) {
+                b["think"] = json!(e);
+            }
+        }
+        _ => {}
     }
     if !r.tools.is_empty() {
         b["tools"] = function_tools(&r.tools);
@@ -946,7 +1052,7 @@ fn function_tools(t: &[ToolDef]) -> Value {
     json!(t.iter().map(|t| json!({ "type": "function", "function": { "name": t.name, "description": t.description, "parameters": t.schema } })).collect::<Vec<_>>())
 }
 
-fn claude_body(model: &str, r: &Req, thinks: &str) -> Value {
+fn claude_body(model: &str, r: &Req, info: &Installed) -> Value {
     let mut msgs: Vec<Value> = vec![];
     for m in &r.messages {
         let (role, blocks) = match m.role {
@@ -975,27 +1081,46 @@ fn claude_body(model: &str, r: &Req, thinks: &str) -> Value {
             _ => msgs.push(json!({ "role": role, "content": list })),
         }
     }
-    let mut b = json!({ "model": model, "max_tokens": r.max_tokens.unwrap_or(32_000), "messages": msgs, "stream": true, "cache_control": { "type": "ephemeral" } });
+    let level = info.at(r.effort);
+    // Thoughts count as output, so the high levels need more room.
+    let room = r.max_tokens.unwrap_or(match level {
+        Some(Effort::Xhigh | Effort::Max) => 64_000,
+        _ => 32_000,
+    });
+    let room = if info.output > 0 {
+        room.min(info.output)
+    } else {
+        room
+    };
+    let mut b = json!({ "model": model, "max_tokens": room, "messages": msgs, "stream": true, "cache_control": { "type": "ephemeral" } });
     if !r.system.is_empty() {
         b["system"] = json!(r.system);
     }
     if !r.tools.is_empty() {
         b["tools"] = json!(r.tools.iter().map(|t| json!({ "name": t.name, "description": t.description, "input_schema": t.schema })).collect::<Vec<_>>());
     }
-    if r.think {
-        match thinks {
+    if info.thinks_at(r) {
+        match info.thinks {
             "adaptive" => b["thinking"] = json!({ "type": "adaptive", "display": "summarized" }),
-            "budget" => b["thinking"] = json!({ "type": "enabled", "budget_tokens": 4096 }),
+            "budget" => {
+                let n = level.map_or(4096, effort::budget).min(room / 2);
+                if n >= 1024 {
+                    b["thinking"] = json!({ "type": "enabled", "budget_tokens": n });
+                }
+            }
             _ => {}
         }
     }
     if let Some(f) = &r.schema {
-        b["output_config"] = json!({ "format": { "type": "json_schema", "schema": f } });
+        b["output_config"]["format"] = json!({ "type": "json_schema", "schema": f });
+    }
+    if let Some(e) = level.filter(|_| info.effort_by == By::Model) {
+        b["output_config"]["effort"] = json!(e);
     }
     b
 }
 
-fn openai_body(p: &str, model: &str, r: &Req) -> Value {
+fn openai_body(p: &str, model: &str, r: &Req, info: &Installed) -> Value {
     let mut msgs = vec![];
     if !r.system.is_empty() {
         msgs.push(json!({ "role": "system", "content": r.system }));
@@ -1037,6 +1162,9 @@ fn openai_body(p: &str, model: &str, r: &Req) -> Value {
     }
     if let Some(f) = &r.schema {
         b["response_format"] = json!({ "type": "json_schema", "json_schema": { "name": "reply", "schema": f, "strict": true } });
+    }
+    if let Some(e) = info.at(r.effort).filter(|_| info.effort_by == By::Model) {
+        b["reasoning_effort"] = json!(e);
     }
     b
 }
@@ -1321,6 +1449,109 @@ impl Parser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn model(thinks: &'static str, efforts: &[Effort], effort_by: By) -> Installed {
+        Installed {
+            name: "m".into(),
+            capabilities: vec![],
+            provider: None,
+            efforts: efforts.to_vec(),
+            effort: None,
+            effort_by,
+            output: 0,
+            context: 0,
+            thinks,
+            size: 0,
+        }
+    }
+    fn at(effort: Option<Effort>) -> Req {
+        Req {
+            messages: vec![Msg::user("go")],
+            effort,
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn claude_gets_the_level_beside_the_form_of_the_answer() {
+        let mut m = model("adaptive", &effort::ALL, By::Model);
+        let mut r = at(Some(Effort::Max));
+        r.schema = Some(json!({ "type": "object" }));
+        let b = claude_body("x", &r, &m);
+        assert_eq!(b["output_config"]["effort"], "max");
+        assert_eq!(b["output_config"]["format"]["type"], "json_schema");
+        assert_eq!(
+            (b["max_tokens"].clone(), b["thinking"]["type"].clone()),
+            (json!(64_000), json!("adaptive"))
+        );
+        // Never more than the model can write.
+        m.output = 8000;
+        assert_eq!(claude_body("x", &r, &m)["max_tokens"], 8000);
+        // Nobody chose: the model keeps its own default, and nothing is sent.
+        let b = claude_body("x", &at(None), &m);
+        assert!(b.get("output_config").is_none() && b.get("thinking").is_none());
+    }
+    #[test]
+    fn an_older_claude_gets_a_number_of_tokens_to_think() {
+        let m = model("budget", &effort::OWN, By::Thinking);
+        let of = |e| claude_body("x", &at(Some(e)), &m);
+        assert!(of(Effort::Low).get("thinking").is_none());
+        assert_eq!(of(Effort::High)["thinking"]["budget_tokens"], 12_000);
+        assert!(of(Effort::High).get("output_config").is_none());
+        // The number has to be smaller than the whole answer.
+        let mut r = at(Some(Effort::High));
+        r.max_tokens = Some(300);
+        assert!(claude_body("x", &r, &m).get("thinking").is_none());
+    }
+    #[test]
+    fn a_local_model_gets_a_word_or_a_switch() {
+        let words = model("words", &effort::OWN, By::Model);
+        assert_eq!(
+            ollama_body("x", &at(Some(Effort::Max)), &words)["think"],
+            "high"
+        );
+        assert!(ollama_body("x", &at(None), &words).get("think").is_none());
+        let switch = model("switch", &effort::OWN, By::Thinking);
+        for (e, on) in [
+            (Some(Effort::Low), false),
+            (Some(Effort::Medium), false),
+            (Some(Effort::High), true),
+            (None, false),
+        ] {
+            assert_eq!(ollama_body("x", &at(e), &switch)["think"], on, "{e:?}");
+        }
+        // What an older app sends still works.
+        let old = Req {
+            think: true,
+            ..at(None)
+        };
+        assert_eq!(ollama_body("x", &old, &switch)["think"], true);
+        assert!(
+            ollama_body(
+                "x",
+                &at(Some(Effort::High)),
+                &model("", &effort::OWN, By::Guidance)
+            )
+            .get("think")
+            .is_none()
+        );
+    }
+    #[test]
+    fn openai_gets_a_level_only_when_the_model_has_one() {
+        let has = model("", &effort::OWN, By::Model);
+        assert_eq!(
+            openai_body("openai", "x", &at(Some(Effort::Xhigh)), &has)["reasoning_effort"],
+            "high"
+        );
+        let none = model("", &effort::OWN, By::Guidance);
+        assert!(
+            openai_body("openai", "x", &at(Some(Effort::High)), &none)
+                .get("reasoning_effort")
+                .is_none()
+        );
+        assert!(
+            !none.told(Some(Effort::High)).is_empty() && has.told(Some(Effort::High)).is_empty()
+        );
+        assert!(none.told(None).is_empty());
+    }
     fn feed(p: &str, lines: &[&str]) -> R<Reply> {
         let (mut out, mut parse) = (Reply::default(), Parser::new(p));
         for l in lines {
@@ -1376,7 +1607,11 @@ mod tests {
             think: true,
             ..Default::default()
         };
-        let body = claude_body("claude-opus-5-6", &req, "adaptive");
+        let body = claude_body(
+            "claude-opus-5-6",
+            &req,
+            &model("adaptive", &[], By::Guidance),
+        );
         assert_eq!(body["messages"][1]["content"], raw);
         assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], "t1");
         assert_eq!(body["thinking"]["type"], "adaptive");

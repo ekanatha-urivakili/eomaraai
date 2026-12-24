@@ -31,6 +31,7 @@ pub async fn draft(State(app): State<S>, _u: User, b: Body) -> R<Json<Value>> {
             let (feed, _) = crate::fetch::get(
                 &format!("https://trends.google.com/trending/rss?geo={region}"),
                 2 << 20,
+                &[],
             )
             .await
             .map_err(|_| ApiError::new(502, "Google Trends is unavailable."))?;

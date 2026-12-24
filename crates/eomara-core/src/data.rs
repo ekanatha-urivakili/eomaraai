@@ -285,7 +285,12 @@ pub async fn upload_get(State(app): State<S>, u: User, Path(id): Path<String>) -
 }
 /// Takes a picture from a public web address into the chat.
 pub async fn image_import(State(app): State<S>, u: User, b: Body) -> R<Response> {
-    let (data, _) = crate::fetch::get(&b.str("url"), docs::MAX_FILE).await?;
+    let (data, _) = crate::fetch::get(
+        &b.str("url"),
+        docs::MAX_FILE,
+        &crate::prefs::blocked_sites(&app, &u.id),
+    )
+    .await?;
     if !sniff(&data).is_some_and(|m| m.starts_with("image/")) {
         return Err(bad("There is no picture at this address."));
     }
@@ -484,18 +489,10 @@ pub async fn settings_put(State(app): State<S>, u: User, b: Body) -> J {
             .clone();
     let mut all = app.settings(&u.id);
     for (k, v) in given.as_object().into_iter().flatten() {
-        if ![
-            "preferences",
-            "profile",
-            "instructions",
-            "voice",
-            "notifications",
-            "memory",
-        ]
-        .contains(&k.as_str())
-        {
+        if !crate::prefs::PARTS.contains(&k.as_str()) {
             return Err(bad(format!("Unknown setting: {k}")));
         }
+        let v = &crate::prefs::checked(k, v)?;
         match (all.get_mut(k), v) {
             (Some(Value::Object(old)), Value::Object(new)) => {
                 for (a, b) in new {

@@ -225,7 +225,7 @@ pub async fn login(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {
         "UPDATE passkeys SET counter=?2, last_used_at=?3 WHERE id=?1",
         (crate::llm::s(&row["id"]), count, now()),
     )?;
-    signed_in(&app, &user, "auth.login_passkey")
+    signed_in(&app, &user, "auth.login_passkey", &h)
 }
 pub async fn options(State(app): State<S>, u: User, h: HeaderMap) -> R<Json<Value>> {
     u.recent(&app)?;
