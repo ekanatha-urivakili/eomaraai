@@ -39,6 +39,7 @@ See `docs/STATUS.md`.
 - 24 Dec 2026, sign-ins to tool servers and to Buffer: a second sign-in of the same person no longer ends the first. Both keep the waiting ones in `waiting.rs`.
 - 24 Dec 2026, show password: every field for a password or a key is a `SecretField` (`shell/SecretField.tsx`), and `secrets.test.ts` fails for one that is not.
 - 24 Dec 2026, release 1.0.2: the version is raised, because 1.0.1 was tagged before the show password button and the parallel sign-ins were merged. Next: after the merge and a passing build of `main`, push the tag 1.0.2 (`docs/STATUS.md`, “A new release”).
+- 24 Dec 2026, GitHub: built on `feat/github-timed-access` and replayed on `main` after Auto and Turbo were merged. Those modes never commit, push or open a pull request by themselves (`no_mode_commits_by_itself`).
 
 ## Second part (from 24 Dec 2026, 00:25)
 
@@ -93,6 +94,15 @@ The features that were missing after the first part. Use made-up data and local 
 - [x] Mac installer, tried from the disk image
 - [x] Windows installer, built and tried by GitHub (`.github/workflows/installers.yml`)
 - [ ] Full test run, restart on 5310, report
+
+## Eighth part: GitHub and folders for a time
+
+- [x] Folders with an end (`access.rs`, `schema_5.sql`), checked in `tools::folder` before every call
+- [x] Connection to GitHub with an end, repositories, pull requests (`github.rs`)
+- [x] Tools for commits, pushes and pull requests (`repo.rs`), the role `github-engineer`, tests with `test-writer`
+- [x] Working style (`style.rs`), licence (`license.rs`), steps in words, web pages for one task
+- [x] Screens: `GitHub.tsx`, time in `Folders.tsx`, pull requests in `Code.tsx`, with `e2e/github.spec.ts` and `fake-github.mjs`
+- [ ] The first real connection to GitHub. Only the owner can do it
 
 ## Seventh part: connect common apps, own tool servers, permissions for tools
 

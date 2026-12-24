@@ -78,12 +78,17 @@ fn list() -> Vec<Value> {
 /// The permission is asked for each time, so taking it back works at once.
 async fn read(api: &Api, folder: &PathBuf, name: &str, args: &Value) -> Res<String> {
     let f = api.folder(folder).await?;
+    if f["ended"] == true {
+        return Err("The time for this folder is over. Allow it again in the app.".into());
+    }
     let f = tools::Folder {
         id: t(&f["id"]).into(),
         root: t(&f["path"]).into(),
         writable: false,
         cloud: false,
         tree: None,
+        repo: None,
+        left: None,
     };
     tools::read_tool(&f, name, args).await.map_err(|e| e.msg)
 }

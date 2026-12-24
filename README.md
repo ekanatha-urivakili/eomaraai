@@ -97,6 +97,9 @@ Review uncommitted changes or branch diffs with findings pinned strictly to real
   <img src="docs/assets/web-code-review.gif" alt="Code review in Eomara AI in Light and Dark themes" width="820" />
 </p>
 
+### 🐙 GitHub for a Time You Choose (Web)
+Connect GitHub and open a repository for 1 hour to 30 days; the key is erased when the time is over. Agents learn the working style, write unit, integration and Playwright tests, and commit, push and open pull requests, each after your approval. Review pull requests with the model you pick, and send the findings you agree with. The licence of a repository is explained when you open it.
+
 ### 🎨 Create Studio & Carousel Studio (Web — Light & Dark)
 Generate pictures, style transfers, remixes, looping GIFs, and portrait videos locally — or draft, theme, edit, and export 1080×1350 slide decks in Carousel Studio.
 
@@ -227,6 +230,7 @@ eomara doctor
 | **Desktop App (Tauri)** | `sh apps/desktop/build.sh && open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"` |
 | **VS Code Extension** | `code --install-extension apps/vscode/eomara.vsix` |
 | **Installers (`.dmg` on a Mac, setup `.exe` on Windows)** | [Download](#-download), or build them with `sh apps/desktop/build.sh` |
+| **Folder for two hours** | `eomara folder add --hours 2 .` |
 | **Agent in the Terminal (Auto / Turbo / Plan)** | `eomara ask --agent engineer --mode auto "Add a dark theme"` |
 | **Local Picture & Voice Engines (Whisper)** | `bash scripts/engines.sh` |
 

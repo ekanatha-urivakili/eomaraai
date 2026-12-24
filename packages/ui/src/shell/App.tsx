@@ -21,6 +21,7 @@ import { Sidebar, TabBar } from './Navigation';
 
 // Seldom opened, so they do not make the start slower.
 const Code = later(() => import('../features/Code').then((m) => m.Code));
+const GitHub = later(() => import('../features/GitHub').then((m) => m.GitHubPage));
 const Models = later(() => import('../features/Models').then((m) => m.Models));
 const Work = later(() => import('../features/Work').then((m) => m.Work));
 const Planned = later(() => import('../features/Planned').then((m) => m.Planned));
@@ -34,7 +35,7 @@ const Security = later(() => import('../features/Security').then((m) => m.Securi
 const Settings = later(() => import('../features/Settings').then((m) => m.Settings));
 const Shared = later<{ token: string }>(() => import('../features/Shared').then((m) => m.Shared));
 
-const PAGES: Partial<Record<NonNullable<Route['page']>, ComponentType>> = { guide: Guide, code: Code, models: Models, dot: Dot, plugins: Plugins, logs: Logs, settings: Settings, security: Security, data: Data, inbox: Inbox, jobs: Jobs, work: Work, planned: Planned, computer: Computer };
+const PAGES: Partial<Record<NonNullable<Route['page']>, ComponentType>> = { guide: Guide, code: Code, models: Models, dot: Dot, plugins: Plugins, logs: Logs, settings: Settings, security: Security, data: Data, inbox: Inbox, jobs: Jobs, work: Work, planned: Planned, computer: Computer, github: GitHub };
 
 export function App() {
   const phase = useStore(app, (s) => s.phase);

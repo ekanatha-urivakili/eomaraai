@@ -26,6 +26,7 @@ const DEFAULT_DOCS: Docs = {
 export interface Ask { title: string; text: string; ok: string; danger?: boolean; input?: string; run(value: string): Promise<void> | void }
 export interface Picture { src: string; alt: string }
 export interface AgentPreset { agent: string; goal: string; folder?: string }
+export interface ReviewPreset { folder: string; number: number }
 /** Without a project, the form makes a new one. */
 export interface ProjectForm { project?: Project; done?(saved: Project): void }
 export interface ModelGroup { provider: string; models: string[] }
@@ -41,7 +42,7 @@ interface AppState extends Docs {
   path: string; updateReady: boolean;
   toast: string; ask: Ask | null; picture: Picture | null; shareId: string;
   posting: Picture | null; moving: Conversation | null; projectForm: ProjectForm | null;
-  agentPreset: AgentPreset | null;
+  agentPreset: AgentPreset | null; reviewPreset: ReviewPreset | null;
   jobs: number; // pictures and videos being made, in any chat; a reload would end them
 }
 
@@ -49,7 +50,7 @@ export const app = createStore<AppState>({
   phase: 'starting', user: null, name: '', prefs: { ...DEFAULT_PREFS, ...readStored<Partial<Prefs>>('eai.prefs', {}) },
   settings: 'loading', ...DEFAULT_DOCS, models: null, skills: [], convs: null, unread: 0, projects: null, canPost: false,
   path: location.pathname, updateReady: false, toast: '', ask: null, picture: null, shareId: '', posting: null, moving: null, projectForm: null,
-  agentPreset: null, jobs: 0,
+  agentPreset: null, reviewPreset: null, jobs: 0,
 });
 
 // ---- Messages to the person ----
@@ -69,7 +70,7 @@ export const TABS = ['chats', 'create', 'agents', 'space', 'more'] as const;
 export type Tab = (typeof TABS)[number];
 export const tabRoot = (tab: Tab) => (tab === 'chats' ? '/app/' : `/app/${tab}`);
 
-const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code', 'models', 'work', 'planned', 'computer'] as const; // pages behind More
+const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code', 'models', 'work', 'planned', 'computer', 'github'] as const; // pages behind More
 export type Route = { tab: Tab; chat?: string; project?: string; page?: 'archive' | (typeof MORE)[number] }; // chat: an id, 'new' or 'temporary'
 const ID = /^[0-9A-Za-z-]{1,64}$/;
 export function routeOf(path: string): Route {
@@ -340,7 +341,7 @@ export function leave(): void {
   lastPath.clear();
   early = {};
   for (const fn of leaving) fn();
-  app.set({ phase: 'signed-out', user: null, name: '', settings: 'loading', ...DEFAULT_DOCS, convs: null, models: null, skills: [], unread: 0, projects: null, canPost: false, ask: null, picture: null, shareId: '', posting: null, moving: null, projectForm: null, agentPreset: null });
+  app.set({ phase: 'signed-out', user: null, name: '', settings: 'loading', ...DEFAULT_DOCS, convs: null, models: null, skills: [], unread: 0, projects: null, canPost: false, ask: null, picture: null, shareId: '', posting: null, moving: null, projectForm: null, agentPreset: null, reviewPreset: null });
 }
 whenSignedOut(leave);
 

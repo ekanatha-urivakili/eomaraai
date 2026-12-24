@@ -119,6 +119,10 @@ Tailscale works too: `tailscale serve --bg 5310`, and its name in `EOMARA_HOSTS`
 bash scripts/engines.sh
 ```
 
+**GitHub:** More, GitHub. Connect with a [fine-grained token](https://github.com/settings/personal-access-tokens/new) (Contents and Pull requests: read and write) or the sign-in of `gh`, and choose how long. Open a repository, or link a folder that you have. Then start an agent there, or review a pull request with any model.
+
+**A folder for a limited time:** `eomara folder add --hours 2 .`, or choose the time in Space.
+
 **In other editors:** any app that speaks MCP can use this agent's search, reading and code review of one folder, with the command `eomara mcp-serve --folder /path/to/project`.
 
 ## What works
@@ -130,6 +134,9 @@ bash scripts/engines.sh
 | Claude, OpenAI and Gemini | Automated against stand-in servers only |
 | Files: PDF, Word, text, pictures | Automated, browser |
 | Agents: a step limit for each role, approval with the exact change, undo, folders | Automated, browser, real model |
+| GitHub: a connection and repositories with an end, commits, pushes and pull requests of agents with approval, reviews of pull requests, comments by the person | Automated with real git over http and a stand-in for GitHub, browser, a change by the real `qwen3.5:4b`. Nothing was sent to the real GitHub, so the first connection is the real test |
+| Folders with a time, on every system, also from the command line | Automated, browser |
+| Working style of a project, notice about its licence, each step of an agent in words | Automated, browser, real `qwen3.5:4b` |
 | Agents: plan first, accept edits, going on from an earlier task, tasks side by side, a separate git copy, files named with @ | Automated, browser |
 | Project page: changes, stage, commit, files, terminal | Automated, browser |
 | Planned tasks | Automated, browser. The clock was tested with set times, not by waiting for a day |
@@ -176,8 +183,10 @@ bash scripts/engines.sh
 - **Updates of the desktop app by itself, and signed installers:** both need paid accounts for signing. For a newer version, download the installer again.
 - **Set aside until there is an API key:** OpenRouter and other cloud services, cost limits for cloud models, and running on a server without Ollama.
 - **An installer for Linux, for Macs with Intel, and for Windows on ARM.**
-- **From the Claude and Codex apps:** tasks that run in a cloud, control of the screen and other programs, connections to GitHub pull requests, and suggestions while you type in the editor.
+- **From the Claude and Codex apps:** tasks that run in a cloud, control of the screen and other programs, and suggestions while you type in the editor.
 - **The rest of MCP:** a tool server cannot ask the person a question or use the model of this app. Services that accept only apps that they have approved, such as Vercel, Square and the web server of Figma, cannot be connected and are not in the list. Canva, Zapier and PayPal are not in it either, because their documentation did not give an address that could be confirmed.
+
+- **For GitHub:** GitHub Enterprise, other services such as GitLab, a sign-in in the browser (it needs an app that is registered at GitHub), files of Git LFS, submodules, and issues.
 
 ## Different from the documents
 
@@ -192,6 +201,7 @@ bash scripts/engines.sh
 - On an iPhone, only that the app loads was tried, not each feature. Safari on a Mac was not tested. Windows was tested only by GitHub, on a server without a person in front of it: the tests, the installer, and that the installed app answers.
 - Windows has no sandbox for commands. An approved command there can do all that you can do, and the app says so before you approve it.
 - The terminal on the Project page runs one line at a time. Programs that ask questions, such as `vim`, do not work in it.
-- Planned tasks run only while the engine runs.
+- Commands of agents have no network on a Mac unless you allow it, so an agent cannot install Playwright or its browsers by itself. Install them once, and it can write and run the tests.
+- Planned tasks run only while the engine runs, and not after the time of their folder is over.
 - The desktop app is signed only for this Mac. To give it to others, it needs a paid Apple Developer account for signing and notarization. Passkeys may not work in its window, because Apple ties them to such an account. The password works.
 - The extension is a file on this Mac. The marketplace needs a publisher account.

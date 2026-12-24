@@ -96,7 +96,7 @@ struct Pull {
 
 pub fn work_of(agent: &str) -> &'static str {
     match agent {
-        "engineer" | "test-writer" | "refactorer" => "coding",
+        "engineer" | "github-engineer" | "test-writer" | "refactorer" => "coding",
         "code-reviewer" | "security-auditor" => "review",
         "architect" => "design",
         _ => "thinking",

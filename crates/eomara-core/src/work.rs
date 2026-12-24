@@ -1,5 +1,5 @@
 //! What a person does with the changes in a folder: look at them, stage and commit them, and bring the work of an agent
-//! from its own git worktree into the folder. Only the person can start these, never a model.
+//! from its own git worktree into the folder. Only the person can start these. The commits of agents are in `repo.rs`.
 use crate::{
     app::S,
     auth::User,
@@ -183,7 +183,7 @@ pub async fn stage(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     Ok(Json(json!({ "ok": true })))
 }
 /// The name and address for commits come from the person's own git settings, which the other git calls do not read.
-async fn identity(root: &Path) -> R<[String; 2]> {
+pub async fn identity(root: &Path) -> R<[String; 2]> {
     let mut out = vec![];
     for k in ["user.name", "user.email"] {
         let o = tokio::process::Command::new("git")

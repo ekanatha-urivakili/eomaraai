@@ -3,12 +3,12 @@ import samples from '../api/samples.json';
 import { AGENT_EXAMPLES, CATEGORIES, FAQ_ITEMS, GUIDE_ITEMS } from './guideData';
 
 describe('Guide & FAQs coverage', () => {
-  it('documents every built-in slash skill and all 12 agent roles with examples', () => {
+  it('documents every built-in slash skill and all 13 agent roles with examples', () => {
     const allText = GUIDE_ITEMS.flatMap((g) => [g.title, g.summary, ...g.steps, ...g.examples.map((e) => e.text)]).join('\n');
     for (const { id } of samples.skills.skills) { // the list of the engine
       expect(allText, `missing skill ${id}`).toContain('/' + id + ' ');
     }
-    for (const agent of ['engineer', 'code-reviewer', 'security-auditor', 'debugger', 'test-writer', 'refactorer', 'architect', 'explorer', 'doc-writer', 'sql-reviewer', 'devops-reviewer', 'researcher']) {
+    for (const agent of ['engineer', 'github-engineer', 'code-reviewer', 'security-auditor', 'debugger', 'test-writer', 'refactorer', 'architect', 'explorer', 'doc-writer', 'sql-reviewer', 'devops-reviewer', 'researcher']) {
       expect(AGENT_EXAMPLES[agent], `missing example for ${agent}`).toBeTruthy();
       expect(GUIDE_ITEMS.some((g) => g.examples.some((e) => e.agent === agent)), `missing guide example for ${agent}`).toBe(true);
     }
@@ -25,7 +25,7 @@ describe('Guide & FAQs coverage', () => {
 
   it('explains project folders, and names nothing that this version does not have', () => {
     expect(new Set(FAQ_ITEMS.map((f) => f.id)).size).toBe(FAQ_ITEMS.length);
-    for (const id of ['agents-folder', 'folder-macos-permission', 'folder-safety', 'password-reset']) expect(FAQ_ITEMS.find((f) => f.id === id), id).toBeTruthy();
+    for (const id of ['agents-folder', 'github-access', 'folder-macos-permission', 'folder-safety', 'password-reset']) expect(FAQ_ITEMS.find((f) => f.id === id), id).toBeTruthy();
     const steps = JSON.stringify([FAQ_ITEMS, GUIDE_ITEMS.map(({ steps, where, note }) => [steps, where, note])]).toLowerCase();
     for (const word of ['docker', 'host/', '.start.sh ', ':5210', 'cmd/', 'internal/', 'mailpit']) expect(steps, word).not.toContain(word);
   });

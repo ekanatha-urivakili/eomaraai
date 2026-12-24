@@ -27,6 +27,10 @@ pub struct Folder {
     pub cloud: bool,
     /// The worktree of a task, which it uses in place of the folder.
     pub tree: Option<PathBuf>,
+    /// The repository on GitHub that belongs to the folder, as `owner/name`.
+    pub repo: Option<String>,
+    /// The seconds until the permission ends, if it ends.
+    pub left: Option<i64>,
 }
 /// Reads the permission of a folder again, for the same place.
 pub fn again(app: &S, user: &str, f: &Folder) -> R<Folder> {
@@ -101,7 +105,14 @@ pub fn program(name: &str) -> PathBuf {
     name.into()
 }
 pub fn folder(app: &S, user: &str, id_or_path: &str) -> R<Folder> {
-    let f = app.db.row("SELECT id,path,access,cloud_allowed AS \"cloud!b\" FROM folders WHERE user_id=?1 AND (id=?2 OR path=?2)", (user, id_or_path))?.ok_or_else(|| gone("folder"))?;
+    let f = app.db.row("SELECT id,path,name,access,cloud_allowed AS \"cloud!b\",repo,expires_at FROM folders WHERE user_id=?1 AND (id=?2 OR path=?2)", (user, id_or_path))?.ok_or_else(|| gone("folder"))?;
+    // Agents, reviews, the terminal and planned tasks all come through here, so this is where a permission ends.
+    if crate::access::over(&f["expires_at"]) {
+        return Err(crate::access::ended(&format!(
+            "the folder {}",
+            s(&f["name"])
+        )));
+    }
     let root = real(s(&f["path"])).map_err(|_| bad("This folder does not exist any more."))?;
     // A folder that was moved and replaced by a link is not the folder that the person allowed.
     if root != Path::new(&s(&f["path"])) {
@@ -113,6 +124,8 @@ pub fn folder(app: &S, user: &str, id_or_path: &str) -> R<Folder> {
         writable: f["access"] == "write",
         cloud: f["cloud"] == true,
         tree: None,
+        repo: f["repo"].as_str().map(str::to_string),
+        left: crate::access::left(&f["expires_at"]),
     })
 }
 
@@ -306,7 +319,11 @@ pub fn text_file(p: &Path) -> Option<String> {
 }
 
 // ---- the tools a role has ----
-fn def(name: &str, description: &str, props: Value, required: &[&str]) -> ToolDef {
+/// Whether agents of this kind may change files.
+pub fn writes(kind: &str) -> bool {
+    matches!(kind, "write" | "repo")
+}
+pub fn def(name: &str, description: &str, props: Value, required: &[&str]) -> ToolDef {
     ToolDef {
         name: name.into(),
         description: description.into(),
@@ -365,12 +382,23 @@ pub fn defs(kind: &str) -> Vec<ToolDef> {
             &[],
         ),
     ];
-    if kind == "write" {
+    if writes(kind) {
         out.extend([
         def("edit_file", "Replace one exact piece of text in a file. old_text must occur exactly once.", json!({ "path": path, "old_text": { "type": "string" }, "new_text": { "type": "string" } }), &["path", "old_text", "new_text"]),
         def("write_file", "Create a file, or replace all of it.", json!({ "path": path, "content": { "type": "string" } }), &["path", "content"]),
         def("run_command", "Run one program in the folder, such as a test. There is no shell, and no network unless network is true.", json!({ "program": { "type": "string" }, "args": { "type": "array", "items": { "type": "string" } }, "timeout_seconds": { "type": "integer" }, "network": { "type": "boolean" } }), &["program", "args"]),
     ]);
+    }
+    if writes(kind) {
+        out.push(def(
+            "working_style",
+            "Show how this project is worked on: the form of commits and branches, the notes for contributors, and the unit, integration and end-to-end tests with the commands that run them.",
+            json!({}),
+            &[],
+        ));
+    }
+    if kind == "repo" {
+        out.extend(crate::repo::defs());
     }
     if kind == "web" {
         out.push(def(
@@ -388,6 +416,9 @@ pub fn asks(tool: &str) -> Option<&'static str> {
         "edit_file" | "write_file" => "It changes a file.",
         "run_command" => "It runs a program on this computer.",
         "web_fetch" => "It opens an address on the internet, and the address is sent there.",
+        "git_commit" => "It makes a commit.",
+        "git_push" => "It sends commits to GitHub.",
+        "github_open_pr" => "It opens a pull request, which others can see.",
         _ => return None,
     })
 }
@@ -540,6 +571,16 @@ pub fn undo(app: &S, user: &str, id: &str) -> R<String> {
 
 /// Runs git without the parts of a repository's configuration that can start other programs.
 pub async fn git(root: &Path, args: &[&str]) -> R<String> {
+    git_with(root, args, &[], Duration::from_secs(30)).await
+}
+/// The same with settings for this one call. They go through the environment, so that a key in them is in no list of
+/// programs and in no file.
+pub async fn git_with(
+    root: &Path,
+    args: &[&str],
+    settings: &[(String, String)],
+    limit: Duration,
+) -> R<String> {
     let mut c = tokio::process::Command::new("git");
     c.args([
         "-c",
@@ -563,6 +604,8 @@ pub async fn git(root: &Path, args: &[&str]) -> R<String> {
     .env("LC_ALL", "C")
     .stdin(Stdio::null())
     .kill_on_drop(true);
+    #[allow(unused_mut)]
+    let mut all = settings.to_vec();
     #[cfg(windows)]
     {
         // Git cannot start there without these, and line ends follow the person's own setting.
@@ -587,12 +630,17 @@ pub async fn git(root: &Path, args: &[&str]) -> R<String> {
                     .unwrap_or_else(|| "false".into())
             })
             .await;
-        c.env("GIT_CONFIG_COUNT", "1")
-            .env("GIT_CONFIG_KEY_0", "core.autocrlf")
-            .env("GIT_CONFIG_VALUE_0", ends);
+        all.push(("core.autocrlf".into(), ends.clone()));
+    }
+    if !all.is_empty() {
+        c.env("GIT_CONFIG_COUNT", all.len().to_string());
+        for (i, (k, v)) in all.iter().enumerate() {
+            c.env(format!("GIT_CONFIG_KEY_{i}"), k)
+                .env(format!("GIT_CONFIG_VALUE_{i}"), v);
+        }
     }
     no_window(&mut c);
-    let o = tokio::time::timeout(Duration::from_secs(30), c.output())
+    let o = tokio::time::timeout(limit, c.output())
         .await
         .map_err(|_| bad("git took too long."))??;
     if !o.status.success() {
@@ -731,6 +779,18 @@ pub async fn run_command(root: &Path, data: &Path, a: &Value) -> R<String> {
     ))
 }
 
+/// Models often repeat the program as its first argument, and then `npm npm test` fails for a reason that they do not see.
+pub fn named_twice(a: &Value) -> Option<String> {
+    let program = a["program"].as_str()?;
+    let args = a["args"].as_array()?;
+    (args.first()?.as_str()? == program).then(|| {
+        format!(
+            "The program is “{program}” already, so leave it out of args. Use args {}.",
+            json!(args[1..])
+        )
+    })
+}
+
 /// Strips diff sections for files matched by `is_secret`.
 pub fn filter_diff_secrets(diff: &str) -> String {
     let mut out = String::new();
@@ -763,6 +823,7 @@ pub async fn read_tool(f: &Folder, tool: &str, a: &Value) -> R<String> {
             );
             Ok(format!("{st}\nLast commits:\n{log}"))
         }
+        "working_style" => crate::style::of(&root).await,
         "git_diff" => {
             let p = if arg("path").is_empty() {
                 root.clone()

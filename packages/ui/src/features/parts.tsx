@@ -1,5 +1,6 @@
 import { type ReactNode } from 'react';
 import { Icon } from '../shell/Icon';
+import { NO_END, TIMES } from '../lib/access';
 import { navigate } from '../state/app';
 
 /** A page behind More, with the way back. */
@@ -15,6 +16,14 @@ export function SubPage({ title, note, action, back = '/app/more', backTo = 'Mor
 
 export function Failure({ text, retry }: { text: string; retry?(): void }) {
   return <div className="callout danger" role="alert"><div className="stack-sm"><p>{text}</p>{retry && <div><button className="btn sm" type="button" onClick={retry}>Try again</button></div>}</div></div>;
+}
+
+/** For how long something is allowed. */
+export function HowLong({ label, value, change, endless }: { label: string; value: string; change(value: string): void; endless?: boolean }) {
+  return (
+    <label className="field">{label}<select className="input" value={value} onChange={(e) => change(e.target.value)}>
+      {[...TIMES, ...(endless ? [NO_END] : [])].map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+  );
 }
 
 export function Switch({ label, hint, on, disabled, change }: { label: string; hint?: string; on: boolean; disabled?: boolean; change(on: boolean): void }) {
