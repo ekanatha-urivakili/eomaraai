@@ -3,6 +3,7 @@ import { ChatList } from '../features/ChatList';
 import { app, openTab, routeOf, tabRoot, TABS, type Tab } from '../state/app';
 import { useStore } from '../state/store';
 import { Icon, type IconName } from './Icon';
+import { Logo } from './Logo';
 
 const LOOK: Record<Tab, { label: string; icon: IconName }> = {
   chats: { label: 'Chats', icon: 'compose' }, create: { label: 'Create', icon: 'image' }, agents: { label: 'Agents', icon: 'cpu' },
@@ -52,6 +53,7 @@ export function Sidebar() {
   const current = useTab();
   return (
     <div className="sidebar">
+      <Logo />
       <nav aria-label="Main">{TABS.map((t) => <TabLink key={t} tab={t} current={current} />)}</nav>
       <ChatList />
     </div>

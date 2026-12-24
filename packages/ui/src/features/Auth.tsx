@@ -4,6 +4,7 @@ import type { PasskeyOptions, SecondStep, User } from '../api/types';
 import { passkeysHere, usePasskey } from '../lib/passkeys';
 import { isIOS } from '../pwa';
 import { Icon } from '../shell/Icon';
+import { Logo } from '../shell/Logo';
 import { enter } from '../state/app';
 
 const explain = (err: unknown) => {
@@ -92,7 +93,7 @@ export function Auth() {
   return (
     <main className="auth">
       <div className="auth-card">
-        <div className="logo" role="img" aria-label="Eomara AI Agent" />
+        <Logo />
         <h1 ref={heading} tabIndex={-1}>{TITLES[pane][0]}</h1>
         <p className="muted">{TITLES[pane][1]}</p>
         <form onSubmit={submit} noValidate>

@@ -11,6 +11,7 @@ Everything stays on this Mac, unless you name a collector for traces yourself.
 | Who did what? | Table `audit`: sign-ins, security changes, starts of agents, commits, commands of the terminal (that one ran, not what it was), model downloads. Table `run_steps`: each tool call and decision |
 | What did a planned task do? | The run is under Agents, with every step. If it could not start, More, Planned tasks says why |
 | Why did a model not arrive? | More, Models and keys shows the download and its error. The log has `model_pull_ended` |
+| Why does a phone not open the app? | `lan_refused` in the log: it reached the Mac but did not accept the certificate |
 | Why does the desktop app not start? | `engine.log` in the data folder |
 | How fast is the model? | Each reply stores its total time and output tokens |
 

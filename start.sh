@@ -12,4 +12,12 @@ if [ ! -f packages/ui/dist/index.html ] || [ -n "$(find packages/ui/src packages
 fi
 cargo build --release
 if grep -qs '^EOMARA_LAN_URL=' "${EOMARA_DATA:-$HOME/.local/share/eomara}/keys.env"; then bash scripts/https.sh renew || true; fi
+port="${EOMARA_PORT:-5310}"
+old="$(lsof -nP -t -iTCP:"$port" -sTCP:LISTEN 2>/dev/null | head -n 1 || true)"
+if [ -n "$old" ]; then
+  echo "Port $port is already used by process $old ($(ps -o comm= -p "$old"))."
+  echo "If that is an earlier Eomara AI, it shows the new web app after a reload, but it is still the old engine."
+  echo "Stop it with: kill $old   Then run ./start.sh again."
+  exit 1
+fi
 exec ./target/release/eomara serve
