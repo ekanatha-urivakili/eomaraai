@@ -86,8 +86,12 @@ impl Lan {
                     let greet = async {
                         // The first byte of a TLS connection is always this one.
                         let mut first = [0; 1];
-                        if s.peek(&mut first).await? == 1 && first[0] != 0x16 {
-                            to_https(s, &base).await?;
+                        // One that says nothing, or speaks http, says nothing about the certificate either.
+                        if !matches!(s.peek(&mut first).await, Ok(1)) {
+                            return Ok(None);
+                        }
+                        if first[0] != 0x16 {
+                            let _ = to_https(s, &base).await;
                             return Ok(None);
                         }
                         tls.accept(s).await.map(Some)
