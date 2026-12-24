@@ -1,5 +1,10 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="packages/ui/public/icons/logo-dark.svg">
+  <img src="packages/ui/public/icons/logo-light.svg" alt="Eomara AI Agent" width="420">
+</picture>
+
 # Eomara AI
 
 **Local-first AI chat, autonomous coding agents, code review, and creative studio — powered by a single Rust daemon.**

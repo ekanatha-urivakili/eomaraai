@@ -92,7 +92,7 @@ export function Auth() {
   return (
     <main className="auth">
       <div className="auth-card">
-        <div className="logo"><Icon name="spark" /></div>
+        <div className="logo" role="img" aria-label="Eomara AI Agent" />
         <h1 ref={heading} tabIndex={-1}>{TITLES[pane][0]}</h1>
         <p className="muted">{TITLES[pane][1]}</p>
         <form onSubmit={submit} noValidate>
