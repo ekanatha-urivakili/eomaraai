@@ -103,7 +103,7 @@ export function Composer({ onSend }: { onSend(): void }) {
       <div className="composer-row">
         <input ref={picker} type="file" multiple hidden accept="image/*,.pdf,.doc,.docx,.txt,.md,.csv,.json,.yaml,.yml,.xml,.log,text/*" onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
         <button className="icon-btn attach" type="button" aria-label="Attach pictures or documents" onClick={() => picker.current?.click()}><Icon name="plus" /></button>
-        {!!models?.models.length && <label className="model"><Icon name="cpu" size="sm" /><span>{provider ? `${provider} · ${labelOf(model)}` : labelOf(model)}</span>
+        {!!models?.models.length && <label className="model"><Icon name="cpu" size="sm" /><span>{provider ? `${provider} · ${labelOf(model)}` : labelOf(model)}</span><Icon name="chevron" size="xs" />
           <select aria-label="Model" value={model} onChange={(e) => setPrefs({ default_model: e.target.value })}>
             {groups.length > 1
               ? groups.map((g) => <optgroup key={g.provider} label={g.provider}>{g.models.map((name) => <option key={name} value={name}>{labelOf(name)}</option>)}</optgroup>)

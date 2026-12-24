@@ -113,3 +113,14 @@ The features that were missing after the first part. Use made-up data and local 
 - [x] Test, edit and remove own servers. A new address or program loses secrets and permissions
 - [ ] The first real sign-in to a service. Only the owner can do it
 - [ ] When `SecretField` is on `main`: use it in `Connectors.tsx` in place of the small `Secret` there
+
+## Ninth part: delete a message, the side bar of VS Code, dropdown arrows, the bar on the iPhone, GIFs
+
+- [x] Delete exactly one message for good, also while a reply is written (`data.rs`, `chat.rs`). Before, it took everything after the message with it, and was refused during a reply
+- [x] Side bar of VS Code: the page is in `page.ts`, with dropdowns for mode, model and files, and Copy and Delete below each message
+- [x] One arrow for every dropdown (end of `styles.css`, and Carousel Studio)
+- [x] Bar of the iPhone app at the real edge. On the Home Screen of iOS the page can end 62 pt too early, `100vh` is the screen, and `innerHeight` shrinks with the keyboard (`--screen` in `styles.css`, `viewport.ts`). Tried in the simulator as an installed app, not on a real iPhone
+- [x] `scripts/record-gifs.mjs` records the real app and the real side bar page. The GIF of the desktop app had shown an error page, and the one of the code review had shown Space
+- [ ] Dictation in VS Code. The page can never record, because VS Code grants a side bar no microphone. It would need a recorder outside the page
+- [x] The engine on 5310 runs the new build since 24 December 2026, 17:08
+- [ ] Install the new extension in VS Code. Not done unasked

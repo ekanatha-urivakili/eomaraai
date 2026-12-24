@@ -332,17 +332,24 @@ export async function rate(m: Message, value: number): Promise<void> {
 }
 
 export function deleteMessage(m: Message): void {
-  const { conv, temporary } = chat.get();
-  if (temporary) { chat.set((s) => ({ messages: s.messages.filter((x) => x.id !== m.id), error: '' })); return; }
+  const { conv, temporary, busy, messages } = chat.get();
+  const answering = busy && messages.at(-1)?.id === m.id; // its reply is being written now
+  if (temporary) {
+    if (answering) { letGo(); chat.set({ busy: false, replyId: '' }); }
+    chat.set((s) => ({ messages: s.messages.filter((x) => x.id !== m.id), error: '' }));
+    return;
+  }
   if (!conv) return;
   ask({
     title: 'Delete message?', ok: 'Delete', danger: true,
-    text: `This removes ${m.role === 'user' ? 'your message' : 'this reply'} for good. The rest of the chat stays. A share link you already made keeps its copy until you stop sharing.`,
+    text: `This removes ${m.role === 'user' ? 'your message' : 'this reply'} for good${answering ? ', and stops the reply to it' : ''}. The rest of the chat stays. A share link you already made keeps its copy until you stop sharing.`,
     run: async () => {
       const mine = visit;
-      await api(`/api/messages/${m.id}`, 'DELETE');
+      if (chat.get().messages.at(-1)?.id === m.id) making.get(conv.id)?.drop();
+      await api(`/api/messages/${m.id}`, 'DELETE'); // the server stops the reply to it
       const thread = await threadOf(conv); // the server picks what shows next, such as another version
       if (mine === visit) { applyThread(thread); chat.set({ error: '' }); }
+      void refreshConvs(); // the chat may have been named after it
     },
   });
 }
@@ -351,7 +358,7 @@ export function deleteMessage(m: Message): void {
 
 const MAKING = 'making'; // in place of the id of a reply
 // Jobs by chat. They go on while another chat is open, and stop when this page closes.
-const making = new Map<string, { stop: AbortController; show(): void }>();
+const making = new Map<string, { stop: AbortController; show(): void; drop(): void }>();
 afterDelete((id) => making.get(id)?.stop.abort()); // or it would keep the model busy, and nobody could stop it
 
 /** Why a job cannot start, or nothing. */
@@ -434,7 +441,8 @@ async function make(asked: Job, again = false): Promise<boolean> {
   const state: Live = { ...QUIET, on: true, job: { label: labelFor(job), percent: 0, detail: '', since: Date.now() } };
   const show = () => { mine = visit; live.set(state); }; // also when its chat is opened again
   const change = (patch: Partial<Live>) => { Object.assign(state, patch); if (mine === visit) live.set({ ...state }); };
-  making.set(saved.id, { stop, show });
+  let dropped = false; // the request was deleted, so nobody waits for a result
+  making.set(saved.id, { stop, show, drop() { dropped = true; stop.abort(); } });
   app.set({ jobs: making.size });
   if (mine === visit) { chat.set({ replyId: MAKING }); show(); }
   const made: Pic[] = [];
@@ -464,7 +472,7 @@ async function make(asked: Job, again = false): Promise<boolean> {
     if (!ended) throw new Error('The connection ended before the result was ready.');
   } catch (err) { failed = stop.signal.aborted ? 'Stopped.' : messageOf(err); stop.abort(); }
   const answer = clip ? `![${altOf(job.prompt)}](${clip}?type=video)` : plan ? remixText(plan, made, failed) : resultText(job, made, look, failed);
-  try { if (answer) { await say(saved, 'assistant', answer); failed = ''; } } catch (err) { failed = messageOf(err); }
+  try { if (dropped) failed = ''; else if (answer) { await say(saved, 'assistant', answer); failed = ''; } } catch (err) { failed = messageOf(err); }
   making.delete(saved.id);
   app.set({ jobs: making.size });
   if (mine === visit) { live.set(QUIET); chat.set({ busy: false, replyId: '', error: failed }); }

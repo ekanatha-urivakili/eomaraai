@@ -77,7 +77,7 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 ## 🎬 Feature Showcase
 
 ### 💬 AI Chat, Streaming, Thinking & Live Diagrams (Web — Light & Dark)
-Stream answers with collapsible reasoning traces, syntax-highlighted code blocks, live Mermaid & draw.io architecture diagrams, branching/regeneration, document & image attachments, voice dictation, and semantic search.
+Stream answers with collapsible reasoning traces, syntax-highlighted code blocks, live Mermaid & draw.io architecture diagrams, branching/regeneration, document & image attachments, voice dictation, and semantic search. Delete any single message for good, yours or a reply, even while an answer is being written.
 
 <p align="center">
   <img src="docs/assets/web-chat.gif" alt="Eomara AI Web Chat, Thinking and Mermaid Diagrams in Light and Dark themes" width="820" />
@@ -122,12 +122,14 @@ Native Tauri desktop wrapper around `eomarad` with the full local-first chat, au
 </p>
 
 ### 🧩 VS Code Extension (Light+ & Dark+)
-An Antigravity-style AI sidebar right inside VS Code with:
-- **Inline Model Selector** — switch between local Ollama models and configured cloud models (`anthropic/`, `openai/`, `gemini/`) without leaving the sidebar
-- **File & Image Uploads** — attach files or images via `+`, drag-and-drop, clipboard paste, or `@` workspace mentions (secret files like `.env` and `*.pem` are automatically blocked)
-- **Execution Modes** — **Chat** (with collapsible **Think** traces), **Auto** (autonomous edits + safe sandboxed commands), **⚡ Turbo** (fastest direct execution), **Plan**, and **Ask**
-- **Local Voice Input (`🎤`)** — dictate prompts using local open-source **whisper.cpp** via `/api/voice/transcriptions`
+A quiet sidebar inside VS Code, with one message box and three dropdowns:
+- **Mode dropdown** — **Chat** (changes nothing), **Ask first**, **Accept edits**, **Plan**, **Auto** (autonomous edits + safe sandboxed commands), and **Turbo** (fewest stops), each with one line that says what it may do
+- **Model dropdown** — models on this computer, and cloud models (`anthropic/`, `openai/`, `gemini/`) under a heading that says your code is sent there
+- **`+` menu** — upload files or images, mention a workspace file, send the open file along, and **Think longer**. Drag-and-drop, paste and `@` work too (secret files like `.env` and `*.pem` are blocked)
+- **Copy or delete each message** — a deleted message is gone for good, and the rest of the chat stays
 - **Inline Code Review** — line-pinned findings, Problems panel diagnostics, one-click suggested fix, and side-by-side proposed diffs
+
+VS Code gives no sidebar access to the microphone, so voice dictation works in the web app and the PWA, not here.
 
 <p align="center">
   <img src="docs/assets/vscode-extension.gif" alt="Eomara AI VS Code Extension in Dark+ and Light+ themes" width="820" />
@@ -144,7 +146,7 @@ Everything the VS Code extension does — autonomous coding (`--mode auto` / `--
 
 ## 📱 Mobile PWA & iOS Floating Bottom Nav Bar
 
-Eomara AI ships as a full Progressive Web App designed for iPhone and iPad. On mobile viewports (`<= 860px`), navigation switches to an **iOS floating Liquid Glass bottom navigation bar** (`Chats`, `Create`, `Agents`, `Space`, `More`) with translucent `backdrop-filter` blur, safe-area insets, scroll-aware compact scaling (while maintaining >= 44pt tap targets), and automatic hiding when the iOS keyboard opens.
+Eomara AI ships as a full Progressive Web App designed for iPhone and iPad. On mobile viewports (`<= 860px`), navigation switches to an **iOS floating Liquid Glass bottom navigation bar** (`Chats`, `Create`, `Agents`, `Space`, `More`) with translucent `backdrop-filter` blur, safe-area insets down to the real edge of the screen, scroll-aware compact scaling (while maintaining >= 44pt tap targets), and automatic hiding when the iOS keyboard opens.
 
 <p align="center">
   <img src="docs/assets/pwa-ios-nav.gif" alt="Eomara AI Mobile PWA with iOS Floating Bottom Navigation Bar" width="340" />
@@ -341,7 +343,7 @@ npm run e2e
 Eomara AI builds on outstanding open-source software:
 
 - **[Ollama](https://ollama.com)** — Local LLM inference and model management
-- **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** — Fast local speech-to-text powering voice dictation in the Web App, PWA, and VS Code extension (`/api/voice/transcriptions`)
+- **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** — Fast local speech-to-text powering voice dictation in the Web App and PWA (`/api/voice/transcriptions`)
 - **[Axum](https://github.com/tokio-rs/axum) & [Tokio](https://tokio.rs)** — High-performance async Rust HTTP/SSE server
 - **[SQLite](https://www.sqlite.org/) (`rusqlite`)** — Embedded single-file local database
 - **[Tree-sitter](https://tree-sitter.github.io/tree-sitter/)** — AST symbol parsing for Rust, TypeScript, JavaScript, Python, and Go

@@ -46,6 +46,8 @@ pub struct Gen {
     pub id: String,
     user: String,
     conv: String,
+    /// The message that is answered. Empty in a temporary chat.
+    question: String,
     live: Mutex<Live>,
     seen: watch::Sender<usize>,
     pub cancel: CancellationToken,
@@ -80,11 +82,12 @@ impl Gen {
     }
 }
 impl Gens {
-    fn add(&self, user: &str, conv: &str) -> Arc<Gen> {
+    fn add(&self, user: &str, conv: &str, question: &str) -> Arc<Gen> {
         let g = Arc::new(Gen {
             id: new_id(),
             user: user.into(),
             conv: conv.into(),
+            question: question.into(),
             live: Mutex::new(Live {
                 status: "running",
                 ..Default::default()
@@ -124,6 +127,15 @@ impl Gens {
         for g in self.0.lock().unwrap().values() {
             g.cancel.cancel();
         }
+    }
+    /// After a message was deleted: stops the answer to it, and drops the texts of answers that are held for late readers.
+    fn forget(&self, conv: &str, message: &str) {
+        self.0.lock().unwrap().retain(|_, g| {
+            if g.question == message {
+                g.cancel.cancel();
+            }
+            g.conv != conv || !g.ended()
+        });
     }
     pub fn cancel_conv(&self, conv: &str) {
         for g in self.0.lock().unwrap().values().filter(|g| g.conv == conv) {
@@ -298,6 +310,20 @@ fn idle(app: &S, id: &str) -> R<()> {
     }
 }
 
+/// The end of the newest path below a message.
+fn newest_end(t: &rusqlite::Transaction, from: &str) -> R<String> {
+    let mut at = from.to_string();
+    while let Some(m) = rows(
+        t,
+        "SELECT id FROM messages WHERE parent_id=?1 ORDER BY created_at DESC, id DESC LIMIT 1",
+        [&at],
+    )?
+    .pop()
+    {
+        at = s(&m["id"]);
+    }
+    Ok(at)
+}
 /// Shows another version of a message, down to the newest end below it.
 pub async fn select(
     State(app): State<S>,
@@ -315,13 +341,10 @@ pub async fn select(
     {
         return Err(gone("message"));
     }
-    while let Some(next) = app.db.text(
-        "SELECT id FROM messages WHERE parent_id=?1 ORDER BY created_at DESC, id DESC LIMIT 1",
-        [&at],
-    )? {
-        at = next;
-    }
-    app.db.tx(|t| move_leaf(t, &id, Some(&at)))?;
+    app.db.tx(|t| {
+        at = newest_end(t, &at)?;
+        move_leaf(t, &id, Some(&at))
+    })?;
     Ok(Json(thread(&app, &id)?))
 }
 /// Copies the chat up to a message into a new chat.
@@ -372,16 +395,57 @@ pub async fn feedback(
     )?;
     Ok(Json(json!({ "ok": true })))
 }
+/// Deletes one message for good, and nothing else: what follows it moves to its other version, or to the message before it.
 pub async fn remove(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
     let m = owned(&app, &u.id, &id)?;
     let c = s(&m["conversation_id"]);
-    idle(&app, &c)?;
+    let before = m["parent_id"].as_str();
+    let content = s(&m["content"]);
     app.db.tx(|t| {
-        t.execute("WITH RECURSIVE d(id) AS (SELECT ?1 UNION SELECT m.id FROM messages m JOIN d ON m.parent_id=d.id) DELETE FROM messages WHERE id IN (SELECT id FROM d)", [&id])?;
-        let lost = t.query_row("SELECT COUNT(*) FROM conversations c WHERE c.id=?1 AND c.leaf IS NOT NULL AND NOT EXISTS(SELECT 1 FROM messages WHERE id=c.leaf)", [&c], |r| r.get::<_, i64>(0))? > 0;
-        if lost { move_leaf(t, &c, m["parent_id"].as_str())?; }
+        let other = rows(
+            t,
+            "SELECT id FROM messages WHERE conversation_id=?1 AND parent_id IS ?2 AND role=?3 AND id<>?4 ORDER BY created_at DESC, id DESC LIMIT 1",
+            (&c, before, s(&m["role"]), &id),
+        )?
+        .pop()
+        .map(|o| s(&o["id"]));
+        let leaf = rows(t, "SELECT leaf FROM conversations WHERE id=?1", [&c])?
+            .pop()
+            .ok_or_else(|| gone("chat"))?;
+        if leaf["leaf"] == id.as_str() {
+            let next = match &other {
+                Some(o) => Some(newest_end(t, o)?),
+                None => before.map(str::to_string),
+            };
+            move_leaf(t, &c, next.as_deref())?;
+        }
+        t.execute(
+            "UPDATE messages SET parent_id=?2 WHERE parent_id=?1",
+            (&id, other.as_deref().or(before)),
+        )?;
+        t.execute("DELETE FROM messages WHERE id=?1", [&id])?;
+        // The name of the chat may be the text of this message.
+        if m["role"] == "user" && !content.is_empty() {
+            let first = rows(t, "SELECT content FROM messages WHERE conversation_id=?1 AND role='user' ORDER BY created_at, id LIMIT 1", [&c])?.pop();
+            let title = first.map_or("New chat".into(), |f| title_from(&s(&f["content"])));
+            t.execute(
+                "UPDATE conversations SET title=?3 WHERE id=?1 AND title=?2",
+                (&c, title_from(&content), title),
+            )?;
+        }
+        t.execute(
+            "DELETE FROM idempotency WHERE user_id=?1 AND instr(reply,?2)>0",
+            (&u.id, &id),
+        )?;
+        // Its pictures go too, unless another message or a shared copy shows them.
+        for p in IMAGE.captures_iter(&content) {
+            t.execute("DELETE FROM uploads WHERE id=?1 AND user_id=?2
+                AND NOT EXISTS(SELECT 1 FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.user_id=?2 AND instr(m.content,'/api/uploads/'||?1)>0)
+                AND NOT EXISTS(SELECT 1 FROM shares s JOIN conversations c ON c.id=s.conversation_id WHERE c.user_id=?2 AND instr(s.messages,'/uploads/'||?1)>0)", (&p[2], &u.id))?;
+        }
         Ok(())
     })?;
+    app.gens.forget(&c, &id);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -741,7 +805,7 @@ pub async fn temporary(State(app): State<S>, u: User, b: Body) -> R<Response> {
     let model = app.llm.pick(b.0["model"].as_str()).await?;
     check_sight(&s(&list[list.len() - 1]["content"]), &model)?;
     let asked = gather(&app, &u.id, None, &list, model, b.0["think"] == true)?;
-    let g = app.gens.add(&u.id, "");
+    let g = app.gens.add(&u.id, "", "");
     tokio::spawn(write(app.clone(), g.clone(), asked, None));
     Ok((
         StatusCode::ACCEPTED,
@@ -763,7 +827,7 @@ fn begin(
         .cloned()
         .unwrap_or_default();
     let asked = gather(app, user, c["project_id"].as_str(), &list, model, think)?;
-    let g = app.gens.add(user, &id);
+    let g = app.gens.add(user, &id, parent);
     tokio::spawn(write(
         app.clone(),
         g.clone(),
@@ -801,10 +865,14 @@ async fn write(app: S, g: Arc<Gen>, asked: Asked, save: Option<(String, String)>
         && !text.trim().is_empty()
     {
         let saved = app.db.tx(|t| {
-            // The chat may have been deleted or moved on meanwhile.
-            let leaf = rows(t, "SELECT leaf FROM conversations WHERE id=?1", [&conv])?
-                .pop()
-                .ok_or_else(|| gone("chat"))?;
+            // The chat or the question may have been deleted meanwhile, or the chat moved on.
+            let leaf = rows(
+                t,
+                "SELECT leaf FROM conversations WHERE id=?1 AND EXISTS(SELECT 1 FROM messages WHERE id=?2)",
+                [&conv, &parent],
+            )?
+            .pop()
+            .ok_or_else(|| gone("question"))?;
             let n = New {
                 conv: &conv,
                 parent: Some(&parent),

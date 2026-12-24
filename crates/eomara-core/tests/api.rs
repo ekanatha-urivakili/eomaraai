@@ -291,6 +291,236 @@ fn repo() -> Dir {
     Dir(d)
 }
 
+/// What a chat shows, in order.
+fn shown(thread: &Value) -> Vec<&str> {
+    thread["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["content"].as_str().unwrap())
+        .collect()
+}
+#[tokio::test]
+async fn deleting_a_message_deletes_only_that_one() {
+    let t = T::new().await;
+    let c = t.chat().await;
+    let answers = |l: &[&str]| {
+        for a in l {
+            t.f.replies
+                .lock()
+                .unwrap()
+                .push_back(json!({ "content": a }));
+        }
+    };
+    answers(&["First answer.", "Second answer.", "Another first answer."]);
+    let (g, _) = t.say(&c, "First zebra question", json!({})).await;
+    assert_eq!(g["title"], "First zebra question");
+    t.say(&c, "Second question", json!({})).await;
+    let id = |th: &Value, n: usize| th["messages"][n]["id"].as_str().unwrap().to_string();
+    let th = t.thread(&c).await;
+
+    // A reply in the middle goes, and what follows it stays.
+    t.ok(
+        "DELETE",
+        &format!("/api/messages/{}", id(&th, 1)),
+        Value::Null,
+    )
+    .await;
+    let th = t.thread(&c).await;
+    assert_eq!(
+        shown(&th),
+        ["First zebra question", "Second question", "Second answer."]
+    );
+
+    // So does the first message. Nothing of it is left: not its row, its words in the search, nor its text as the name of the chat.
+    let first = id(&th, 0);
+    t.ok("DELETE", &format!("/api/messages/{first}"), Value::Null)
+        .await;
+    let th = t.thread(&c).await;
+    assert_eq!(shown(&th), ["Second question", "Second answer."]);
+    assert_eq!(
+        t.call("DELETE", &format!("/api/messages/{first}"), Value::Null)
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        t.ok("GET", "/api/search?q=zebra", Value::Null).await["results"],
+        json!([])
+    );
+    let conv = t
+        .ok("GET", &format!("/api/conversations/{c}"), Value::Null)
+        .await;
+    assert_eq!(conv["conversation"]["title"], "Second question");
+    for (table, column) in [
+        ("messages", "content"),
+        ("conversations", "title"),
+        ("idempotency", "reply"),
+    ] {
+        let n =
+            t.app
+                .db
+                .int(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE {column} LIKE '%zebra%' OR {column} LIKE '%'||?1||'%'"),
+                    [&first],
+                )
+                .unwrap();
+        assert_eq!(n, 0, "{table}");
+    }
+
+    // The shown one of two versions goes, and the other one takes its place.
+    let g = t
+        .ok(
+            "POST",
+            &format!("/api/messages/{}/regenerate", id(&th, 1)),
+            json!({ "branch_id": c }),
+        )
+        .await;
+    t.events(g["events_url"].as_str().unwrap()).await;
+    let th = t.thread(&c).await;
+    assert_eq!(shown(&th), ["Second question", "Another first answer."]);
+    t.say(&c, "Third question", json!({})).await;
+    t.ok(
+        "DELETE",
+        &format!("/api/messages/{}", id(&th, 1)),
+        Value::Null,
+    )
+    .await;
+    let th = t.thread(&c).await;
+    assert_eq!(
+        shown(&th),
+        [
+            "Second question",
+            "Second answer.",
+            "Third question",
+            "Hello there."
+        ]
+    );
+    assert!(th["messages"][1].get("siblings").is_none());
+
+    // All of them, from the end, until the chat is empty and can be used again.
+    for n in (0..4).rev() {
+        t.ok(
+            "DELETE",
+            &format!("/api/messages/{}", id(&th, n)),
+            Value::Null,
+        )
+        .await;
+    }
+    assert_eq!(t.thread(&c).await["messages"], json!([]));
+    t.say(&c, "Again", json!({})).await;
+    assert_eq!(shown(&t.thread(&c).await), ["Again", "Hello there."]);
+}
+
+#[tokio::test]
+async fn a_message_can_be_deleted_while_a_reply_is_written() {
+    let t = T::new().await;
+    let c = t.chat().await;
+    t.say(&c, "Old question", json!({})).await;
+    *t.f.delay.lock().unwrap() = 60;
+    let slow = "word ".repeat(30);
+    for _ in 0..2 {
+        t.f.replies
+            .lock()
+            .unwrap()
+            .push_back(json!({ "content": slow }));
+    }
+    let start = async |text: &str| {
+        t.ok(
+            "POST",
+            &format!("/api/branches/{c}/generations"),
+            json!({ "content": text }),
+        )
+        .await
+    };
+    // Another message: the reply goes on.
+    let g = start("New question").await;
+    let old = t.thread(&c).await["messages"][1]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    t.ok("DELETE", &format!("/api/messages/{old}"), Value::Null)
+        .await;
+    let e = t.events(g["events_url"].as_str().unwrap()).await;
+    assert!(e.contains("event: done"), "{e}");
+    assert_eq!(
+        shown(&t.thread(&c).await),
+        ["Old question", "New question", slow.trim_end()]
+    );
+    // The question itself: the reply stops, and nothing of it is saved.
+    let g = start("Wrong question").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let q = g["user_message_id"].as_str().unwrap();
+    let mut late = t
+        .http
+        .get(format!("{}{}", t.base, g["events_url"].as_str().unwrap()))
+        .send()
+        .await
+        .unwrap();
+    t.ok("DELETE", &format!("/api/messages/{q}"), Value::Null)
+        .await;
+    let mut e = String::new();
+    while let Some(part) = late.chunk().await.unwrap() {
+        e.push_str(&String::from_utf8_lossy(&part));
+    }
+    assert!(
+        e.contains("event: cancelled") && !e.contains("saved"),
+        "{e}"
+    );
+    let th = t.thread(&c).await;
+    assert_eq!(
+        shown(&th),
+        ["Old question", "New question", slow.trim_end()]
+    );
+    assert!(th.get("generation_id").is_none());
+}
+
+#[tokio::test]
+async fn pictures_go_with_the_last_message_that_shows_them() {
+    let t = T::new().await;
+    let c = t.chat().await;
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let mut urls = vec![];
+    for _ in 0..3 {
+        let v = t.ok("POST", "/api/uploads", json!({ "data": png })).await;
+        urls.push(v["url"].as_str().unwrap().to_string());
+    }
+    let [only, twice, shared] = &urls[..] else {
+        panic!()
+    };
+    let say = async |text: String| {
+        let v = t
+            .ok(
+                "POST",
+                &format!("/api/branches/{c}/messages"),
+                json!({ "role": "user", "content": text }),
+            )
+            .await;
+        v["message"]["id"].as_str().unwrap().to_string()
+    };
+    let there = async |url: &str| t.call("GET", url, Value::Null).await.0;
+    let kept = say(format!("![a]({shared})")).await;
+    t.ok(
+        "POST",
+        &format!("/api/conversations/{c}/share"),
+        Value::Null,
+    )
+    .await;
+    let first = say(format!("![a]({only}) ![b]({twice})")).await;
+    let second = say(format!("![b]({twice})")).await;
+    for m in [&kept, &first] {
+        t.ok("DELETE", &format!("/api/messages/{m}"), Value::Null)
+            .await;
+    }
+    assert_eq!(
+        (there(only).await, there(twice).await, there(shared).await),
+        (404, 200, 200)
+    );
+    t.ok("DELETE", &format!("/api/messages/{second}"), Value::Null)
+        .await;
+    assert_eq!(there(twice).await, 404);
+}
+
 #[tokio::test]
 async fn a_chat_from_start_to_end() {
     let t = T::new().await;

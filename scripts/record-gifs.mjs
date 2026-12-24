@@ -1,404 +1,295 @@
 #!/usr/bin/env node
-// Records updated Light & Dark theme GIFs for Web, PWA, Desktop, VS Code extension, and CLI into docs/assets/.
-// Runs against an isolated temporary eomarad + fake-ollama instance (never touches ~/.local/share/eomara).
+// Records the GIFs of README.md into docs/assets, in light and dark: node scripts/record-gifs.mjs [name...]
+// It uses the real app, the real page of the VS Code extension, and a stand-in for Ollama with prepared answers.
+// The engine is a separate one with its own data and ports. Build first: cargo build --release, and npm run build in packages/ui.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
-const require = createRequire(join(root, 'packages/ui/package.json'));
-const { chromium } = require('@playwright/test');
-
-const work = mkdtempSync('/tmp/eomara-gifs-');
-const framesRoot = join(work, 'frames');
-mkdirSync(framesRoot, { recursive: true });
+const { chromium } = createRequire(join(root, 'packages/ui/package.json'))('@playwright/test');
+const only = process.argv.slice(2);
+const work = realpathSync(mkdtempSync('/tmp/eomara-gifs-'));
 const outDir = join(root, 'docs/assets');
-mkdirSync(outDir, { recursive: true });
+const PORT = 5455, MODEL_PORT = 5456, MODEL = 'qwen3.5:9b';
+const base = `http://localhost:${PORT}`;
+const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
-const port = 5455;
-const ollamaPort = 5456;
-const baseUrl = `http://127.0.0.1:${port}`;
-const repoDir = join(work, 'demo-repo');
-mkdirSync(repoDir, { recursive: true });
+// ---- A small project, with a mistake in a change that is not committed yet ----
 
-// Create a small demo git repo for Agents and Code Review showcases
-const git = (...a) => execFileSync('git', ['-c', 'user.name=Dev', '-c', 'user.email=dev@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: repoDir });
-writeFileSync(join(repoDir, 'notes.txt'), 'start\nhello world\n');
-writeFileSync(join(repoDir, 'app.ts'), 'export function greet(name: string) {\n  return `Hello, ${name}!`;\n}\n');
-git('init', '-q');
-git('add', '.');
-git('commit', '-qm', 'initial commit');
-writeFileSync(join(repoDir, 'notes.txt'), 'start\nteh end\n');
+const repo = join(work, 'shop');
+mkdirSync(repo, { recursive: true });
+const RIGHT = '  return sum + sum * tax;', WRONG = '  return sum + sum * tax + tax;';
+const invoice = (line) => `export function total(lines, tax) {\n  const sum = lines.reduce((all, line) => all + line.price, 0);\n${line}\n}\n`;
+writeFileSync(join(repo, 'package.json'), '{ "name": "shop", "type": "module" }\n');
+writeFileSync(join(repo, 'greet.js'), 'export function greet(name) {\n  return `Hello, ${name}!`;\n}\n');
+writeFileSync(join(repo, 'invoice.js'), invoice(RIGHT));
+const git = (...a) => execFileSync('git', ['-c', 'user.name=Dev', '-c', 'user.email=dev@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: repo });
+git('init', '-q', '-b', 'main'); git('add', '.'); git('commit', '-qm', 'First version');
+writeFileSync(join(repo, 'invoice.js'), invoice(WRONG));
 
-const kids = [
-  spawn(process.execPath, [join(root, 'packages/ui/e2e/fake-ollama.mjs'), String(ollamaPort)], { stdio: 'ignore' }),
-  spawn(join(root, 'target/release/eomarad'), {
-    stdio: 'ignore',
-    env: {
-      ...process.env,
-      HOME: join(work, 'home'),
-      EOMARA_DATA: join(work, 'data'),
-      EOMARA_PORT: String(port),
-      OLLAMA_URL: `http://127.0.0.1:${ollamaPort}`,
-      EOMARA_MODEL: 'fake:1b',
-    },
-  }),
+// ---- The stand-in for Ollama ----
+
+const ANSWERS = [
+  [/travel/i, 'Everything stays on this computer:\n\n```mermaid\nflowchart LR\n  you["You"] --> app["Web app"]\n  app --> engine["Engine (Rust)"]\n  engine --> model["Ollama"]\n  engine --> db[("SQLite")]\n```\n\nThe **engine** checks your sign-in, adds the context, and streams the answer of the model back word by word. The chat is saved in one local database file.'],
+  [/leave/i, 'By default, **nothing**. A message goes to a cloud only when:\n\n1. you stored a key for that company, and\n2. you chose one of its models, such as `anthropic/…`.\n\nA key alone never moves a local chat.'],
 ];
+const AGENTS = [
+  { goal: /greet/, steps: [
+    ['read_file', { path: 'greet.js' }],
+    ['edit_file', { path: 'greet.js', old_text: '  return `Hello, ${name}!`;', new_text: "  const clean = name.trim();\n  if (!clean) throw new Error('A name is required');\n  return `Hello, ${clean}!`;" }],
+  ], answer: '`greet` now trims the name, and refuses an empty one with a clear error. Nothing else changed.' },
+  { goal: /README/, steps: [
+    ['list_files', { path: '.' }],
+    ['read_file', { path: 'invoice.js' }],
+    ['write_file', { path: 'README.md', content: '# Shop\n\n- `greet.js` greets a customer by name.\n- `invoice.js` adds up an invoice, with tax.\n' }],
+  ], answer: 'I read the project and wrote `README.md`, with one line for each module.' },
+];
+const demo = createServer(async (req, res) => {
+  let raw = '';
+  for await (const part of req) raw += part;
+  const json = (v) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(v)); };
+  const all = ['completion', 'thinking', 'vision', 'tools'];
+  if (req.url === '/api/version') return json({ version: '0.12.0' });
+  if (req.url === '/api/tags') return json({ models: [{ name: MODEL, size: 6.6e9, capabilities: all }, { name: 'gemma3:12b', size: 8.1e9, capabilities: all }] });
+  if (req.url === '/api/ps') return json({ models: [{ name: MODEL, context_length: 16384 }] });
+  if (req.url === '/api/show') return json({ capabilities: all, model_info: {} });
+  if (req.url !== '/api/chat') return json({});
+  const body = JSON.parse(raw), said = body.messages.filter((m) => m.role === 'user').map((m) => m.content).join('\n'), last = body.messages.at(-1).content;
+  if (!body.stream && !body.format) return json({ model: body.model, message: { role: 'assistant', content: 'How a request travels' }, done: true });
+  const line = (message, more = {}) => res.write(JSON.stringify({ model: body.model, message: { role: 'assistant', content: '', ...message }, done: false, ...more }) + '\n');
+  if (body.format) {
+    line({ content: JSON.stringify({ findings: !said.includes(WRONG.trim()) ? [] : [{ line: 3, end_line: 3, severity: 'high', category: 'correctness', title: 'The tax rate is added to the amount', explanation: 'The rate itself, such as 0.2, is added once more after the tax. Every total is too high.', original: WRONG, replacement: RIGHT }] }) });
+  } else if (body.tools) {
+    const task = AGENTS.find((a) => a.goal.test(said)) ?? AGENTS[0];
+    const step = task.steps[body.messages.filter((m) => m.role === 'tool').length];
+    await pause(250);
+    if (step) line({ tool_calls: [{ function: { name: step[0], arguments: step[1] } }] }); else line({ content: task.answer });
+  } else for (const word of (ANSWERS.find(([asked]) => asked.test(last))?.[1] ?? 'Done.').split(/(?<= |\n)/)) { line({ content: word }); await pause(12); }
+  line({}, { done: true, done_reason: 'stop', eval_count: 96, total_duration: 2.4e9 });
+  res.end();
+}).listen(MODEL_PORT, '127.0.0.1');
 
-async function waitReady() {
-  for (let i = 0; i < 60; i++) {
-    if (await fetch(`${baseUrl}/readyz`).then((r) => r.ok, () => false)) return;
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  throw new Error('eomarad did not start in time');
+// The app only looks whether the files of the picture engine are there. Nothing is made with it here.
+const media = join(work, 'media');
+for (const file of ['bin/sd-server', ...readFileSync(join(root, 'crates/eomara-core/src/media.rs'), 'utf8').matchAll(/"([a-z_0-9]+\/[^" ]+\.(?:gguf|safetensors))"/g)].map((f) => (typeof f === 'string' ? f : `models/${f[1]}`))) {
+  mkdirSync(dirname(join(media, file)), { recursive: true });
+  writeFileSync(join(media, file), '#!/bin/sh\n', { mode: 0o755 });
 }
 
-function makeGif(name, frameFiles, delaySec = 1.1) {
-  const out = join(outDir, `${name}.gif`);
-  execFileSync('swift', [join(root, 'scripts/pngs-to-gif.swift'), out, String(delaySec), ...frameFiles], { stdio: 'inherit' });
-  console.log(`Generated ${out} (${frameFiles.length} frames)`);
-}
+const engine = spawn(join(root, 'target/release/eomarad'), {
+  stdio: 'ignore',
+  env: { ...process.env, HOME: join(work, 'home'), EOMARA_DATA: join(work, 'data'), EOMARA_PORT: String(PORT), OLLAMA_URL: `http://127.0.0.1:${MODEL_PORT}`, EOMARA_MODEL: MODEL, EOMARA_ENGINE: media, EOMARA_WEB: join(root, 'packages/ui/dist') },
+});
 
-async function setTheme(page, theme) {
-  await page.evaluate((t) => {
-    document.documentElement.setAttribute('data-theme', t);
-  }, theme);
-  await page.waitForTimeout(220);
-}
+// ---- Helpers ----
 
-async function snap(page, dir, idx) {
-  const file = join(dir, `f${String(idx).padStart(3, '0')}.png`);
-  await page.screenshot({ path: file, type: 'png' });
-  return file;
-}
-
-async function signUp(page) {
-  await fetch(`${baseUrl}/api/auth/register`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email: 'demo@eomara.local', password: 'DemoPassword123!' }),
-  }).catch(() => {});
-  await page.goto(`${baseUrl}/app/`);
-  const email = page.getByLabel('Email');
-  if (await email.isVisible({ timeout: 2000 }).catch(() => false)) {
-    await email.fill('demo@eomara.local');
-    await page.getByLabel('Password', { exact: true }).fill('DemoPassword123!');
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.waitForSelector('.composer textarea', { timeout: 10000 });
-  }
-}
-
-async function authorizeDemoFolder() {
-  const token = readFileSync(join(work, 'data/cli.token'), 'utf8').trim();
-  await fetch(`${baseUrl}/api/workspace/folders`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ path: repoDir, access: 'write', cloud_allowed: false }),
+/** Takes pictures with snap() while it runs, and makes the GIF of them. */
+async function gif(name, seconds, scenes) {
+  if (only.length && !only.includes(name)) return;
+  const dir = join(work, 'frames', name), frames = [];
+  mkdirSync(dir, { recursive: true });
+  await scenes(async (page) => {
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))));
+    const file = join(dir, `f${String(frames.length).padStart(3, '0')}.png`);
+    await page.screenshot({ path: file });
+    frames.push(file);
   });
+  execFileSync('swift', [join(root, 'scripts/pngs-to-gif.swift'), join(outDir, `${name}.gif`), String(seconds), ...frames], { stdio: 'inherit' });
+  console.log(`${name}.gif: ${frames.length} pictures`);
 }
+const theme = async (page, name) => { await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, name); await pause(350); }; // a diagram is drawn again
+const go = async (page, path, heading) => { await page.goto(base + path); await page.getByRole('heading', { name: heading }).filter({ visible: true }).first().waitFor(); await pause(400); };
+const send = async (page, text) => {
+  await page.locator('.composer textarea').fill(text);
+  await page.getByRole('button', { name: 'Send' }).click();
+};
+const answered = async (page, count) => { await page.getByRole('article', { name: 'Eomara AI', exact: true }).nth(count - 1).waitFor(); await pause(700); };
+/** The words on the page show the folder of the recording, which nobody needs to see. */
+const tidy = (page) => page.addInitScript((from) => {
+  new MutationObserver(() => {
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) if (walk.currentNode.data.includes(from)) walk.currentNode.data = walk.currentNode.data.replaceAll(from, '~/code');
+  }).observe(document, { childList: true, subtree: true, characterData: true });
+}, work);
+
+// ---- VS Code: a window around the real page of the side bar ----
+
+const COLORS = {
+  dark: { foreground: '#cccccc', 'sideBar-background': '#181818', 'panel-border': '#2b2b2b', 'widget-border': '#313131', 'editor-background': '#1f1f1f', 'input-background': '#313131', 'input-border': '#3c3c3c', 'input-foreground': '#cccccc', 'input-placeholderForeground': '#989898', focusBorder: '#0078d4', 'button-background': '#0078d4', 'button-foreground': '#ffffff', 'button-hoverBackground': '#026ec1', 'button-secondaryBackground': '#313131', 'button-secondaryForeground': '#cccccc', descriptionForeground: '#9d9d9d', errorForeground: '#f85149', 'badge-background': '#616161', 'badge-foreground': '#f8f8f8', 'menu-background': '#1f1f1f', 'menu-foreground': '#cccccc', 'menu-border': '#454545', 'menu-selectionBackground': '#0078d4', 'menu-selectionForeground': '#ffffff', 'menu-separatorBackground': '#454545', 'textCodeBlock-background': '#2b2b2b', 'toolbar-hoverBackground': '#5a5d5e50', 'widget-shadow': '#0000005c' },
+  light: { foreground: '#3b3b3b', 'sideBar-background': '#f8f8f8', 'panel-border': '#e5e5e5', 'widget-border': '#e5e5e5', 'editor-background': '#ffffff', 'input-background': '#ffffff', 'input-border': '#cecece', 'input-foreground': '#3b3b3b', 'input-placeholderForeground': '#767676', focusBorder: '#005fb8', 'button-background': '#005fb8', 'button-foreground': '#ffffff', 'button-hoverBackground': '#0258a8', 'button-secondaryBackground': '#e5e5e5', 'button-secondaryForeground': '#3b3b3b', descriptionForeground: '#3b3b3bcc', errorForeground: '#f85149', 'badge-background': '#cccccc', 'badge-foreground': '#3b3b3b', 'menu-background': '#ffffff', 'menu-foreground': '#3b3b3b', 'menu-border': '#cecece', 'menu-selectionBackground': '#005fb8', 'menu-selectionForeground': '#ffffff', 'menu-separatorBackground': '#d4d4d4', 'textCodeBlock-background': '#f2f2f2', 'toolbar-hoverBackground': '#b8b8b850', 'widget-shadow': '#00000029' },
+};
+const varsOf = (name) => `:root{color-scheme:${name};--vscode-font-size:13px;--vscode-font-family:-apple-system,sans-serif;--vscode-editor-font-family:Menlo,monospace;${Object.entries(COLORS[name]).map(([k, v]) => `--vscode-${k}:${v}`).join(';')}}`;
+const CODE = (line, state) => [
+  '<i>export function</i> <b>total</b>(lines, tax) {',
+  '  <i>const</i> sum = lines.<b>reduce</b>((all, line) =&gt; all + line.price, <u>0</u>);',
+  ...(state === 'fixed' ? [`<span class="ok">${line}</span>`] : [line]),
+  '}',
+].map((text, i) => `<div class="l"><s>${i + 1}</s><span>${text}</span></div>`).join('');
+const vscodeWindow = (sidebar) => `<!doctype html><html><head><style id="vars">${varsOf('dark')}</style><style>
+  *{box-sizing:border-box;margin:0;padding:0} body{height:100vh;display:grid;grid-template:34px 1fr 22px/48px 360px 1fr;overflow:hidden;font:13px -apple-system,sans-serif;color:var(--vscode-foreground);background:var(--vscode-editor-background)}
+  .title{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:0 14px;background:var(--vscode-sideBar-background);border-bottom:1px solid var(--vscode-panel-border);font-size:12px;color:var(--vscode-descriptionForeground)}
+  .title em{width:12px;height:12px;border-radius:50%} .title span{flex:1;text-align:center;margin-right:52px}
+  .acts{display:flex;flex-direction:column;align-items:center;gap:22px;padding-top:14px;background:var(--vscode-sideBar-background);border-right:1px solid var(--vscode-panel-border);color:var(--vscode-descriptionForeground)}
+  .acts svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round} .acts .on{color:var(--vscode-foreground);box-shadow:-13px 0 0 -11px var(--vscode-focusBorder)}
+  iframe{width:100%;height:100%;border:0;border-right:1px solid var(--vscode-panel-border)}
+  .tabs{display:flex;height:35px;background:var(--vscode-sideBar-background);border-bottom:1px solid var(--vscode-panel-border)} .tab{display:flex;align-items:center;padding:0 16px;background:var(--vscode-editor-background);border-right:1px solid var(--vscode-panel-border);border-top:1px solid var(--vscode-focusBorder)}
+  .path{padding:6px 16px;font-size:12px;color:var(--vscode-descriptionForeground)} .code{font:13px/1.65 Menlo,monospace;white-space:pre}
+  .l{display:flex} .l s{width:52px;padding-right:20px;text-align:right;text-decoration:none;color:var(--vscode-descriptionForeground);opacity:.7} .l>span{flex:1} .ok{display:block;background:#2ea04333}
+  .code i{font-style:normal;color:#569cd6} .code b{font-weight:400;color:#dcdcaa} .code u{text-decoration:none;color:#b5cea8}
+  .light .code i{color:#0000ff} .light .code b{color:#795e26} .light .code u{color:#098658}
+  .status{grid-column:1/-1;display:flex;align-items:center;gap:16px;padding:0 12px;font-size:11.5px;background:var(--vscode-sideBar-background);border-top:1px solid var(--vscode-panel-border);color:var(--vscode-descriptionForeground)}
+</style></head><body><div class="title"><em style="background:#ff5f57"></em><em style="background:#febc2e"></em><em style="background:#28c840"></em><span>invoice.js — shop</span></div>
+<div class="acts"><svg viewBox="0 0 24 24"><path d="M8 3h7l5 5v9H8zM15 3v5h5M8 7H4v14h11v-4"/></svg><svg viewBox="0 0 24 24"><path d="M15 15l6 6M10 17a7 7 0 1 1 0-14 7 7 0 0 1 0 14z"/></svg><svg viewBox="0 0 24 24"><path d="M6 8v8M6 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9c0 5-12 2-12 7"/></svg><svg class="on" viewBox="0 0 24 24"><path d="M12 3l2.3 6.7L21 12l-6.7 2.3L12 21l-2.3-6.7L3 12l6.7-2.3z"/></svg></div>
+<iframe srcdoc="${sidebar.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe>
+<div><div class="tabs"><div class="tab">invoice.js</div></div><div class="path">shop › invoice.js › total</div><div class="code"></div></div>
+<div class="status"><span>main</span><span>Eomara AI: ready</span></div></body></html>`;
+
+async function vscode(browser, snap) {
+  execFileSync('npm', ['run', 'build', '--silent'], { cwd: join(root, 'apps/vscode'), stdio: 'inherit' });
+  const { page: sidebarPage } = createRequire(join(root, 'apps/vscode/package.json'))('./out/page.js');
+  const sidebar = sidebarPage('demo').replace('<style', `<style id="vars" nonce="demo">${varsOf('dark')}</style><style`)
+    .replace('<script', '<script nonce="demo">window.acquireVsCodeApi = () => ({ postMessage() {} });</script><script');
+  const page = await browser.newPage({ viewport: { width: 1080, height: 700 } });
+  await page.setContent(vscodeWindow(sidebar));
+  const side = page.frames()[1];
+  await side.waitForSelector('#text');
+  const look = async (name) => { for (const f of [page, side]) await f.evaluate(([css, name]) => { document.getElementById('vars').textContent = css; document.body.classList.toggle('light', name === 'light'); }, [varsOf(name), name]); };
+  const code = (html) => page.locator('.code').evaluate((el, html) => { el.innerHTML = html; }, html);
+  let state = { type: 'all', busy: false, error: '', model: '', models: [MODEL, 'gemma3:12b', 'anthropic/claude-opus-5-6', 'openai/gpt-5'], defaultModel: MODEL, canThink: true, openFile: 'invoice.js, 4 lines', voiceReady: true, attachments: [], plan: false, steps: [], wait: null, messages: [] };
+  const show = async (change) => { state = { ...state, ...change }; await side.evaluate((s) => postMessage(s, '*'), state); await pause(150); };
+  const type = (text) => side.locator('#text').fill(text);
+  const wrong = '  <i>return</i> sum + sum * tax + tax;', right = '  <i>return</i> sum + sum * tax;';
+  const question = { id: '1', role: 'user', content: 'Why is the total too high?', mode: 'chat', files: ['invoice.js'] };
+  const answer = { id: '2', role: 'assistant', content: 'Line 3 adds the tax rate once more. This is enough:\n```js\nreturn sum + sum * tax;\n```\nFor 100 at 20 % the result is then 120.' };
+  const task = { id: '3', role: 'user', content: 'Fix it and add a test.', mode: 'auto' };
+  const done = { id: '4', role: 'assistant', content: 'Fixed line 3 of `invoice.js` and added `invoice.test.js`. The test passes. You can undo both changes.' };
+  await code(CODE(wrong)); await show({});
+  await type(question.content); await snap(page);
+  await type(''); await show({ messages: [question, answer] }); await snap(page);
+  await side.locator('#mode').click(); await snap(page);
+  await side.getByRole('menuitemradio', { name: /^Auto/ }).click(); await type(task.content); await snap(page);
+  await type(''); await show({ busy: true, messages: [question, answer, task], steps: [{ tool: 'read_file', detail: 'invoice.js' }, { tool: 'edit_file', detail: 'invoice.js' }, { tool: 'write_file', detail: 'invoice.test.js' }] });
+  await code(CODE(right, 'fixed')); await snap(page);
+  await show({ busy: false, steps: [], messages: [question, answer, task, done] }); await snap(page);
+  await look('light'); await snap(page);
+  await side.locator('#model').click(); await snap(page);
+  await side.locator('#text').press('Escape'); await side.locator('#text').click();
+  await side.locator('#mode').click(); await side.getByRole('menuitemradio', { name: /^Chat/ }).click();
+  await side.locator('#add').click(); await snap(page);
+  await page.close();
+}
+
+// ---- The recordings ----
 
 async function run() {
-  await waitReady();
-  const browser = await chromium.launch({ headless: true, channel: 'chrome' });
+  for (let i = 0; !await fetch(`${base}/readyz`).then((r) => r.ok, () => false); i++) { if (i > 60) throw new Error('The engine did not start.'); await pause(150); }
+  const browser = await chromium.launch({ channel: 'chrome' });
   try {
-    // --- 1. WEB APP GIFs (Desktop 1180x740, Light & Dark) ---
-    const webCtx = await browser.newContext({ viewport: { width: 1180, height: 740 }, deviceScaleFactor: 1 });
-    const page = await webCtx.newPage();
-    await signUp(page);
-    await authorizeDemoFolder();
+    const web = await browser.newContext({ viewport: { width: 1180, height: 740 } });
+    web.setDefaultTimeout(8000);
+    const page = await web.newPage();
+    await tidy(page);
+    await page.goto(`${base}/app/`);
+    await page.evaluate(() => fetch('/api/auth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'demo@example.com', password: 'made-up-for-the-recording' }) }));
+    const token = readFileSync(join(work, 'data/cli.token'), 'utf8').trim();
+    const added = await fetch(`${base}/api/workspace/folders`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ path: repo, access: 'write', cloud_allowed: false }) });
+    if (!added.ok) throw new Error(`The folder was not added: ${await added.text()}`);
+    await go(page, '/app/', 'Chats');
 
-    // 1a. web-chat.gif
-    {
-      const d = join(framesRoot, 'web-chat'); mkdirSync(d);
-      const frames = [];
-      await setTheme(page, 'light');
-      frames.push(await snap(page, d, frames.length));
-      await page.locator('.composer textarea').fill('Draw a mermaid diagram of Eomara AI');
-      frames.push(await snap(page, d, frames.length));
-      await page.getByRole('button', { name: 'Send' }).click();
-      await page.waitForTimeout(1200);
-      frames.push(await snap(page, d, frames.length));
-      await setTheme(page, 'dark');
-      frames.push(await snap(page, d, frames.length));
-      await page.locator('.composer textarea').fill('Summarize local-first security guarantees');
-      await page.getByRole('button', { name: 'Send' }).click();
-      await page.waitForTimeout(1200);
-      frames.push(await snap(page, d, frames.length));
-      makeGif('web-chat', frames, 1.3);
-    }
+    // This chat is also in the pictures of the desktop app and of the phone.
+    let recorded = false;
+    const chatScenes = async (snap) => {
+      recorded = true;
+      await theme(page, 'light');
+      await page.locator('.composer textarea').fill('How does a request travel through Eomara AI?'); await snap(page);
+      await page.getByRole('button', { name: 'Send' }).click(); await pause(450); await snap(page);
+      await answered(page, 1); await snap(page);
+      await send(page, 'Does anything leave this computer?'); await answered(page, 2); await snap(page);
+      await theme(page, 'dark'); await snap(page);
+      const second = page.getByRole('article', { name: 'You' }).last();
+      await second.getByRole('button', { name: 'Delete message' }).hover(); await snap(page);
+      await second.getByRole('button', { name: 'Delete message' }).click(); await page.getByRole('dialog').waitFor(); await snap(page);
+      await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click(); await page.getByRole('dialog').waitFor({ state: 'detached' }); await pause(500); await snap(page);
+    };
+    await gif('web-chat', 1.6, chatScenes);
+    if (!recorded) await chatScenes(async () => {});
+    const chat = new URL(page.url()).pathname;
 
-    // 1b. web-agents.gif (shows Auto & Turbo modes in Light & Dark)
-    {
-      const d = join(framesRoot, 'web-agents'); mkdirSync(d);
-      const frames = [];
-      await page.locator('.sidebar nav a', { hasText: 'Agents' }).click();
-      await page.waitForTimeout(500);
-      await setTheme(page, 'light');
-      frames.push(await snap(page, d, frames.length));
-      const autoBtn = page.getByText('Auto', { exact: true }).first();
-      const turboBtn = page.getByText('Turbo', { exact: true }).first();
-      if (await autoBtn.isVisible().catch(() => false)) {
-        await autoBtn.click().catch(() => {});
-        await page.waitForTimeout(250);
-        frames.push(await snap(page, d, frames.length));
-        await setTheme(page, 'dark');
-        await turboBtn.click().catch(() => {});
-        await page.waitForTimeout(250);
-        frames.push(await snap(page, d, frames.length));
-      } else {
-        await setTheme(page, 'dark');
-        frames.push(await snap(page, d, frames.length));
+    await gif('web-agents', 1.7, async (snap) => {
+      await go(page, '/app/agents', 'Agents'); await theme(page, 'light');
+      await page.getByLabel('Agent role').selectOption('engineer');
+      const active = page.getByRole('region', { name: 'Active agent run' });
+      const start = async (goal, mode) => { await page.getByLabel('Goal').fill(goal); await page.getByRole('radio', { name: mode }).check(); await snap(page); await page.getByRole('button', { name: 'Run agent' }).click(); };
+      const see = async () => { await active.evaluate((el) => el.scrollIntoView({ block: 'start' })); await pause(250); await snap(page); };
+      await start('Refuse an empty name in greet.js.', 'Ask first');
+      await active.getByRole('button', { name: 'Approve' }).waitFor(); await see();
+      await active.getByRole('button', { name: 'Approve' }).click(); await active.getByText('refuses an empty one').first().waitFor(); await see();
+      await theme(page, 'dark'); await page.getByRole('heading', { name: 'Agents', level: 1 }).evaluate((el) => el.scrollIntoView());
+      await start('Write a README for this project.', 'Auto');
+      await active.getByText('one line for each module').first().waitFor(); await see();
+    });
+
+    await gif('web-code-review', 1.8, async (snap) => {
+      await go(page, '/app/code', 'Code review'); await theme(page, 'light'); await snap(page);
+      await page.getByRole('button', { name: 'Review', exact: true }).click();
+      const finding = page.locator('.finding');
+      await finding.waitFor();
+      const see = async () => { await finding.evaluate((el) => el.scrollIntoView({ block: 'center' })); await pause(250); await snap(page); };
+      await see(); await theme(page, 'dark'); await see();
+      await finding.getByRole('button', { name: 'Apply' }).click(); await finding.getByText('applied', { exact: true }).waitFor(); await see();
+    });
+
+    await gif('web-create', 1.8, async (snap) => {
+      for (const name of ['light', 'dark']) { await go(page, '/app/create', 'Create'); await theme(page, name); await snap(page); }
+      await page.goto(`${base}/app/carousel/index.html`); await pause(900); await snap(page);
+    });
+
+    await gif('web-space-mcp', 1.5, async (snap) => {
+      await go(page, '/app/space', 'Space'); await theme(page, 'light'); await snap(page);
+      await page.locator('.sidebar nav a', { hasText: 'More' }).click(); await pause(450); await snap(page);
+      await go(page, '/app/plugins', /Tool|Plugins|Connect/); await theme(page, 'dark'); await snap(page);
+      await go(page, '/app/models', /Models/); await theme(page, 'midnight'); await snap(page);
+    });
+
+    await gif('desktop-app', 1.8, async (snap) => {
+      const inside = await web.newPage(), outside = await browser.newPage({ viewport: { width: 1120, height: 740 } });
+      await tidy(inside); await inside.setViewportSize({ width: 1072, height: 656 });
+      for (const [name, path, heading] of [['light', chat, /./], ['light', '/app/agents', 'Agents'], ['dark', chat, /./], ['dark', '/app/code', 'Code review']]) {
+        await go(inside, path, heading); await theme(inside, name); await pause(500);
+        const dark = name === 'dark'; // the app refuses to be shown in a frame of another page, so the window has a picture of it
+        await outside.setContent(`<body style="margin:0;height:100vh;display:grid;place-items:center;background:${dark ? '#0f1117' : '#dfe3ea'}"><div style="border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px ${dark ? '#3a3d45' : '#c3c8d1'},0 22px 50px rgba(0,0,0,.35)">
+          <div style="height:32px;display:flex;align-items:center;gap:8px;padding:0 13px;background:${dark ? '#26272b' : '#eceef1'};font:600 13px -apple-system,sans-serif;color:${dark ? '#d5d7db' : '#3c4048'}">${['#ff5f57', '#febc2e', '#28c840'].map((c) => `<span style="width:12px;height:12px;border-radius:50%;background:${c}"></span>`).join('')}<span style="flex:1;text-align:center;margin-right:52px">Eomara AI</span></div>
+          <img style="display:block" src="data:image/png;base64,${(await inside.screenshot()).toString('base64')}"></div>`);
+        await outside.locator('img').evaluate((el) => el.decode()); await snap(outside);
       }
-      const goal = page.locator('textarea').first();
-      if (await goal.isVisible().catch(() => false)) {
-        await goal.fill('write auto-demo.txt: created in Turbo mode');
-        frames.push(await snap(page, d, frames.length));
-      }
-      makeGif('web-agents', frames, 1.4);
-    }
+      await inside.close(); await outside.close();
+    });
 
-    // 1c. web-code-review.gif
-    {
-      const d = join(framesRoot, 'web-code-review'); mkdirSync(d);
-      const frames = [];
-      await page.goto(`${baseUrl}/app/space/code`);
-      await page.waitForTimeout(500);
-      await setTheme(page, 'light');
-      frames.push(await snap(page, d, frames.length));
-      await setTheme(page, 'dark');
-      frames.push(await snap(page, d, frames.length));
-      makeGif('web-code-review', frames, 1.5);
-    }
+    // The phone, with the edges of an iPhone: Chrome has none, so they are set here, and the clock and the line at the bottom are drawn.
+    await gif('pwa-ios-nav', 1.5, async (snap) => {
+      const phone = await browser.newContext({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1.5, storageState: await web.storageState() });
+      const p = await phone.newPage();
+      await tidy(p);
+      await p.addInitScript(() => addEventListener('DOMContentLoaded', () => {
+        document.documentElement.style.setProperty('--safe-t', '59px'); document.documentElement.style.setProperty('--safe-b', '34px');
+        const edges = document.createElement('div');
+        edges.style.cssText = 'position:fixed;inset:0;z-index:9999;pointer-events:none;color:var(--text);font:600 16px -apple-system,sans-serif';
+        edges.innerHTML = '<span style="position:absolute;top:19px;left:50px">9:41</span><span style="position:absolute;top:11px;left:50%;width:124px;height:36px;margin-left:-62px;border-radius:18px;background:#000"></span><span style="position:absolute;top:22px;right:34px;width:25px;height:12px;border-radius:4px;background:currentColor"></span><span style="position:absolute;bottom:8px;left:50%;width:138px;height:5px;margin-left:-69px;border-radius:3px;background:currentColor"></span>';
+        document.body.append(edges);
+      }));
+      const tab = async (name) => { await p.locator('.tabbar a', { hasText: name }).click(); await pause(450); await snap(p); };
+      await go(p, '/app/', 'Chats'); await theme(p, 'light'); await snap(p);
+      await go(p, chat, /./); await theme(p, 'light'); await pause(500); await snap(p);
+      await tab('Create'); await theme(p, 'dark'); await tab('Agents'); await tab('Space'); await tab('More');
+      await phone.close();
+    });
 
-    // 1d. web-create.gif
-    {
-      const d = join(framesRoot, 'web-create'); mkdirSync(d);
-      const frames = [];
-      await page.locator('.sidebar nav a', { hasText: 'Create' }).click();
-      await page.waitForTimeout(500);
-      await setTheme(page, 'light');
-      frames.push(await snap(page, d, frames.length));
-      await setTheme(page, 'dark');
-      frames.push(await snap(page, d, frames.length));
-      makeGif('web-create', frames, 1.5);
-    }
+    await gif('vscode-extension', 1.7, (snap) => vscode(browser, snap));
 
-    // 1e. web-space-mcp.gif
-    {
-      const d = join(framesRoot, 'web-space-mcp'); mkdirSync(d);
-      const frames = [];
-      await page.locator('.sidebar nav a', { hasText: 'Space' }).click();
-      await page.waitForTimeout(450);
-      await setTheme(page, 'light');
-      frames.push(await snap(page, d, frames.length));
-      await page.locator('.sidebar nav a', { hasText: 'More' }).click();
-      await page.waitForTimeout(450);
-      frames.push(await snap(page, d, frames.length));
-      await setTheme(page, 'dark');
-      frames.push(await snap(page, d, frames.length));
-      await setTheme(page, 'midnight');
-      frames.push(await snap(page, d, frames.length));
-      makeGif('web-space-mcp', frames, 1.3);
-    }
-
-    // --- 2. MOBILE PWA GIF (390x844 iPhone viewport, fixed bottom nav, Dark & Light) ---
-    {
-      const pwaCtx = await browser.newContext({
-        viewport: { width: 390, height: 844 },
-        deviceScaleFactor: 1,
-        hasTouch: true,
-        isMobile: true,
-      });
-      const p = await pwaCtx.newPage();
-      await p.goto(`${baseUrl}/app/`);
-      // Sign in with the already-created demo account
-      if (await p.getByLabel('Email').isVisible({ timeout: 2000 }).catch(() => false)) {
-        await p.getByLabel('Email').fill('demo@eomara.local');
-        await p.getByLabel('Password', { exact: true }).fill('DemoPassword123!');
-        await p.getByRole('button', { name: /sign in/i }).click();
-        await p.waitForSelector('.tabbar', { timeout: 10000 });
-      }
-      const d = join(framesRoot, 'pwa-ios-nav'); mkdirSync(d);
-      const frames = [];
-      await setTheme(p, 'dark');
-      await p.locator('.tabbar a', { hasText: 'Chats' }).click();
-      await p.waitForTimeout(300);
-      frames.push(await snap(p, d, frames.length));
-      await p.locator('.tabbar a', { hasText: 'Agents' }).click();
-      await p.waitForTimeout(300);
-      frames.push(await snap(p, d, frames.length));
-      await setTheme(p, 'light');
-      await p.locator('.tabbar a', { hasText: 'Chats' }).click();
-      await p.waitForTimeout(300);
-      frames.push(await snap(p, d, frames.length));
-      await p.locator('.tabbar a', { hasText: 'Create' }).click();
-      await p.waitForTimeout(300);
-      frames.push(await snap(p, d, frames.length));
-      await p.locator('.tabbar a', { hasText: 'More' }).click();
-      await p.waitForTimeout(300);
-      frames.push(await snap(p, d, frames.length));
-      makeGif('pwa-ios-nav', frames, 1.3);
-      await pwaCtx.close();
-    }
-
-    // --- 3. DESKTOP APP (Tauri window frame, Light & Dark) ---
-    {
-      const d = join(framesRoot, 'desktop-app'); mkdirSync(d);
-      const frames = [];
-      const dp = await browser.newPage({ viewport: { width: 1120, height: 740 } });
-      const desktopHtml = (theme, tabLabel, iframeUrl) => `<!doctype html><html><head><style>
-        *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif}
-        body{background:${theme === 'dark' ? '#0f1117' : '#e5e7eb'};display:grid;place-items:center;height:100vh;padding:24px}
-        .win{width:100%;height:100%;border-radius:14px;overflow:hidden;display:flex;flex-direction:column;
-          box-shadow:0 24px 60px rgba(0,0,0,${theme === 'dark' ? '.55' : '.2'});
-          border:1px solid ${theme === 'dark' ? '#2c2f36' : '#cbd5e1'}}
-        .titlebar{height:36px;background:${theme === 'dark' ? '#1c1d22' : '#f3f4f6'};display:flex;align-items:center;padding:0 14px;gap:8px;
-          border-bottom:1px solid ${theme === 'dark' ? '#2c2f36' : '#d1d5db'}}
-        .tl{width:12px;height:12px;border-radius:50%}.r{background:#ff5f56}.y{background:#ffbd2e}.g{background:#27c93f}
-        .title{flex:1;text-align:center;font-size:12.5px;font-weight:600;color:${theme === 'dark' ? '#d1d5db' : '#374151'};margin-right:48px}
-        iframe{flex:1;border:0;width:100%;height:100%}
-      </style></head><body><div class="win"><div class="titlebar"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span>
-        <div class="title">Eomara AI Desktop — ${tabLabel} (${theme === 'dark' ? 'Dark' : 'Light'})</div></div>
-        <iframe src="${iframeUrl}"></iframe></div></body></html>`;
-      // Reuse authenticated storage state
-      const state = await webCtx.storageState();
-      const dCtx = await browser.newContext({ viewport: { width: 1120, height: 740 }, storageState: state });
-      const dPage = await dCtx.newPage();
-      for (const [theme, label, path] of [
-        ['light', 'Chat & Streaming', '/app/'],
-        ['dark', 'Chat & Streaming', '/app/'],
-        ['light', 'Autonomous Agents (Auto & Turbo)', '/app/agents'],
-        ['dark', 'Autonomous Agents (Auto & Turbo)', '/app/agents'],
-      ]) {
-        await dPage.setContent(desktopHtml(theme, label, `${baseUrl}${path}`), { waitUntil: 'networkidle' });
-        const frame = dPage.frames()[1];
-        if (frame) {
-          await frame.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme).catch(() => {});
-        }
-        await dPage.waitForTimeout(550);
-        frames.push(await snap(dPage, d, frames.length));
-      }
-      makeGif('desktop-app', frames, 1.5);
-      await dCtx.close();
-      await dp.close();
-    }
-
-    // --- 4. VS CODE EXTENSION GIF (Light+ & Dark+ themes showing Model Selector, File Uploads, Auto, Turbo, Voice) ---
-    {
-      const d = join(framesRoot, 'vscode-extension'); mkdirSync(d);
-      const frames = [];
-      const vp = await browser.newPage({ viewport: { width: 1080, height: 700 } });
-      const vscodeHtml = (theme, activeMode, showVoice, showAttachments, showReply) => {
-        const dark = theme === 'dark';
-        const vars = dark ? `
-          --bg:#1e1e1e;--side:#252526;--act:#333333;--fg:#cccccc;--muted:#969696;--line:#3c3c3c;
-          --in:#3c3c3c;--btn:#0e639c;--btn-fg:#ffffff;--sec:#3a3d41;--sec-fg:#ffffff;--code:#141414;--badge:#007acc;--badge-fg:#fff;--focus:#007fd4;
-        ` : `
-          --bg:#ffffff;--side:#f3f3f3;--act:#2c2c2c;--fg:#333333;--muted:#616161;--line:#e0e0e0;
-          --in:#ffffff;--btn:#007acc;--btn-fg:#ffffff;--sec:#e4e6f1;--sec-fg:#333333;--code:#f5f5f5;--badge:#007acc;--badge-fg:#fff;--focus:#0090f1;
-        `;
-        return `<!doctype html><html><head><style>
-          :root{${vars}}*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
-          body{height:100vh;display:grid;grid-template-columns:46px 340px 1fr;background:var(--bg);color:var(--fg)}
-          .actbar{background:var(--act);display:flex;flex-direction:column;align-items:center;padding:12px 0;gap:16px;color:#fff;font-size:18px}
-          .act-icon{width:32px;height:32px;display:grid;place-items:center;border-radius:6px;opacity:.65}
-          .act-icon.on{opacity:1;border-left:2px solid #fff;border-radius:0;width:100%}
-          .sidebar{background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;height:100vh}
-          .top{display:flex;align-items:center;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line);font-size:12px;font-weight:600}
-          .dot{width:8px;height:8px;border-radius:50%;background:#22c55e}
-          .list{flex:1;padding:12px;display:flex;flex-direction:column;gap:10px;overflow:hidden;font-size:12.5px}
-          .msg{padding:9px 11px;border-radius:10px;line-height:1.45}
-          .msg.user{background:var(--in);border:1px solid var(--line)}
-          .msg.ai{background:transparent;padding:4px 2px}
-          .meta{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
-          .tag{padding:2px 7px;border-radius:999px;font-size:10.5px;background:var(--badge);color:var(--badge-fg);font-weight:600}
-          .steps{padding:8px 10px;border-radius:8px;background:var(--bg);border:1px solid var(--line);font-size:11.5px;color:var(--muted)}
-          .steps div{margin:2px 0}
-          .comp-wrap{padding:8px 10px 12px}
-          .comp{border:1px solid var(--focus);border-radius:12px;background:var(--in);padding:8px}
-          .atts{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px}
-          .att{padding:2px 7px;border-radius:6px;background:var(--bg);border:1px solid var(--line);font-size:11px}
-          .prompt{min-height:44px;font-size:12.5px;color:var(--fg);margin-bottom:6px}
-          .pills{display:flex;gap:4px;margin-bottom:7px;flex-wrap:wrap}
-          .pill{padding:3px 8px;border-radius:999px;font-size:11px;color:var(--muted);border:1px solid transparent}
-          .pill.on{background:var(--sec);color:var(--sec-fg);border-color:var(--focus);font-weight:600}
-          .pill.turbo.on{background:#d97706;color:#fff;border-color:#f59e0b}
-          .bar{display:flex;align-items:center;gap:6px;padding-top:6px;border-top:1px solid var(--line);font-size:11.5px}
-          .sel{flex:1;padding:3px 6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font-size:11px}
-          .ic{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;color:var(--fg)}
-          .ic.rec{background:#dc2626;color:#fff}
-          .send{width:26px;height:26px;border-radius:50%;background:var(--btn);color:var(--btn-fg);display:grid;place-items:center;font-weight:700}
-          .editor{display:flex;flex-direction:column;background:var(--bg)}
-          .tabs{display:flex;background:var(--side);border-bottom:1px solid var(--line);font-size:12px}
-          .tab{padding:9px 14px;background:var(--bg);border-right:1px solid var(--line);border-top:2px solid var(--focus)}
-          .code{padding:18px 22px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.65;white-space:pre}
-          .add{background:${dark ? 'rgba(34,197,94,.16)' : 'rgba(34,197,94,.18)'};display:block;padding:0 6px;margin:0 -6px}
-          .kw{color:${dark ? '#569cd6' : '#0000ff'}}.str{color:${dark ? '#ce9178' : '#a31515'}}.fn{color:${dark ? '#dcdcaa' : '#795e26'}}
-        </style></head><body>
-          <div class="actbar"><div class="act-icon">📁</div><div class="act-icon">🔍</div><div class="act-icon">🌿</div><div class="act-icon on">✦</div></div>
-          <div class="sidebar">
-            <div class="top"><span class="dot"></span><span>Eomara AI — VS Code (${dark ? 'Dark+' : 'Light+'})</span></div>
-            <div class="list">
-              <div class="msg user">Add input validation and unit tests for <code>greet()</code> in @app.ts
-                <div class="meta"><span class="tag">${activeMode.toUpperCase()}</span><span class="tag">app.ts</span>${showAttachments ? '<span class="tag">spec.md</span><span class="tag">🖼 mockup.png</span>' : ''}</div>
-              </div>
-              <div class="steps">
-                <div>✓ read_file app.ts [auto]</div>
-                <div>✓ edit_file app.ts [auto]</div>
-                <div>✓ run_command npm test [auto · sandboxed]</div>
-              </div>
-              ${showReply ? `<div class="msg ai">Updated <code>app.ts</code> with empty-name guard and added 3 unit tests. All tests passed in sandbox. Undo checkpoint saved.</div>` : ''}
-            </div>
-            <div class="comp-wrap"><div class="comp">
-              ${showAttachments ? '<div class="atts"><span class="att">📄 spec.md ×</span><span class="att">🖼 mockup.png ×</span></div>' : ''}
-              <div class="prompt">${showVoice ? 'Listening via local Whisper… 0:03' : activeMode === 'turbo' ? 'Run lint, fix warnings, and update docs fast' : 'Ask about your code, or switch to Auto / Turbo…'}</div>
-              <div class="pills">
-                <span class="pill ${activeMode === 'chat' ? 'on' : ''}">Chat</span>
-                <span class="pill ${activeMode === 'auto' ? 'on' : ''}">Auto</span>
-                <span class="pill turbo ${activeMode === 'turbo' ? 'on' : ''}">⚡ Turbo</span>
-                <span class="pill ${activeMode === 'plan' ? 'on' : ''}">Plan</span>
-                <span class="pill ${activeMode === 'ask' ? 'on' : ''}">Ask</span>
-              </div>
-              <div class="bar">
-                <span class="ic" title="Attach">+</span>
-                <span class="ic" title="Mention">@</span>
-                <span class="sel">qwen3.5:9b ▾</span>
-                <span class="ic">💡</span>
-                <span class="ic ${showVoice ? 'rec' : ''}">🎤</span>
-                <span class="send">↑</span>
-              </div>
-            </div></div>
-          </div>
-          <div class="editor">
-            <div class="tabs"><div class="tab">app.ts</div></div>
-            <div class="code"><span class="kw">export function</span> <span class="fn">greet</span>(name: <span class="kw">string</span>): <span class="kw">string</span> {
-<span class="add">  <span class="kw">const</span> clean = name.trim();</span>
-<span class="add">  <span class="kw">if</span> (!clean) <span class="kw">throw new</span> Error(<span class="str">'Name is required'</span>);</span>
-  <span class="kw">return</span> <span class="str">\`Hello, \${clean}!\`</span>;
-}</div>
-          </div>
-        </body></html>`;
-      };
-      for (const [theme, mode, voice, att, reply] of [
-        ['dark', 'auto', false, true, true],
-        ['dark', 'turbo', false, true, true],
-        ['dark', 'chat', true, false, true],
-        ['light', 'auto', false, true, true],
-        ['light', 'turbo', false, true, true],
-      ]) {
-        await vp.setContent(vscodeHtml(theme, mode, voice, att, reply));
-        await vp.waitForTimeout(150);
-        frames.push(await snap(vp, d, frames.length));
-      }
-      makeGif('vscode-extension', frames, 1.5);
-      await vp.close();
-    }
-
-    // --- 5. CLI & TUI GIF (Dark & Light terminal themes) ---
-    {
-      const d = join(framesRoot, 'cli-tui'); mkdirSync(d);
-      const frames = [];
+    await gif('cli-tui', 1.8, async (snap) => {
       const tp = await browser.newPage({ viewport: { width: 980, height: 600 } });
       const termHtml = (theme, title, lines) => {
         const dark = theme === 'dark';
@@ -451,13 +342,11 @@ Updated .tabbar bottom offset and trackKeyboard(). All tests passed.
       ]) {
         await tp.setContent(termHtml(theme, title, content));
         await tp.waitForTimeout(150);
-        frames.push(await snap(tp, d, frames.length));
+        await snap(tp);
       }
-      makeGif('cli-tui', frames, 1.8);
       await tp.close();
-    }
-
-    await webCtx.close();
+    });
+    await web.close();
   } finally {
     await browser.close();
   }
@@ -466,6 +355,7 @@ Updated .tabbar bottom offset and trackKeyboard(). All tests passed.
 try {
   await run();
 } finally {
-  for (const k of kids) k.kill('SIGTERM');
+  engine.kill('SIGTERM');
+  demo.close(); demo.closeAllConnections();
   rmSync(work, { recursive: true, force: true });
 }

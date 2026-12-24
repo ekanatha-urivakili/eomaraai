@@ -74,6 +74,7 @@ function useFollow(id: string, count: number) {
   const [away, setAway] = useState(false);
   const toEnd = useCallback(() => {
     following.current = true;
+    setAway(false); // a shorter chat may open without a scroll event
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, []);
