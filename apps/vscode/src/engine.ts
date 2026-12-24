@@ -11,14 +11,23 @@ const base = () => `http://127.0.0.1:${port()}`;
 
 const home = () => (process.platform === 'win32' && process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'EomaraAI', 'data') : join(homedir(), '.local/share/eomara'));
 
-async function send(path: string, method: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+async function send(path: string, method: string, body?: unknown, signal?: AbortSignal, raw?: { bytes: Uint8Array; contentType: string }): Promise<Response> {
   let token: string;
   try {
     token = (await readFile(join(setting<string>('dataFolder') || home(), 'cli.token'), 'utf8')).trim();
   } catch { throw new Error('The engine was never started on this computer. Open the Eomara AI app, or run ./start.sh in its folder.'); }
   let answer: Response;
   try {
-    answer = await fetch(base() + path, { method, signal, headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const headers: Record<string, string> = { authorization: `Bearer ${token}` };
+    let payload: string | Uint8Array | undefined;
+    if (raw) {
+      headers['content-type'] = raw.contentType;
+      payload = raw.bytes;
+    } else if (body !== undefined) {
+      headers['content-type'] = 'application/json';
+      payload = JSON.stringify(body);
+    }
+    answer = await fetch(base() + path, { method, signal, headers, body: payload as never });
   } catch (err) {
     if (signal?.aborted) throw err;
     throw new Error('The engine does not answer. Open the Eomara AI app, or run ./start.sh in its folder.');
@@ -31,6 +40,9 @@ async function send(path: string, method: string, body?: unknown, signal?: Abort
 }
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   return (await send(path, method, body)).json() as Promise<T>;
+}
+export async function apiRaw<T>(path: string, method: string, bytes: Uint8Array, contentType: string): Promise<T> {
+  return (await send(path, method, undefined, undefined, { bytes, contentType })).json() as Promise<T>;
 }
 
 /** Reads a stream of server-sent events until it ends. */

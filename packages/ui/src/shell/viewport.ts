@@ -8,9 +8,16 @@ export function trackKeyboard(): void {
   const measure = () => {
     frame = 0;
     if (view.scale > 1.01) return; // zoomed in by hand
-    root.style.setProperty('--app-h', view.height + 'px');
-    root.style.setProperty('--app-top', view.offsetTop + 'px');
-    root.toggleAttribute('data-keyboard', window.innerHeight - view.height > 120);
+    const keyboard = window.innerHeight - view.height > 120;
+    root.toggleAttribute('data-keyboard', keyboard);
+    if (keyboard) {
+      root.style.setProperty('--app-h', view.height + 'px');
+      root.style.setProperty('--app-top', view.offsetTop + 'px');
+    } else {
+      // Let `.app` use `inset: 0` when the keyboard is closed so iOS standalone PWAs do not leave an extra gap under the tab bar.
+      root.style.removeProperty('--app-h');
+      root.style.removeProperty('--app-top');
+    }
   };
   const later = () => { if (!frame) frame = requestAnimationFrame(measure); };
   view.addEventListener('resize', later);

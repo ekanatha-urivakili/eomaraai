@@ -21,7 +21,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 use unicode_width::UnicodeWidthChar;
 
-const HELP: &str = "Write and press Return to chat. Esc stops an answer, Page Up and Page Down scroll, Ctrl-C ends.\n/agent NAME GOAL  let an agent work in the folder\n/agents  list the agents\n/mode ask|edits|plan  ask before each change, accept edits, or only plan\n/review  review the changes of the folder\n/model NAME  use another model\n/models  list the models\n/new  start a new chat\n/quit  end";
+const HELP: &str = "Write and press Return to chat. Esc stops an answer, Page Up/Down scroll, Ctrl-C ends.\n/auto GOAL        run the coding agent in Auto mode (edits + safe sandboxed commands)\n/turbo GOAL       run the coding agent in Turbo mode (fastest autonomous execution)\n/agent NAME GOAL  let a specific agent work in the folder\n/agents           list the agents\n/mode ask|edits|plan|auto|turbo  choose how agents work\n/attach PATH      attach a file to your next message or agent task\n/think            toggle extended thinking for chat replies\n/review           review the git changes of the folder\n/model NAME       use another model (/models lists them)\n/new              start a new chat\n/quit             end";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Who {
@@ -51,6 +51,9 @@ struct View {
     input: String,
     model: String,
     folder: String,
+    mode: String,
+    think: bool,
+    attached_count: usize,
     busy: bool,
     wait: Option<Wait>,
     /// Lines above the end. 0 follows the newest text.
@@ -111,10 +114,24 @@ impl View {
             Constraint::Length(1),
         ])
         .areas(f.area());
+        let mode_tag = if self.mode.is_empty() {
+            "ask"
+        } else {
+            &self.mode
+        };
+        let extra = format!(
+            "  [{mode_tag}]{}{}",
+            if self.think { " [think]" } else { "" },
+            if self.attached_count > 0 {
+                format!(" [{} file(s)]", self.attached_count)
+            } else {
+                String::new()
+            }
+        );
         f.render_widget(
             Line::from(vec![
                 Span::styled("Eomara AI", Style::new().add_modifier(Modifier::BOLD)),
-                Span::raw(format!("  {}  {}", self.model, self.folder)),
+                Span::raw(format!("  {}  {}{extra}", self.model, self.folder)),
             ]),
             head,
         );
@@ -262,18 +279,24 @@ async fn follow(
         }
     }
 }
+struct ChatReq<'a> {
+    chat: Option<String>,
+    model: &'a str,
+    text: &'a str,
+    think: bool,
+    attached: &'a [(String, String)],
+}
+
 async fn chat(
     api: &Api,
-    chat: Option<String>,
-    model: &str,
-    text: &str,
+    req: ChatReq<'_>,
     to: &UnboundedSender<Ev>,
     stop: &CancellationToken,
 ) -> Res<()> {
-    let id = match chat {
+    let id = match req.chat {
         Some(c) => c,
         None => {
-            let title: String = text.chars().take(60).collect();
+            let title: String = req.text.chars().take(60).collect();
             let c = api
                 .post("/api/conversations", json!({ "title": title }))
                 .await?;
@@ -282,10 +305,14 @@ async fn chat(
             id
         }
     };
+    let mut content = req.text.to_string();
+    for (name, body) in req.attached {
+        content.push_str(&format!("\n\nFile `{name}`:\n```\n{body}\n```"));
+    }
     let g = api
         .post(
             &format!("/api/branches/{id}/generations"),
-            json!({ "content": text, "model": model }),
+            json!({ "content": content, "model": req.model, "think": req.think }),
         )
         .await?;
     follow(api, t(&g["id"]), to, stop).await
@@ -392,13 +419,15 @@ async fn review(
 }
 
 pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<()> {
-    let mut mode = String::from("ask");
+    let mut mode = String::from("auto");
+    let mut attached: Vec<(String, String)> = vec![];
     let models = api.get("/api/models").await?;
     let mut v = View {
         model: model.unwrap_or_else(|| t(&models["default"]).into()),
         folder: folder
             .as_ref()
             .map_or("no folder".into(), |f| safe(t(&f["path"]))),
+        mode: mode.clone(),
         ..Default::default()
     };
     v.say(Who::Note, HELP);
@@ -491,14 +520,51 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
                             }
                             Err(e) => v.say(Who::Problem, e),
                         },
-                        "/mode" if ["ask", "edits", "plan"].contains(&rest) => {
+                        "/mode" if ["ask", "edits", "plan", "auto", "turbo"].contains(&rest) => {
                             mode = rest.into();
+                            v.mode = mode.clone();
                             v.say(Who::Note, format!("Agents work in the mode “{mode}” now."));
                         }
-                        "/mode" => {
-                            v.say(Who::Problem, "Write /mode ask, /mode edits or /mode plan.")
+                        "/mode" => v.say(
+                            Who::Problem,
+                            "Write /mode ask, /mode edits, /mode plan, /mode auto or /mode turbo.",
+                        ),
+                        "/think" => {
+                            v.think = !v.think;
+                            v.say(
+                                Who::Note,
+                                if v.think {
+                                    "Extended thinking is ON."
+                                } else {
+                                    "Extended thinking is OFF."
+                                },
+                            );
                         }
-                        "/agent" | "/review" if id.is_none() => v.say(Who::Problem, need),
+                        "/attach" if rest.is_empty() => {
+                            v.say(Who::Problem, "Write /attach path/to/file");
+                        }
+                        "/attach" if is_secret_path(rest) => {
+                            v.say(
+                                Who::Problem,
+                                format!("Skipped {rest}: secret files stay off prompts."),
+                            );
+                        }
+                        "/attach" => match std::fs::read_to_string(rest) {
+                            Ok(body) => {
+                                let clipped: String = body.chars().take(16_000).collect();
+                                attached.push((rest.to_string(), clipped));
+                                v.attached_count = attached.len();
+                                v.say(Who::Note, format!("Attached {rest}."));
+                            }
+                            Err(e) => v.say(Who::Problem, format!("Could not read {rest}: {e}")),
+                        },
+                        "/agent" | "/auto" | "/turbo" | "/review" if id.is_none() => {
+                            v.say(Who::Problem, need)
+                        }
+                        "/auto" | "/turbo" if rest.is_empty() => v.say(
+                            Who::Problem,
+                            format!("Write it like this: {cmd} Add unit tests for auth.rs"),
+                        ),
                         "/agent" if !rest.contains(' ') => v.say(
                             Who::Problem,
                             "Write it like this: /agent explorer Where are the settings read?",
@@ -506,26 +572,53 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
                         _ => {
                             v.busy = true;
                             stop = CancellationToken::new();
-                            let (api, to, stop, model, here) = (
+                            let (api, to, stop, model, here, think) = (
                                 api.clone(),
                                 to.clone(),
                                 stop.clone(),
                                 v.model.clone(),
                                 here.clone(),
+                                v.think,
                             );
                             let (cmd, rest) = (cmd.to_string(), rest.to_string());
                             let mode = mode.clone();
+                            let files = std::mem::take(&mut attached);
+                            v.attached_count = 0;
                             tokio::spawn(async move {
+                                let file_json: Vec<Value> = files
+                                    .iter()
+                                    .map(|(n, b)| json!({ "name": n, "text": b }))
+                                    .collect();
                                 let r = match cmd.as_str() {
+                                    "/auto" => {
+                                        agent(&api, json!({ "agent": "engineer", "goal": rest, "folder": id, "model": model, "mode": "auto", "files": file_json }), &to, &stop).await
+                                    }
+                                    "/turbo" => {
+                                        agent(&api, json!({ "agent": "engineer", "goal": rest, "folder": id, "model": model, "mode": "turbo", "files": file_json }), &to, &stop).await
+                                    }
                                     "/agent" => {
                                         let (who, goal) = rest.split_once(' ').expect("checked");
-                                        agent(&api, json!({ "agent": who, "goal": goal, "folder": id, "model": model, "mode": mode }), &to, &stop).await
+                                        agent(&api, json!({ "agent": who, "goal": goal, "folder": id, "model": model, "mode": mode, "files": file_json }), &to, &stop).await
                                     }
                                     "/review" => {
                                         review(&api, &id.expect("checked"), &model, &to, &stop)
                                             .await
                                     }
-                                    _ => chat(&api, here, &model, &text, &to, &stop).await,
+                                    _ => {
+                                        chat(
+                                            &api,
+                                            ChatReq {
+                                                chat: here,
+                                                model: &model,
+                                                text: &text,
+                                                think,
+                                                attached: &files,
+                                            },
+                                            &to,
+                                            &stop,
+                                        )
+                                        .await
+                                    }
                                 };
                                 if let Err(e) = r {
                                     let _ = to.send(Ev::Say(Who::Problem, e));
@@ -572,6 +665,22 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
         .await;
     }
     r
+}
+
+fn is_secret_path(path: &str) -> bool {
+    let norm = path.replace('\\', "/").to_lowercase();
+    let base = norm.rsplit('/').next().unwrap_or(&norm);
+    (base.starts_with(".env") && base != ".env.example")
+        || base.starts_with("id_")
+        || base.ends_with(".pem")
+        || base.ends_with(".key")
+        || base.ends_with(".p12")
+        || base.ends_with(".pfx")
+        || base.starts_with("credentials")
+        || norm.contains("/secrets/")
+        || norm.starts_with("secrets/")
+        || norm.contains("/secret/")
+        || norm.starts_with("secret/")
 }
 
 #[cfg(test)]
@@ -657,5 +766,14 @@ mod tests {
         assert!(screen(&mut v).contains("line 49"));
         v.up = 1000;
         assert!(screen(&mut v).contains("a[2Jb"));
+    }
+    #[test]
+    fn secret_paths_are_rejected_for_attach() {
+        assert!(is_secret_path(".env"));
+        assert!(is_secret_path("config/.env.local"));
+        assert!(is_secret_path("keys/server.pem"));
+        assert!(is_secret_path("secrets/token.txt"));
+        assert!(!is_secret_path(".env.example"));
+        assert!(!is_secret_path("src/main.rs"));
     }
 }

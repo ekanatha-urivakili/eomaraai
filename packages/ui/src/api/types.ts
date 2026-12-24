@@ -58,8 +58,8 @@ export interface AgentRun {
   pending_approval?: PendingApproval; steps: AgentStep[];
   mode: AgentMode; parent_id?: string; worktree?: string; branch?: string; brought_at?: string;
 }
-/** ask: every change waits. edits: changes to files are written at once. plan: only a plan is made. */
-export type AgentMode = 'ask' | 'edits' | 'plan';
+/** ask: every change waits. edits: file edits are written at once. plan: only a plan. auto: autonomous edits and sandboxed commands. turbo: fastest autonomous execution. */
+export type AgentMode = 'ask' | 'edits' | 'plan' | 'auto' | 'turbo';
 
 export interface Changes { branch: string; diff: string; truncated: boolean; writable: boolean; files: { path: string; state: string; staged: boolean }[] }
 export interface PlannedTask { id: string; name: string; agent: string; model: string; folder: string; folder_id: string; goal: string; days: string; at: string; zone: string; enabled: boolean; last_error?: string }

@@ -2833,6 +2833,71 @@ async fn a_plan_changes_nothing_and_the_next_task_goes_on_from_it() {
     assert_eq!(t.call("POST", "/api/agent/runs", bad).await.0, 400);
 }
 #[tokio::test]
+async fn auto_and_turbo_modes_work_with_attached_files() {
+    let t = T::new().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    // Auto mode auto-applies file edits and includes attached files wrapped as untrusted data,
+    // while still asking before modifying program-starting files like package.json.
+    t.f.replies.lock().unwrap().extend([
+        call(
+            "edit_file",
+            json!({ "path": "a.txt", "old_text": "one", "new_text": "1" }),
+        ),
+        call(
+            "write_file",
+            json!({ "path": "package.json", "content": "{}" }),
+        ),
+    ]);
+    let (path, r) = t
+        .task(
+            json!({
+                "agent": "engineer",
+                "goal": "Update a.txt from the attached spec",
+                "folder": f,
+                "mode": "auto",
+                "files": [{ "name": "spec.md", "text": "Change one to 1" }]
+            }),
+            "awaiting_approval",
+        )
+        .await;
+    assert_eq!(r["mode"], "auto");
+    assert_eq!(r["steps"][0]["decision"], "auto");
+    assert_eq!(r["pending_approval"]["args"]["path"], "package.json");
+    assert!(
+        t.f.asked.lock().unwrap()[0]
+            .to_string()
+            .contains("Change one to 1")
+    );
+    t.ok("POST", &format!("{path}/cancel"), json!({})).await;
+
+    // Turbo mode auto-applies edits including program-starting files when untainted.
+    t.f.replies.lock().unwrap().extend([
+        call(
+            "write_file",
+            json!({ "path": "package.json", "content": "{\"name\":\"demo\"}" }),
+        ),
+        json!({ "content": "Turbo done." }),
+    ]);
+    let (_, r2) = t
+        .task(
+            json!({
+                "agent": "engineer",
+                "goal": "Create package.json quickly",
+                "folder": f,
+                "mode": "turbo"
+            }),
+            "done",
+        )
+        .await;
+    assert_eq!(r2["mode"], "turbo");
+    assert_eq!(r2["steps"][0]["decision"], "auto");
+    assert_eq!(
+        std::fs::read_to_string(d.0.join("package.json")).unwrap(),
+        "{\"name\":\"demo\"}"
+    );
+}
+#[tokio::test]
 async fn a_task_in_its_own_copy_is_brought_over_and_committed() {
     let t = T::new().await;
     let d = repo();

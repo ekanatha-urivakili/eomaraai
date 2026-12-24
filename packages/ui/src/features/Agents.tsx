@@ -23,6 +23,8 @@ const MODES: [AgentMode, string, string][] = [
   ['ask', 'Ask first', 'You approve each change before it is written.'],
   ['edits', 'Accept edits', 'Changes to files are written at once, and you can undo them. Commands, web pages and files that start programs still ask, and everything asks again once text from outside was read.'],
   ['plan', 'Plan first', 'The agent only reads, and writes a plan. You can edit it and then let it be carried out.'],
+  ['auto', 'Auto', 'Autonomous mode: applies file edits and runs safe sandboxed commands automatically with undo checkpoints. Network and tainted actions still ask.'],
+  ['turbo', 'Turbo', 'Maximum speed autonomous mode: executes edits and sandboxed verification commands directly without pausing.'],
 ];
 
 const isActive = (run: AgentRun | null) => !!run && run.state !== 'done' && run.state !== 'halted';

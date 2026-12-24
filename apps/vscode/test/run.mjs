@@ -10,7 +10,7 @@ const port = 5440;
 const demo = join(work, 'home/demo');
 mkdirSync(demo, { recursive: true });
 mkdirSync(join(work, 'user/User'), { recursive: true });
-const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: demo });
+const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: demo });
 writeFileSync(join(demo, 'notes.txt'), 'start\n');
 git('init', '-q'); git('add', '.'); git('commit', '-qm', 'first');
 writeFileSync(join(demo, 'notes.txt'), 'start\nteh end\n');
