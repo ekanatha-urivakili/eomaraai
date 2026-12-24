@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "icons": "tauri icon ../../packages/ui/public/icons/icon-512.png",
+    "icons": "cd ../../packages/ui && node e2e/icons.mjs",
     "build": "sh build.sh"
   },
   "devDependencies": {

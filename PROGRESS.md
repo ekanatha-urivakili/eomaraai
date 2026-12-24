@@ -22,6 +22,10 @@ Read this first when work resumes. Update it after each step.
 - [x] 8 Job search, documents (PDF, Word), CLI
 - [x] 9 Tests, browser check, report
 
+## Logo and icons
+
+- 24 Dec 2026, logo: the orbit mark replaces the star in the web app, the PWA, the VS Code extension and the desktop app. All pictures are drawn by `packages/ui/e2e/icons.mjs`; change the shapes there and run it.
+
 ## Not done or not testable
 
 See `docs/STATUS.md`.
