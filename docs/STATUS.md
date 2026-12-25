@@ -69,6 +69,8 @@ open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"
 git fetch origin && git tag -m "Eomara AI 1.1.0" 1.1.0 origin/main && git push origin 1.1.0
 ```
 
+Every desktop app since 1.1.0 finds the new release by itself within six hours. It needs both files under the names that the workflow gives them.
+
 Neither installer is signed by a known publisher, because that needs paid accounts. So macOS and Windows warn before the first start. On a Mac, open System Settings, Privacy & Security, and press Open Anyway. On Windows, press More info, then Run anyway. Do this only with a file of a release of this repository or one that you built.
 
 **Data on Windows** is in `%LOCALAPPDATA%\EomaraAI\data`.
@@ -208,13 +210,14 @@ bash scripts/engines.sh voice  # voice dictation only
 | At another address than localhost, a link leads to the pages that work only at the computer | Automated, browser |
 | Pilot with real apps on Linux (X11) | By hand in a container. `qwen3.5:4b` calculated in Galculator and wrote in Mousepad. `gemma4:12b` also saved the text under a name, in one and a half to two minutes |
 | Switches and settings of Pilot in the sidebar, in the settings, in the bar on every page, in the terminal and in `eomara chat` | Automated, and by hand on the practice computer |
-| Pilot: new words during a task, waiting for the person, Esc twice, instructions, notes, menus, double and right click, drag, “show me where” | Automated on the practice computer. By hand with `gemma4:12b`: a request changed from tea to coffee, and a note saved through the menu. **Not tried** with a real mouse, a real Esc key or real menus. Waiting and Esc exist only on a Mac |
-| Pilot: pictures of windows | Automated, and `gemma4:12b` found and pressed a button in the picture of the practice app. **Not tried** with a real window |
+| Pilot: new words during a task, waiting for the person, Esc twice, instructions, notes, menus, double and right click, drag, “show me where” | Automated on the practice computer. By hand with `gemma4:12b`: a request changed from tea to coffee, and a note saved through the menu. A real menu of TextEdit works (View > Zoom In). In Safari, with the hands of the owner: Pilot waited while the mouse moved, and Esc twice ended the task. Waiting and Esc exist only on a Mac |
+| Pilot: pictures of windows | Automated, and `gemma4:12b` found and pressed a button in the picture of the practice app. In a real window of a small test app it pressed the drawn button once. In other tries the window of another app lay on it, so that app was in the picture, and the click was refused or missed. Now the window comes to the front first, and a picture with another app in front is thrown away. Tried again with a window laid over it before each step: the right button was pressed twice out of two |
 | Pilot hears you while it works, and the speech model stays loaded | Automated in the browser. On this Mac 0.36 seconds for a phrase, where it was 0.74 |
 | `eomara pilot listen` | Its cutting into phrases was tried with spoken files and the real Whisper. **Not tried** with a real microphone |
 | Pilot in the desktop app: menu bar, small window, frame | The real app opened the small window on top of the others, and put the frame in the right place and took it away again. Nobody pressed the menu or the shortcut yet |
 | Pilot opens real apps and websites on macOS | By hand: “Open VS Code” and “Open argos.co.uk in browser on Chrome”, on the page in Chrome. Needs no permission |
-| Pilot works inside real apps on macOS, and all of it on Windows | **Not tried.** On this Mac the permission for accessibility was not given. The engine for Windows is only compiled and tested by GitHub |
+| Pilot works inside real apps on macOS | Tried by hand on macOS 27 with `qwen3.5:4b`, in TextEdit, Firefox and Safari. **Worked:** reading a window, typing at the cursor, cmd S, a menu entry, a double click on a tab. **Failed, and is repaired:** pressing a tab of Firefox did nothing and was called done, a step that the person refused was called done, a key was refused after the person had allowed it, and “search this website” opened an invented address. The repairs have automated tests on the practice computer. Tried again in Safari: switching tabs works, and “this website” is looked at first. **Then failed there, and is repaired:** text was written into the search of Wikipedia without the cursor, so Enter did nothing, and Pilot did not wait for the next page. Tried again after that: “Search this website for Ada Lovelace” opened the article, by one request and with `qwen3.5:4b` |
+| Pilot on Windows | **Not tried.** The engine for Windows is only compiled and tested by GitHub |
 | Shorter output of commands for agents | Automated |
 | Effort for chats, agents, reviews, planned tasks and each kind of work, in every app | Automated, browser, VS Code, real `qwen3.5:4b` at Low (7 seconds) and High (117 seconds). Claude, OpenAI and Gemini only against stand-in servers |
 | Plan, work, check | Automated, browser, VS Code, real `qwen3.5:4b`: one task went through all stages in 37 seconds and was right. In another, at Low, the model repeated itself and was stopped before the check |
@@ -246,11 +249,12 @@ bash scripts/engines.sh voice  # voice dictation only
 | Pictures of readable text: checklists, notes, lists | Automated, browser, real `qwen3.5:4b` |
 | Desktop app: starts the engine, loads the app, ends with it | By hand on this Mac. The window itself was not looked at, and its shortcut was not pressed, because both need your permission |
 | Desktop app: start at login, icon in the menu bar, keys, question where to save | Its rules are automated, and it builds. Nobody pressed them in the real window yet |
+| Updates of the desktop app | Automated with a stand-in for GitHub: search, download, checksum, a wrong file, the old app stays when the new one is not right. On a Mac, the real app updated itself in the Applications folder from a made-up release and opened again. Nobody has updated from a real release yet. The setup for Windows is tried only by GitHub |
 | PWA: opens without the engine, keeps no private data | Chrome |
 
 ## What is not built
 
-- **Updates of the desktop app by itself, and signed installers:** both need paid accounts for signing. For a newer version, download the installer again.
+- **Installers signed by a known publisher:** they need paid accounts. Without them, macOS and Windows warn before the first start, and macOS forgets the permissions of the app with each update.
 - **Set aside until there is an API key:** OpenRouter and other cloud services, cost limits for cloud models, and running on a server without Ollama.
 - **An installer for Linux, for Macs with Intel, and for Windows on ARM.**
 - **From the Claude and Codex apps:** plans and payments, a choice about training (there is no vendor account), tasks that run in a cloud or on another computer, and suggestions while you type in the editor.

@@ -54,7 +54,7 @@ export interface Collection {
 }
 
 /** What the owner chose for Pilot. ready: whether the system lets it see and use the windows. */
-export interface PilotState { on: boolean; practice: boolean; mode: 'ask' | 'auto'; opening: 'free' | 'ask'; cloud: boolean; pause: boolean; show: boolean; pace: 'slow' | 'normal' | 'fast'; pictures: 'off' | 'local' | 'cloud'; instructions: string; memory: string[]; apps: string[]; ready: boolean; why: string | null; running: string | null; steps: number }
+export interface PilotState { on: boolean; practice: boolean; mode: 'ask' | 'auto'; opening: 'free' | 'ask'; cloud: boolean; pause: boolean; show: boolean; pace: 'slow' | 'normal' | 'fast'; pictures: 'off' | 'local' | 'cloud'; instructions: string; memory: string[]; apps: string[]; ready: boolean; needs: 'accessibility' | 'pictures' | null; why: string | null; running: string | null; steps: number }
 
 export interface Thread { messages: Message[]; revision: number; generation_id?: string }
 
@@ -149,7 +149,9 @@ export interface Report {
   days: number; per_day: { day: string; messages: number }[]; per_hour: { hour: number; messages: number }[];
   models: { model: string; replies: number; tokens: number }[]; efforts: { effort: string; replies: number }[]; runs: number;
 }
-export interface Desktop { shortcut: string; pilot_shortcut: string; tray: boolean; login: boolean; awake: boolean; ask_downloads: boolean; can_stay_awake: boolean }
+export interface Desktop { shortcut: string; pilot_shortcut: string; tray: boolean; login: boolean; awake: boolean; ask_downloads: boolean; can_stay_awake: boolean; updates: boolean }
+/** install: `yes` when the desktop app can replace itself, `fixed` when it lies where it cannot, `no` for an engine without it. */
+export interface UpdateState { current: string; latest: string | null; newer: boolean; page: string | null; install: 'yes' | 'fixed' | 'no'; size: number | null; auto: boolean; possible: boolean; checked_at: string | null; error: string; step: 'idle' | 'loading' | 'waiting' | 'installing'; percent: number }
 
 export interface Passkey { id: string; name: string; host: string; created_at: string; last_used_at: string | null }
 export interface Mfa { totp: boolean; totp_available: boolean; recovery_left: number; passkeys: Passkey[] }

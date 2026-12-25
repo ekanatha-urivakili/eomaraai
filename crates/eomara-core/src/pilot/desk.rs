@@ -193,7 +193,10 @@ pub trait Desk: Send + Sync {
     fn site(&self, browser: &str, url: &str) -> Did<u32>;
     /// Brings an app to the front, and fails when another one stays there.
     fn front(&self, pid: u32) -> Did<()>;
+    fn in_front(&self, pid: u32) -> bool;
     fn press(&self, at: usize) -> Did<()>;
+    /// Puts the cursor into a field, and nothing more.
+    fn focus(&self, at: usize) -> Did<()>;
     fn write(&self, at: usize, text: &str, replace: bool) -> Did<()>;
     fn key(&self, k: &Combo) -> Did<()>;
     fn scroll(&self, at: Option<usize>, down: bool) -> Did<()>;
@@ -218,6 +221,29 @@ pub trait Desk: Send + Sync {
     }
 }
 
+/// A picture of this window. The system gives a part of the screen, so another app that lies on the window would be in it. The window
+/// comes to the front first, and when another app is there afterwards, the picture is thrown away.
+pub fn shot(d: &dyn Desk, pid: u32, pause: Duration) -> Did<Picture> {
+    let there = d.in_front(pid);
+    d.front(pid)?;
+    let mut p = d.picture(pid)?;
+    if !there {
+        // It may still be on its way, for example from another desktop.
+        for _ in 0..8 {
+            std::thread::sleep(pause);
+            let next = d.picture(pid)?;
+            let still = !next.changed(&p);
+            p = next;
+            if still {
+                break;
+            }
+        }
+    }
+    if !d.in_front(pid) {
+        return Err("Another app came in front of the window, so its picture was not used.".into());
+    }
+    Ok(p)
+}
 /// The name without case, ending and signs, to compare what somebody said with what is installed.
 pub fn plain(name: &str) -> String {
     let n = name.trim().to_lowercase();
@@ -260,12 +286,43 @@ pub struct Real {
 const NONE: &str = "No window of an app is in front. Open the app that you need with open_app.";
 const WAIT: Duration = Duration::from_secs(2);
 
+/// What a Mac app is known not to do when it is asked over accessibility, though it says that it did.
+fn by_mouse(r: Role) -> bool {
+    cfg!(target_os = "macos") && r == Role::Tab
+}
+const RECORDING: &str = "Screen & System Audio Recording";
+/// Which of its two permissions a Mac still wants for this reason of `ready`: `accessibility` or `pictures`.
+pub fn missing(why: &str) -> &'static str {
+    if why.contains(RECORDING) {
+        "pictures"
+    } else {
+        "accessibility"
+    }
+}
+/// What to do about a permission of a Mac. From macOS 26 on, the names in a window are hidden without the permission to record the
+/// screen. `theirs` says which one is meant. It calls the list of accessibility “Device Control and Data Access” on macOS 27, but
+/// System Settings of 27.3 still says “Accessibility”, so that name is not passed on.
+fn denied(theirs: &str) -> String {
+    let rest = "switch on the app that runs Eomara AI: the desktop app, or the terminal where you started it. If it is not in the list, add it with the plus sign. Then start Eomara AI again. If it is switched on already, the app was updated: take it out of the list with the minus sign, and add it again.";
+    if theirs.contains(RECORDING) {
+        return format!(
+            "macOS wants a second permission before Pilot can read the names in a window. Open System Settings, Privacy & Security, {RECORDING}, and {rest} Pilot still takes no pictures, unless you switch that on."
+        );
+    }
+    format!(
+        "macOS does not allow it yet. Open System Settings, Privacy & Security, Accessibility, and {rest}"
+    )
+}
 fn told(e: Error) -> String {
     match e {
         Error::SelectorNotMatched { .. } => NONE.into(),
-        Error::PermissionDenied { .. } if cfg!(target_os = "macos") => "macOS does not allow it yet. Open System Settings, Privacy & Security, Accessibility, and switch on the app that runs Eomara AI: the desktop app, or the terminal where you started it. Then start Eomara AI again.".into(),
+        Error::PermissionDenied { instructions } if cfg!(target_os = "macos") => {
+            denied(&instructions)
+        }
         Error::PermissionDenied { instructions } => instructions,
-        Error::AccessibilityNotEnabled { app, .. } => format!("{app} shows nothing to assistive technology, so it cannot be used this way."),
+        Error::AccessibilityNotEnabled { app, .. } => {
+            format!("{app} shows nothing to assistive technology, so it cannot be used this way.")
+        }
         Error::ElementStale { .. } => "It is not there any more.".into(),
         Error::ActionNotSupported { .. } => "This element cannot do that.".into(),
         Error::Timeout { .. } => "The app did not answer in time.".into(),
@@ -601,8 +658,11 @@ impl Desk for Real {
             "{browser} got the address, but its window did not come to the front."
         ))
     }
+    fn in_front(&self, pid: u32) -> bool {
+        App::foreground(Duration::ZERO).is_ok_and(|a| a.pid == Some(pid))
+    }
     fn front(&self, pid: u32) -> Did<()> {
-        let is = || App::foreground(Duration::ZERO).is_ok_and(|a| a.pid == Some(pid));
+        let is = || self.in_front(pid);
         if is() {
             return Ok(());
         }
@@ -632,6 +692,13 @@ impl Desk for Real {
         {
             return Ok(());
         }
+        // Firefox says yes to choosing a tab this way, and stays where it is.
+        if by_mouse(e.role)
+            && e.bounds.is_some()
+            && xa11y::input_sim().is_ok_and(|i| i.mouse().click(&e).is_ok())
+        {
+            return Ok(());
+        }
         let first = match e.role {
             Role::ListItem | Role::TreeItem | Role::Tab | Role::RadioButton | Role::TableRow => {
                 e.select()
@@ -648,6 +715,9 @@ impl Desk for Real {
             .map_err(told),
             r => r.map_err(told),
         }
+    }
+    fn focus(&self, at: usize) -> Did<()> {
+        self.at(at)?.focus().map_err(told)
     }
     fn write(&self, at: usize, text: &str, replace: bool) -> Did<()> {
         let e = self.at(at)?;
@@ -1087,6 +1157,38 @@ fn run(c: &mut Command) -> Did<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_permission_that_is_missing_is_the_one_that_is_named() {
+        let old =
+            denied("Enable Accessibility in System Settings → Privacy & Security → Accessibility");
+        assert!(old.contains("Security, Accessibility, and"), "{old}");
+        let new = denied(
+            "Enable Accessibility in System Settings → Privacy & Security → Device Control and Data Access",
+        );
+        // System Settings of macOS 27.3 has no list with that name.
+        assert!(
+            new.contains("Security, Accessibility, and") && !new.contains("Device Control"),
+            "{new}"
+        );
+        assert_eq!(
+            (missing(&old), missing(&new)),
+            ("accessibility", "accessibility")
+        );
+        // macOS 26 and later: accessibility is allowed, and the names in windows are still hidden.
+        let second = denied(
+            "Enable Screen Recording in System Settings → Privacy & Security → Screen & System Audio Recording, then restart this process",
+        );
+        assert!(
+            second.contains("second permission") && !second.contains("Accessibility"),
+            "{second}"
+        );
+        assert_eq!(missing(&second), "pictures");
+    }
+    #[test]
+    fn a_tab_is_clicked_on_a_mac_and_a_button_is_not() {
+        assert_eq!(by_mouse(Role::Tab), cfg!(target_os = "macos"));
+        assert!(!by_mouse(Role::Button) && !by_mouse(Role::RadioButton));
+    }
     #[test]
     fn a_start_entry_is_read_without_a_shell() {
         let w = |l: &str| command_words(l);

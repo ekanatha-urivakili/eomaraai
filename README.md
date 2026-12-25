@@ -50,6 +50,8 @@ The engine, the web app and the VS Code extension are inside. Models are not: in
 2. Follow the setup. It installs for your account only. If the WebView2 runtime of Microsoft is missing, it downloads that.
 3. Commands that you approve for an agent have no sandbox on Windows. See [SECURITY.md](SECURITY.md).
 
+**Updates:** the desktop app looks for a newer version every six hours, and shows a line with **Install and restart**. Nothing is installed before you press it. The download is compared with the checksum that GitHub publishes for it, then the app closes, replaces itself and opens again. **Settings → Updates** has the same button, **Look now**, and a switch for the search. Versions up to 1.0.2 cannot do this yet: install a newer one by hand once. On a Mac, give Pilot its permissions again after an update: its page names them. Take Eomara AI out of each list and add it again.
+
 **Compare the checksum:** the result must be the same as the line for this file in `SHA256SUMS.txt`.
 
 ```bash
@@ -152,7 +154,7 @@ Say “Open Notes”, and it opens. Speech is turned into text on your computer,
 
 2. On the same computer, open **[localhost:5310/app/pilot](http://localhost:5310/app/pilot)** (**Pilot** in the sidebar, or **More → Pilot**) and press **Practise first**. Its apps are pretend, so nothing real happens, and it cannot open VS Code, Chrome or a real website.
 3. Press the round **microphone** button and say “Open Notes”. It opens at once. Then say “Press Save”. Now it asks whether it may use Notes: answer with “yes”. Switch on **Keep listening** to go on talking without pressing again.
-4. For your real apps, switch **Practice computer** off. Opening apps and websites works at once. For pressing and writing in them, a Mac has to allow the app that runs Eomara AI under **System Settings → Privacy & Security → Accessibility**. Then start Eomara AI again.
+4. For your real apps, switch **Practice computer** off. Opening apps and websites works at once. For pressing and writing in them, a Mac has to allow the app that runs Eomara AI under **System Settings → Privacy & Security → Accessibility**, and from macOS 26 on also under **Screen & System Audio Recording**. Pilot takes no pictures unless you switch that on. Then start Eomara AI again.
 
 | You say | What happens |
 |---|---|
@@ -334,6 +336,7 @@ eomara ask --agent engineer --mode auto --effort high --workflow "Add discounts 
 # How much work goes into answers, and what was used
 eomara effort high                  # low, medium, high, extra or max, and --reset
 eomara usage --days 7
+eomara update                       # is there a newer version? It installs nothing
 
 # Plan-only mode (read-only, no edits)
 eomara ask --agent engineer --mode plan "Refactor the database layer"

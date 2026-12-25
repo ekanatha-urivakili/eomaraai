@@ -61,6 +61,10 @@ pub struct Config {
     pub mailbox: Option<String>,
     /// An OpenTelemetry collector. Nothing is sent without it.
     pub otlp: Option<String>,
+    /// Where newer versions are listed. None: never look.
+    pub updates: Option<String>,
+    /// Whether the desktop app started this engine, and can replace itself.
+    pub place: crate::updates::Place,
 }
 /// The home folder of the person.
 pub fn home() -> PathBuf {
@@ -163,6 +167,15 @@ impl Config {
                 .unwrap_or_else(speech_program),
             engine_port: port.saturating_add(2),
             otlp: var("EOMARA_OTLP_URL"),
+            // `off`, or a stand-in on this computer for tests. Anything else could send a stranger's program.
+            updates: match var("EOMARA_UPDATES_URL").as_deref().map(str::trim) {
+                None => Some(crate::updates::RELEASES.into()),
+                Some(u) if u.starts_with("http://127.0.0.1:") => {
+                    Some(u.trim_end_matches('/').into())
+                }
+                Some(_) => None,
+            },
+            place: crate::updates::Place::from_word(var("EOMARA_REPLACEABLE").as_deref()),
             buffer: var("EOMARA_BUFFER_URL")
                 .map(|b| b.trim_end_matches('/').to_string())
                 .filter(|b| {
@@ -201,6 +214,7 @@ pub struct App {
     pub reading: crate::knowledge::Reading,
     pub pilot: crate::pilot::Pilot,
     pub ears: crate::ears::Ears,
+    pub updates: crate::updates::Updates,
     pub started: Instant,
     pub cli_token: String,
     pub stopping: AtomicBool,
@@ -263,6 +277,7 @@ impl App {
             reading: Default::default(),
             pilot: Default::default(),
             ears: Default::default(),
+            updates: Default::default(),
             started: Instant::now(),
             cli_token,
             stopping: AtomicBool::new(false),

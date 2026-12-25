@@ -189,6 +189,26 @@ pub async fn install_extension(State(app): State<S>, Here(u): Here, b: Body) -> 
     app.audit(&u.id, "extension.install", None, None, Some(e.id));
     Ok(Json(json!({ "ok": true, "name": e.name })))
 }
+/// Opens the page of the system settings where a permission for Pilot is given. The person decides there, and nothing is switched here.
+pub async fn permission(_: State<S>, _: Here, b: Body) -> R<Json<Value>> {
+    let page = match b.0["what"].as_str() {
+        Some("accessibility") => "Privacy_Accessibility",
+        Some("pictures") => "Privacy_ScreenCapture",
+        _ => return Err(bad("There is no such permission.")),
+    };
+    if !cfg!(target_os = "macos") {
+        return Err(bad("Only macOS asks for this permission."));
+    }
+    let at = format!("x-apple.systempreferences:com.apple.preference.security?{page}");
+    let done = tokio::process::Command::new("open")
+        .arg(at)
+        .status()
+        .await?;
+    if !done.success() {
+        return Err(bad("The system settings did not open."));
+    }
+    Ok(Json(json!({ "ok": true })))
+}
 pub async fn install_cli(State(app): State<S>, Here(u): Here) -> R<Json<Value>> {
     let me = tools::real(&std::env::current_exe()?)?;
     let at = link();

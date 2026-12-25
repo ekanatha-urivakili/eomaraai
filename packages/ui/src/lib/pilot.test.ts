@@ -43,6 +43,7 @@ it('puts the parts of a sentence together, and lets stop stand alone', () => {
   expect(joined('Write a note', 'about tea.')).toBe('Write a note about tea.');
   expect(joined('', 'Open Notes.')).toBe('Open Notes.');
   expect(joined('Write a note', 'Stop!')).toBe('Stop!');
+  expect(enough(joined('in blue', 'Stop listening.'))).toBe(true); // or the microphone stays on
   expect(['Stop listening.', 'please stop listening', 'Stop', 'stop listening to the radio'].map(enough)).toEqual([true, true, false, false]);
 });
 it('knows the loudness of the room from the phrase before', () => {

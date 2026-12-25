@@ -275,7 +275,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     where: 'Pilot in the sidebar or under More, at the computer where Eomara AI runs. Its choices are under Settings → Pilot',
     steps: [
       'Press Practise first: the practice computer has pretend apps, so nothing real happens.',
-      'Then switch Practice computer off. On a Mac, allow the app that runs Eomara AI under System Settings → Privacy & Security → Accessibility, and start Eomara AI again.',
+      'Then switch Practice computer off. On a Mac, allow the app that runs Eomara AI under System Settings → Privacy & Security: Accessibility, and from macOS 26 on also Screen & System Audio Recording. Then start Eomara AI again.',
       'Type a request, or press the microphone and say it. “Open Notes” and “Press Save” need no model.',
       'Answer its questions. Sending, deleting, paying and accepting need a press of the button. A spoken yes is not enough for them.',
       'Under Settings → Pilot, choose whether apps and websites that you name open without asking, or ask first.',
@@ -562,6 +562,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
       'Wellbeing reminds you of breaks and quiet hours. It never locks anything.',
       'Pilot, for the owner of the Mac: on or off, opening apps with or without asking, steps inside apps, pace, instructions, notes, pictures of windows, and the practice computer.',
       'Desktop app, for the owner of the Mac: start at login, icon in the menu bar, shortcut, downloads, and staying awake while an agent works.',
+      'Updates, for the owner of the Mac: which version you have, Look now, and Install and restart when there is a newer one.',
     ],
     examples: [
       { label: 'What was used in the last week', kind: 'shell', text: './target/release/eomara usage --days 7' },
@@ -708,7 +709,7 @@ export const FAQ_ITEMS: FAQItem[] = [
       'Open More → Pilot and press Practise first. Nothing real happens there.',
       'Press the round microphone button and say “Open Notes”. It opens at once. Then say “Press Save”: now it asks whether it may use Notes. Say “yes”.',
       'Switch on Keep listening to go on talking without pressing again, also while it works. Say “stop” to end the task, and “stop listening” to end the listening.',
-      'For your real apps, switch Practice computer off. On a Mac, allow the app that runs Eomara AI under System Settings → Privacy & Security → Accessibility, and start Eomara AI again.',
+      'For your real apps, switch Practice computer off. On a Mac, allow the app that runs Eomara AI under System Settings → Privacy & Security: Accessibility, and from macOS 26 on also Screen & System Audio Recording. Then start Eomara AI again.',
     ],
     code: 'bash scripts/engines.sh voice',
     tags: ['voice', 'commands', 'laptop', 'control', 'pilot', 'speech', 'microphone', 'hands-free'],
@@ -723,12 +724,13 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'pilot-permission',
     q: 'Pilot says that the system does not allow it yet. What do I do on a Mac?',
-    a: 'macOS lets only apps that you name read and use other windows.',
+    a: 'macOS lets only apps that you name read and use other windows. From macOS 26 on it wants two permissions for that: Accessibility, and Screen & System Audio Recording. Without the second one, macOS hides the names in windows. Pilot takes no pictures unless you switch that on.',
     steps: [
-      'Open System Settings → Privacy & Security → Accessibility.',
-      'Switch on the app that runs Eomara AI: the desktop app, or the terminal where you ran ./start.sh.',
+      'Press Open the settings of the Mac on the Pilot page. It opens the list that is missing.',
+      'Switch on the app that runs Eomara AI: the desktop app, or the terminal where you ran ./start.sh. If it is not in the list, add it with the plus sign.',
       'Start Eomara AI again.',
-      'Press Check again on the Pilot page.',
+      'Press Check again on the Pilot page. It names the second permission if that is missing.',
+      'If it was switched on already, the app was updated. Take it out of the list with the minus sign, and add it again.',
     ],
     tags: ['pilot', 'computer', 'accessibility', 'permission', 'macos', 'voice'],
   },

@@ -87,7 +87,7 @@ There is no word that wakes it up: it listens after you press the button or swit
 1. Open **Pilot** in the sidebar at `http://localhost:5310/app/`, or in the desktop app. On a narrow window it is under **More**.
 2. Press **Practise first**. The practice computer has pretend apps, so nothing real happens. Try “Open Notes and write Buy milk”.
 3. When you like it, switch **Practice computer** off.
-4. **On a Mac**, the system asks for a permission: open System Settings → Privacy & Security → Accessibility, and switch on the app that runs Eomara AI. That is the desktop app, or the terminal where you ran `./start.sh`. Then start Eomara AI again and press **Check again**.
+4. **On a Mac**, the system wants your permission, and from macOS 26 on two of them: open System Settings → Privacy & Security, and switch on the app that runs Eomara AI under **Accessibility** and under **Screen & System Audio Recording**. Without the second, macOS hides the names in windows. Pilot still takes no pictures unless you switch that on. That is the desktop app, or the terminal where you ran `./start.sh`. **Open the settings of the Mac** on the page of Pilot leads to the one that is missing. Then start Eomara AI again and press **Check again**. After an update of the desktop app, take it out of those lists and add it again, because macOS knows it by its exact version.
 
 ### Asking for something
 
@@ -100,7 +100,7 @@ Type it, or press the microphone and say it. Speech is turned into text on this 
 | “Open example.org in Chrome” | Opens the website at once. Without a browser it takes your usual one |
 | “Search Google for red kettles” | Opens the results in your browser |
 | “Type buy milk” | Goes where the cursor is, or nowhere |
-| “Press Save”, “Scroll down” | Done at once, without a model |
+| “Press Save”, “Go to the tab Wikipedia”, “Scroll down” | Done at once, without a model |
 | “Open Notes, write a shopping list and save it” | A model works it out, one step at a time |
 | “What does this window say?” | A model reads the window and answers |
 | “Show me where Save is” | Points at it with a frame, and presses nothing |
@@ -113,7 +113,7 @@ With **Keep listening** you can go on talking, and answer its questions with “
 ### While it works
 
 - **Say more, or type it** and press **Say it**: “no, make it about coffee”. The change counts before the next step. It never answers an open question: that takes “yes”, “no” or the button.
-- **Use your mouse or keyboard**, and Pilot waits until you have not touched them for a moment. Then it looks again and goes on. (On a Mac. Switch it off under **Wait while I use the computer**.)
+- **Use your mouse or keyboard**, and Pilot waits until you have not touched them for a moment. Then it looks again and goes on. Right after you say yes to a step, it does that step at once. (On a Mac. Switch it off under **Wait while I use the computer**.)
 - **Press Esc twice** to stop it, in any app. (On a Mac.)
 - **Watch it:** the desktop app draws a red frame around what it is about to use, with a few words beside it. Under **Pace**, **Slow** leaves you time to follow.
 
