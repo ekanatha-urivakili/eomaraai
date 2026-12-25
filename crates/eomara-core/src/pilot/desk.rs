@@ -260,6 +260,10 @@ pub struct Real {
 const NONE: &str = "No window of an app is in front. Open the app that you need with open_app.";
 const WAIT: Duration = Duration::from_secs(2);
 
+/// What a Mac app is known not to do when it is asked over accessibility, though it says that it did.
+fn by_mouse(r: Role) -> bool {
+    cfg!(target_os = "macos") && r == Role::Tab
+}
 const RECORDING: &str = "Screen & System Audio Recording";
 /// Which of its two permissions a Mac still wants for this reason of `ready`: `accessibility` or `pictures`.
 pub fn missing(why: &str) -> &'static str {
@@ -658,6 +662,13 @@ impl Desk for Real {
         // press is a click in the middle of the element. Under Wayland nobody knows where that is.
         if cfg!(target_os = "linux")
             && std::env::var_os("WAYLAND_DISPLAY").is_none()
+            && e.bounds.is_some()
+            && xa11y::input_sim().is_ok_and(|i| i.mouse().click(&e).is_ok())
+        {
+            return Ok(());
+        }
+        // Firefox says yes to choosing a tab this way, and stays where it is.
+        if by_mouse(e.role)
             && e.bounds.is_some()
             && xa11y::input_sim().is_ok_and(|i| i.mouse().click(&e).is_ok())
         {
@@ -1143,6 +1154,11 @@ mod tests {
             "{second}"
         );
         assert_eq!(missing(&second), "pictures");
+    }
+    #[test]
+    fn a_tab_is_clicked_on_a_mac_and_a_button_is_not() {
+        assert_eq!(by_mouse(Role::Tab), cfg!(target_os = "macos"));
+        assert!(!by_mouse(Role::Button) && !by_mouse(Role::RadioButton));
     }
     #[test]
     fn a_start_entry_is_read_without_a_shell() {

@@ -100,7 +100,7 @@ Type it, or press the microphone and say it. Speech is turned into text on this 
 | “Open example.org in Chrome” | Opens the website at once. Without a browser it takes your usual one |
 | “Search Google for red kettles” | Opens the results in your browser |
 | “Type buy milk” | Goes where the cursor is, or nowhere |
-| “Press Save”, “Scroll down” | Done at once, without a model |
+| “Press Save”, “Go to the tab Wikipedia”, “Scroll down” | Done at once, without a model |
 | “Open Notes, write a shopping list and save it” | A model works it out, one step at a time |
 | “What does this window say?” | A model reads the window and answers |
 | “Show me where Save is” | Points at it with a frame, and presses nothing |

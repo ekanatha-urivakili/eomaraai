@@ -779,9 +779,21 @@ fn changes(old: &Seen, new: &Seen) -> String {
 }
 /// What the view says after a step that had no effect.
 const NOTHING: &str = "Nothing that can be read here changed.";
+/// The field for addresses of Firefox, Chrome and Safari. Small models take it for the search of the page.
+fn of_the_browser(name: &str) -> bool {
+    let n = plain(name);
+    [
+        "enter address",
+        "address and search bar",
+        "smart search field",
+    ]
+    .iter()
+    .any(|a| n.contains(a))
+}
 fn list(v: &Seen) -> String {
     let mut out = format!("App: {}\nWindow: {}\n", v.app, v.window);
     let (mut shown, mut last) = (0, String::new());
+    let browser = said::is_browser(&v.app);
     for (i, n) in v.nodes.iter().enumerate() {
         let line = if n.reads() {
             format!("- {}: {}", n.role, n.name)
@@ -789,6 +801,9 @@ fn list(v: &Seen) -> String {
             let mut l = format!("[{}] {} “{}”", i + 1, n.role, n.name);
             if !n.hint.is_empty() {
                 l.push_str(&format!(" ({})", n.hint));
+            }
+            if browser && n.writes() && of_the_browser(&n.name) {
+                l.push_str(" (address field of the browser, not of the page)");
             }
             if !n.value.is_empty() {
                 l.push_str(&format!(" = “{}”", n.value));
@@ -841,6 +856,8 @@ enum Wish {
     /// A website, and the browser if one was named.
     Site(String, Option<String>),
     Press(String),
+    /// A tab of a window, by its name or a part of it.
+    Tab(String),
     Type(String),
     Keys(String),
     Scroll(&'static str),
@@ -863,6 +880,20 @@ fn simple(goal: &str, spoken: bool) -> Option<Wish> {
     });
     if let Some(c) = SHOW.captures(goal).filter(|c| !MORE.is_match(&c[1])) {
         return Some(Wish::Point(c[1].trim_matches(['"', '“', '”']).to_string()));
+    }
+    static TAB: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^\W*(?:please\s+|can\s+you\s+|could\s+you\s+)*(?:go\s+(?:back\s+)?to|(?:switch|change)\s+to|show(?:\s+me)?|open|press|click(?:\s+on)?|tap(?:\s+on)?|select|choose)\s+(?:the\s+|my\s+)?(?:tab\s+(?:(?:named|called|with|of|for)\s+)?(.+?)|(.+?)\s+tab)(?:,?\s+please)?[\s.!?]*$").expect("pattern")
+    });
+    // “The next tab” and “the tab key” are no names of tabs.
+    static NO_TAB: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:key|button|bar|a|an|new|next|previous|other|another|this|that|first|second|third|last)\b").expect("pattern")
+    });
+    if let Some(c) = TAB.captures(goal)
+        && let Some(name) = c.get(1).or(c.get(2))
+        && !NO_TAB.is_match(&plain(name.as_str()))
+    {
+        let name = name.as_str().trim().trim_matches(['"', '“', '”']);
+        return Some(Wish::Tab(name.to_string()));
     }
     let c = FORM.captures(goal)?;
     let verb = c[1].to_lowercase();
@@ -911,16 +942,55 @@ fn simple(goal: &str, spoken: bool) -> Option<Wish> {
             }
         }
         "press" | "click" | "tap" => {
-            let r = trimmed(&["please", "button", "key", "link", "tab"]);
-            Some(if verb == "press" && rules::combo(&r).is_ok() {
-                Wish::Keys(r)
+            // The tab key has the name of a part of a window, so keys come first.
+            let key = trimmed(&["please", "button", "key"]);
+            Some(if verb == "press" && rules::combo(&key).is_ok() {
+                Wish::Keys(key)
             } else {
-                Wish::Press(r)
+                Wish::Press(trimmed(&["please", "button", "key", "link", "tab"]))
             })
         }
         _ => Some(Wish::Open(trimmed(&["please", "app"]))),
     }
     .filter(|w| !matches!(w, Wish::Open(t) | Wish::Press(t) if t.is_empty()))
+}
+
+/// The one tab that is meant: by its whole name, or by a part of it that no other tab has.
+fn tab(nodes: &[Node], name: &str) -> Option<usize> {
+    let want = plain(name);
+    let one = |fits: &dyn Fn(&str) -> bool| {
+        let mut l = nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.role == "tab" && n.enabled && fits(&plain(&n.name)));
+        match (l.next(), l.next()) {
+            (Some((i, _)), None) => Some(i),
+            _ => None,
+        }
+    };
+    one(&|n| n == want).or_else(|| {
+        (want.chars().count() > 2)
+            .then(|| one(&|n| n.contains(&want)))
+            .flatten()
+    })
+}
+/// Whether the request is about what is open now, and not about a website somewhere.
+fn about_this(goal: &str) -> bool {
+    static THIS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:(?:this|that|the|current|open)\s+(?:web\s*)?(?:site|page|tab|window)|here)\b")
+            .expect("pattern")
+    });
+    THIS.is_match(goal)
+}
+/// The answer of the model, after what the person refused. Small models say that a step worked although it was never done.
+fn with_refusals(refused: &[String], answer: &str) -> String {
+    if refused.is_empty() {
+        return answer.into();
+    }
+    format!(
+        "Not done, because you said no: {}.\n\n{answer}",
+        refused.join("; ")
+    )
 }
 
 // ---- the work ----
@@ -943,8 +1013,10 @@ struct Session<'a> {
     /// The screen held text that reads like orders to a model.
     wary: bool,
     cloud: bool,
-    /// The person said no to a step. Then nothing pushes the model to go on.
-    refused: bool,
+    /// What the person said no to. Then nothing pushes the model to go on.
+    refused: Vec<String>,
+    /// The window that a step was planned for, when the model has not looked yet.
+    planned: Option<Seen>,
     /// The window before the step that is being done.
     before: Option<Seen>,
     /// What was really done, in words of the engine.
@@ -1237,6 +1309,9 @@ impl Session<'_> {
                 .await?
                 .ok_or_else(|| No::Told(no_browser(named.as_deref())))?;
             let verdict = rules::site(&url, &self.asked);
+            if self.seq == 1 && matches!(verdict, Verdict::Ask(_)) && about_this(&self.asked) {
+                return Err(No::Told("The person means what is open now, and did not name this address. Look at the window first.".into()));
+            }
             let args =
                 json!({ "address": url, "target": { "app": app, "site": said::short(&url) } });
             return Ok((Act::Site(app, url), verdict, args));
@@ -1260,6 +1335,8 @@ impl Session<'_> {
         if let Some(why) = rules::closed(&seen.app, &seen.window) {
             return Err(No::Told(why));
         }
+        // A key or a menu needs no number from a view, so the person is not asked about something that is then refused.
+        self.planned = self.view.is_none().then(|| seen.clone());
         let mut target = json!({ "app": seen.app, "window": seen.window });
         let mut of = |n: &Node| {
             target["role"] = json!(n.role);
@@ -1549,7 +1626,9 @@ impl Session<'_> {
                 }
                 Some(false) => {
                     save(&args, &digest, "rejected", Some("The person said no."))?;
-                    self.refused = true;
+                    if !self.refused.contains(&words) {
+                        self.refused.push(words.clone());
+                    }
                     agents::set(app, &task.id, "thinking");
                     return Ok("Error: The person refused this action. Do not try it again. Find another way, or answer with what you know.".into());
                 }
@@ -1742,10 +1821,12 @@ impl Session<'_> {
             act => {
                 let old = self
                     .view
-                    .clone()
+                    .take()
+                    .map(|v| v.seen)
+                    .or(self.planned.take())
                     .ok_or_else(|| No::Told("Look at the window first.".into()))?;
-                let pid = old.seen.pid;
-                self.before = Some(old.seen.clone());
+                let pid = old.pid;
+                self.before = Some(old.clone());
                 // The page with the question was in front a moment ago.
                 self.on(move |d| d.front(pid)).await?;
                 // From here on the window may change, so the numbers of the model count no more.
@@ -1761,7 +1842,7 @@ impl Session<'_> {
                         "The window now holds text that reads like orders to an AI, so nothing was done. Every step asks the person from now on.".into(),
                     ));
                 }
-                let same = |i: usize| again(&old.seen, &now, i).map_err(No::Told);
+                let same = |i: usize| again(&old, &now, i).map_err(No::Told);
                 match act {
                     Act::Press(i, how) => {
                         let i = same(i)?;
@@ -1776,7 +1857,7 @@ impl Session<'_> {
                         self.on(move |d| d.drag(i, j)).await?;
                     }
                     Act::Menu(path) => {
-                        if now.app != old.seen.app || now.window != old.seen.window {
+                        if now.app != old.app || now.window != old.window {
                             return Err(No::Told(
                                 "Another window came to the front. Look again.".into(),
                             ));
@@ -1785,7 +1866,7 @@ impl Session<'_> {
                     }
                     Act::At(x, y, was) => {
                         let is = self.on(move |d| d.picture(pid)).await?;
-                        if now.window != old.seen.window || was.differs(&is, x, y) > 12 {
+                        if now.window != old.window || was.differs(&is, x, y) > 12 {
                             return Err(No::Told(
                                 "The window looks different at this place now, so nothing was pressed. Look again.".into(),
                             ));
@@ -1793,8 +1874,8 @@ impl Session<'_> {
                         self.on(move |d| d.click_at(x, y)).await?;
                     }
                     Act::Here(text) => {
-                        if now.app != old.seen.app
-                            || now.window != old.seen.window
+                        if now.app != old.app
+                            || now.window != old.window
                             || now.nodes.iter().any(|n| n.password && n.focused)
                         {
                             return Err(No::Told(
@@ -1813,7 +1894,7 @@ impl Session<'_> {
                     }
                     Act::Key(k) => {
                         // Keys go to whatever has the cursor, so the app and window have to match and focus must not be on a password field.
-                        if now.app != old.seen.app || now.window != old.seen.window {
+                        if now.app != old.app || now.window != old.window {
                             return Err(No::Told(
                                 "Another window came to the front. Look again.".into(),
                             ));
@@ -1966,7 +2047,8 @@ async fn work(app: &S, task: Task, c: Choice, desk: Arc<dyn Desk>) -> Result<Str
         allowed: HashSet::new(),
         wary: task.wary,
         cloud: false,
-        refused: false,
+        refused: vec![],
+        planned: None,
         before: None,
         done: vec![],
         only_opens: false,
@@ -2198,6 +2280,10 @@ async fn without_model(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
                 })
                 .map(|h| h.0)
                 .collect();
+            let hits = match &w {
+                Wish::Tab(name) => tab(&seen.nodes, name).into_iter().collect(),
+                _ => hits,
+            };
             // More than one, or none: a model has to look at the whole window.
             let [i] = hits[..] else {
                 return Ok(None);
@@ -2232,6 +2318,13 @@ async fn without_model(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
             return Ok(Some("It is open, and this page of Eomara AI is in front there. Say which website to open, such as “open example.org”. To let Pilot work in this browser, keep this page in another browser or use the desktop app.".into()));
         }
         return Err(Halt(e));
+    }
+    // Scrolling at the end of a page changes nothing, and that is no fault.
+    if tool != "scroll" && x.picture.is_none() && r.contains(NOTHING) {
+        return Ok(Some(format!(
+            "{}. Nothing changed that Pilot can read in this window, so please check whether it worked.",
+            x.done.last().map_or("Done", |d| d.as_str())
+        )));
     }
     Ok(Some("Done.".into()))
 }
@@ -2405,7 +2498,12 @@ async fn with_model(
             let stuck = messages
                 .last()
                 .is_some_and(|m| m.role == "tool" && !m.content.contains("<untrusted_data"));
-            if !t.is_empty() && !checked && !last && !x.refused && (x.done.len() > 1 || stuck) {
+            if !t.is_empty()
+                && !checked
+                && !last
+                && x.refused.is_empty()
+                && (x.done.len() > 1 || stuck)
+            {
                 checked = true;
                 let did = clip(&guard::redact(&x.done.join("\n- ")).0, 2000);
                 let did = wrap_untrusted("completed steps", &format!("- {did}"));
@@ -2416,7 +2514,7 @@ async fn with_model(
             if !t.is_empty() {
                 let new = app.pilot.now.finish();
                 if new.is_empty() || last {
-                    return Ok(t.into());
+                    return Ok(with_refusals(&x.refused, t));
                 }
                 x.heard(&new)?;
                 checked = false;
@@ -2598,6 +2696,17 @@ mod tests {
         y("Could you switch to Mail please", Wish::Open("Mail".into()));
         y("press the Save button", Wish::Press("Save".into()));
         y("Click on Save.", Wish::Press("Save".into()));
+        y("Go to the tab Wikipedia.", Wish::Tab("Wikipedia".into()));
+        y(
+            "switch to the Example Domain tab please",
+            Wish::Tab("Example Domain".into()),
+        );
+        y(
+            "Press the Terms, and conditions tab",
+            Wish::Tab("Terms, and conditions".into()),
+        );
+        y("press tab", Wish::Keys("tab".into()));
+        y("press the tab key", Wish::Keys("tab".into()));
         y("press enter", Wish::Keys("enter".into()));
         y("Press command S.", Wish::Keys("command S".into()));
         y("Scroll down a bit.", Wish::Scroll("down"));
@@ -2621,6 +2730,64 @@ mod tests {
             simple("type Full stop.", false),
             Some(Wish::Type("Full stop.".into()))
         );
+    }
+    #[test]
+    fn a_tab_is_found_by_a_part_of_its_name_that_only_it_has() {
+        let n = |role: &str, name: &str| Node {
+            role: role.into(),
+            name: name.into(),
+            enabled: true,
+            ..Default::default()
+        };
+        let l = [
+            n("tab", "Wikipedia, the free encyclopedia"),
+            n("tab", "Example Domain"),
+            n("tab", "Example Mail"),
+            n("link", "Wikipedia"),
+        ];
+        assert_eq!(tab(&l, "wikipedia"), Some(0));
+        assert_eq!(tab(&l, "Example Domain"), Some(1));
+        for t in ["example", "News", "e", ""] {
+            assert_eq!(tab(&l, t), None, "{t}");
+        }
+    }
+    #[test]
+    fn what_is_open_now_is_told_from_a_website_somewhere() {
+        for t in [
+            "Search this website for tea",
+            "find tea on the page",
+            "What is new here?",
+        ] {
+            assert!(about_this(t), "{t}");
+        }
+        for t in ["Book a table in Leeds", "open YouTube"] {
+            assert!(!about_this(t), "{t}");
+        }
+    }
+    #[test]
+    fn the_address_field_is_told_from_the_search_of_a_page() {
+        let field = |name: &str| Node {
+            role: "text field".into(),
+            name: name.into(),
+            enabled: true,
+            ..Default::default()
+        };
+        let mut v = Seen {
+            app: "Firefox".into(),
+            nodes: vec![
+                field("Search with Google or enter address"),
+                field("Search Wikipedia"),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            list(&v).matches("not of the page").count(),
+            1,
+            "{}",
+            list(&v)
+        );
+        v.app = "Notes".into();
+        assert!(!list(&v).contains("not of the page"));
     }
     #[test]
     fn stop_is_understood() {

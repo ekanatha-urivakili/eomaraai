@@ -6284,6 +6284,73 @@ async fn pilot_refuses_secrets_and_looks_again_before_it_acts() {
     }
 }
 #[tokio::test]
+async fn what_the_trial_in_real_apps_found_stays_repaired() {
+    let t = T::new().await;
+    t.pilot(json!({ "mode": "ask", "apps": ["Browser"] })).await;
+    let practice = t.app.pilot.practice();
+    practice.show("Notes");
+    // A key without a look before it: one question, and then it is done.
+    t.replies([
+        call("press_key", json!({ "keys": "cmd+s" })),
+        json!({ "content": "It is saved." }),
+    ]);
+    let p = t.told_pilot(json!({ "goal": "Save it" })).await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(practice.log(), ["key cmd+s"], "{r}");
+    assert_eq!(r["steps"].as_array().unwrap().len(), 1, "{r}");
+    // What the person refused is named, whatever the model says about it.
+    t.replies([
+        call("press_key", json!({ "keys": "enter" })),
+        json!({ "content": "I pressed enter successfully." }),
+    ]);
+    let p = t.told_pilot(json!({ "goal": "Send it off" })).await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    t.says_to(&p, &r, json!({ "approved": false })).await;
+    let r = t.reaches(&p, "done").await;
+    let said = r["final_answer"].as_str().unwrap();
+    assert!(
+        said.starts_with("Not done, because you said no: Presses the key enter in Notes."),
+        "{said}"
+    );
+    assert_eq!(practice.log().len(), 1);
+    // A tab needs no model, and a press without an effect is not called done.
+    practice.tabs(&["Wikipedia, the free encyclopedia", "Example Domain"]);
+    practice.show("Browser");
+    let p = t
+        .told_pilot(json!({ "goal": "Go to the tab Wikipedia" }))
+        .await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(r["final_answer"], "Done.", "{r}");
+    let p = t
+        .told_pilot(json!({ "goal": "Press the Wikipedia tab" }))
+        .await;
+    let r = t.reaches(&p, "done").await;
+    assert!(
+        r["final_answer"]
+            .as_str()
+            .unwrap()
+            .contains("Nothing changed that Pilot can read"),
+        "{r}"
+    );
+    // “This website” is the one that is open, so no address is made up before a look.
+    t.replies([
+        call(
+            "open_site",
+            json!({ "address": "https://example.net/made-up" }),
+        ),
+        json!({ "content": "I could not find it." }),
+        json!({ "content": "I could not find it." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Search this website for Ada Lovelace" }))
+        .await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(r["steps"][0]["decision"], "denied", "{r}");
+    assert!(!practice.log().join(" ").contains("made-up"));
+}
+#[tokio::test]
 async fn typed_words_go_to_the_cursor_or_nowhere() {
     let t = T::new().await;
     t.pilot(json!({ "mode": "auto", "apps": ["Mail", "Notes"] }))

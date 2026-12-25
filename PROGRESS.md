@@ -209,7 +209,7 @@ Branch `feat/pilot-settings-everywhere`, on top of `feat/pilot-opens-apps-and-we
 - [x] Command line: `eomara pilot set`, and `/pilot on|off|stop|set` in `eomara chat`. `eomara pilot on` keeps how much it asks, where it used to go back to “each step”
 - [x] Desktop: Open Pilot, Stop Pilot and Turn off Pilot in the menu bar
 - [ ] Pressing the menu in the real desktop app
-- [ ] Phase 0: working inside real apps on macOS. It needs the permission for accessibility
+- [x] Phase 0: working inside real apps on macOS, tried in TextEdit and Firefox. What is left stands at the end
 
 ## Sixteenth part: Pilot next to Skydive, phases 2 to 6
 
@@ -221,7 +221,7 @@ Branch `feat/pilot-steer-see-speed`, from `main`. The owner asked for all phases
 - [x] Phase 5: a frame of the desktop app around what is used next, “show me where”
 - [x] Phase 6: pictures of windows that say nothing about themselves, off at first, each step with a press
 - [x] Found with the real `gemma4:12b`: it pressed “New note” until it was stopped. A step that changed nothing is now refused once, and the practice app says that the note is open. With pictures it pressed on after it was done, until the request and the steps stood beside each new picture
-- [ ] Phase 0, and with it real menus, a real Esc key, a real mouse during a task and a picture of a real window
+- [ ] Of phase 0: a real Esc key, a real mouse during a task and a picture of a real window
 - [ ] `eomara pilot listen` with a real microphone
 - [ ] Waiting for the person and Esc on Windows and Linux
 
@@ -236,4 +236,5 @@ Branch `feat/desktop-updates`, from `main`. The owner asked for the newest insta
 - [x] Pilot: a button to the permission of macOS, and what to do after an update
 - [ ] After the merge and a passing build of `main`: push the tag 1.1.0 (`docs/STATUS.md`, “A new release”). Only then do the links in the README give the new version
 - [x] Phase 0, first find: on macOS 26 and later Pilot needs a second permission, to record the screen, and blamed accessibility for it (`pilot/desk.rs`, `denied`)
-- [ ] Phase 0, the trial itself, after the owner has given the second permission. A new build of the app loses both, so try with the installed one before replacing it
+- [x] Phase 0, the trial in TextEdit and Firefox, and the repairs: tabs are clicked, refused steps are named by the engine, a key asks once, no invented address for “this website” (`what_the_trial_in_real_apps_found_stays_repaired`)
+- [ ] The repairs again in a real Firefox: “Go to the tab …”, and a search in the field of a page. The new build needs both permissions of macOS again

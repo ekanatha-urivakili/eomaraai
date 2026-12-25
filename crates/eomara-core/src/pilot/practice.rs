@@ -19,6 +19,8 @@ struct State {
     /// The website that is open in the pretend browser, and what was written into its search field.
     site: String,
     search: String,
+    /// The names of the tabs of the pretend browser, for the tests.
+    tabs: Vec<String>,
     /// The place in `nodes` that has the keyboard.
     focus: Option<usize>,
     /// Everything that was done, for the tests.
@@ -116,6 +118,9 @@ impl State {
             ],
             _ => vec![node("button", "Reload", "")],
         };
+        if said::is_browser(app) {
+            l.extend(self.tabs.iter().map(|t| node("tab", t, "")));
+        }
         if !self.said.is_empty() {
             l.push(node("status", &self.said, ""));
         }
@@ -169,6 +174,9 @@ impl Practice {
     }
     pub fn hold_esc(&self, down: bool) {
         self.state.lock().unwrap().esc = down;
+    }
+    pub fn tabs(&self, names: &[&str]) {
+        self.state.lock().unwrap().tabs = names.iter().map(|n| n.to_string()).collect();
     }
     pub fn repaint(&self) {
         self.state.lock().unwrap().shade ^= 90;
@@ -275,6 +283,7 @@ impl Desk for Practice {
             "Save" => s.said = "The note is saved.".into(),
             "Send" => s.said = "The mail is sent.".into(),
             "Find" => s.said = format!("3 pretend results for “{}”.", s.search),
+            _ if n.role == "tab" => s.site = n.name.clone(),
             _ => {}
         }
         if n.writes() {
