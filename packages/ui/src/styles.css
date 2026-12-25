@@ -577,3 +577,20 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .bars { display: grid; gap: 8px; } .bars li { display: grid; grid-template-columns: minmax(80px, 30%) minmax(40px, 1fr) minmax(90px, auto); align-items: center; gap: 10px; font-size: .9rem; } .bars li > span:first-child { overflow-wrap: anywhere; } .bars small { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .bar { height: 8px; border-radius: 4px; background: var(--hover); overflow: hidden; } .bar i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
 .stages { margin: 0; padding: 0; list-style: none; display: flex; gap: 6px; font-size: .84rem; } .stages li { flex: 1; padding: 5px 10px; border-radius: 9px; background: var(--hover); color: var(--muted); display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 550; } .stages li.on { background: var(--badge-bg); color: var(--badge-ink); } .stages li.done { color: var(--ok); }
+
+/* ---- Knowledge and Pilot ---- */
+.cite { min-width: 20px; height: 20px; margin: 0 1px; padding: 0 5px; border: 0; border-radius: 7px; background: var(--badge-bg); color: var(--badge-ink); font-size: .74rem; font-weight: 650; line-height: 20px; vertical-align: 2px; }
+.sources { margin-top: 10px; display: grid; gap: 10px; font-size: .9rem; } .sources summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 36px; cursor: pointer; color: var(--muted); }
+.sources ol { margin: 4px 0 8px; padding-left: 28px; } .sources ul { margin: 0; padding-left: 18px; list-style: disc; } .sources-none { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.passage { max-height: 46dvh; margin: 0; padding: 12px; overflow: auto; border-radius: 12px; background: var(--code); font: .88rem/1.55 var(--ff); white-space: pre-wrap; overflow-wrap: anywhere; }
+.knows { display: flex; align-items: center; gap: 8px; margin: 0; padding: 4px 8px 6px; color: var(--muted); } .knows span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .knows b { color: var(--text); }
+.knows button, .app-chip button { width: 28px; height: 28px; margin: -4px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: inherit; display: inline-grid; place-items: center; flex: none; }
+.knows-menu .pop-btn { width: 44px; justify-content: center; } .knows-menu.on .pop-btn .ic { color: var(--accent); } .knows-menu .pop { left: 0; right: auto; }
+.knowledge .group, .pilot .group { margin: 0; background: var(--hover); } .knowledge summary, .pilot summary { cursor: pointer; min-height: 32px; }
+.ticks { display: grid; gap: 10px; } .ticks li { display: flex; gap: 10px; } .ticks .ic { margin-top: 5px; color: var(--ok); }
+.talk { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; font-weight: 600; } .talk span[role="status"] { flex: 1; min-width: 150px; }
+.talk-btn { width: 72px; height: 72px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; flex: none; } .talk-btn .ic { width: 30px; height: 30px; } .talk-btn:disabled { opacity: .5; }
+.talk-btn.recording { animation: hearing 1.6s ease-out infinite; } @keyframes hearing { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } to { box-shadow: 0 0 0 18px transparent; } }
+.app-chip { display: inline-flex; align-items: center; gap: 8px; } .pilot .chip.warn { justify-self: start; align-self: flex-start; }
+@media (prefers-reduced-motion: reduce) { .talk-btn.recording { animation: none; box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 35%, transparent); } }
+html[data-motion="reduced"] .talk-btn.recording { animation: none; }

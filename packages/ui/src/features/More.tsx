@@ -21,12 +21,14 @@ export function More() {
       </div>
       <div className="group">
         <button className="cell" type="button" onClick={() => navigate('/app/dot')}><Icon name="dot" /><span className="cell-main"><b>Dot</b><small>Notes to yourself, and from the app</small></span>{unread > 0 && <b className="badge">{unread}</b>}<Icon name="chevron-r" size="sm" /></button>
+        <Go page="knowledge" icon="book" label="Knowledge" hint="Answers from your own documents, with their sources" />
+        <Go page="pilot" icon="mic" label="Pilot" hint="Say what to do, and it operates the apps of your computer" />
         <Go page="code" icon="check" label="Code review" hint="Review git changes, apply fixes, and undo changes of agents" />
         <Go page="github" icon="branch" label="GitHub" hint="Repositories for a time you choose, pull requests, and tests" />
         <Go page="work" icon="folder" label="Project" hint="Changes to commit, files, and a terminal" />
         <Go page="planned" icon="refresh" label="Planned tasks" hint="Agents that start at a time you choose" />
         <Go page="jobs" icon="work" label="Jobs" hint="Search job boards every day, by your rules" />
-        <Go page="guide" icon="book" label="Guide &amp; FAQs" hint="Every feature, Ollama / OpenAI / Claude setup, and examples" />
+        <Go page="guide" icon="bulb" label="Guide &amp; FAQs" hint="Every feature, Ollama / OpenAI / Claude setup, and examples" />
       </div>
       <Install />
       <h2>Appearance</h2>

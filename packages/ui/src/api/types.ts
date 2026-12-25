@@ -11,7 +11,7 @@ export interface PasskeyOptions { ticket: string; challenge: string; rp_id: stri
 
 export interface Conversation {
   id: string; title: string; archived: boolean; active_branch_id?: string; project_id?: string;
-  created_at: string; updated_at: string; pinned_at: string | null; generating: boolean;
+  created_at: string; updated_at: string; pinned_at: string | null; generating: boolean; knowledge_id?: string;
 }
 
 /** text is there only in a temporary chat, which keeps its documents in the page. */
@@ -21,7 +21,26 @@ export interface Message {
   id: string; role: string; content: string; thinking?: string; model?: string; status: string;
   feedback?: number; output_tokens?: number; total_ms?: number; created_at: string;
   siblings?: string[]; files?: FileRef[]; intent?: string; effort?: string; // the level that was really used
+  sources?: Sources;
 }
+
+/** A piece of a document that an answer stands on. n: its number in the answer. orders: it reads like orders to a model. */
+export interface Passage { n: number; source_id: string; name: string; place: string; heading?: string; text: string; orders: boolean; used?: boolean }
+/** What was found in a collection for a question, and how the answer compares with it. */
+export interface Sources {
+  id: string; name: string; strict: boolean; state: 'found' | 'nothing'; question?: string; passages: Passage[];
+  sent?: number; whole?: number; not_sent?: number; // characters
+  check?: { checked: number; covered: number; open: { text: string; state: 'missing' | 'partly'; why: string }[] };
+}
+export interface Collection {
+  id: string; name: string; strict: boolean; cloud_allowed: boolean; documents: number; pieces: number; with_meaning: number; updated_at: string;
+  job?: { stage: string; done: number; total: number } | null; left_out?: { name: string; why: string }[];
+  sources?: { id: string; name: string; chars: number; cut: boolean; pieces: number }[];
+  folders?: { id: string; name: string; path: string; documents: number; over: boolean; cloud_allowed: boolean }[];
+}
+
+/** What the owner chose for Pilot. ready: whether the system lets it see and use the windows. */
+export interface PilotState { on: boolean; practice: boolean; mode: 'ask' | 'auto'; cloud: boolean; apps: string[]; ready: boolean; why: string | null; running: string | null; steps: number }
 
 export interface Thread { messages: Message[]; revision: number; generation_id?: string }
 
@@ -51,6 +70,7 @@ export interface AgentStep {
 export interface PendingApproval {
   step_id: string; tool: string; args: Record<string, unknown>; action_digest: string; reason: string; diff?: string;
   taint_forced: boolean; expires_at: string;
+  says?: string; risky?: boolean; by_voice?: boolean; new_app?: string | null; // of Pilot. by_voice: a spoken yes is enough
 }
 
 export interface AgentRun {
@@ -60,7 +80,7 @@ export interface AgentRun {
   pending_approval?: PendingApproval; steps: AgentStep[];
   mode: AgentMode; parent_id?: string; worktree?: string; branch?: string; brought_at?: string;
   step_budget?: number; web?: boolean; // web: it may ask to open web pages
-  effort?: string; workflow?: boolean; stage?: string; // workflow: planned and checked by other agents. stage: planning, working or checking
+  effort?: string; workflow?: boolean; stage?: string; saved_tokens?: number; // workflow: planned and checked by other agents. stage: planning, working or checking
 }
 /** ask: every change waits. edits: file edits are written at once. plan: only a plan. auto: autonomous edits and sandboxed commands. turbo: fastest autonomous execution. */
 export type AgentMode = 'ask' | 'edits' | 'plan' | 'auto' | 'turbo';

@@ -1,6 +1,6 @@
 import { messageOf, readReply } from '../api/client';
 import type { Message } from '../api/types';
-import { encodeWav, parts, RATE, spoken } from '../lib/speech';
+import { encodeWav, parts, Quiet, RATE, spoken, withoutMarks } from '../lib/speech';
 import { app, beforeLeaving, refreshModels, toast } from './app';
 import { afterReply, chat } from './chat';
 import { createStore } from './store';
@@ -18,6 +18,14 @@ export function stopSpeaking(): void {
   voice.set({ speaking: '' });
   if ('speechSynthesis' in window) speechSynthesis.cancel();
 }
+/** Says something, and is ready when it was said. Without a voice on this device it is ready at once. */
+export const say = (content: string) => new Promise<void>((done) => {
+  if (!localVoices().length) { done(); return; }
+  const id = 'say' + Date.now();
+  speak(id, content);
+  // Some browsers forget to tell the end, and stopping it does not always count as one.
+  const t = setInterval(() => { if (voice.get().speaking !== id) { clearInterval(t); done(); } }, 120);
+});
 export function speak(id: string, content: string): void {
   const again = voice.get().speaking === id;
   stopSpeaking();
@@ -45,7 +53,7 @@ export const askedByVoice = () => { asked = true; };
 afterReply((reply: Message) => {
   const wanted = asked && app.get().voice.read_replies;
   asked = false;
-  if (wanted && !document.hidden) speak(reply.id, reply.content);
+  if (wanted && !document.hidden) speak(reply.id, reply.sources ? withoutMarks(reply.content) : reply.content);
 });
 
 // ---- Dictation ----
@@ -61,8 +69,8 @@ export function cancelDictation(): void {
 }
 beforeLeaving(() => { asked = false; stopSpeaking(); cancelDictation(); });
 
-/** Starts to listen, or ends it. take gets the words, unless there are none. */
-export async function dictate(take: (words: string) => void): Promise<void> {
+/** Starts to listen, or ends it. take gets the words, unless there are none. pause: it ends by itself after somebody spoke. none: nobody said anything. */
+export async function dictate(take: (words: string) => void, hands: { pause?: boolean; none?(): void } = {}): Promise<void> {
   if (voice.get().mic === 'recording') { recording?.stop(false); return; }
   if (voice.get().mic !== 'idle') return;
   const mine = ++turn;
@@ -79,12 +87,29 @@ export async function dictate(take: (words: string) => void): Promise<void> {
     quit(name === 'NotAllowedError' ? 'The microphone is blocked. Allow it for this address in the browser, and in the settings of this device.' : name === 'NotFoundError' ? 'No microphone was found.' : 'The microphone could not start.');
     return;
   }
-  const release = () => stream.getTracks().forEach((track) => track.stop());
+  let ears: AudioContext | null = null;
+  const release = () => { stream.getTracks().forEach((track) => track.stop()); void ears?.close(); ears = null; };
   if (mine !== turn) { release(); return; }
   const recorder = new MediaRecorder(stream);
   const chunks: Blob[] = [];
   const since = Date.now();
   const stop = (cancel: boolean) => { if (cancel) chunks.length = 0; if (recorder.state !== 'inactive') recorder.stop(); };
+  let level = () => 0;
+  let quiet: Quiet | null = null;
+  if (hands.pause) {
+    ears = new AudioContext();
+    const meter = ears.createAnalyser();
+    meter.fftSize = 1024;
+    ears.createMediaStreamSource(stream).connect(meter);
+    const now = new Float32Array(meter.fftSize);
+    level = () => { meter.getFloatTimeDomainData(now); return Math.sqrt(now.reduce((sum, v) => sum + v * v, 0) / now.length); };
+    quiet = new Quiet();
+  }
+  const listen = quiet && setInterval(() => {
+    const what = quiet!.hear(level(), Date.now() - since);
+    if (what === 'ended') stop(false);
+    if (what === 'nobody') { stop(true); if (mine === turn) { turn++; voice.set({ mic: 'idle', seconds: 0 }); hands.none?.(); } }
+  }, 60);
   const timer = setInterval(() => {
     voice.set({ seconds: Math.floor((Date.now() - since) / 1000) });
     if (Date.now() - since > MOST_MS) stop(false);
@@ -92,16 +117,17 @@ export async function dictate(take: (words: string) => void): Promise<void> {
   recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   recorder.onstop = () => {
     clearInterval(timer);
+    if (listen) clearInterval(listen);
     release();
     recording = null;
-    if (mine === turn) void transcribe(new Blob(chunks, { type: recorder.mimeType }), mine, take);
+    if (mine === turn) void transcribe(new Blob(chunks, { type: recorder.mimeType }), mine, take, hands.none);
   };
   recording = { stop };
   recorder.start();
   voice.set({ mic: 'recording' });
 }
 
-async function transcribe(blob: Blob, mine: number, take: (words: string) => void): Promise<void> {
+async function transcribe(blob: Blob, mine: number, take: (words: string) => void, none?: () => void): Promise<void> {
   voice.set({ mic: 'busy' });
   let words = '';
   let problem = '';
@@ -115,7 +141,7 @@ async function transcribe(blob: Blob, mine: number, take: (words: string) => voi
   } catch (err) { problem = messageOf(err); }
   if (mine !== turn) return;
   voice.set({ mic: 'idle', seconds: 0 });
-  if (problem) toast(problem); else take(words);
+  if (!problem) take(words); else if (none) none(); else toast(problem);
 }
 
 async function toWav(blob: Blob): Promise<{ wav: ArrayBuffer; silent: boolean }> {

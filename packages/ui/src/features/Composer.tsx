@@ -5,6 +5,7 @@ import { attach, chat, detach, send, stopReply } from '../state/chat';
 import { useStore } from '../state/store';
 import { insertAt } from '../lib/speech';
 import { askedByVoice, cancelDictation, dictate, voice } from '../state/voice';
+import { KnowledgeMenu, KnowledgeNote } from './KnowledgeMenu';
 import { ModelMenu } from './ModelMenu';
 
 const MEDIA = [
@@ -13,6 +14,7 @@ const MEDIA = [
   { id: 'generate-gifs', hint: 'Up to three looping GIFs' },
   { id: 'remix-images', hint: 'A new set from pictures or a link, in another theme' },
   { id: 'generate-video', hint: 'A 5 second portrait clip' },
+  { id: 'pilot', hint: 'Let Pilot do something in an app of this computer' },
 ];
 
 export function Composer({ onSend }: { onSend(): void }) {
@@ -93,12 +95,14 @@ export function Composer({ onSend }: { onSend(): void }) {
           <button type="button" aria-label={'Remove ' + a.name} onClick={() => detach(a.key)}><Icon name="x" size="xs" /></button>
         </li>
       ))}</ul>}
+      <KnowledgeNote />
       <textarea ref={box} rows={1} value={draft} placeholder="Ask Eomara AI" aria-label="Message" enterKeyHint="enter" onChange={(e) => change(e.target.value)} onKeyDown={onKeyDown}
         onBlur={() => setClosed(true)} onFocus={() => setClosed(false)} onPaste={(e) => take(e, e.clipboardData.files)}
         role="combobox" aria-expanded={commands.length > 0} aria-controls={commands.length ? 'commands' : undefined} aria-autocomplete="list" aria-activedescendant={commands.length ? 'command-' + at : undefined} />
       <div className="composer-row">
         <input ref={picker} type="file" multiple hidden accept="image/*,.pdf,.doc,.docx,.txt,.md,.csv,.json,.yaml,.yml,.xml,.log,text/*" onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
         <button className="icon-btn attach" type="button" aria-label="Attach pictures or documents" onClick={() => picker.current?.click()}><Icon name="plus" /></button>
+        <KnowledgeMenu />
         <span className="grow" />
         <ModelMenu />
         <Mic onPress={hear} />

@@ -49,3 +49,23 @@ export function parts(text: string, most = 220): string[] {
   }
   return out;
 }
+
+/** The marks of sources, such as [1], are for the eyes. */
+export const withoutMarks = (text: string) => text.replace(/\s?\[\d{1,2}(?:\s*[,;]\s*\d{1,2})*\](?!\()/g, '');
+
+/** Notices when somebody has finished speaking. How loud a room is differs, so it compares with the quietest it heard. */
+export class Quiet {
+  private floor = 1;
+  private spoke = 0; // how long somebody was loud
+  private last = 0; // when that was
+  private before = 0;
+  constructor(private readonly pause = 1300, private readonly most = 9000) {}
+  hear(level: number, ms: number): 'ended' | 'nobody' | '' {
+    const step = ms - this.before;
+    this.before = ms;
+    if (ms > 150) this.floor = Math.min(this.floor, Math.max(level, 0.0015)); // a microphone starts with silence
+    if (level > Math.max(this.floor * 3.5, 0.008)) { this.spoke += step; this.last = ms; }
+    if (this.spoke > 160) return ms - this.last > this.pause ? 'ended' : '';
+    return ms > this.most ? 'nobody' : '';
+  }
+}

@@ -1,6 +1,6 @@
-import type { Fit } from './types';
+import type { Fit, Sources } from './types';
 
-export interface Reply { text: string; thinking: string; error: string; fit: Fit | null; savedId: string; running: boolean; document: boolean; step: Step | null }
+export interface Reply { text: string; thinking: string; error: string; fit: Fit | null; savedId: string; running: boolean; document: boolean; step: Step | null; sources: Sources | null; searching: boolean }
 /** Which part of a long document is being written. */
 export interface Step { label: string; at: number; of: number }
 export type Outcome = 'done' | 'cancelled' | 'error' | 'lost';
@@ -8,7 +8,7 @@ export interface StreamHandlers { change(reply: Reply): void; end(outcome: Outco
 
 /** Follows a reply. The browser reconnects by itself and names the last event it got. */
 export function followStream(url: string, on: StreamHandlers, open: (url: string) => EventSource = (u) => new EventSource(u)): () => void {
-  const reply: Reply = { text: '', thinking: '', error: '', fit: null, savedId: '', running: false, document: false, step: null };
+  const reply: Reply = { text: '', thinking: '', error: '', fit: null, savedId: '', running: false, document: false, step: null, sources: null, searching: false };
   const source = open(url);
   let live = true;
   const close = () => { live = false; source.close(); };
@@ -23,12 +23,13 @@ export function followStream(url: string, on: StreamHandlers, open: (url: string
   const inner = (e: Record<string, unknown>) => (e.data ?? {}) as Record<string, unknown>;
   const saved = (d: Record<string, unknown>) => { reply.savedId = text((d.saved as Record<string, unknown> | undefined)?.message_id); };
 
-  const step = (d?: Record<string, unknown>) => { if (d?.stage === 'writing') reply.step = { label: text(d.label), at: Number(d.at) || 0, of: Number(d.of) || 0 }; };
+  const step = (d?: Record<string, unknown>) => { reply.searching = d?.stage === 'searching'; if (d?.stage === 'writing') reply.step = { label: text(d.label), at: Number(d.at) || 0, of: Number(d.of) || 0 }; };
 
   // A snapshot replaces what came before. It has its fields at the top, unlike the other events.
   listen('snapshot', (e) => {
     reply.text = text(e.content); reply.thinking = text(e.thinking); reply.running = e.status === 'running'; reply.document = e.document === true;
     if (e.context) reply.fit = e.context as Fit;
+    if (e.sources) reply.sources = e.sources as Sources;
     step(e.progress as Record<string, unknown> | undefined);
     on.change(reply);
   });
@@ -39,6 +40,7 @@ export function followStream(url: string, on: StreamHandlers, open: (url: string
     on.change(reply);
   });
   listen('document', () => { reply.document = true; on.change(reply); });
+  listen('sources', (e) => { reply.sources = inner(e) as unknown as Sources; on.change(reply); }); // once before the answer, and again with the check
   listen('context', (e) => { reply.fit = inner(e) as Fit; });
   listen('thinking', (e) => { reply.thinking += text(inner(e).delta); on.change(reply); });
   listen('token', (e) => { reply.text += text(inner(e).delta); on.change(reply); });

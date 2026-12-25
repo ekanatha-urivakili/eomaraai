@@ -1,4 +1,4 @@
-import { Fragment, memo, useState, type ReactNode } from 'react';
+import { createContext, Fragment, memo, useContext, useState, type ReactNode } from 'react';
 import { copyText } from '../lib/util';
 import { Icon } from '../shell/Icon';
 import { openPicture } from '../state/app';
@@ -22,7 +22,16 @@ const INLINE = [
   '\\*(?=\\S)([^*\\n]*?\\S)\\*',
   '(?<![A-Za-z0-9])_(?=\\S)([^_\\n]*?\\S)_(?![A-Za-z0-9])',
   '(https?:\\/\\/[^\\s<>()]*[^\\s<>()*_.,;:!?\'"])',
+  '\\[(\\d{1,2}(?:\\s*[,;]\\s*\\d{1,2})*)\\]',
 ].join('|');
+
+/** What a mark such as [1] shows. Without this it stays the text that it is. */
+export const Marks = createContext<((n: number) => ReactNode) | null>(null);
+function Mark({ text }: { text: string }) {
+  const show = useContext(Marks);
+  if (!show) return `[${text}]`;
+  return text.split(/[,;]/).map((n, i) => <Fragment key={i}>{show(Number(n)) ?? `[${n.trim()}]`}</Fragment>);
+}
 
 // "\" counts as "/" for browsers, so /\host would leave this site like //host does.
 const allowedHref = (u: string) => /^(https?:\/\/|mailto:)/i.test(u) || /^\/(?![/\\])/.test(u);
@@ -52,6 +61,7 @@ function inline(text: string): ReactNode[] {
     else if (m[9] !== undefined) add(<del>{inline(m[9])}</del>);
     else if (em !== undefined) add(<em>{inline(em)}</em>);
     else if (m[12] !== undefined) add(link(m[12], m[12]));
+    else if (m[13] !== undefined) add(<Mark text={m[13]} />);
   }
   if (last < text.length) add(plain(text.slice(last)));
   return out;

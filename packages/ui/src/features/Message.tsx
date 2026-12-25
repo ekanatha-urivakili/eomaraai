@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useState } from 'react';
 import type { Message } from '../api/types';
 import { isMediaRequest } from '../lib/media';
+import { withoutMarks } from '../lib/speech';
 import { copyText, withoutPictures } from '../lib/util';
 import { SaveDiagram } from '../markdown/Diagram';
 import { Markdown } from '../markdown/Markdown';
@@ -11,6 +12,7 @@ import { app, currentModel, labelOf, toast, transcriptOf } from '../state/app';
 import { answerAgain, chat, deleteMessage, editMessage, live, panel, rate, saveDiagram, showVersion, type JobState } from '../state/chat';
 import { useStore } from '../state/store';
 import { speak, voice } from '../state/voice';
+import { Cited, SourcesView } from './Sources';
 import { canBeDocument, DocumentCard, isDocument } from './Document';
 import { moreEffort } from './ModelMenu';
 
@@ -29,7 +31,8 @@ export const MessageView = memo(function MessageView({ m, question }: { m: Messa
       {!!m.files?.length && <div className="files">{m.files.map((f, i) => (f.id ? <a key={f.id} className="file" href={'/api/files/' + f.id} target="_blank" rel="noopener"><Icon name="file" /><span>{f.name}</span></a>
         : <div key={i} className="file"><Icon name="file" /><span>{f.name}</span></div>))}</div>}
       {!user && m.thinking && view !== 'focus' && <details className="thinking" open={expand}><summary>Thinking</summary><div>{m.thinking}</div></details>}
-      {m.content && <SaveDiagram value={save}>{user ? <div className="bubble"><Markdown text={m.content} /></div> : isDocument(m) ? <DocumentCard id={m.id} text={m.content} question={question} /> : <Markdown text={m.content} />}</SaveDiagram>}
+      {m.content && <SaveDiagram value={save}>{user ? <div className="bubble"><Markdown text={m.content} /></div> : isDocument(m) ? <DocumentCard id={m.id} text={m.content} question={question} /> : <Cited sources={m.sources}><Markdown text={m.content} /></Cited>}</SaveDiagram>}
+      {!user && m.sources && <SourcesView sources={m.sources} />}
       {note && <p className="muted small">{note}</p>}
       <Actions m={m} question={question} edit={() => setEditing(true)} />
     </article>
@@ -64,7 +67,7 @@ function Actions({ m, question, edit }: { m: Message; question?: string; edit():
       <Action icon="copy" label="Copy" onClick={async () => { toast(await copyText(m.content) ? 'Copied' : 'Could not copy'); }} />
       {!isDocument(m) && canBeDocument(m) && <Action icon="file" label="Open as a document" onClick={() => panel.set({ open: m.id })} />}
       {user && <Action icon="pencil" label="Edit" disabled={busy} onClick={edit} />}
-      {!user && 'speechSynthesis' in window && <Action icon="speaker" label={speaking ? 'Stop reading' : 'Read aloud'} pressed={speaking} onClick={() => speak(m.id, m.content)} />}
+      {!user && 'speechSynthesis' in window && <Action icon="speaker" label={speaking ? 'Stop reading' : 'Read aloud'} pressed={speaking} onClick={() => speak(m.id, m.sources ? withoutMarks(m.content) : m.content)} />}
       {!user && !temporary && <>
         <Action icon="up" label="Good response" pressed={m.feedback === 1} onClick={() => void rate(m, 1)} />
         <Action icon="down" label="Bad response" pressed={m.feedback === -1} onClick={() => void rate(m, -1)} />
@@ -93,13 +96,13 @@ function EditBox({ m, close }: { m: Message; close(): void }) {
 }
 
 export function LiveMessage() {
-  const { text, thinking, hint, job, document: long } = useStore(live, (s) => s);
+  const { text, thinking, hint, job, document: long, sources } = useStore(live, (s) => s);
   const view = useStore(app, (s) => transcriptOf(s.prefs));
   const expand = view === 'thinking' || view === 'verbose';
   return (
     <article className="msg assistant live" aria-label="Eomara AI is replying" aria-busy="true">
       {thinking && view !== 'focus' && <details className="thinking" open={expand}><summary>Thinking</summary><div>{thinking}</div></details>}
-      {long ? <DocumentCard id="live" text={text} /> : text ? <Markdown text={text} /> : !job && <span className="typing" role="status" aria-label="Replying"><i /><i /><i /></span>}
+      {long ? <DocumentCard id="live" text={text} /> : text ? <Cited sources={sources ?? undefined}><Markdown text={text} /></Cited> : !job && <span className="typing" role="status" aria-label="Replying"><i /><i /><i /></span>}
       {job && <JobProgress job={job} />}
       {hint && !long && <p className="muted small" role="status">{hint}</p>}
     </article>
