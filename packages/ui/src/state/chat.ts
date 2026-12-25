@@ -5,10 +5,11 @@ import {
   altOf, drawTextPage, imageModel, isMediaRequest, linksIn, photoForEngine, photoToChange, progressText, readJob, readLines, remixCount, remixText, requestText, resultText, titleOf,
   type Job, type Line, type Pic, type Plan,
 } from '../lib/media';
+import { usedEffort } from '../lib/effort';
 import { withDiagram } from '../lib/document';
 import { forModel } from '../lib/temporary';
 import { picturesIn, preparePicture, readAsDataURL, readPicture } from '../lib/util';
-import { afterChange, afterDelete, app, ask, beforeLeaving, currentModel, modelCan, navigate, patchConv, refreshConvs, refreshModels, refreshPlugins, refreshProjects, toast } from './app';
+import { afterChange, afterDelete, app, ask, beforeLeaving, currentModel, installed, modelCan, navigate, patchConv, refreshConvs, refreshModels, refreshPlugins, refreshProjects, toast } from './app';
 import { createStore } from './store';
 
 export interface Attachment { key: string; kind: 'image' | 'file'; name: string; src: string; ref: string; text?: string; ready: boolean }
@@ -182,7 +183,7 @@ async function askTemporary(messages: Message[], model = currentModel(), effort 
       model: model || undefined, messages: sent.messages, effort, knowledge_id: chat.get().knowledge || undefined,
     }, { 'Idempotency-Key': newKey() });
     if (mine !== visit) { cancel(started.id); return true; }
-    followTemporary(started, model, sent.left);
+    followTemporary(started, model, sent.left, usedEffort(installed(model), effort));
     return true;
   } catch (err) {
     if (mine !== visit) return true;
@@ -192,18 +193,18 @@ async function askTemporary(messages: Message[], model = currentModel(), effort 
   }
 }
 
-function followTemporary(started: { id: string; events_url: string }, model: string, left: number, losses = 0): void {
+function followTemporary(started: { id: string; events_url: string }, model: string, left: number, used: string, losses = 0): void {
   const mine = visit;
   watch(started, async (outcome, reply) => {
     if (outcome === 'lost' && losses < 5) { // the gateway has the reply for a while, so it can be read again
       await pause(losses);
-      if (mine === visit) followTemporary(started, model, left, losses + 1);
+      if (mine === visit) followTemporary(started, model, left, used, losses + 1);
       return;
     }
     if (mine !== visit) return;
     if (reply.text) {
       const status = outcome === 'done' ? 'complete' : outcome === 'cancelled' ? 'interrupted' : 'failed';
-      const answer = messageHere('assistant', reply.text, { thinking: reply.thinking || undefined, model, status, sources: reply.sources ?? undefined });
+      const answer = messageHere('assistant', reply.text, { thinking: reply.thinking || undefined, model, effort: used || undefined, status, sources: reply.sources ?? undefined });
       const fit = { ...reply.fit, dropped_messages: (reply.fit?.dropped_messages ?? 0) + left };
       chat.set((s) => ({ messages: [...s.messages, answer], notices: { ...s.notices, [answer.id]: describeFit(fit) } }));
       stayOpen(answer.id);

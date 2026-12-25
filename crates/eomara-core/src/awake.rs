@@ -12,12 +12,12 @@ fn program() -> Option<(&'static str, Vec<String>)> {
         let me = std::process::id().to_string();
         Some(("/usr/bin/caffeinate", vec!["-i".into(), "-w".into(), me]))
     } else if cfg!(target_os = "linux") {
+        // `cat` waits on piped stdin, so dropping Awake closes stdin and both `cat` and `systemd-inhibit` exit cleanly.
         let args = [
             "--what=idle:sleep",
             "--who=Eomara AI",
             "--why=An agent works",
-            "sleep",
-            "86400",
+            "cat",
         ];
         Some(("systemd-inhibit", args.map(String::from).to_vec()))
     } else {
@@ -32,9 +32,14 @@ pub fn hold(app: &S) -> Awake {
         return Awake(None);
     }
     Awake(program().and_then(|(p, args)| {
+        let stdin = if cfg!(target_os = "linux") {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        };
         tokio::process::Command::new(p)
             .args(args)
-            .stdin(Stdio::null())
+            .stdin(stdin)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true)

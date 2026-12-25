@@ -5990,3 +5990,74 @@ async fn speech_needs_no_picture_engine() {
         assert_eq!(r.json::<Value>().await.unwrap()["text"], words);
     }
 }
+
+#[tokio::test]
+async fn memory_import_counts_accurately_at_capacity() {
+    let t = T::new().await;
+    let user = t.app.db.text("SELECT id FROM users", []).unwrap().unwrap();
+    let now = eomara_core::db::now();
+    for i in 0..200 {
+        t.app
+            .db
+            .exec(
+                "INSERT INTO memories(id,user_id,text,message_id,created_at,updated_at) VALUES(?1,?2,?3,NULL,?4,?4)",
+                (eomara_core::db::new_id(), &user, format!("Existing fact number {i}"), &now),
+            )
+            .unwrap();
+    }
+    let text =
+        "- Brand new preference alpha\n- Brand new preference beta\n- Existing fact number 199\n";
+    let r = t
+        .ok("POST", "/api/memories/import", json!({ "text": text }))
+        .await;
+    assert_eq!((&r["added"], &r["known"]), (&json!(2), &json!(1)), "{r}");
+}
+
+#[tokio::test]
+async fn review_clamps_max_tokens_and_adds_guidance_for_non_reasoning_cloud_model() {
+    let t = T::new().await;
+    t.ok(
+        "PUT",
+        "/api/providers/openai",
+        json!({ "key": "test-key-openai-0002", "base_url": format!("{}/v1", t.model_url) }),
+    )
+    .await;
+    let d = repo();
+    std::fs::write(d.0.join("a.txt"), "changed line\n").unwrap();
+    let f = t.folder(&d).await;
+    t.ok(
+        "PATCH",
+        &format!("/api/workspace/folders/{}", f.as_str().unwrap()),
+        json!({ "cloud_allowed": true }),
+    )
+    .await;
+    t.f.replies
+        .lock()
+        .unwrap()
+        .push_back(json!({ "content": r#"{"findings":[]}"# }));
+    let rev = t
+        .ok(
+            "POST",
+            "/api/reviews",
+            json!({ "folder_id": f, "model": "openai/gpt-test", "effort": "max" }),
+        )
+        .await;
+    let path = format!("/api/reviews/{}", rev["id"].as_str().unwrap());
+    for _ in 0..200 {
+        let cur = t.ok("GET", &path, Value::Null).await;
+        if cur["status"] == "done" || cur["status"] == "failed" {
+            assert_eq!(cur["status"], "done", "{cur}");
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let asked = last_asked(&t);
+    assert_eq!(asked["max_completion_tokens"], json!(16_000), "{asked}");
+    assert!(
+        asked["messages"][0]["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("Be thorough"),
+        "{asked}"
+    );
+}

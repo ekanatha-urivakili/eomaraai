@@ -23,7 +23,11 @@ export function nearest(wanted: unknown, has: Effort[]): Effort | '' {
 }
 export const usedEffort = (m: Model, wanted: unknown) => nearest(wanted, levelsOf(m)) || usualOf(m);
 /** The next level up, for one more try. */
-export const above = (m: Model, now: unknown): Effort | '' => { const l = levelsOf(m); return l[l.indexOf(now as Effort) + 1] ?? ''; };
+export const above = (m: Model, now: unknown): Effort | '' => {
+  const l = levelsOf(m);
+  const i = l.indexOf(now as Effort);
+  return i < 0 ? '' : l[i + 1] ?? '';
+};
 
 /** What the level means for a model that has no such setting of its own. */
 export const explain = (m: Model) => (m?.effort_by === 'thinking' ? 'This model can only think or not think. High lets it think before it answers. Low and Medium do not.'

@@ -82,7 +82,11 @@ export class Chat implements vscode.WebviewViewProvider {
     view.webview.options = { enableScripts: true, localResourceRoots: [] };
     view.webview.html = page(randomBytes(16).toString('base64url'));
     const opened = () => this.post({ type: 'open', name: this.openFile() });
-    const watching = [vscode.window.onDidChangeActiveTextEditor(opened), vscode.window.onDidChangeTextEditorSelection(opened)];
+    const watching = [
+      vscode.window.onDidChangeActiveTextEditor(opened),
+      vscode.window.onDidChangeTextEditorSelection(opened),
+      vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration('eomara')) this.show(); }),
+    ];
     view.onDidDispose(() => { this.view = undefined; watching.forEach((w) => w.dispose()); });
     view.webview.onDidReceiveMessage((m: {
       type: string;
