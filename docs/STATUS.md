@@ -136,7 +136,7 @@ bash scripts/engines.sh        # picture, video and voice engines
 bash scripts/engines.sh voice  # voice dictation only
 ```
 
-**Gemma and MedGemma:** `gemma4:12b`, `gemma4:26b`, `medgemma2:e4b` and `medgemma2:26b` are used when Ollama has them. More, Models and keys has a switch for each. The two 26b models are larger than what 16 GB can hold well, so they start switched off. A large model leaves the memory two minutes after its last answer, and “Free memory” does it at once.
+**Gemma and MedGemma:** `gemma4:12b` and `medgemma2:e4b` are used when Ollama has them. More, Models and keys has a switch for each. Models larger than what 16 GB can hold well start switched off. A large model leaves the memory two minutes after its last answer, and “Free memory” does it at once.
 
 ```bash
 ./target/release/eomara models off gemma4:12b
@@ -278,7 +278,7 @@ bash scripts/engines.sh voice  # voice dictation only
 - High effort with a small local model can take minutes. In one test `qwen3.5:4b` thought for 117 seconds about a question that it also answered right in 7.
 - A task that stops early, for example because the model repeats itself, has no check. Look at its changes yourself, or undo them.
 - The 4B model on this Mac handles small changes. In one test it explained code wrongly, and in one it claimed a change that had been refused. Read the change and the result, or use a larger model for real work.
-- With 16 GB, `gemma4:12b` makes macOS move other apps out of memory while it works. `gemma4:26b` (16 GB) and `medgemma2:26b` (18 GB) are switched off for that reason and were not tried.
+- With 16 GB, `gemma4:12b` makes macOS move other apps out of memory while it works.
 - An architecture document by a small local model is a draft. In a test it gave a date that did not match its own schedule, and other databases for the tables than in the plan. Read it before you build on it.
 - Text from a scanned page comes from a model. A small one can misread a word, and it describes drawings in its own words. The fonts and sizes of a picture are estimates. A font that is not on this computer is replaced by a similar one in the slides.
 - The old Word format `.doc` is not read. Save it as `.docx`.

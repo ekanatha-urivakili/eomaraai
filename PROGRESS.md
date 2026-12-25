@@ -129,7 +129,7 @@ The features that were missing after the first part. Use made-up data and local 
 
 Branch `feat/gemma-memory-architecture`.
 
-- [x] `gemma4:12b`, `gemma4:26b`, `medgemma2:e4b`, `medgemma2:26b` with a switch for each (`schema_6.sql`, `models.rs`, `LocalModels.tsx`). Models larger than the memory start switched off, large ones leave after two minutes, and Free memory does it at once
+- [x] `gemma4:12b`, `medgemma2:e4b` with a switch for each (`schema_6.sql`, `models.rs`, `LocalModels.tsx`). Models larger than the memory start switched off, large ones leave after two minutes, and Free memory does it at once
 - [x] Memory (`memory.rs`, `Memory.tsx`): facts, parts of earlier chats, three switches. Only words of the person are kept, passwords are refused, cloud models get nothing by default
 - [x] Diagram editor (`public/diagrams/edit.*`, `DiagramEditor.tsx`, `diagrams.rs`): the drawing surface of draw.io in the frame without an origin or a network. The bundled viewer has all of it, so nothing new is downloaded
 - [x] Architecture documents (`design.rs`, `Document.tsx`, `lib/document.ts`). A local model writes a plan first and then one part for each call, because its context is 4096 tokens. Rust makes the headings, the component table, the schedule, and also draws the overview and the data model from checked JSON, because `qwen3.5:4b` drew boxes without connections and made up signs for relations. The rules for Mermaid go only to parts that draw: before, `{{Name}}` showed up in the text. The least number of tables, services and phases is in the JSON schema, because the model stops early when it is only asked. Relations also come from columns that end in `_id`
