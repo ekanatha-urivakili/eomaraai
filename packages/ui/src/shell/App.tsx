@@ -8,6 +8,7 @@ import { Create } from '../features/Create';
 import { Dot } from '../features/Dot';
 import { Guide } from '../features/Guide';
 import { More } from '../features/More';
+import { PilotBar } from '../features/PilotParts';
 import { ProjectPage } from '../features/Projects';
 import { Reminder } from '../features/Reminder';
 import { Space } from '../features/Space';
@@ -75,6 +76,7 @@ function Shell() {
       <Sidebar />
       <main id="main" tabIndex={-1}>
         <UpdateBanner />
+        <PilotBar />
         <Reminder />
         {chats && !inChat && <div className="only-narrow"><ChatList /></div>}
         {chats && <div className={'chat-slot' + (inChat ? '' : ' only-wide')}><ChatView id={route.chat === 'new' || route.chat === 'temporary' ? '' : route.chat ?? ''} project={route.project} temporary={route.chat === 'temporary'} /></div>}

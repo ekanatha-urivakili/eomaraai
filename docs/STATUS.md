@@ -207,6 +207,8 @@ bash scripts/engines.sh voice  # voice dictation only
 | A whole spoken conversation with Pilot, with spoken answers, and “Keep listening” | Recorded in Chrome with voices of the system, the real Whisper and the practice computer. The steps of the model were prepared |
 | At another address than localhost, a link leads to the pages that work only at the computer | Automated, browser |
 | Pilot with real apps on Linux (X11) | By hand in a container. `qwen3.5:4b` calculated in Galculator and wrote in Mousepad. `gemma4:12b` also saved the text under a name, in one and a half to two minutes |
+| Switches and settings of Pilot in the sidebar, in the settings, in the bar on every page, in the terminal and in `eomara chat` | Automated, and by hand on the practice computer |
+| Pilot in the menu bar of the desktop app | The app is built and its requests were tried against an engine. Nobody pressed the menu in the real app yet |
 | Pilot opens real apps and websites on macOS | By hand: “Open VS Code” and “Open argos.co.uk in browser on Chrome”, on the page in Chrome. Needs no permission |
 | Pilot works inside real apps on macOS, and all of it on Windows | **Not tried.** On this Mac the permission for accessibility was not given. The engine for Windows is only compiled and tested by GitHub |
 | Shorter output of commands for agents | Automated |

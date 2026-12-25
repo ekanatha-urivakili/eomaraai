@@ -13,7 +13,7 @@ use std::{
 };
 use tauri::{
     AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent,
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
     webview::{DownloadEvent, NewWindowResponse},
 };
@@ -47,6 +47,57 @@ fn ready() -> bool {
         Ok(&head == b"HTTP/1.1 200")
     };
     ask().unwrap_or(false)
+}
+/// A request to the engine on this computer, as the command line sends it: the key is a file that only this person can read.
+fn request(method: &str, path: &str, token: &str, body: &str) -> String {
+    format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        port(),
+        token.trim(),
+        body.len()
+    )
+}
+/// Stops Pilot, or switches it off. The menu cannot switch it on: that is for the page, where the person is signed in.
+fn end_pilot(app: &AppHandle, off: bool) {
+    let Ok(at) = data(app).map(|d| d.join("cli.token")) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let ask = || -> std::io::Result<bool> {
+            let token = std::fs::read_to_string(&at)?;
+            let mut c = TcpStream::connect_timeout(
+                &([127, 0, 0, 1], port()).into(),
+                Duration::from_secs(2),
+            )?;
+            c.set_read_timeout(Some(Duration::from_secs(5)))?;
+            let r = if off {
+                request("DELETE", "/api/pilot", &token, "")
+            } else {
+                request("POST", "/api/pilot/tasks", &token, r#"{"goal":"stop"}"#)
+            };
+            c.write_all(r.as_bytes())?;
+            let mut head = [0; 12];
+            c.read_exact(&mut head)?;
+            Ok(&head == b"HTTP/1.1 200")
+        };
+        match ask() {
+            Ok(true) => eprintln!(
+                "Pilot was {}.",
+                if off { "switched off" } else { "stopped" }
+            ),
+            Ok(false) => eprintln!("The engine did not stop Pilot."),
+            Err(e) => eprintln!("The engine could not be asked to stop Pilot: {e}"),
+        }
+    });
+}
+/// Shows the page of Pilot, without loading the app again, so that nothing that was typed is lost.
+fn open_pilot(app: &AppHandle) {
+    show(app);
+    if let Some(w) = app.get_webview_window("main")
+        && w.url().is_ok_and(|u| ours(&u))
+    {
+        let _ = w.eval("if (location.pathname !== '/app/pilot') { history.pushState(null, '', '/app/pilot'); dispatchEvent(new PopStateEvent('popstate')); }");
+    }
 }
 fn data(app: &AppHandle) -> tauri::Result<PathBuf> {
     Ok(match std::env::var_os("EOMARA_DATA") {
@@ -390,6 +441,10 @@ fn main() {
             let quiet = std::env::args().any(|a| a == HIDDEN) && chosen(h).tray;
             window(h, works, !quiet)?;
             let open = MenuItem::with_id(h, "open", "Open Eomara AI", true, None::<&str>)?;
+            let pilot = MenuItem::with_id(h, "pilot", "Open Pilot", true, None::<&str>)?;
+            let stop = MenuItem::with_id(h, "pilot-stop", "Stop Pilot", true, None::<&str>)?;
+            let off = MenuItem::with_id(h, "pilot-off", "Turn off Pilot", true, None::<&str>)?;
+            let line = || PredefinedMenuItem::separator(h);
             let quit = MenuItem::with_id(h, "quit", "Quit", true, None::<&str>)?;
             // The menu bar of macOS gives a template its colour, light or dark. The tray of Windows shows the app icon.
             let icon = TrayIconBuilder::with_id("main");
@@ -399,9 +454,15 @@ fn main() {
                 icon.icon(app.default_window_icon().expect("icon").clone())
             };
             icon.tooltip("Eomara AI")
-                .menu(&Menu::with_items(h, &[&open, &quit])?)
+                .menu(&Menu::with_items(
+                    h,
+                    &[&open, &line()?, &pilot, &stop, &off, &line()?, &quit],
+                )?)
                 .on_menu_event(|app, e| match e.id().as_ref() {
                     "open" => show(app),
+                    "pilot" => open_pilot(app),
+                    "pilot-stop" => end_pilot(app, false),
+                    "pilot-off" => end_pilot(app, true),
                     "quit" => app.exit(0),
                     _ => {}
                 })
@@ -466,6 +527,14 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_request_to_the_engine_is_whole() {
+        let r = request("POST", "/api/pilot/tasks", "abc\n", r#"{"goal":"stop"}"#);
+        assert!(r.starts_with("POST /api/pilot/tasks HTTP/1.1\r\nHost: localhost:"));
+        assert!(r.contains("\r\nAuthorization: Bearer abc\r\n"));
+        assert!(r.contains("\r\nContent-Length: 15\r\n"));
+        assert!(r.ends_with("\r\n\r\n{\"goal\":\"stop\"}"));
+    }
     #[test]
     fn the_shortcut_can_be_chosen() {
         assert!(shortcut(None).unwrap().is_some());

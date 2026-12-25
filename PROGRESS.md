@@ -198,3 +198,16 @@ Same branch. The owner said “Open VS Code” and “Open argos.co.uk in browse
 - [x] Tried with real `gemma4:12b` on the practice computer, and with the real VS Code and Chrome on this Mac
 - [ ] Working inside real apps on macOS, and `open_site` followed by steps in a real browser. Both need the permission for accessibility
 - [ ] Naming a browser on Windows and Linux is only compiled
+
+## Fifteenth part: Pilot next to Skydive, phase 1
+
+Branch `feat/pilot-settings-everywhere`, on top of `feat/pilot-opens-apps-and-websites`. The comparison and all phases are in `docs/PILOT_PLAN.md`.
+
+- [x] The setting `opening`: apps and websites that the person names open without a question (`free`, at first) or ask (`ask`). The other rules stay with either choice
+- [x] Opening is apart from using. “Open Word” opens and looks at nothing. The question whether Pilot may use Word comes with the first thing to do in it
+- [x] Web: a switch in the sidebar, Settings → Pilot, and a bar on every page with Stop Pilot (`state/pilot.ts`, `features/PilotParts.tsx`)
+- [x] Command line: `eomara pilot set`, and `/pilot on|off|stop|set` in `eomara chat`. `eomara pilot on` keeps how much it asks, where it used to go back to “each step”
+- [x] Desktop: Open Pilot, Stop Pilot and Turn off Pilot in the menu bar
+- [ ] Pressing the menu in the real desktop app
+- [ ] Phase 0: working inside real apps on macOS. It needs the permission for accessibility
+- [ ] Phases 2 to 5

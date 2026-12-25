@@ -1,6 +1,7 @@
 import { useEffect, useState, type MouseEvent } from 'react';
 import { AccountMenu } from '../features/AccountMenu';
 import { ChatList } from '../features/ChatList';
+import { PilotRow } from '../features/PilotParts';
 import { app, openTab, routeOf, tabRoot, TABS, type Tab } from '../state/app';
 import { useStore } from '../state/store';
 import { Icon, type IconName } from './Icon';
@@ -56,6 +57,7 @@ export function Sidebar() {
     <div className="sidebar">
       <Logo />
       <nav aria-label="Main">{TABS.map((t) => <TabLink key={t} tab={t} current={current} />)}</nav>
+      <PilotRow />
       <ChatList />
       <AccountMenu />
     </div>

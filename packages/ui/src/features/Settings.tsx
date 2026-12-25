@@ -14,6 +14,7 @@ import { type Wellbeing } from '../lib/wellbeing';
 import { Diff } from './Agents';
 import { WORK } from './LocalModels';
 import { Failure, OnlyHere, Pick, Switch, useElsewhere } from './parts';
+import { PilotSettings } from './PilotParts';
 import { Devices } from './Security';
 
 const LOOK = { color_mode: 'system', theme: 'default', high_contrast: 'system', accent: 'default', bg_color: '', fg_color: '', font_size: 'medium', font_family: 'system',
@@ -32,6 +33,7 @@ const SECTIONS: Section[] = [
   { id: 'privacy', label: 'Privacy', icon: 'shield', words: 'data shared chats export delete files cloud location', page: Privacy },
   { id: 'wellbeing', label: 'Wellbeing', icon: 'bulb', words: 'break reminders quiet hours reflect report', page: WellbeingSettings },
   { id: 'code', label: 'Code', icon: 'branch', words: 'branch prefix worktree separate copy transcript focus verbose thinking plan check workflow agents', page: CodeSettings, group: 'Work' },
+  { id: 'pilot', label: 'Pilot', icon: 'mic', words: 'voice control computer apps open without asking ask first practice on off', page: PilotSettings, local: true },
   { id: 'keyboard', label: 'Keyboard', icon: 'grid', words: 'shortcuts keys single-key', page: Keys },
   { id: 'desktop', label: 'Desktop app', icon: 'download', words: 'startup login menu bar tray shortcut keep awake downloads storage folder', page: DesktopSettings, local: true },
 ];

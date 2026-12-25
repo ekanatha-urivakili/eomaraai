@@ -272,13 +272,14 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'tools',
     title: 'Pilot: control your computer by voice or text',
     summary: 'Pilot opens apps, presses buttons and writes for you, one step at a time, from a typed or spoken request. It is off until you switch it on, and it asks before everything that cannot be taken back.',
-    where: 'More → Pilot, at the computer where Eomara AI runs',
+    where: 'Pilot in the sidebar or under More, at the computer where Eomara AI runs. Its choices are under Settings → Pilot',
     steps: [
       'Press Practise first: the practice computer has pretend apps, so nothing real happens.',
       'Then switch Practice computer off. On a Mac, allow the app that runs Eomara AI under System Settings → Privacy & Security → Accessibility, and start Eomara AI again.',
       'Type a request, or press the microphone and say it. “Open Notes” and “Press Save” need no model.',
       'Answer its questions. Sending, deleting, paying and accepting need a press of the button. A spoken yes is not enough for them.',
-      'Say stop, or press Stop. A phone that is signed in can stop it too.',
+      'Under Settings → Pilot, choose whether apps and websites that you name open without asking, or ask first.',
+      'Say stop, or press Stop. A bar on every page has the button too, and so has a phone that is signed in.',
     ],
     examples: [
       { label: 'Say or type on the Pilot page', text: 'Open Notes, write a shopping list with milk and bread, and save it', kind: 'config' },
@@ -557,6 +558,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
       'Voice and websites holds the websites that no agent may open.',
       'Privacy lists every chat that is shared. Account lists where you are signed in, and signs out one device.',
       'Wellbeing reminds you of breaks and quiet hours. It never locks anything.',
+      'Pilot, for the owner of the Mac: on or off, opening apps with or without asking, steps inside apps, and the practice computer.',
       'Desktop app, for the owner of the Mac: start at login, icon in the menu bar, shortcut, downloads, and staying awake while an agent works.',
     ],
     examples: [
@@ -702,7 +704,7 @@ export const FAQ_ITEMS: FAQItem[] = [
     steps: [
       'Get voice input once with the command below, and start Eomara AI again.',
       'Open More → Pilot and press Practise first. Nothing real happens there.',
-      'Press the round microphone button and say “Open Notes”. It asks whether it may use Notes. Say “yes”.',
+      'Press the round microphone button and say “Open Notes”. It opens at once. Then say “Press Save”: now it asks whether it may use Notes. Say “yes”.',
       'Switch on Keep listening to go on talking without pressing again. Say “stop” to end.',
       'For your real apps, switch Practice computer off. On a Mac, allow the app that runs Eomara AI under System Settings → Privacy & Security → Accessibility, and start Eomara AI again.',
     ],
@@ -733,6 +735,13 @@ export const FAQ_ITEMS: FAQItem[] = [
     q: 'What can Pilot do on my computer, and who can give it requests?',
     a: 'Only the owner, only at the computer itself, and only after switching it on. It uses an app after you allowed it, and always asks before it sends, deletes, buys, accepts, installs or presses Enter. It opens terminals, code editors, password managers and system settings when you say just that, and never works in them. This app and password fields stay closed. A website opens at once when you say its address. It takes no pictures of the screen. What it reads there goes to a cloud model only when you allow that on its page. It cannot take back what an app has done.',
     tags: ['pilot', 'computer', 'safety', 'voice', 'permission', 'cloud'],
+  },
+  {
+    id: 'pilot-switch',
+    q: 'How do I switch Pilot on or off, and make it ask before it opens an app?',
+    a: 'Use the switch beside Pilot in the sidebar, or Settings → Pilot. There, “Opening apps and websites” is “Without asking” or “Ask first”. The desktop app also has Stop Pilot and Turn off Pilot in the menu bar. In the terminal, use these commands, or the same words after /pilot in eomara chat.',
+    code: 'eomara pilot on\neomara pilot set opening ask\neomara pilot set opening free\neomara pilot off',
+    tags: ['pilot', 'voice', 'switch', 'turn off', 'ask', 'without asking', 'open', 'settings'],
   },
   {
     id: 'pilot-open',

@@ -24,7 +24,7 @@ use crate::{
 };
 use axum::{
     Json,
-    extract::State,
+    extract::{Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -88,6 +88,8 @@ struct Choice {
     practice: bool,
     /// Whether steps that no rule calls risky go on without a question.
     auto: bool,
+    /// Whether it asks before it opens an app or a website that the person named.
+    ask_open: bool,
     /// Whether what is on the screen may go to a cloud model.
     cloud: bool,
     apps: Vec<String>,
@@ -98,6 +100,7 @@ fn choice(app: &S, user: &str) -> Choice {
         on: p["on"] == true,
         practice: p["practice"] == true,
         auto: p["mode"] == "auto",
+        ask_open: p["opening"] == "ask",
         cloud: p["cloud"] == true,
         apps: p["apps"].as_array().into_iter().flatten().map(s).collect(),
     }
@@ -130,18 +133,40 @@ async fn view(app: &S, user: &str) -> R<Value> {
         tokio::task::spawn_blocking(move || real.ready()).await?
     };
     Ok(json!({
-        "on": c.on, "practice": c.practice, "mode": if c.auto { "auto" } else { "ask" }, "cloud": c.cloud, "apps": c.apps,
+        "on": c.on, "practice": c.practice, "mode": if c.auto { "auto" } else { "ask" },
+        "opening": if c.ask_open { "ask" } else { "free" }, "cloud": c.cloud, "apps": c.apps,
         "ready": ready.is_ok(), "why": ready.err(), "running": *app.pilot.running.lock().unwrap(), "steps": STEPS,
     }))
 }
-pub async fn state(State(app): State<S>, u: User) -> R<Json<Value>> {
+/// With `?brief=1` it says only whether Pilot is on and what it does now. Every page asks for that again and again.
+pub async fn state(
+    State(app): State<S>,
+    u: User,
+    Query(q): Query<HashMap<String, String>>,
+) -> R<Json<Value>> {
     u.admin()?;
+    if q.contains_key("brief") {
+        let id = app.pilot.running.lock().unwrap().clone();
+        let task = match &id {
+            Some(id) => app.db.row(
+                "SELECT id,goal,state FROM runs WHERE id=?1 AND user_id=?2",
+                (id, &u.id),
+            )?,
+            None => None,
+        };
+        return Ok(Json(json!({ "on": choice(&app, &u.id).on, "task": task })));
+    }
     Ok(Json(json!({ "pilot": view(&app, &u.id).await? })))
 }
 pub async fn settings(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Value>> {
     let mode = match b.0["mode"].as_str() {
         m @ (None | Some("ask" | "auto")) => m.map(str::to_string),
         _ => return Err(bad("The mode must be ask or auto.")),
+    };
+    let opening = match &b.0["opening"] {
+        Value::Null => None,
+        o if o == "ask" || o == "free" => Some(o.clone()),
+        _ => return Err(bad("Opening must be ask or free.")),
     };
     let mut apps = b.0["apps"].is_array().then(|| b.list("apps"));
     let was = choice(&app, &u.id);
@@ -181,6 +206,9 @@ pub async fn settings(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Va
         if let Some(m) = &mode {
             p["mode"] = json!(m);
         }
+        if let Some(o) = &opening {
+            p["opening"] = o.clone();
+        }
         if let Some(l) = &apps {
             p["apps"] = json!(l);
         }
@@ -194,6 +222,7 @@ pub async fn settings(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Va
         ("pilot.practice", was.practice, is.practice),
         ("pilot.cloud", was.cloud, is.cloud),
         ("pilot.auto", was.auto, is.auto),
+        ("pilot.ask_open", was.ask_open, is.ask_open),
     ] {
         if a != z {
             app.audit(&u.id, what, None, Some(if z { "yes" } else { "no" }), None);
@@ -663,6 +692,8 @@ struct Session<'a> {
     /// The words of the person were “open this” and nothing more. Only then an app can be started that is closed to Pilot,
     /// because it is not used: nothing in it is looked at.
     only_opens: bool,
+    /// Whether the system lets Pilot look at windows.
+    can_look: bool,
 }
 /// A refusal is told to the model. A halt ends the task.
 enum No {
@@ -973,6 +1004,7 @@ impl Session<'_> {
         // What is only opened is not used, so there is nothing to allow.
         let new_app = !self.only_opens && !self.is_allowed(&c, &name);
         let harmless = matches!(act, Act::Look | Act::Scroll(..));
+        let opens = matches!(act, Act::Open(_) | Act::Launch(..) | Act::Site(..));
         let question = match verdict {
             Verdict::No(why) => return refused(&args, No::Told(why)),
             Verdict::Ask(why) => Some((why, true)),
@@ -982,6 +1014,9 @@ impl Session<'_> {
             )),
             Verdict::Say(why) => Some((why, false)),
             Verdict::Go if new_app => Some((format!("Pilot has not used {name} before."), false)),
+            Verdict::Go if opens && c.ask_open => {
+                Some(("You chose to be asked before anything opens.".into(), false))
+            }
             Verdict::Go if !harmless && !c.auto && !plainly => {
                 Some(("You chose to be asked each time.".into(), false))
             }
@@ -1036,9 +1071,20 @@ impl Session<'_> {
         let decision = if asked { "approved" } else { "auto" };
         agents::set(app, &task.id, "executing");
         if let Act::Launch(name, url) = act {
-            let r = self.on(move |d| d.launch(&name, url.as_deref())).await;
+            // What comes next can be meant for this app, so it is remembered. An app that is closed to Pilot never is.
+            let usable = self.can_look && url.is_none() && rules::closed(&name, "").is_none();
+            let r = if usable {
+                self.on(move |d| d.open(&name)).await.map(Some)
+            } else {
+                self.on(move |d| d.launch(&name, url.as_deref()))
+                    .await
+                    .map(|()| None)
+            };
+            if let Ok(Some(pid)) = r {
+                *self.app.pilot.last.lock().unwrap() = Some((pid, Instant::now()));
+            }
             let did = match &r {
-                Ok(()) => "Opened.".to_string(),
+                Ok(_) => "Opened.".to_string(),
                 Err(No::Told(t)) => format!("Error: {t}"),
                 Err(No::End(h)) => return Err(Halt(h.0.clone())),
             };
@@ -1263,6 +1309,7 @@ async fn work(app: &S, task: Task) -> Result<String, Halt> {
         before: None,
         done: vec![],
         only_opens: false,
+        can_look: false,
     };
     // What is only opened is not looked at, so this needs no permission of the system.
     if let Some(done) = only_open(&mut x).await? {
@@ -1316,7 +1363,8 @@ fn ended(n: No) -> Halt {
         No::End(h) => h,
     }
 }
-/// Opens an app or a website when the request is just that, and Pilot has no part in what comes then. Everything else is not for here.
+/// Opens an app or a website when the request is just that. Nothing in it is looked at: whether Pilot may use the app is a question
+/// for the moment when it has something to do there. Everything else is not for here, nor is an app that is allowed already.
 async fn only_open(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
     let (name, url) = match simple(&x.task.goal, x.task.spoken) {
         Some(Wish::Site(url, named)) => {
@@ -1344,7 +1392,8 @@ async fn only_open(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
                 return Ok(None);
             };
             let usable = rules::closed(&app, "").is_none();
-            if usable && x.on(|d| d.ready()).await.is_ok() {
+            x.can_look = usable && x.on(|d| d.ready()).await.is_ok();
+            if x.can_look && x.is_allowed(&choice(x.app, &x.task.user), &app) {
                 return Ok(None); // it is opened and looked at, for what comes next
             }
             (app, None)
@@ -1372,6 +1421,7 @@ async fn only_open(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
         None if rules::closed(&name, "").is_some() => {
             format!("{name} is open. Pilot only opens it, and never works in it.{pretend}")
         }
+        None if x.can_look => format!("{name} is open.{pretend}"),
         None => format!(
             "{name} is open. To work in it, Pilot needs the permission of the system for accessibility."
         ),

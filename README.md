@@ -71,7 +71,7 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 - **Architecture Documents** — Ask for the architecture of a system and get HLD, LLD with numbered sequence diagrams, data model, APIs and detailed phases, in a live preview beside the chat. Save it as **Markdown** or **PDF**, and change any diagram with the drawing surface of **draw.io**.
 - **Memory You Control** — Facts you tell it (`/remember`) and matching parts of earlier chats help in new ones. Everything is listed, editable and local, and cloud models get none of it unless you say so.
 - **Knowledge: Answers from Your Documents** — Put PDFs, Word files, texts and folders into a collection, and get answers with numbered sources. Each sentence is compared with the passage it names, and the app says so when nothing fits, instead of guessing. Only matching passages are sent, which saves most of the tokens. LangGraph and other agents can search a collection over MCP.
-- **Voice Control with Pilot: Say It, and It Is Done** — Say or type “Open Notes, write a shopping list and save it”, and Pilot operates the apps of your computer through the accessibility interface. Off by default, with a practice computer, permission for each app, and a press of a button before anything that sends, deletes, buys or accepts.
+- **Voice Control with Pilot: Say It, and It Is Done** — Say or type “Open Notes, write a shopping list and save it”, and Pilot operates the apps of your computer through the accessibility interface. Off by default, with a switch in the sidebar, a practice computer, permission before it works in an app, and a press of a button before anything that sends, deletes, buys or accepts.
 - **Models for Each Kind of Work** — Download Ollama models in the app, and choose one each for coding, code review, thinking and architecture.
 - **Line-Pinned AI Code Review** — Reviews git diffs against real changed lines, applies verified fixes with undo checkpoints, and exports SARIF.
 - **Create Studio** — Local image generation, style transfer, remixing, looping GIFs, short videos, readable text cards, and **Carousel Studio** for Instagram slides (with optional Buffer publishing).
@@ -150,8 +150,8 @@ Say “Open Notes”, and it opens. Speech is turned into text on your computer,
    ./start.sh
    ```
 
-2. On the same computer, open **[localhost:5310/app/pilot](http://localhost:5310/app/pilot)** (**More → Pilot**) and press **Practise first**. Its apps are pretend, so nothing real happens, and it cannot open VS Code, Chrome or a real website.
-3. Press the round **microphone** button and say “Open Notes”. Answer its question with “yes”. Switch on **Keep listening** to go on talking without pressing again.
+2. On the same computer, open **[localhost:5310/app/pilot](http://localhost:5310/app/pilot)** (**Pilot** in the sidebar, or **More → Pilot**) and press **Practise first**. Its apps are pretend, so nothing real happens, and it cannot open VS Code, Chrome or a real website.
+3. Press the round **microphone** button and say “Open Notes”. It opens at once. Then say “Press Save”. Now it asks whether it may use Notes: answer with “yes”. Switch on **Keep listening** to go on talking without pressing again.
 4. For your real apps, switch **Practice computer** off. Opening apps and websites works at once. For pressing and writing in them, a Mac has to allow the app that runs Eomara AI under **System Settings → Privacy & Security → Accessibility**. Then start Eomara AI again.
 
 | You say | What happens |
@@ -164,6 +164,15 @@ Say “Open Notes”, and it opens. Speech is turned into text on your computer,
 | “Open Notes, write a shopping list and save it” | A model works it out step by step. A larger one, such as `gemma4:12b`, does this better |
 | “What does this window say?” | A model reads the window and answers aloud |
 | “Yes”, “No”, “Stop” | Answers its question, or ends the task |
+
+**Switch it on or off, and choose what it asks:**
+
+| | |
+|---|---|
+| Web and desktop app | The switch beside **Pilot** in the sidebar, or **Settings → Pilot**. While it works, a bar on every page has **Stop Pilot** |
+| Command line | `eomara pilot on`, `off`, `stop`, and in `eomara chat` the same after `/pilot` |
+| Desktop app | Also **Stop Pilot** and **Turn off Pilot** in the menu bar |
+| Apps and websites that you name | **Settings → Pilot → Opening apps and websites**: **Without asking** or **Ask first**. In the terminal: `eomara pilot set opening ask`, or `free` |
 
 Sending, deleting, buying and accepting always need a press of the button, because anybody in the room can say “yes”. Pilot can open terminals, code editors, password managers and settings when you say so, but never looks into them or works in them. A phone that is signed in can answer the questions and stop Pilot.
 
@@ -350,6 +359,7 @@ eomara knowledge add Handbook ./handbook.pdf
 eomara knowledge ask Handbook "When do refunds arrive?"
 eomara pilot on --practice          # a pretend computer, to try it out
 eomara pilot do "Open Notes and write Buy milk"
+eomara pilot set opening ask        # ask before apps and websites open. free: without asking
 
 # MCP tool servers and diagnostics
 eomara mcp list
