@@ -444,6 +444,8 @@ async fn read_folder(app: &S, user: &str, collection: &str, folder: &str) -> R<V
             if e.status == StatusCode::NOT_FOUND {
                 return Err(e);
             }
+            // The text from before is not what the file says now, so no answer may come from it.
+            seen.remove(&rel);
             left_out.push(json!({ "name": rel, "why": e.msg }));
         }
     }
@@ -472,7 +474,14 @@ fn read_folders(app: &S, user: &str, collection: &str, folders: Vec<String>) -> 
             for f in folders {
                 match read_folder(&app, &user, &id, &f).await {
                     Ok(l) => out.extend(l),
-                    Err(e) if e.status == StatusCode::NOT_FOUND => {
+                    // A folder that was taken away is not found either, and then the others are still read.
+                    Err(e)
+                        if e.status == StatusCode::NOT_FOUND
+                            && app
+                                .db
+                                .int("SELECT COUNT(*) FROM knowledge WHERE id=?1", [&id])
+                                .is_ok_and(|n| n == 0) =>
+                    {
                         deleted = true;
                         break;
                     }
@@ -675,7 +684,7 @@ fn view(app: &S, user: &str, id: &str) -> R<Value> {
         )?
         .ok_or_else(|| gone("collection"))?;
     k["sources"] = json!(app.db.rows("SELECT id,name,chars,cut AS \"cut!b\",file_id AS \"file_id!o\",created_at,(SELECT COUNT(*) FROM knowledge_pieces p WHERE p.source_id=s.id) AS pieces FROM knowledge_sources s WHERE knowledge_id=?1 AND folder_id IS NULL ORDER BY name COLLATE NOCASE", [id])?);
-    let mut folders = app.db.rows("SELECT f.id,f.name,f.path,f.expires_at,f.cloud_allowed AS \"cloud_allowed!b\",COUNT(*) AS documents,SUM(s.chars) AS chars FROM knowledge_sources s JOIN folders f ON f.id=s.folder_id WHERE s.knowledge_id=?1 GROUP BY f.id ORDER BY f.name", [id])?;
+    let mut folders = app.db.rows("SELECT f.id,f.name,f.path,f.expires_at,f.cloud_allowed AS \"cloud_allowed!b\",COUNT(s.id) AS documents,COALESCE(SUM(s.chars),0) AS chars FROM knowledge_folders l JOIN folders f ON f.id=l.folder_id LEFT JOIN knowledge_sources s ON s.knowledge_id=l.knowledge_id AND s.folder_id=l.folder_id WHERE l.knowledge_id=?1 GROUP BY f.id ORDER BY f.name", [id])?;
     for f in &mut folders {
         f["over"] = json!(access::over(&f["expires_at"]));
     }
@@ -779,7 +788,11 @@ pub async fn add(State(app): State<S>, u: User, Path(id): Path<String>, b: Body)
     let id = open(&app, &u.id, &id, None)?.id;
     if b.has("folder_id") {
         let f = tools::folder(&app, &u.id, &b.str("folder_id"))?;
-        read_folders(&app, &u.id, &id, vec![f.id])?;
+        read_folders(&app, &u.id, &id, vec![f.id.clone()])?;
+        app.db.exec(
+            "INSERT OR IGNORE INTO knowledge_folders(knowledge_id,folder_id) VALUES(?1,?2)",
+            (&id, &f.id),
+        )?;
         return Ok((
             StatusCode::ACCEPTED,
             Json(json!({ "knowledge": view(&app, &u.id, &id)? })),
@@ -841,11 +854,14 @@ pub async fn take_out(
     if app.reading.view(&id)["stage"] == "reading" {
         return Err(busy());
     }
-    if app.db.exec(
+    let gone_now = app.db.exec(
         "DELETE FROM knowledge_sources WHERE knowledge_id=?1 AND (id=?2 OR folder_id=?2)",
         (&id, &source),
-    )? == 0
-    {
+    )? + app.db.exec(
+        "DELETE FROM knowledge_folders WHERE knowledge_id=?1 AND folder_id=?2",
+        (&id, &source),
+    )?;
+    if gone_now == 0 {
         return Err(gone("document"));
     }
     Ok(Json(json!({ "knowledge": view(&app, &u.id, &id)? })))
@@ -856,7 +872,7 @@ pub async fn update(State(app): State<S>, u: User, Path(id): Path<String>) -> R<
     let folders: Vec<String> = app
         .db
         .rows(
-            "SELECT DISTINCT folder_id FROM knowledge_sources WHERE knowledge_id=?1 AND folder_id IS NOT NULL",
+            "SELECT folder_id FROM knowledge_folders WHERE knowledge_id=?1",
             [&id],
         )?
         .iter()

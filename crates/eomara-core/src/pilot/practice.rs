@@ -14,6 +14,8 @@ struct State {
     focus: Option<usize>,
     /// Everything that was done, for the tests.
     log: Vec<String>,
+    /// A note that somebody else writes, and how many looks at the window come before it.
+    soon: Option<(u32, String)>,
 }
 const APPS: [&str; 5] = ["Browser", "Notes", "Mail", "News", "Terminal"];
 #[derive(Default)]
@@ -78,6 +80,10 @@ impl Practice {
         s.front = APPS.iter().position(|a| *a == name).unwrap_or(0);
         s.focus = None;
     }
+    /// Lets the note change by itself at a later look, for the tests.
+    pub fn soon(&self, looks: u32, note: &str) {
+        self.0.lock().unwrap().soon = Some((looks, note.into()));
+    }
     /// The place where a person clicks, for the tests.
     pub fn cursor(&self, at: usize) {
         self.0.lock().unwrap().focus = Some(at);
@@ -91,6 +97,13 @@ impl Desk for Practice {
         let mut s = self.0.lock().unwrap();
         if let Some(p) = pid.filter(|p| (1..=APPS.len() as u32).contains(p)) {
             s.front = p as usize - 1;
+        }
+        if let Some((n, note)) = s.soon.take() {
+            if n > 1 {
+                s.soon = Some((n - 1, note));
+            } else {
+                s.note = note;
+            }
         }
         let app = APPS[s.front];
         Ok(Seen {

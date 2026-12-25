@@ -29,7 +29,7 @@ export interface Passage { n: number; source_id: string; name: string; place: st
 /** What was found in a collection for a question, and how the answer compares with it. */
 export interface Sources {
   id: string; name: string; strict: boolean; state: 'found' | 'nothing'; question?: string; passages: Passage[];
-  sent?: number; whole?: number; not_sent?: number; // characters
+  sent?: number; whole?: number; /* characters */ not_sent?: number; // passages
   check?: { checked: number; covered: number; open: { text: string; state: 'missing' | 'partly'; why: string }[] };
 }
 export interface Collection {

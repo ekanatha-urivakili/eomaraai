@@ -35,6 +35,28 @@ static NUMBER: LazyLock<Regex> =
 static SAYS_NO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b(documents?|passages?|collections?|texts?|sources?|files?)\b.*\b(not|no|nothing|don'?t|doesn'?t|without)\b|\b(not|no|nothing)\b.*\b(documents?|passages?|collection|sources?)\b|\bthey\s+do(\s+not|n['’]t)\s+(\w+\s+)?(specify|state|mention|say|describe|explain|address)\b|\bno\s+information\s+(is|was|about|on|regarding)\b").expect("pattern")
 });
+/// What comes after such a word is a statement of its own: “The documents do not say it, but it is usually 30 days.”
+static TURNS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)[,;]?\s+(but|however|nevertheless|yet)\b[\s,]*").expect("pattern")
+});
+static ALTHOUGH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(although|though|even\s+though|even\s+if|while)\b[^,]*,\s*").expect("pattern")
+});
+/// Takes the words about the documents out of a sentence, such as “The documents do not say it”. The rest is what it claims.
+fn claim(t: &str) -> String {
+    if !SAYS_NO.is_match(t) {
+        return t.to_string();
+    }
+    let t = match ALTHOUGH.find(t) {
+        Some(m) if SAYS_NO.is_match(m.as_str()) => &t[m.end()..],
+        _ => t,
+    };
+    TURNS
+        .split(t)
+        .filter(|p| !SAYS_NO.is_match(p))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 /// The root of an English word, roughly: `flights` and `flight`, `cancelled` and `cancel` are the same.
 fn root(w: &str) -> String {
@@ -205,11 +227,15 @@ pub async fn prepare(app: &S, a: &Asked<'_>) -> R<(Found, Value)> {
         list.clear();
     }
     let before = list.len();
+    // The best one always goes along. One that is too long does not keep out a shorter one after it.
     let mut n = 0;
     list.retain(|p| {
         n += 1;
-        let fits = n == 1 || p.text.len() <= left;
-        left = left.saturating_sub(p.text.len());
+        let size = p.text.chars().count();
+        let fits = n == 1 || size <= left;
+        if fits {
+            left = left.saturating_sub(size);
+        }
         fits
     });
     let sent: usize = list.iter().map(|p| p.text.chars().count()).sum();
@@ -415,16 +441,15 @@ pub fn check(answer: &str, list: &[Passage], attached: &[&str]) -> (Value, BTree
                     .collect::<Vec<usize>>()
             })
             .collect();
-        let plain = CITE.replace_all(&t, "").trim().to_string();
+        let mut plain = CITE.replace_all(&t, "").trim().to_string();
+        if cites.is_empty() {
+            plain = claim(&plain);
+        }
         used.extend(cites.iter().filter(|n| (1..=list.len()).contains(*n)));
         let (words, nums) = (roots(&plain), numbers(&plain));
         let question = plain.ends_with('?');
         let leads = plain.ends_with(':');
-        if question
-            || leads
-            || (words.len() < 3 && nums.is_empty())
-            || (cites.is_empty() && SAYS_NO.is_match(&plain))
-        {
+        if question || leads || (words.len() < 3 && nums.is_empty()) {
             continue;
         }
         checked += 1;
@@ -636,6 +661,26 @@ mod tests {
         let l = [p("Refunds for cancelled flights are paid within 14 days.")];
         assert!(grade("When are refunds for a cancelled flight paid?", &l).0 > 0.9);
         assert!(grade("How tall is the Eiffel tower?", &l).1 < ENOUGH);
+    }
+    #[test]
+    fn a_guess_beside_an_honest_word_is_still_checked() {
+        let l = [p("Refunds for cancelled flights are paid within 14 days.")];
+        for t in [
+            "The documents do not say when parcels arrive, but it usually takes 30 days.",
+            "Although the passages do not mention parcels, delivery usually takes 30 days.",
+        ] {
+            let (checked, covered, open) = states(t, &l);
+            assert_eq!((checked, covered), (1, 0), "{t}");
+            assert!(open[0].contains("30 is not in"), "{open:?}");
+        }
+        for t in [
+            "The documents do not say anything about 2027.",
+            "The documents do not mention opening hours, ticket prices or parking spaces.",
+        ] {
+            assert_eq!(states(t, &l).0, 0, "{t}");
+        }
+        let t = "The documents do not name a price, but refunds for cancelled flights are paid within 14 days.";
+        assert_eq!(states(t, &l).1, 1);
     }
     #[test]
     fn zero_and_trailing_decimal_zeros_are_normalized() {

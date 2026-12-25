@@ -427,9 +427,11 @@ fn main() {
         Cmd::Serve => serve::run(),
         cmd => {
             serve::load_keys(&cfg);
-            tokio::runtime::Runtime::new()
-                .expect("runtime")
-                .block_on(run(cmd, cfg))
+            let rt = tokio::runtime::Runtime::new().expect("runtime");
+            let done = rt.block_on(run(cmd, cfg));
+            // A question that waits for a key would otherwise hold the program after Ctrl-C.
+            rt.shutdown_background();
+            done
         }
     };
     if let Err(e) = done {

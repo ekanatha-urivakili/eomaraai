@@ -50,8 +50,8 @@ pub struct Pilot {
     practice: Mutex<Arc<practice::Practice>>,
     /// The task that goes on now.
     running: Mutex<Option<String>>,
-    /// Serializes OS desk calls so a cancelled blocking call cannot race with a new task.
-    busy: tokio::sync::Mutex<()>,
+    /// One call to the desk at a time. The call itself holds it, because it goes on when its task is stopped.
+    busy: Arc<tokio::sync::Mutex<()>>,
     /// The app that was used last, because the page of Pilot itself is in front when the next request comes.
     last: Mutex<Option<(u32, Instant)>>,
 }
@@ -237,7 +237,13 @@ pub async fn start(State(app): State<S>, Here(u): Here, b: Body) -> R<Response> 
     let (turns, wary) = if parent.is_empty() {
         (vec![], false)
     } else {
-        let (t, wary, _) = agents::before(&app, &u.id, &parent)?;
+        let (t, wary, last) = agents::before(&app, &u.id, &parent)?;
+        // What an agent read in a folder has its own lock for cloud models, and Pilot does not know that one.
+        if last["agent"] != ID {
+            return Err(bad(
+                "Pilot can only go on from an earlier request to Pilot.",
+            ));
+        }
         (t, wary)
     };
     let id = new_id();
@@ -646,17 +652,41 @@ enum Act {
     Key(Combo),
     Scroll(Option<usize>, bool),
 }
+/// Runs one call that blocks. The next one waits until it has really ended, also when nobody waits for its result any more.
+async fn in_turn<T: Send + 'static>(
+    busy: &Arc<tokio::sync::Mutex<()>>,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let held = busy.clone().lock_owned().await;
+    tokio::task::spawn_blocking(move || {
+        let _held = held;
+        f()
+    })
+    .await
+    .ok()
+}
+/// Takes secrets and addresses out of each text by itself, so that what is left can still be read as arguments.
+fn without_secrets(v: &Value) -> Value {
+    match v {
+        Value::String(t) => json!(guard::redact(t).0),
+        Value::Array(l) => l.iter().map(without_secrets).collect(),
+        Value::Object(o) => o
+            .iter()
+            .map(|(k, v)| (k.clone(), without_secrets(v)))
+            .collect(),
+        v => v.clone(),
+    }
+}
 impl Session<'_> {
     async fn on<T: Send + 'static>(
         &self,
         f: impl FnOnce(&dyn Desk) -> Did<T> + Send + 'static,
     ) -> Result<T, No> {
-        let _lock = self.app.pilot.busy.lock().await;
         let d = self.desk.clone();
-        match tokio::task::spawn_blocking(move || f(&*d)).await {
-            Ok(r) => r.map_err(No::Told),
-            Err(_) => Err(No::Told("The system did not answer.".into())),
-        }
+        in_turn(&self.app.pilot.busy, move || f(&*d))
+            .await
+            .unwrap_or_else(|| Err("The system did not answer.".into()))
+            .map_err(No::Told)
     }
     /// Looks at the window, and notices text that wants to give orders.
     async fn look(&mut self) -> Result<Seen, No> {
@@ -829,7 +859,7 @@ impl Session<'_> {
         let step = new_id();
         let save = |args: &Value, digest: &str, decision: &str, result: Option<&str>| {
             // What is kept needs no secrets and no addresses. The question on the page shows the text as it is.
-            let args = guard::redact(&args.to_string()).0;
+            let args = without_secrets(args).to_string();
             app.db.exec("INSERT INTO run_steps(id,run_id,seq,tool,args,action_digest,decision,result,created_at,note) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
             ON CONFLICT(id) DO UPDATE SET decision=excluded.decision, result=excluded.result",
                 (&step, &task.id, seq, tool, args, digest, decision, result.map(|r| clip(r, 2000)), now(), note.as_ref().map(|n| clip(n, 1000))))
@@ -929,7 +959,7 @@ impl Session<'_> {
         }
         let decision = if asked { "approved" } else { "auto" };
         agents::set(app, &task.id, "executing");
-        match self.carry_out(act, tool == "look").await {
+        match self.carry_out(act, tool == "look", asked).await {
             Ok((did, seen)) => {
                 let short = format!(
                     "{did}{}, “{}”: {} elements.",
@@ -973,7 +1003,14 @@ impl Session<'_> {
         }
     }
     /// Looks again, finds the same element, and only then acts. Afterwards it looks once more, for the next step.
-    async fn carry_out(&mut self, act: Act, only_look: bool) -> Result<(String, Seen), No> {
+    /// `asked` says that the person agreed to exactly this step.
+    async fn carry_out(
+        &mut self,
+        act: Act,
+        only_look: bool,
+        asked: bool,
+    ) -> Result<(String, Seen), No> {
+        let calm = !self.wary;
         let mut opened_app: Option<String> = None;
         match act {
             Act::Look => {}
@@ -997,6 +1034,12 @@ impl Session<'_> {
                 let now = self.look().await?;
                 if let Some(why) = rules::closed(&now.app, &now.window) {
                     return Err(No::Told(why));
+                }
+                // It was decided without a question, when these orders were not there yet.
+                if calm && self.wary && !asked && !matches!(act, Act::Scroll(..)) {
+                    return Err(No::Told(
+                        "The window now holds text that reads like orders to an AI, so nothing was done. Every step asks the person from now on.".into(),
+                    ));
                 }
                 let same = |i: usize| again(&old.seen, &now, i).map_err(No::Told);
                 match act {
@@ -1267,6 +1310,7 @@ async fn with_model(x: &mut Session<'_>, model: &Installed) -> Result<String, Ha
     );
     let mut messages = task.turns.clone();
     messages.push(Msg::user(task.goal.clone()));
+    let (mut earlier, mut left_out) = (task.turns.len(), false);
     let mut same: HashMap<String, u32> = HashMap::new();
     let (mut nudged, mut checked) = (false, false);
     let mut saved = 0usize;
@@ -1294,9 +1338,32 @@ async fn with_model(x: &mut Session<'_>, model: &Installed) -> Result<String, Ha
             } else {
                 None
             };
+            // Ollama cuts what is too long without a word. So earlier requests go first, and then the end of a long window.
+            let context = app.llm.context_of(model).await;
+            let fixed = tokens(&system)
+                + defs
+                    .iter()
+                    .map(|d| tokens(&d.schema.to_string()) + tokens(&d.description))
+                    .sum::<usize>();
+            let room = context
+                .saturating_sub(fixed + (context / 4).min(8000))
+                .max(600);
+            let size = |l: &[Msg]| l.iter().map(|m| tokens(&m.content)).sum::<usize>();
+            while earlier >= 2 && size(&messages) > room {
+                messages.drain(..2);
+                earlier -= 2;
+                left_out = true;
+            }
+            agents::shrink(&mut messages, room);
             let req = Req {
                 model: model.name.clone(),
-                system: system.clone(),
+                system: if left_out {
+                    format!(
+                        "{system}\n- Earlier requests of this conversation did not fit and were left out. If you need one, say so."
+                    )
+                } else {
+                    system.clone()
+                },
                 messages: messages.clone(),
                 tools: defs.clone(),
                 effort: task.effort,
@@ -1376,6 +1443,42 @@ async fn with_model(x: &mut Session<'_>, model: &Installed) -> Result<String, Ha
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn a_stopped_call_keeps_its_turn_until_it_ends() {
+        let busy = Arc::new(tokio::sync::Mutex::new(()));
+        let ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let e = ended.clone();
+        let slow = in_turn(&busy, move || {
+            std::thread::sleep(Duration::from_millis(200));
+            e.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        // The task is stopped while the system still works on its call.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(40), slow)
+                .await
+                .is_err()
+        );
+        let e = ended.clone();
+        let first_was_over = in_turn(&busy, move || e.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(first_was_over.await, Some(true));
+    }
+    #[test]
+    fn arguments_without_secrets_are_still_arguments() {
+        // Within JSON the first would take the rest of the arguments along, and the second would stand behind `\\n` and stay.
+        for (text, secret) in [
+            ("-----BEGIN PRIVATE KEY----- MIIabc", "MIIabc"),
+            ("The key:\nAKIAABCDEFGHIJKLMNOP", "AKIA"),
+            ("Write to ann@example.org", "ann@"),
+        ] {
+            let args = json!({ "element": 4, "text": text, "target": { "app": "Mail" } });
+            let kept = without_secrets(&args);
+            assert_eq!(
+                (&kept["element"], &kept["target"]["app"]),
+                (&json!(4), &json!("Mail"))
+            );
+            assert!(!kept["text"].as_str().unwrap().contains(secret), "{kept}");
+        }
+    }
     #[test]
     fn a_step_says_what_it_changed() {
         let n = |role: &str, name: &str, value: &str| Node {

@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import type { Passage, Sources } from '../api/types';
 import { Marks } from '../markdown/Markdown';
 import { Modal } from '../shell/Dialogs';
+import { readOf } from '../lib/sources';
 import { Icon } from '../shell/Icon';
 
 const placeOf = (p: Passage) => [p.name, p.place].filter(Boolean).join(', ');
@@ -45,7 +46,7 @@ export function SourcesView({ sources: s }: { sources: Sources }) {
         {check && !doubts.length && check.checked > 0 && <span className="chip good">{check.checked === 1 ? 'The statement was' : `${check.checked} statements were`} found in them</span>}</summary>
         <ol>{list.map((p) => <li key={p.n} value={p.n}><button className="text-btn" type="button" onClick={() => setOpen(p)}>{placeOf(p)}</button>{p.heading && <span className="muted small"> {p.heading}</span>}</li>)}</ol>
         {!!s.question && <p className="muted small">Also searched for “{s.question}”.</p>}
-        {!!s.not_sent && s.not_sent > 0 && !!s.sent && <p className="muted small">{s.sent.toLocaleString()} characters of the documents were read for this, and {s.not_sent.toLocaleString()} were left out as not needed.</p>}
+        {readOf(s) && <p className="muted small">{readOf(s)}</p>}
       </details>
       {open && <PassageDialog p={open} close={() => setOpen(null)} />}
     </div>

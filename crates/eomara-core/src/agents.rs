@@ -257,6 +257,10 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
     } else {
         before(app, user, &parent)?
     };
+    // Pilot has a page of its own, and what it saw on the screen has its own lock for cloud models.
+    if last["agent"] == crate::pilot::ID {
+        return Err(bad("A request to Pilot goes on only in Pilot."));
+    }
     let name = if last.is_null() {
         b.str("folder")
     } else {
@@ -586,7 +590,12 @@ pub fn shrink(messages: &mut [Msg], room: usize) {
             .saturating_sub((total - room) * 3)
             .max(600);
         total -= tokens(&m.content);
+        let marked = m.content.contains("<untrusted_data");
         m.content = clip(&m.content, keep);
+        // Without its end, what follows would count as data too.
+        if marked && !m.content.contains("</untrusted_data>") {
+            m.content.push_str("\n</untrusted_data>");
+        }
         total += tokens(&m.content);
     }
 }
@@ -1647,6 +1656,24 @@ pub async fn undo(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Js
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_shortened_result_still_ends_as_data() {
+        let mut l = vec![
+            Msg::user("Look"),
+            Msg {
+                role: "tool",
+                content: wrap_untrusted("the window", &"[1] button\n".repeat(2000)),
+                ..Default::default()
+            },
+        ];
+        shrink(&mut l, 700);
+        assert!(l[1].content.contains("more characters were left out"));
+        assert!(
+            l[1].content.ends_with("</untrusted_data>"),
+            "{}",
+            l[1].content
+        );
+    }
     #[test]
     fn steps_are_told_in_words() {
         for (tool, args, want) in [

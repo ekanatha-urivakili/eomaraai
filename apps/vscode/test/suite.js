@@ -36,7 +36,8 @@ async function all() {
   await editor.edit((e) => e.insert(new vscode.Position(0, 0), 'x'));
   await vscode.commands.executeCommand('eomara.apply', reviews.threads[0]);
   assert.match(said.at(-1), /Save the file first/);
-  await vscode.commands.executeCommand('undo');
+  // Not with the command `undo`: that goes to whatever has the focus, and the chat takes it a moment after `followUp`.
+  await editor.edit((e) => e.delete(new vscode.Range(0, 0, 0, 1)));
   await editor.document.save();
   await vscode.commands.executeCommand('eomara.apply', reviews.threads[0]);
   assert.equal(readFileSync(file.fsPath, 'utf8'), 'start\nthe end\n', said.join(' | '));
