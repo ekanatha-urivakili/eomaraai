@@ -1,9 +1,12 @@
 //! A pretend computer with a few pretend apps. A person can try Pilot on it before it touches anything real, and the tests use it.
 use super::{
-    desk::{Combo, Desk, Did, Node, Seen, near_names},
+    desk::{Click, Combo, Desk, Did, Entry, Node, Picture, Place, Seen, near_names},
     said,
 };
-use std::sync::Mutex;
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
 #[derive(Default)]
 struct State {
@@ -22,9 +25,36 @@ struct State {
     log: Vec<String>,
     /// A note that somebody else writes, and how many looks at the window come before it.
     soon: Option<(u32, String)>,
+    /// When a person used the mouse last, and whether Esc is down, for the tests.
+    hands: Option<Instant>,
+    esc: bool,
+    /// Lets the picture change, for the tests.
+    shade: u8,
 }
 /// The first one is in front at the beginning. It is the page where a person gives the request.
-const APPS: [&str; 6] = ["Eomara AI", "Notes", "Mail", "News", "Terminal", "Browser"];
+/// “Paint” is one that tells assistive technology nothing.
+const APPS: [&str; 7] = [
+    "Eomara AI",
+    "Notes",
+    "Mail",
+    "News",
+    "Terminal",
+    "Browser",
+    "Paint",
+];
+const WINDOW: Place = Place {
+    x: 100,
+    y: 80,
+    w: 800,
+    h: 600,
+};
+const MENUS: [&str; 5] = [
+    "File > New note",
+    "File > Save",
+    "File > Close window",
+    "Edit > Undo",
+    "Edit > Delete all",
+];
 pub struct Practice {
     state: Mutex<State>,
     apps: Vec<String>,
@@ -73,6 +103,7 @@ impl State {
                 ),
                 node("button", "Next page", ""),
             ],
+            "Paint" => vec![],
             _ if !self.site.is_empty() && said::is_browser(app) => vec![
                 node("heading", &self.site, ""),
                 node(
@@ -87,6 +118,14 @@ impl State {
         };
         if !self.said.is_empty() {
             l.push(node("status", &self.said, ""));
+        }
+        for (i, n) in l.iter_mut().enumerate() {
+            n.place = Some(Place {
+                x: WINDOW.x + 20,
+                y: WINDOW.y + 40 + 40 * i as i32,
+                w: 160,
+                h: 30,
+            });
         }
         if let Some(n) = self.focus.and_then(|i| l.get_mut(i)) {
             n.focused = true;
@@ -124,6 +163,16 @@ impl Practice {
     pub fn soon(&self, looks: u32, note: &str) {
         self.state.lock().unwrap().soon = Some((looks, note.into()));
     }
+    /// A person moves the mouse now, or holds Esc, for the tests.
+    pub fn hand(&self) {
+        self.state.lock().unwrap().hands = Some(Instant::now());
+    }
+    pub fn hold_esc(&self, down: bool) {
+        self.state.lock().unwrap().esc = down;
+    }
+    pub fn repaint(&self) {
+        self.state.lock().unwrap().shade ^= 90;
+    }
     /// The place where a person clicks, for the tests.
     pub fn cursor(&self, at: usize) {
         self.state.lock().unwrap().focus = Some(at);
@@ -156,6 +205,7 @@ impl Desk for Practice {
                 _ => format!("{app} (practice)"),
             },
             nodes: self.seen(&s),
+            place: Some(WINDOW),
             cut: false,
         })
     }
@@ -217,7 +267,11 @@ impl Desk for Practice {
             .ok_or("There is no such element.")?;
         s.log.push(format!("press {}", n.name));
         match n.name.as_str() {
-            "New note" | "Delete note" => s.note.clear(),
+            "New note" => {
+                s.note.clear();
+                s.said = "A new, empty note is open.".into();
+            }
+            "Delete note" => s.note.clear(),
             "Save" => s.said = "The note is saved.".into(),
             "Send" => s.said = "The mail is sent.".into(),
             "Find" => s.said = format!("3 pretend results for “{}”.", s.search),
@@ -270,5 +324,95 @@ impl Desk for Practice {
             .log
             .push(format!("scroll {}", if down { "down" } else { "up" }));
         Ok(())
+    }
+    fn click(&self, at: usize, how: Click) -> Did<()> {
+        let mut s = self.state.lock().unwrap();
+        let n = self
+            .seen(&s)
+            .get(at)
+            .cloned()
+            .ok_or("There is no such element.")?;
+        let how = if how == Click::Right {
+            "right"
+        } else {
+            "double"
+        };
+        s.log.push(format!("{how} click {}", n.name));
+        Ok(())
+    }
+    fn drag(&self, from: usize, to: usize) -> Did<()> {
+        let mut s = self.state.lock().unwrap();
+        let l = self.seen(&s);
+        let (a, z) = l
+            .get(from)
+            .zip(l.get(to))
+            .ok_or("There is no such element.")?;
+        let line = format!("drag {} to {}", a.name, z.name);
+        s.log.push(line);
+        Ok(())
+    }
+    fn menus(&self, pid: u32) -> Did<Vec<Entry>> {
+        if self.at("Notes")? as u32 + 1 != pid {
+            return Err("This app has no menus.".into());
+        }
+        Ok(MENUS
+            .iter()
+            .map(|p| Entry {
+                path: p.to_string(),
+                enabled: !p.ends_with("Undo"),
+            })
+            .collect())
+    }
+    fn choose(&self, _: u32, path: &str) -> Did<()> {
+        let mut s = self.state.lock().unwrap();
+        s.log.push(format!("menu {path}"));
+        match path {
+            "File > New note" | "Edit > Delete all" => s.note.clear(),
+            "File > Save" => s.said = "The note is saved.".into(),
+            _ => {}
+        }
+        Ok(())
+    }
+    fn picture(&self, _: u32) -> Did<Picture> {
+        let shade = self.state.lock().unwrap().shade;
+        let (w, h) = (400u32, 300u32);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                // A red button in the middle of a light window.
+                let button = (150..250).contains(&x) && (130..170).contains(&y);
+                rgba.extend(if button {
+                    [200, shade, 40, 255]
+                } else {
+                    [235, 235, 240, 255]
+                });
+            }
+        }
+        Ok(Picture {
+            w,
+            h,
+            rgba,
+            place: WINDOW,
+        })
+    }
+    fn click_at(&self, x: i32, y: i32) -> Did<()> {
+        let mut s = self.state.lock().unwrap();
+        s.log.push(format!("click at {x},{y}"));
+        // The button of “Paint” changes its colour, so that one sees that it was pressed.
+        if (400..600).contains(&x) && (340..420).contains(&y) {
+            s.shade = s.shade.wrapping_add(120);
+        }
+        Ok(())
+    }
+    fn type_here(&self, text: &str) -> Did<()> {
+        let mut s = self.state.lock().unwrap();
+        s.log.push(format!("type {text}"));
+        Ok(())
+    }
+    fn idle(&self) -> Option<Duration> {
+        self.state.lock().unwrap().hands.map(|h| h.elapsed())
+    }
+    fn esc(&self) -> bool {
+        self.state.lock().unwrap().esc
     }
 }

@@ -8,8 +8,8 @@ import { createStore } from './store';
 // Dictation and reading aloud. Both run on the person's own machines: a recording goes to the gateway only,
 // and only voices that work without a network are used.
 
-interface VoiceState { mic: 'idle' | 'waiting' | 'recording' | 'busy'; seconds: number; speaking: string } // speaking: the id of a message
-export const voice = createStore<VoiceState>({ mic: 'idle', seconds: 0, speaking: '' });
+interface VoiceState { open: boolean; mic: 'idle' | 'waiting' | 'recording' | 'busy'; seconds: number; speaking: string } // open: it hears all the time, // speaking: the id of a message
+export const voice = createStore<VoiceState>({ open: false, mic: 'idle', seconds: 0, speaking: '' });
 
 // ---- Reading aloud ----
 
@@ -20,6 +20,10 @@ export function stopSpeaking(): void {
   voice.set({ speaking: '' });
   if ('speechSynthesis' in window) speechSynthesis.cancel();
 }
+let said = { text: '', until: 0 };
+/** What the computer says at this moment, or said just now. The microphone hears it too. */
+const saying = () => (Date.now() < said.until ? said.text : '');
+voice.subscribe(() => { if (!voice.get().speaking && said.until === Infinity) said.until = Date.now() + 400; });
 /** Says something, and resolves to true when it finished naturally (false if cancelled). */
 export const say = (content: string) => new Promise<boolean>((done) => {
   if (!localVoices().length) { done(true); return; }
@@ -53,6 +57,7 @@ export function speak(id: string, content: string): void {
   if (!chosen) { toast('This browser has no voice that works on the device.'); return; }
   const all = parts(spoken(content));
   if (!all.length) return;
+  said = { text: content, until: Infinity };
   voice.set({ speaking: id });
   const done = () => { if (voice.get().speaking === id) voice.set({ speaking: '' }); };
   all.forEach((text, i) => {
@@ -83,7 +88,7 @@ export function cancelDictation(): void {
   recording?.stop(true);
   voice.set({ mic: 'idle', seconds: 0 });
 }
-beforeLeaving(() => { asked = false; stopSpeaking(); cancelDictation(); });
+beforeLeaving(() => { asked = false; stopSpeaking(); cancelDictation(); endAttending(); });
 
 /** Starts to listen, or ends it. take gets the words, unless there are none. pause: it ends by itself after somebody spoke. none: nobody said anything. */
 export async function dictate(take: (words: string) => void, hands: { pause?: boolean; none?(): void } = {}): Promise<void> {
@@ -152,6 +157,97 @@ export async function dictate(take: (words: string) => void, hands: { pause?: bo
   } catch {
     release();
     quit('The microphone could not start.');
+  }
+}
+
+// ---- Listening all the time, for Pilot ----
+
+const ALONE_MS = 5 * 60 * 1000; // after so long without a word it ends
+let attending: { end(): void; loud(): boolean } | null = null;
+export const endAttending = () => attending?.end();
+/** Whether somebody speaks at this moment, so that a sentence can still go on. */
+export const isLoud = () => !!attending?.loud();
+/** Hears everything that is said until it is ended, phrase by phrase, also while Pilot works or speaks. clear: a whole request, as the engine sees it. over: what the computer itself was saying when this began. */
+export async function attend(take: (words: string, clear: boolean, over: string) => void, ended: (why: string) => void): Promise<void> {
+  endAttending();
+  cancelDictation();
+  let on = true;
+  let stream: MediaStream | null = null;
+  let ears: AudioContext | null = null;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let drop = () => {};
+  let quiet = new Quiet(700, Infinity);
+  const end = (why = '') => {
+    if (!on) return;
+    on = false;
+    if (attending === me) attending = null;
+    clearInterval(timer);
+    drop();
+    stream?.getTracks().forEach((t) => t.stop());
+    void ears?.close();
+    voice.set({ open: false });
+    ended(why);
+  };
+  const me = { end: () => end(), loud: () => quiet.begun };
+  attending = me;
+  voice.set({ open: true });
+  if (!app.get().models?.voice) await refreshModels();
+  if (!on) return;
+  if (!app.get().models?.voice) { end('Voice input is not set up yet. The guide says what it needs.'); return; }
+  if (!navigator.mediaDevices) { end('The microphone needs the https address of this app.'); return; }
+  try {
+    const got = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+    if (!on) { got.getTracks().forEach((t) => t.stop()); return; }
+    stream = got;
+    ears = new AudioContext();
+    if (ears.state === 'suspended') void ears.resume().catch(() => undefined);
+    const meter = ears.createAnalyser();
+    meter.fftSize = 1024;
+    ears.createMediaStreamSource(got).connect(meter);
+    const now = new Float32Array(meter.fftSize);
+    const level = () => { meter.getFloatTimeDomainData(now); return Math.sqrt(now.reduce((sum, v) => sum + v * v, 0) / now.length); };
+    let queue = Promise.resolve(); // the phrases keep their order
+    let failed = 0;
+    let last = Date.now();
+    const words = async (blob: Blob, over: string) => {
+      try {
+        const { wav, silent } = await toWav(blob);
+        if (silent || !on) return;
+        const r = await readReply<{ text: string; clear?: boolean }>(fetch('/api/voice/transcriptions?for=pilot', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'audio/wav' }, body: wav }));
+        failed = 0;
+        if (on && r.text.trim()) take(r.text.trim(), !!r.clear, over);
+      } catch (err) { if (++failed > 2) end(messageOf(err)); }
+    };
+    const phrase = () => {
+      const recorder = new MediaRecorder(got);
+      const chunks: Blob[] = [];
+      let use = false;
+      let over = '';
+      const since = Date.now();
+      quiet = new Quiet(700, Infinity, quiet.floor * 1.5); // a room can get louder
+      recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      recorder.onstop = () => { if (use) queue = queue.then(() => words(new Blob(chunks, { type: recorder.mimeType }), over)); };
+      drop = () => { if (recorder.state !== 'inactive') recorder.stop(); };
+      recorder.start();
+      clearInterval(timer);
+      timer = setInterval(() => {
+        const ms = Date.now() - since;
+        const before = quiet.begun;
+        const what = quiet.hear(level(), ms);
+        if (!before && quiet.begun) over = saying();
+        if (quiet.begun) last = Date.now();
+        else if (Date.now() - last > ALONE_MS) { end('Nobody said anything for five minutes, so it stopped listening.'); return; }
+        // Without a word, a new recording begins now and then, so that a phrase never carries a long silence.
+        if (what !== 'ended' && !(quiet.begun ? ms > 30_000 : ms > 12_000)) return;
+        use = quiet.begun;
+        phrase(); // the next one begins before this one ends, so that no word gets lost
+        if (recorder.state !== 'inactive') recorder.stop();
+      }, 60);
+    };
+    got.getAudioTracks()[0]?.addEventListener('ended', () => end('The microphone was taken away.'));
+    phrase();
+  } catch (err) {
+    end((err as Error).name === 'NotAllowedError' ? 'The microphone is blocked. Allow it for this address in the browser, and in the settings of this device.' : 'The microphone could not start.');
   }
 }
 

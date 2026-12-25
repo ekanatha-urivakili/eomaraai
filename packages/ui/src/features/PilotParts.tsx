@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type MouseEvent } from 'react';
 import type { PilotState } from '../api/types';
 import { atThisComputer } from '../lib/pilot';
 import { Icon } from '../shell/Icon';
-import { app, navigate, routeOf } from '../state/app';
+import { app, navigate, routeOf, toast } from '../state/app';
 import { glancePilot, loadPilot, pilotStore, savePilot, stopPilot, switchPilot, useReal } from '../state/pilot';
 import { useStore } from '../state/store';
 import { Failure, OnlyHere, Pick, Switch, useElsewhere } from './parts';
@@ -42,7 +42,7 @@ export function PilotBar() {
   if (!owner || !task || onItsPage(path)) return null;
   const asks = task.state === 'awaiting_approval';
   return (
-    <div className="banner pilot-bar" role="status"><Icon name="mic" size="sm" /><span className="what">{asks ? 'Pilot needs your answer: ' : 'Pilot is working: '}{task.goal}</span>
+    <div className="banner pilot-bar" role="status"><Icon name="mic" size="sm" /><span className="what">{asks ? 'Pilot needs your answer: ' : task.paused ? 'Pilot waits while you use the mouse or the keyboard: ' : 'Pilot is working: '}{task.goal}</span>
       <button className="btn sm" type="button" onClick={() => navigate('/app/pilot')}>{asks ? 'Answer' : 'Show'}</button>
       <button className="btn sm danger" type="button" onClick={() => void stopPilot()}><Icon name="stop" size="sm" />Stop Pilot</button></div>
   );
@@ -59,9 +59,14 @@ export function PilotChoices({ pilot }: { pilot: PilotState }) {
       <div className="group">
         <Pick label="Opening apps and websites" hint="Those that you name yourself, such as “open VS Code”" value={pilot.opening} options={[['free', 'Without asking'], ['ask', 'Ask first']]} change={(opening) => void savePilot({ opening: opening as PilotState['opening'] })} />
         <Pick label="Steps inside apps" hint="Pressing and writing. Sending, deleting and buying ask always" value={pilot.mode} options={[['ask', 'Ask each step'], ['auto', 'Ask for risky steps']]} change={(mode) => void savePilot({ mode: mode as PilotState['mode'] })} />
+        <Switch label="Wait while I use the computer" hint="Before a step, it waits until you have let go of the mouse and the keyboard. On a Mac, Esc twice stops it" on={pilot.pause} change={(pause) => void savePilot({ pause })} />
+        <Pick label="Pace" hint="Slow leaves time to follow, and to stop it" value={pilot.pace} options={[['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']]} change={(pace) => void savePilot({ pace: pace as PilotState['pace'] })} />
+        <Switch label="Show on the screen what it uses" hint="The desktop app draws a frame around it" on={pilot.show} change={(show) => void savePilot({ show })} />
         <Switch label="Practice computer" hint="Pretend apps to try it on. Off: the apps of this computer" on={pilot.practice} change={practise} />
         <Switch label="Cloud models may see the window" hint="Off: only models on this Mac. On: the text of the window goes to the provider of the model that you choose" on={pilot.cloud} change={(cloud) => void savePilot({ cloud })} />
+        <Pick label="Pictures of windows" hint="Only for apps that say nothing about their buttons. The model must be able to read pictures, and each press that it guesses asks you" value={pilot.pictures} options={[['off', 'Never'], ['local', 'For models on this computer'], ['cloud', 'Also for cloud models']]} change={(pictures) => void savePilot({ pictures: pictures as PilotState['pictures'] })} />
       </div>
+      <Wishes pilot={pilot} />
       <h2>Apps it may use without asking first</h2>
       <div className="card stack-sm">
         {pilot.apps.length ? <div className="chips">{pilot.apps.map((a) => <span key={a} className="chip app-chip">{a}<button type="button" aria-label={'Ask again for ' + a} onClick={() => void savePilot({ apps: pilot.apps.filter((x) => x !== a) })}><Icon name="x" size="xs" /></button></span>)}</div> : <p className="small muted">None yet. It asks when it has something to do in one.</p>}
@@ -69,6 +74,29 @@ export function PilotChoices({ pilot }: { pilot: PilotState }) {
         <p className="small muted">Risky steps in these apps still ask. Terminals, editors, password managers and settings cannot be added.</p>
       </div>
     </section>
+  );
+}
+
+/** How the person likes things done, and what Pilot should remember. It cannot loosen a rule. */
+function Wishes({ pilot }: { pilot: PilotState }) {
+  const [text, setText] = useState(pilot.instructions);
+  const [note, setNote] = useState('');
+  useEffect(() => setText(pilot.instructions), [pilot.instructions]);
+  const add = (e: FormEvent) => { e.preventDefault(); if (note.trim()) void savePilot({ memory: [...pilot.memory, note.trim()] }).then((ok) => { if (ok) setNote(''); }); };
+  return (
+    <>
+      <h2>How you like it</h2>
+      <form className="card stack-sm" onSubmit={(e) => { e.preventDefault(); void savePilot({ instructions: text }).then((ok) => { if (ok) toast('Saved'); }); }}>
+        <label className="stack-sm"><span>Instructions for every request</span><textarea className="input" rows={3} maxLength={2000} placeholder="For example: Write in British English. Keep notes short." value={text} onChange={(e) => setText(e.target.value)} /></label>
+        <div className="row wrap space-between"><p className="small muted">They cannot switch off a question or a rule.</p><button className="btn sm" type="submit" disabled={text.trim() === pilot.instructions}>Save</button></div>
+      </form>
+      <h2>What it remembers</h2>
+      <div className="card stack-sm">
+        {pilot.memory.length ? <ul className="plain stack-sm" aria-label="Notes of Pilot">{pilot.memory.map((n, i) => <li key={n} className="row space-between"><span className="grow">{n}</span><button className="icon-btn" type="button" aria-label={'Forget: ' + n} onClick={() => void savePilot({ memory: pilot.memory.filter((_, j) => j !== i) })}><Icon name="x" size="xs" /></button></li>)}</ul> : <p className="small muted">Nothing yet. Say “remember that I like short notes”, or write it here.</p>}
+        <form className="row" onSubmit={add}><input className="input grow" aria-label="Something to remember" placeholder="Something to remember" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /><button className="btn" type="submit" disabled={!note.trim()}>Add</button></form>
+        {pilot.memory.length > 1 && <div><button className="text-btn" type="button" onClick={() => void savePilot({ memory: [] })}>Forget everything</button></div>}
+      </div>
+    </>
   );
 }
 

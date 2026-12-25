@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { answerOf, atThisComputer, goesOn } from './pilot';
+import { answerOf, atThisComputer, echo, enough, goesOn, joined } from './pilot';
 import { Quiet, withoutMarks } from './speech';
 
 it('takes only a clear yes as a yes', () => {
@@ -32,4 +32,24 @@ it('hears when somebody has finished, also in a loud room', () => {
 });
 it('leaves the marks of sources out when it reads aloud', () => {
   expect(withoutMarks('It takes 14 days [1]. Trains take 7 [2, 3]. See [1](https://x.example).')).toBe('It takes 14 days. Trains take 7. See [1](https://x.example).');
+});
+it('does not take its own voice for a request, but hears somebody who interrupts it', () => {
+  const saying = 'Presses “Send” in Mail? This needs a press of the button. You can say no.';
+  for (const t of ['Presses send in mail.', 'You can say no', 'yes', 'this needs a press of the button']) expect(echo(t, saying), t).toBe(true);
+  for (const t of ['Write it in blue instead', 'open the calendar', '']) expect(echo(t, saying), t).toBe(false);
+  expect([echo('Open Notes', ''), echo('Yes.', ''), echo('No.', saying), echo('Stop!', saying)]).toEqual([false, false, false, false]);
+});
+it('puts the parts of a sentence together, and lets stop stand alone', () => {
+  expect(joined('Write a note', 'about tea.')).toBe('Write a note about tea.');
+  expect(joined('', 'Open Notes.')).toBe('Open Notes.');
+  expect(joined('Write a note', 'Stop!')).toBe('Stop!');
+  expect(['Stop listening.', 'please stop listening', 'Stop', 'stop listening to the radio'].map(enough)).toEqual([true, true, false, false]);
+});
+it('knows the loudness of the room from the phrase before', () => {
+  const q = new Quiet(700, Infinity, 0.001);
+  expect(q.begun).toBe(false);
+  const heard: string[] = [];
+  for (let ms = 0; ms < 2400; ms += 60) heard.push(q.hear(ms < 900 ? 0.1 : 0.001, ms)); // somebody speaks at once
+  expect(q.begun).toBe(true);
+  expect(heard.indexOf('ended') * 60).toBeLessThan(1800);
 });

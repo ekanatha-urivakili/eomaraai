@@ -210,4 +210,17 @@ Branch `feat/pilot-settings-everywhere`, on top of `feat/pilot-opens-apps-and-we
 - [x] Desktop: Open Pilot, Stop Pilot and Turn off Pilot in the menu bar
 - [ ] Pressing the menu in the real desktop app
 - [ ] Phase 0: working inside real apps on macOS. It needs the permission for accessibility
-- [ ] Phases 2 to 5
+
+## Sixteenth part: Pilot next to Skydive, phases 2 to 6
+
+Branch `feat/pilot-steer-see-speed`, from `main`. The owner asked for all phases in one pull request.
+
+- [x] Phase 2: words during a task (`pilot/live.rs`, `/api/pilot/tasks/{id}/words`), waiting while the person uses the computer, Esc twice, a small window with its own shortcut
+- [x] Phase 3: instructions, notes, pace, menus, double click, right click, drag
+- [x] Phase 4: `ears.rs` keeps `whisper-server` loaded, the page listens while Pilot works, clear requests start at once, `eomara pilot listen`
+- [x] Phase 5: a frame of the desktop app around what is used next, “show me where”
+- [x] Phase 6: pictures of windows that say nothing about themselves, off at first, each step with a press
+- [x] Found with the real `gemma4:12b`: it pressed “New note” until it was stopped. A step that changed nothing is now refused once, and the practice app says that the note is open. With pictures it pressed on after it was done, until the request and the steps stood beside each new picture
+- [ ] Phase 0, and with it real menus, a real Esc key, a real mouse during a task and a picture of a real window
+- [ ] `eomara pilot listen` with a real microphone
+- [ ] Waiting for the person and Esc on Windows and Linux

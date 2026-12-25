@@ -26,3 +26,7 @@ tokio-util = "0.7.20"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-width = "0.2.3"
+
+# The microphone for `eomara pilot listen`. On Linux it would need the headers of ALSA to build, so `arecord` is used there.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+cpal = "0.18.2"

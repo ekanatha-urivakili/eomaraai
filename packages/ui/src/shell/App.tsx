@@ -71,6 +71,7 @@ function Shell() {
   const inChat = route.tab === 'chats' && !!route.chat;
   const chats = route.tab === 'chats' && (inChat || (!route.project && !route.page));
   useEffect(() => { document.getElementById('main')?.focus({ preventScroll: true }); }, [route.tab, route.page, route.project, inChat]);
+  if (route.page === 'pilot' && route.section === 'small') return <main id="main" className="pilot-small" tabIndex={-1}><Page /></main>;
   return (
     <div className={'app' + (inChat ? ' in-chat' : '')}>
       <Sidebar />

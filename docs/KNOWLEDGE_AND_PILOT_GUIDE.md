@@ -64,7 +64,7 @@ Pilot is **off** until you switch it on, and only the owner of the app can do th
 3. Press **Practise first**.
 4. Press the round **microphone** button. The browser asks for the microphone the first time: allow it. Wait for “Listening…”, say “Open Notes”, and pause. It notices by itself that you are done.
 5. It asks “Opens Notes? Yes or no?”, and listens again. Say “yes”.
-6. Switch on **Keep listening** to go on without pressing again. Say “stop” to end, or say nothing for about nine seconds.
+6. Switch on **Keep listening** to go on without pressing again. It hears you while it works too: say “stop” to end the task, or “in blue, please” to change it. “Stop listening” ends the listening.
 7. When you like it, continue with step 3 of [First steps](#first-steps) for your real apps.
 
 | Problem | What to do |
@@ -77,9 +77,10 @@ Pilot is **off** until you switch it on, and only the owner of the app can do th
 | It opened the browser, but cannot work in it | The page of Pilot is in the same browser, and Pilot never uses that. Give your requests in the desktop app or in another browser |
 | It understands a word wrongly | Say a whole sentence, or type this request. The words that it understood are shown above the answer |
 | “The system does not allow it yet” | Opening apps and websites works all the same. For the rest, give the permission for accessibility, as in [First steps](#first-steps), and start Eomara AI again |
-| It cannot stop by voice while it works | It listens only when it waits for you. Press **Stop**, on the page or on your phone |
+| It cannot stop by voice while it works | Switch on **Keep listening**. Or press **Stop**, on the page or on your phone, or Esc twice on a Mac |
+| It hears its own voice | Use headphones, or a lower volume. It leaves out what sounds like its own words, and never takes a “yes” while it speaks |
 
-There is no word that wakes it up: it listens after you press the button, and never in the background.
+There is no word that wakes it up: it listens after you press the button or switch on **Keep listening**, and only as long as its page or small window is open.
 
 ### First steps
 
@@ -102,9 +103,44 @@ Type it, or press the microphone and say it. Speech is turned into text on this 
 | “Press Save”, “Scroll down” | Done at once, without a model |
 | “Open Notes, write a shopping list and save it” | A model works it out, one step at a time |
 | “What does this window say?” | A model reads the window and answers |
+| “Show me where Save is” | Points at it with a frame, and presses nothing |
+| “Save my note with the menu of the app” | A model chooses from the menus. Double click, right click and drag work too |
+| “Remember that I like short notes” | Keeps this for later requests |
 | “Stop” | Ends the task |
 
 With **Keep listening** you can go on talking, and answer its questions with “yes” or “no”.
+
+### While it works
+
+- **Say more, or type it** and press **Say it**: “no, make it about coffee”. The change counts before the next step. It never answers an open question: that takes “yes”, “no” or the button.
+- **Use your mouse or keyboard**, and Pilot waits until you have not touched them for a moment. Then it looks again and goes on. (On a Mac. Switch it off under **Wait while I use the computer**.)
+- **Press Esc twice** to stop it, in any app. (On a Mac.)
+- **Watch it:** the desktop app draws a red frame around what it is about to use, with a few words beside it. Under **Pace**, **Slow** leaves you time to follow.
+
+### The small window
+
+The desktop app opens a small Pilot window on top of your other apps with **Ctrl+Alt+P**, or from its menu bar with **Small Pilot window**. Change the shortcut under **Settings → Desktop app**. In a browser, the same page is `http://localhost:5310/app/pilot/small`. A browser cannot take keys outside its window, or draw over other apps, so the shortcut and the frame need the desktop app.
+
+### How you like it
+
+Under **Settings → Pilot**:
+
+- **Instructions for every request**, such as “Write in British English”.
+- **What it remembers**: up to 30 short notes. Only your own words get there, never what Pilot read in a window. Delete one, or all.
+
+Neither can switch off a question or a rule. Passwords, keys and card numbers are refused. When you allowed cloud models for Pilot, both go to the model that you choose.
+
+### Apps that say nothing about themselves
+
+Some apps, such as games and drawing programs, tell screen readers nothing. For them you can allow **Pictures of windows**. It is off at first.
+
+| Choice | What happens |
+| --- | --- |
+| **Off** | Pilot takes no pictures, and says that it cannot use the app |
+| **For models on this computer** | It takes a picture of this one window, only when the window says nothing about itself |
+| **Also for cloud models** | The picture may go to the cloud model that you chose, if you also allowed cloud models to see the window |
+
+The model has to be able to read pictures, such as `gemma4:12b`. It only guesses where a button is. So **every** step from a picture shows you the picture with a cross on the place, and needs a press of the button. Pictures are not saved. A picture can show anything in the window, also a password that the window shows openly. On a Mac, the system asks for one more permission: **Screen Recording**.
 
 ### Switching it on and off
 
@@ -112,7 +148,7 @@ With **Keep listening** you can go on talking, and answer its questions with “
 | --- | --- |
 | Web app and desktop app | The switch beside **Pilot** in the sidebar, or **Settings → Pilot** |
 | Any page, while it works | **Stop Pilot** in the bar on top. **Answer** leads to its question |
-| Menu bar of the desktop app | **Open Pilot**, **Stop Pilot**, **Turn off Pilot** |
+| Menu bar of the desktop app | **Open Pilot**, **Small Pilot window**, **Stop Pilot**, **Turn off Pilot** |
 | Terminal | `eomara pilot on`, `off`, `stop`. In `eomara chat`: `/pilot on`, `/pilot off`, `/pilot stop` |
 
 It is switched on only at the computer itself. Switching it off and stopping it work from every device where you are signed in as the owner.
@@ -123,7 +159,7 @@ It is switched on only at the computer itself. Switching it off and stopping it 
 | --- | --- |
 | Opens without asking, or asks first, as you choose | Apps and websites that you name, such as “open Word” |
 | Asks once for each task or app | Before it uses an app that you have not allowed |
-| Always asks, and needs a press of the button | Send, delete, buy, pay, accept, install, sign in, OK and similar buttons, answers to questions of an app, the Enter key, paste, and replacing a text |
+| Always asks, and needs a press of the button | Every step that a model guesses from a picture. Send, delete, buy, pay, accept, install, sign in, OK and similar buttons, answers to questions of an app, the Enter key, paste, and replacing a text |
 | Only opens, when you ask for just that | Terminals, code editors, password managers and system settings |
 | Never | Working in those apps, this app itself, password fields, addresses of your own network, and texts that look like a password, a key or a card number |
 
@@ -158,12 +194,23 @@ eomara pilot on --auto            # ask only for new apps and risky steps
 eomara pilot set opening ask      # ask before apps and websites open. free: without asking
 eomara pilot set steps risky      # the same as --auto. ask: each step
 eomara pilot allow Notes
+eomara pilot tell "in blue, please"   # while it works, from another terminal
+eomara pilot listen               # talk to it, until Ctrl-C
+eomara pilot instructions "Write in British English."
+eomara pilot remember "I like short notes"
+eomara pilot forget 1             # or all
+eomara pilot set pace slow        # slow, normal, fast
+eomara pilot set pause off        # do not wait while I use the mouse
+eomara pilot set show off         # no frame in the desktop app
+eomara pilot set pictures local   # off, local, cloud
 eomara pilot status
 eomara pilot stop
 eomara pilot off
 ```
 
-In `eomara chat`, write `/pilot Open Notes`, or `/pilot` alone to see how it is set. A phone or another computer can answer its questions and stop it, but cannot give it requests.
+`eomara pilot listen` needs voice input as above. On a Mac, the terminal asks for the microphone the first time. On Linux, install `alsa-utils`.
+
+In `eomara chat`, write `/pilot Open Notes`, `/pilot tell in blue, please`, or `/pilot` alone to see how it is set. A phone or another computer can answer its questions and stop it, but cannot give it requests.
 
 ## Questions
 
@@ -177,7 +224,7 @@ In `eomara chat`, write `/pilot Open Notes`, or `/pilot` alone to see how it is 
 
 **Does my collection leave this computer?** Only when you choose a cloud model and allowed it for the collection and for each folder in it. Known forms of passwords and keys are taken out first.
 
-**Why does Pilot not see my app?** It reads what the app tells screen readers. Games, some remote desktops and some older apps tell nothing. It takes no pictures and does not click at positions that it guesses.
+**Why does Pilot not see my app?** It reads what the app tells screen readers. Games, some remote desktops and some older apps tell nothing. For those, allow [pictures of windows](#apps-that-say-nothing-about-themselves). Without that, it takes no pictures and does not click at positions that it guesses.
 
 **It says that the window changed. Why?** Between your answer and the step, something moved. Then it does nothing and looks again. This is on purpose.
 

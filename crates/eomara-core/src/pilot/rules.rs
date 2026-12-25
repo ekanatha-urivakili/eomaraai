@@ -1,7 +1,7 @@
 //! What Pilot may do. Everything here is decided from what the engine itself saw, never from what a model says about it.
 //! The words are English. An app in another language has other names on its buttons, so there “ask each time” is the safe choice.
 use super::{
-    desk::{Combo, Node, plain},
+    desk::{Click, Combo, Node, plain},
     said::{Meant, meant},
 };
 use crate::guard;
@@ -188,6 +188,120 @@ pub fn press(n: &Node) -> Verdict {
         return Verdict::Go; // It only gets the cursor.
     }
     hard(n).map_or(Verdict::Go, Verdict::Ask)
+}
+/// Where a double click opens files and programs of any kind, and dragging moves them.
+fn holds_files(app: &str) -> bool {
+    const FILES: &[&str] = &[
+        "finder",
+        "explorer",
+        "windows explorer",
+        "file explorer",
+        "files",
+        "nautilus",
+        "dolphin",
+        "thunar",
+        "nemo",
+        "caja",
+        "pcmanfm",
+        "path finder",
+        "forklift",
+    ];
+    FILES.contains(&plain(app).as_str())
+}
+/// A double click has the rules of a press. A right click only opens a menu, and its entries have the rules of a press again.
+pub fn click(n: &Node, how: Click, app: &str) -> Verdict {
+    match (press(n), how) {
+        (Verdict::No(why), _) => Verdict::No(why),
+        (v, Click::One) => v,
+        (v, Click::Double) => {
+            if n.password {
+                Verdict::No("Pilot does not touch password fields.".into())
+            } else if holds_files(app) {
+                ask("A double click here opens a file or starts a program.")
+            } else {
+                v
+            }
+        }
+        (_, Click::Right) if n.dialog => ask("It belongs to a question of the app."),
+        (_, Click::Right) => Verdict::Go,
+    }
+}
+pub fn drag(from: &Node, to: &Node, app: &str) -> Verdict {
+    for n in [from, to] {
+        if n.password {
+            return Verdict::No("Pilot does not touch password fields.".into());
+        }
+        if !n.enabled {
+            return Verdict::No("This element is switched off at the moment.".into());
+        }
+    }
+    if holds_files(app) {
+        return ask("Dragging here moves files.");
+    }
+    hard(from)
+        .or_else(|| hard(to))
+        .map_or(Verdict::Go, Verdict::Ask)
+}
+/// An entry of a menu, by its whole path.
+pub fn menu(path: &str, enabled: bool) -> Verdict {
+    static REACHES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(macros?|scripts?|developer|extensions?|plug-?ins?|add-?(ins?|ons?)|move|rename|new\s+window)\b")
+            .expect("pattern")
+    });
+    if !enabled {
+        return Verdict::No("This entry is switched off at the moment.".into());
+    }
+    let low = path.to_lowercase();
+    if CLOSED_PART.iter().any(|p| low.contains(p)) {
+        return Verdict::No("This entry leads to something that stays closed for Pilot.".into());
+    }
+    if let Some(m) = REACHES.find(path) {
+        return Verdict::Ask(format!(
+            "“{}” reaches further than this window.",
+            m.as_str()
+        ));
+    }
+    hard(&Node {
+        name: path.into(),
+        ..Default::default()
+    })
+    .map_or(Verdict::Go, Verdict::Ask)
+}
+/// A place that a model guessed from a picture. What the engine knows about that place can only forbid it.
+pub fn at(under: Option<&Node>) -> Verdict {
+    if let Some(n) = under
+        && let Verdict::No(why) = press(n)
+        && !n.reads()
+    {
+        return Verdict::No(why);
+    }
+    ask("Pilot guesses this place from a picture, so nobody can check what is there.")
+}
+/// Text for whatever has the cursor, in an app that does not say what that is.
+pub fn here(text: &str) -> Verdict {
+    let any = Node {
+        role: "text field".into(),
+        name: "the cursor".into(),
+        enabled: true,
+        ..Default::default()
+    };
+    match write(&any, text, false) {
+        Verdict::No(why) => Verdict::No(why),
+        _ => ask("This app does not say where the cursor is. It could be a password field."),
+    }
+}
+/// Words that the person asked Pilot to keep. They go to the model with each request, so they hold nothing secret.
+pub fn keep(text: &str) -> Result<String, String> {
+    let found = guard::redact(text).1;
+    if let Some(k) = found
+        .iter()
+        .find(|k| !["mail address", "phone number"].contains(k))
+    {
+        return Err(format!(
+            "This looks like it holds a {k}. Pilot does not keep such things."
+        ));
+    }
+    Ok(text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 pub fn write(n: &Node, text: &str, replace: bool) -> Verdict {
     if n.password {
@@ -441,6 +555,54 @@ mod tests {
             enabled: true,
             ..Default::default()
         })));
+    }
+    #[test]
+    fn clicks_drags_and_menus_have_the_rules_of_a_press() {
+        let row = n("row", "Budget");
+        assert_eq!(click(&row, Click::Double, "Numbers"), Verdict::Go);
+        assert!(is_risky(click(&row, Click::Double, "Finder")));
+        assert!(is_risky(click(&n("button", "Send"), Click::Double, "Mail")));
+        assert_eq!(
+            click(&n("row", "Delete me"), Click::Right, "Numbers"),
+            Verdict::Go,
+            "it only opens a menu"
+        );
+        let secret = Node {
+            password: true,
+            ..n("text field", "Password")
+        };
+        for how in [Click::Double, Click::Right] {
+            assert!(is_no(click(&secret, how, "Mail")));
+        }
+        assert_eq!(drag(&row, &n("cell", "Friday"), "Calendar"), Verdict::Go);
+        assert!(is_risky(drag(&row, &n("list item", "Trash"), "Mail")));
+        assert!(is_risky(drag(&row, &n("list item", "Work"), "Finder")));
+        assert!(is_no(drag(&row, &secret, "Mail")));
+        assert_eq!(menu("File > Save", true), Verdict::Go);
+        assert!(is_no(menu("File > Save", false)));
+        for e in [
+            "Edit > Delete all",
+            "File > Close",
+            "Delete > This one",
+            "Tools > Macros > Report",
+        ] {
+            assert!(is_risky(menu(e, true)), "{e}");
+        }
+        assert!(is_no(menu("Shell > New Terminal", true)));
+    }
+    #[test]
+    fn a_guessed_place_always_asks() {
+        assert!(is_risky(at(None)));
+        assert!(is_risky(at(Some(&n("button", "Save")))));
+        let secret = Node {
+            password: true,
+            ..n("text field", "Password")
+        };
+        assert!(is_no(at(Some(&secret))));
+        assert!(is_risky(here("hello")));
+        assert!(is_no(here("4111 1111 1111 1111")) && is_no(here("one\ntwo")));
+        assert!(keep("my card is 4111 1111 1111 1111").is_err());
+        assert_eq!(keep(" I  like tea ").unwrap(), "I like tea");
     }
     #[test]
     fn only_known_keys_exist() {

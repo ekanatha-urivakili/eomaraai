@@ -21,7 +21,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 use unicode_width::UnicodeWidthChar;
 
-const HELP: &str = "Write and press Return to chat. Esc stops an answer, Page Up/Down scroll, Ctrl-C ends.\n/auto GOAL        run the coding agent in Auto mode (edits + safe sandboxed commands)\n/turbo GOAL       run the coding agent in Turbo mode (fastest autonomous execution)\n/agent NAME GOAL  let a specific agent work in the folder\n/agents           list the agents\n/mode ask|edits|plan|auto|turbo  choose how agents work\n/attach PATH      attach a file to your next message or agent task\n/effort LEVEL     low, medium, high, extra, max, or auto as in the app (/think is high)\n/workflow GOAL    a large task: one agent plans, one works, one checks\n/review           review the git changes of the folder\n/knowledge NAME   answer from a collection of your documents, or off\n/pilot GOAL       operate the apps of this computer\n/pilot on|off|stop  switch it, or end what it does (/pilot shows its settings)\n/pilot set opening ask|free  ask before apps and websites open, or not\n/design GOAL      write an architecture document with diagrams and phases\n/save PATH        save the last answer, as Markdown or, with .pdf, as a PDF\n/remember TEXT    keep something about you for later chats (/memory lists it)\n/model NAME       use another model (/models lists them)\n/new              start a new chat\n/quit             end";
+const HELP: &str = "Write and press Return to chat. Esc stops an answer, Page Up/Down scroll, Ctrl-C ends.\n/auto GOAL        run the coding agent in Auto mode (edits + safe sandboxed commands)\n/turbo GOAL       run the coding agent in Turbo mode (fastest autonomous execution)\n/agent NAME GOAL  let a specific agent work in the folder\n/agents           list the agents\n/mode ask|edits|plan|auto|turbo  choose how agents work\n/attach PATH      attach a file to your next message or agent task\n/effort LEVEL     low, medium, high, extra, max, or auto as in the app (/think is high)\n/workflow GOAL    a large task: one agent plans, one works, one checks\n/review           review the git changes of the folder\n/knowledge NAME   answer from a collection of your documents, or off\n/pilot GOAL       operate the apps of this computer\n/pilot on|off|stop  switch it, or end what it does (/pilot shows its settings)\n/pilot set opening ask|free  ask before apps and websites open, or not\n/pilot tell WORDS  say something to what it does now\n/design GOAL      write an architecture document with diagrams and phases\n/save PATH        save the last answer, as Markdown or, with .pdf, as a PDF\n/remember TEXT    keep something about you for later chats (/memory lists it)\n/model NAME       use another model (/models lists them)\n/new              start a new chat\n/quit             end";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Who {
@@ -435,6 +435,10 @@ async fn agent(
     let r = api.post(start, body).await?;
     if r["stopped"] == true {
         let _ = to.send(Ev::Say(Who::Note, "Stopped.".into()));
+        return Ok(());
+    }
+    if let Some(said) = r["said"].as_str() {
+        let _ = to.send(Ev::Say(Who::Note, said.into()));
         return Ok(());
     }
     let path = format!("/api/agent/runs/{}", t(&r["id"]));

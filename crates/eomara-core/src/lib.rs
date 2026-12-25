@@ -15,6 +15,7 @@ pub mod design;
 pub mod diagrams;
 pub mod docs;
 pub mod earlier_name;
+mod ears;
 pub mod effort;
 pub mod err;
 pub mod fetch;

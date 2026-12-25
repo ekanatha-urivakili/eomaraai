@@ -40,7 +40,7 @@ export interface Collection {
 }
 
 /** What the owner chose for Pilot. ready: whether the system lets it see and use the windows. */
-export interface PilotState { on: boolean; practice: boolean; mode: 'ask' | 'auto'; opening: 'free' | 'ask'; cloud: boolean; apps: string[]; ready: boolean; why: string | null; running: string | null; steps: number }
+export interface PilotState { on: boolean; practice: boolean; mode: 'ask' | 'auto'; opening: 'free' | 'ask'; cloud: boolean; pause: boolean; show: boolean; pace: 'slow' | 'normal' | 'fast'; pictures: 'off' | 'local' | 'cloud'; instructions: string; memory: string[]; apps: string[]; ready: boolean; why: string | null; running: string | null; steps: number }
 
 export interface Thread { messages: Message[]; revision: number; generation_id?: string }
 
@@ -71,6 +71,7 @@ export interface PendingApproval {
   step_id: string; tool: string; args: Record<string, unknown>; action_digest: string; reason: string; diff?: string;
   taint_forced: boolean; expires_at: string;
   says?: string; risky?: boolean; by_voice?: boolean; new_app?: string | null; // of Pilot. by_voice: a spoken yes is enough
+  picture?: boolean; // Pilot shows the window with the place that it guessed
 }
 
 export interface AgentRun {
@@ -79,6 +80,7 @@ export interface AgentRun {
   tainted: boolean; final_answer?: string; halt_reason?: string;
   pending_approval?: PendingApproval; steps: AgentStep[];
   mode: AgentMode; parent_id?: string; worktree?: string; branch?: string; brought_at?: string;
+  paused?: boolean; // Pilot waits while somebody uses the mouse or the keyboard
   step_budget?: number; web?: boolean; // web: it may ask to open web pages
   effort?: string; workflow?: boolean; stage?: string; saved_tokens?: number; // workflow: planned and checked by other agents. stage: planning, working or checking
 }
@@ -133,7 +135,7 @@ export interface Report {
   days: number; per_day: { day: string; messages: number }[]; per_hour: { hour: number; messages: number }[];
   models: { model: string; replies: number; tokens: number }[]; efforts: { effort: string; replies: number }[]; runs: number;
 }
-export interface Desktop { shortcut: string; tray: boolean; login: boolean; awake: boolean; ask_downloads: boolean; can_stay_awake: boolean }
+export interface Desktop { shortcut: string; pilot_shortcut: string; tray: boolean; login: boolean; awake: boolean; ask_downloads: boolean; can_stay_awake: boolean }
 
 export interface Passkey { id: string; name: string; created_at: string; last_used_at: string | null }
 export interface Mfa { totp: boolean; totp_available: boolean; recovery_left: number; passkeys: Passkey[] }

@@ -600,6 +600,7 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .talk { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; font-weight: 600; } .talk span[role="status"] { flex: 1; min-width: 150px; }
 .talk-btn { width: 72px; height: 72px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; flex: none; } .talk-btn .ic { width: 30px; height: 30px; } .talk-btn:disabled { opacity: .5; }
 .talk-btn.recording { animation: hearing 1.6s ease-out infinite; } @keyframes hearing { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } to { box-shadow: 0 0 0 18px transparent; } }
+.pilot-small { width: 100%; height: 100dvh; overflow: auto; padding: 12px; } .pilot-small .card { box-shadow: none; } .pilot-picture { max-width: 100%; border-radius: 10px; border: 1px solid var(--line, var(--hover)); }
 .app-chip { display: inline-flex; align-items: center; gap: 8px; } .pilot .chip.warn { justify-self: start; align-self: flex-start; }
 @media (prefers-reduced-motion: reduce) { .talk-btn.recording { animation: none; box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 35%, transparent); } }
 html[data-motion="reduced"] .talk-btn.recording { animation: none; }

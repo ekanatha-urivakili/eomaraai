@@ -6,7 +6,7 @@ import { createStore } from './store';
 
 // Whether Pilot is on, and how it was set. The page of Pilot, the settings, the sidebar and the bar on top show the same.
 
-export interface PilotTask { id: string; goal: string; state: string }
+export interface PilotTask { id: string; goal: string; state: string; paused?: boolean }
 interface State { pilot: PilotState | null; task: PilotTask | null; error: string }
 export const pilotStore = createStore<State>({ pilot: null, task: null, error: '' });
 beforeLeaving(() => pilotStore.set({ pilot: null, task: null, error: '' }));
@@ -37,7 +37,7 @@ export async function glancePilot(): Promise<void> {
   const got = await api<{ on: boolean; task: PilotTask | null }>('/api/pilot?brief=1').catch(() => null);
   if (!got || app.get().user?.id !== who) return;
   const { task, pilot } = pilotStore.get();
-  if (task?.id !== got.task?.id || task?.state !== got.task?.state) pilotStore.set({ task: got.task });
+  if (task?.id !== got.task?.id || task?.state !== got.task?.state || !!task?.paused !== !!got.task?.paused) pilotStore.set({ task: got.task });
   if (!pilot || pilot.on !== got.on) await loadPilot();
 }
 export async function stopPilot(): Promise<void> {

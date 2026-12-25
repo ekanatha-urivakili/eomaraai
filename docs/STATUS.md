@@ -208,7 +208,11 @@ bash scripts/engines.sh voice  # voice dictation only
 | At another address than localhost, a link leads to the pages that work only at the computer | Automated, browser |
 | Pilot with real apps on Linux (X11) | By hand in a container. `qwen3.5:4b` calculated in Galculator and wrote in Mousepad. `gemma4:12b` also saved the text under a name, in one and a half to two minutes |
 | Switches and settings of Pilot in the sidebar, in the settings, in the bar on every page, in the terminal and in `eomara chat` | Automated, and by hand on the practice computer |
-| Pilot in the menu bar of the desktop app | The app is built and its requests were tried against an engine. Nobody pressed the menu in the real app yet |
+| Pilot: new words during a task, waiting for the person, Esc twice, instructions, notes, menus, double and right click, drag, “show me where” | Automated on the practice computer. By hand with `gemma4:12b`: a request changed from tea to coffee, and a note saved through the menu. **Not tried** with a real mouse, a real Esc key or real menus. Waiting and Esc exist only on a Mac |
+| Pilot: pictures of windows | Automated, and `gemma4:12b` found and pressed a button in the picture of the practice app. **Not tried** with a real window |
+| Pilot hears you while it works, and the speech model stays loaded | Automated in the browser. On this Mac 0.36 seconds for a phrase, where it was 0.74 |
+| `eomara pilot listen` | Its cutting into phrases was tried with spoken files and the real Whisper. **Not tried** with a real microphone |
+| Pilot in the desktop app: menu bar, small window, frame | The real app opened the small window on top of the others, and put the frame in the right place and took it away again. Nobody pressed the menu or the shortcut yet |
 | Pilot opens real apps and websites on macOS | By hand: “Open VS Code” and “Open argos.co.uk in browser on Chrome”, on the page in Chrome. Needs no permission |
 | Pilot works inside real apps on macOS, and all of it on Windows | **Not tried.** On this Mac the permission for accessibility was not given. The engine for Windows is only compiled and tested by GitHub |
 | Shorter output of commands for agents | Automated |
@@ -253,7 +257,7 @@ bash scripts/engines.sh voice  # voice dictation only
 
 - **For GitHub:** GitHub Enterprise, other services such as GitLab, a sign-in in the browser (it needs an app that is registered at GitHub), files of Git LFS, submodules, and issues.
 
-- **For Pilot:** pictures of the screen, clicks at free positions, a word that wakes it up, and requests from another device. **For Knowledge:** reading scanned pages, websites as a source, and collections that several people share.
+- **For Pilot:** live video of the screen, a word that wakes it up, waiting for the person and Esc on Windows and Linux, and requests from another device. **For Knowledge:** reading scanned pages, websites as a source, and collections that several people share.
 
 ## Different from the documents
 
@@ -263,7 +267,7 @@ bash scripts/engines.sh voice  # voice dictation only
 
 ## Known limits
 
-- Pilot with a 4B model handles one or two steps. Use a larger model for more. An app that tells screen readers nothing cannot be used. Under Wayland, apps that do not answer the accessibility interface cannot be pressed.
+- Pilot with a 4B model handles one or two steps. Use a larger model for more. An app that tells screen readers nothing can be used only with pictures of its window, and each step then asks. Under Wayland, apps that do not answer the accessibility interface cannot be pressed.
 - Voice input understands best what it expects. For Pilot it gets typical English requests as a hint.
 - High effort with a small local model can take minutes. In one test `qwen3.5:4b` thought for 117 seconds about a question that it also answered right in 7.
 - A task that stops early, for example because the model repeats itself, has no check. Look at its changes yourself, or undo them.

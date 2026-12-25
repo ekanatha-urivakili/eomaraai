@@ -11,3 +11,19 @@ export const atThisComputer = (host = location.hostname) => /^(localhost|127\.0\
 /** A request goes on from the one before it for a while, so that “now save it” has a meaning. */
 export const goesOn = (last: { created_at: string; state: string } | undefined, now = Date.now()) =>
   !!last && ['done', 'halted'].includes(last.state) && now - Date.parse(last.created_at) < 10 * 60 * 1000;
+
+const wordsOf = (t: string) => t.toLowerCase().replace(/[’‘]/g, "'").match(/[\p{L}\p{N}']+/gu) ?? [];
+/** Whether the microphone heard the computer itself: nearly all the words are among those that it was saying. A yes said over it never counts, because
+ *  its own question has that word too. A no and a stop always count. */
+export function echo(heard: string, saying: string): boolean {
+  const answer = answerOf(heard);
+  if (saying && answer === 'yes') return true;
+  if ((answer === 'no' || answer === 'stop') && wordsOf(heard).length < 3) return false;
+  const own = new Set(wordsOf(saying));
+  const got = wordsOf(heard);
+  return got.length > 0 && own.size > 0 && got.filter((w) => own.has(w)).length / got.length >= 0.75;
+}
+/** The words so far with the new ones. “Stop” counts alone, whatever was said before it. */
+export const joined = (before: string, now: string) => (/^\W*(stop|cancel|halt|abort)\W*$/i.test(now) ? now : (before + ' ' + now).trim());
+/** Ends listening, and not the task. */
+export const enough = (words: string) => /^\W*(please\s+)?(stop|end|quit)\s+listening\W*$/i.test(words);
