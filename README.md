@@ -268,7 +268,7 @@ VS Code gives no sidebar access to the microphone, so voice dictation works in t
 </p>
 
 ### ⌨️ CLI & Interactive Terminal TUI (Dark & Light)
-Everything the VS Code extension does — autonomous coding (`--mode auto` / `--mode turbo`), interactive TUI (`eomara chat` with `/auto`, `/turbo`, `/workflow`, `/effort`, `/knowledge`, `/pilot`, `/attach`, `/review`, `/model`), AI code review (`eomara review`), undo checkpoints (`eomara undo`), and MCP serving (`eomara mcp-serve`) — right from your terminal.
+Everything the VS Code extension does — autonomous coding (`--mode auto` / `--mode turbo`), interactive TUI (`eomara chat` with `/auto`, `/turbo`, `/workflow`, `/team`, `/effort`, `/knowledge`, `/pilot`, `/attach`, `/review`, `/model`), AI code review (`eomara review`), undo checkpoints (`eomara undo`), and MCP serving (`eomara mcp-serve`) — right from your terminal.
 
 <p align="center">
   <img src="docs/assets/cli-tui.gif" alt="Eomara AI CLI Setup and Interactive TUI in Dark and Light themes" width="820" />
@@ -329,7 +329,7 @@ export PATH="$HOME/.local/bin:$PATH"   # add to ~/.zshrc or ~/.bashrc
 Once set up (with `./start.sh` or `eomara serve` running), use the CLI for the exact same workflows as the VS Code extension:
 
 ```bash
-# Interactive Terminal TUI (chat, /auto, /turbo, /workflow, /effort, /knowledge, /pilot, /attach, /review, /model, /mode)
+# Interactive Terminal TUI (chat, /auto, /turbo, /workflow, /team, /effort, /knowledge, /pilot, /attach, /review, /model, /mode)
 eomara chat
 
 # Run the coding agent autonomously (Auto or Turbo mode)

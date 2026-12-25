@@ -233,7 +233,7 @@ fn note(text: &str) {
     eprintln!("{}", safe(text));
 }
 /// The team with this id or its beginning, or the newest one of this folder.
-async fn find(api: &Api, id: Option<&str>) -> Res<String> {
+pub async fn find(api: &Api, id: Option<&str>) -> Res<String> {
     let v = api.get("/api/teams").await?;
     if let Some(id) = id {
         let l: Vec<&str> = list(&v["teams"])
@@ -259,7 +259,7 @@ fn short(id: &str) -> &str {
 fn numbers(v: &Value) -> String {
     list(v).map(Value::to_string).collect::<Vec<_>>().join(", ")
 }
-fn plan(v: &Value) -> String {
+pub fn plan(v: &Value) -> String {
     let p = &v["places"];
     let how = match (p["local"] == true, p["cloud"] == true) {
         (true, false) => "one task at a time".into(),
@@ -348,7 +348,7 @@ fn board(v: &Value) -> String {
     }
     o
 }
-fn event(e: &Value) -> String {
+pub fn event(e: &Value) -> String {
     let n = e["n"].as_u64().map_or(String::new(), |n| format!("{n}  "));
     format!(
         "{}  {n}{}",

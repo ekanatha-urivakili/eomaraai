@@ -1,4 +1,5 @@
 //! `eomara`: the command line. It talks to the running engine, so it sees the same folders, models and history as the web app.
+mod board;
 mod design;
 mod doctor;
 mod knowledge;
