@@ -67,7 +67,7 @@ function ByVoice({ open }: { open: boolean }) {
       <summary><b>How to control this computer by voice</b></summary>
       <ol className="faq-steps">
         <li>{ready ? 'Voice input is ready on this computer.' : <>Get voice input once, about 0.2 GB: run <code>bash scripts/engines.sh voice</code> in the folder of Eomara AI, and start it again.</>}</li>
-        <li>Press <b>Practise first</b> and try it on pretend apps. Then press <b>Use my real apps</b>. Opening apps and websites works at once. For pressing and writing in them, a Mac needs your permission under Privacy &amp; Security. From macOS 26 on these are two: Accessibility (on macOS 27, Device Control and Data Access), and Screen &amp; System Audio Recording.</li>
+        <li>Press <b>Practise first</b> and try it on pretend apps. Then press <b>Use my real apps</b>. Opening apps and websites works at once. For pressing and writing in them, a Mac needs your permission under Privacy &amp; Security. From macOS 26 on these are two: Accessibility, and Screen &amp; System Audio Recording.</li>
         <li>Press the round microphone button, speak, and pause. It stops by itself when you are done. The browser asks for the microphone the first time.</li>
         <li>Switch on <b>Keep listening</b> to speak at any time, also while it works or talks. “Stop” ends the task. “Stop listening”, or five minutes without a word, ends the listening.</li>
       </ol>

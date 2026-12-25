@@ -274,7 +274,8 @@ pub fn missing(why: &str) -> &'static str {
     }
 }
 /// What to do about a permission of a Mac. From macOS 26 on, the names in a window are hidden without the permission to record the
-/// screen, and macOS 27 has another name for the list of accessibility. `theirs` says which one is meant.
+/// screen. `theirs` says which one is meant. It calls the list of accessibility “Device Control and Data Access” on macOS 27, but
+/// System Settings of 27.3 still says “Accessibility”, so that name is not passed on.
 fn denied(theirs: &str) -> String {
     let rest = "switch on the app that runs Eomara AI: the desktop app, or the terminal where you started it. If it is not in the list, add it with the plus sign. Then start Eomara AI again. If it is switched on already, the app was updated: take it out of the list with the minus sign, and add it again.";
     if theirs.contains(RECORDING) {
@@ -282,13 +283,8 @@ fn denied(theirs: &str) -> String {
             "macOS wants a second permission before Pilot can read the names in a window. Open System Settings, Privacy & Security, {RECORDING}, and {rest} Pilot still takes no pictures, unless you switch that on."
         );
     }
-    let list = if theirs.contains("Device Control and Data Access") {
-        "Device Control and Data Access"
-    } else {
-        "Accessibility"
-    };
     format!(
-        "macOS does not allow it yet. Open System Settings, Privacy & Security, {list}, and {rest}"
+        "macOS does not allow it yet. Open System Settings, Privacy & Security, Accessibility, and {rest}"
     )
 }
 fn told(e: Error) -> String {
@@ -1137,8 +1133,9 @@ mod tests {
         let new = denied(
             "Enable Accessibility in System Settings → Privacy & Security → Device Control and Data Access",
         );
+        // System Settings of macOS 27.3 has no list with that name.
         assert!(
-            new.contains("Security, Device Control and Data Access, and"),
+            new.contains("Security, Accessibility, and") && !new.contains("Device Control"),
             "{new}"
         );
         assert_eq!(
