@@ -263,7 +263,7 @@ const WAIT: Duration = Duration::from_secs(2);
 fn told(e: Error) -> String {
     match e {
         Error::SelectorNotMatched { .. } => NONE.into(),
-        Error::PermissionDenied { .. } if cfg!(target_os = "macos") => "macOS does not allow it yet. Open System Settings, Privacy & Security, Accessibility, and switch on the app that runs Eomara AI: the desktop app, or the terminal where you started it. Then start Eomara AI again.".into(),
+        Error::PermissionDenied { .. } if cfg!(target_os = "macos") => "macOS does not allow it yet. Open System Settings, Privacy & Security, Accessibility, and switch on the app that runs Eomara AI: the desktop app, or the terminal where you started it. Then start Eomara AI again. If it is switched on already, the app was updated: take it out of the list with the minus sign, and add it again.".into(),
         Error::PermissionDenied { instructions } => instructions,
         Error::AccessibilityNotEnabled { app, .. } => format!("{app} shows nothing to assistive technology, so it cannot be used this way."),
         Error::ElementStale { .. } => "It is not there any more.".into(),

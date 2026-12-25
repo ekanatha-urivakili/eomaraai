@@ -87,7 +87,7 @@ There is no word that wakes it up: it listens after you press the button or swit
 1. Open **Pilot** in the sidebar at `http://localhost:5310/app/`, or in the desktop app. On a narrow window it is under **More**.
 2. Press **Practise first**. The practice computer has pretend apps, so nothing real happens. Try “Open Notes and write Buy milk”.
 3. When you like it, switch **Practice computer** off.
-4. **On a Mac**, the system asks for a permission: open System Settings → Privacy & Security → Accessibility, and switch on the app that runs Eomara AI. That is the desktop app, or the terminal where you ran `./start.sh`. Then start Eomara AI again and press **Check again**.
+4. **On a Mac**, the system asks for a permission: open System Settings → Privacy & Security → Accessibility, and switch on the app that runs Eomara AI. That is the desktop app, or the terminal where you ran `./start.sh`. **Open the settings of the Mac** on the page of Pilot leads there. Then start Eomara AI again and press **Check again**. After an update of the desktop app, take it out of that list and add it again, because macOS knows it by its exact version.
 
 ### Asking for something
 

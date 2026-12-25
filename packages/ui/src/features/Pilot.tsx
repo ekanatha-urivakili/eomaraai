@@ -9,7 +9,7 @@ import { loadPilot, pilotOff, pilotStore, savePilot, switchPilot, useReal } from
 import { useStore } from '../state/store';
 import { attend, cancelDictation, dictate, endAttending, isLoud, say, stopSpeaking, voice } from '../state/voice';
 import { Failure, OnlyHere, SubPage, Switch, useElsewhere } from './parts';
-import { PilotChoices } from './PilotParts';
+import { Permission, PilotChoices } from './PilotParts';
 
 const isActive = (r?: AgentRun) => !!r && r.state !== 'done' && r.state !== 'halted';
 const PRACTICE = ['Open Notes', 'Write “Buy milk” into my note and save it', 'What does this window say?', 'Scroll down'];
@@ -36,7 +36,7 @@ export function PilotPage() {
       {error && <Failure text={error} retry={() => void load()} />}
       {pilot && !pilot.on && <Begin here={here} start={(practice) => void save({ on: true, practice })} />}
       {pilot?.on && !pilot.ready && <div className="callout warn" role="status"><Icon name="shield" /><div className="stack-sm"><b>The system does not allow it yet</b><p className="small">{pilot.why}</p><p className="small">Opening apps and websites works without it.</p>
-        <div className="row wrap"><button className="btn sm" type="button" onClick={() => void load()}>Check again</button><button className="btn sm" type="button" onClick={() => void save({ practice: true })}>Practise meanwhile</button></div></div></div>}
+        <div className="row wrap">{here && <Permission what="accessibility" />}<button className="btn sm" type="button" onClick={() => void load()}>Check again</button><button className="btn sm" type="button" onClick={() => void save({ practice: true })}>Practise meanwhile</button></div></div></div>}
       {pilot?.on && <Talk pilot={pilot} here={here} save={save} />}
       {pilot && here && <ByVoice key={String(pilot.on)} open={!pilot.on} />}
       {pilot?.on && <PilotChoices pilot={pilot} />}

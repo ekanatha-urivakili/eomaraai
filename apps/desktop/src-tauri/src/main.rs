@@ -1,6 +1,7 @@
 //! The desktop app: a window around the engine on this computer. The page in it is the same web app as in the browser,
 //! and it gets no access to Tauri, so it can do nothing here that it could not do in a browser.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod update;
 use std::{
     collections::{HashMap, VecDeque},
     fs::OpenOptions,
@@ -23,6 +24,8 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 
 /// The engine, when this app started it. One that ran before stays running after.
 struct Engine(Mutex<Option<Child>>);
+/// A new version that takes the place of this one when the app has ended.
+struct Renewal(Mutex<Option<update::Next>>);
 
 fn port() -> u16 {
     std::env::var("EOMARA_PORT")
@@ -113,13 +116,13 @@ fn end_pilot(app: &AppHandle, off: bool) {
         }
     });
 }
-/// Shows the page of Pilot, without loading the app again, so that nothing that was typed is lost.
-fn open_pilot(app: &AppHandle) {
+/// Shows a page, without loading the app again, so that nothing that was typed is lost. `path` is one of ours, never from outside.
+fn open_page(app: &AppHandle, path: &str) {
     show(app);
     if let Some(w) = app.get_webview_window("main")
         && w.url().is_ok_and(|u| ours(&u))
     {
-        let _ = w.eval("if (location.pathname !== '/app/pilot') { history.pushState(null, '', '/app/pilot'); dispatchEvent(new PopStateEvent('popstate')); }");
+        let _ = w.eval(format!("if (location.pathname !== '{path}') {{ history.pushState(null, '', '{path}'); dispatchEvent(new PopStateEvent('popstate')); }}"));
     }
 }
 /// The small window that stays on top, to speak or write to Pilot while another app is in front. The same keys hide it.
@@ -291,6 +294,7 @@ fn start(app: &AppHandle) -> Result<Child, Box<dyn std::error::Error>> {
         .env("PATH", path)
         .env("EOMARA_WEB", inside.join("web"))
         .env("EOMARA_OWNED", "1") // it ends when this pipe closes
+        .env("EOMARA_REPLACEABLE", update::place().unwrap_or("no"))
         .stdin(Stdio::piped())
         .stdout(log.try_clone()?)
         .stderr(log)
@@ -577,6 +581,55 @@ fn place(app: &AppHandle, from: PathBuf) {
     });
 }
 
+/// Looks whether the engine has a new version ready, which it does only after the owner pressed the button. Then this app ends,
+/// and the new one takes its place.
+fn renew(app: &AppHandle) {
+    if app.try_state::<Engine>().is_none() {
+        return; // another engine runs here, which this app cannot end
+    }
+    let Ok(folder) = data(app).map(|d| d.join("updates")) else {
+        return;
+    };
+    let Some((version, file)) = update::take(&folder) else {
+        return;
+    };
+    match update::prepare(&folder, &version, &file) {
+        Ok(next) => {
+            *app.state::<Renewal>().0.lock().unwrap() = Some(next);
+            app.exit(0);
+        }
+        Err(e) => update::problem(&folder, &e),
+    }
+}
+/// The entry in the menu says when there is something newer.
+fn update_entry(v: &serde_json::Value) -> String {
+    match v["latest"].as_str().filter(|_| v["newer"] == true) {
+        Some(new) => format!("Update to {new}…"),
+        None => "Updates…".into(),
+    }
+}
+/// Ends the engine that this app started.
+fn end_engine(app: &AppHandle) {
+    let Some(engine) = app.try_state::<Engine>() else {
+        return;
+    };
+    let Some(mut child) = engine.0.lock().unwrap().take() else {
+        return;
+    };
+    // A polite end first, so that running work can stop properly.
+    drop(child.stdin.take()); // the engine ends when this pipe closes
+    #[cfg(unix)]
+    let _ = Command::new("kill").arg(child.id().to_string()).status();
+    let begun = Instant::now();
+    while begun.elapsed() < Duration::from_secs(5) {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
 /// How the system starts this app at login.
 const HIDDEN: &str = "--hidden";
 
@@ -592,6 +645,7 @@ fn main() {
             Some(vec![HIDDEN]),
         ))
         .manage(Now(Mutex::new(None)))
+        .manage(Renewal(Mutex::new(None)))
         .manage(Downloads(Mutex::new(HashMap::new())))
         .setup(|app| {
             let h = app.handle();
@@ -618,6 +672,7 @@ fn main() {
                 MenuItem::with_id(h, "pilot-small", "Small Pilot window", true, None::<&str>)?;
             let stop = MenuItem::with_id(h, "pilot-stop", "Stop Pilot", true, None::<&str>)?;
             let off = MenuItem::with_id(h, "pilot-off", "Turn off Pilot", true, None::<&str>)?;
+            let newer = MenuItem::with_id(h, "updates", "Updates…", true, None::<&str>)?;
             let line = || PredefinedMenuItem::separator(h);
             let quit = MenuItem::with_id(h, "quit", "Quit", true, None::<&str>)?;
             // The menu bar of macOS gives a template its colour, light or dark. The tray of Windows shows the app icon.
@@ -638,12 +693,14 @@ fn main() {
                         &stop,
                         &off,
                         &line()?,
+                        &newer,
                         &quit,
                     ],
                 )?)
                 .on_menu_event(|app, e| match e.id().as_ref() {
                     "open" => show(app),
-                    "pilot" => open_pilot(app),
+                    "pilot" => open_page(app, "/app/pilot"),
+                    "updates" => open_page(app, "/app/settings/updates"),
                     "pilot-small" => small(app),
                     "pilot-stop" => end_pilot(app, false),
                     "pilot-off" => end_pilot(app, true),
@@ -656,8 +713,16 @@ fn main() {
             // The page has no way to call this app, so it looks for a change of the file itself.
             let h = h.clone();
             std::thread::spawn(move || {
+                let token = data(&h).map(|d| d.join("cli.token")).unwrap_or_default();
+                let mut n = 0u32;
                 loop {
+                    n = (n + 1) % 30; // the menu needs a look only once a minute
                     std::thread::sleep(Duration::from_secs(2));
+                    renew(&h);
+                    if n == 10 {
+                        let v = ask_engine(&token, "GET", "/api/updates", "").unwrap_or_default();
+                        let _ = newer.set_text(update_entry(&v));
+                    }
                     let new = chosen(&h);
                     let same = h.state::<Now>().0.lock().unwrap().as_ref() == Some(&new);
                     if !same {
@@ -689,24 +754,10 @@ fn main() {
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => show(app),
             RunEvent::Exit => {
-                let Some(engine) = app.try_state::<Engine>() else {
-                    return;
-                };
-                let Some(mut child) = engine.0.lock().unwrap().take() else {
-                    return;
-                };
-                // A polite end first, so that running work can stop properly.
-                drop(child.stdin.take()); // the engine ends when this pipe closes
-                #[cfg(unix)]
-                let _ = Command::new("kill").arg(child.id().to_string()).status();
-                let begun = Instant::now();
-                while begun.elapsed() < Duration::from_secs(5) {
-                    if matches!(child.try_wait(), Ok(Some(_))) {
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(50));
+                end_engine(app);
+                if let Some(next) = app.state::<Renewal>().0.lock().unwrap().take() {
+                    update::finish(&next);
                 }
-                let _ = child.kill();
             }
             _ => {}
         });
@@ -732,6 +783,13 @@ mod tests {
         assert_eq!(answer(ok).unwrap()["on"], true);
         assert!(answer(&ok.replace("200 OK", "403 Forbidden")).is_none());
         assert!(answer("HTTP/1.1 200 OK\r\n\r\nnot json").is_none() && answer("").is_none());
+    }
+    #[test]
+    fn the_menu_names_a_newer_version() {
+        let v = |newer: bool| serde_json::json!({ "latest": "9.0.0", "newer": newer });
+        assert_eq!(update_entry(&v(true)), "Update to 9.0.0…");
+        assert_eq!(update_entry(&v(false)), "Updates…");
+        assert_eq!(update_entry(&serde_json::Value::Null), "Updates…");
     }
     #[test]
     fn the_frame_leaves_room_for_its_text() {

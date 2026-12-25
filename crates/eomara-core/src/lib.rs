@@ -55,5 +55,6 @@ pub mod style;
 pub mod symbols;
 pub mod tools;
 pub mod trace;
+pub mod updates;
 pub mod waiting;
 pub mod work;

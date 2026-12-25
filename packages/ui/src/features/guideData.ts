@@ -562,6 +562,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
       'Wellbeing reminds you of breaks and quiet hours. It never locks anything.',
       'Pilot, for the owner of the Mac: on or off, opening apps with or without asking, steps inside apps, pace, instructions, notes, pictures of windows, and the practice computer.',
       'Desktop app, for the owner of the Mac: start at login, icon in the menu bar, shortcut, downloads, and staying awake while an agent works.',
+      'Updates, for the owner of the Mac: which version you have, Look now, and Install and restart when there is a newer one.',
     ],
     examples: [
       { label: 'What was used in the last week', kind: 'shell', text: './target/release/eomara usage --days 7' },
@@ -725,10 +726,11 @@ export const FAQ_ITEMS: FAQItem[] = [
     q: 'Pilot says that the system does not allow it yet. What do I do on a Mac?',
     a: 'macOS lets only apps that you name read and use other windows.',
     steps: [
-      'Open System Settings → Privacy & Security → Accessibility.',
+      'Press Open the settings of the Mac on the Pilot page. It opens Privacy & Security → Accessibility.',
       'Switch on the app that runs Eomara AI: the desktop app, or the terminal where you ran ./start.sh.',
       'Start Eomara AI again.',
       'Press Check again on the Pilot page.',
+      'If it was switched on already, the app was updated. Take it out of the list with the minus sign, and add it again.',
     ],
     tags: ['pilot', 'computer', 'accessibility', 'permission', 'macos', 'voice'],
   },

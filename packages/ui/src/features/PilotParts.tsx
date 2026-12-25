@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type MouseEvent } from 'react';
+import { api, messageOf } from '../api/client';
 import type { PilotState } from '../api/types';
 import { atThisComputer } from '../lib/pilot';
 import { Icon } from '../shell/Icon';
@@ -48,6 +49,12 @@ export function PilotBar() {
   );
 }
 
+/** Opens the page of the system settings where a Mac gives a permission. The person switches it on there. */
+export function Permission({ what }: { what: 'accessibility' | 'pictures' }) {
+  if (!/Mac/.test(navigator.platform)) return null;
+  return <button className="btn sm primary" type="button" onClick={() => void api('/api/host/permission', 'POST', { what }).catch((err) => toast(messageOf(err)))}>Open the settings of the Mac</button>;
+}
+
 /** What Pilot may do. It stands on the page of Pilot and in the settings. */
 export function PilotChoices({ pilot }: { pilot: PilotState }) {
   const [name, setName] = useState('');
@@ -66,6 +73,7 @@ export function PilotChoices({ pilot }: { pilot: PilotState }) {
         <Switch label="Cloud models may see the window" hint="Off: only models on this Mac. On: the text of the window goes to the provider of the model that you choose" on={pilot.cloud} change={(cloud) => void savePilot({ cloud })} />
         <Pick label="Pictures of windows" hint="Only for apps that say nothing about their buttons. The model must be able to read pictures, and each press that it guesses asks you" value={pilot.pictures} options={[['off', 'Never'], ['local', 'For models on this computer'], ['cloud', 'Also for cloud models']]} change={(pictures) => void savePilot({ pictures: pictures as PilotState['pictures'] })} />
       </div>
+      {pilot.pictures !== 'off' && !pilot.practice && <div className="row wrap"><p className="muted small">A Mac asks for a permission of its own for this: Screen &amp; System Audio Recording.</p><Permission what="pictures" /></div>}
       <Wishes pilot={pilot} />
       <h2>Apps it may use without asking first</h2>
       <div className="card stack-sm">

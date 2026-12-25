@@ -1,4 +1,5 @@
-# Installs the setup file for this person, starts the app, looks whether the engine answers, and removes it again.
+# Installs the setup file for this person, starts the app, looks whether the engine answers, installs over it as an update does,
+# and removes it again.
 $ErrorActionPreference = 'Stop'
 $env:EOMARA_DATA = Join-Path $env:TEMP 'eomara-try'
 $env:EOMARA_PORT = '5339'
@@ -25,7 +26,14 @@ Stop-Process $app.Id -Force
 $left = $true
 foreach ($i in 1..15) { Start-Sleep 1; if (-not (Get-Process eomara -ErrorAction SilentlyContinue)) { $left = $false; break } }
 if ($left) { throw 'The engine kept running.' }
+# An update runs the setup with these words (update.rs): it asks nothing, and starts the app again by itself.
+Start-Process $setup.FullName -ArgumentList '/P', '/R', '/UPDATE' -Wait
+$again = $null
+foreach ($i in 1..60) { Start-Sleep 1; $again = Get-Process $exe.BaseName -ErrorAction SilentlyContinue; if ($again) { break } }
+if (-not $again) { throw 'The app did not start again after an update.' }
+$again | Stop-Process -Force
+foreach ($i in 1..15) { Start-Sleep 1; if (-not (Get-Process eomara -ErrorAction SilentlyContinue)) { break } }
 Start-Process "$dir/uninstall.exe" -ArgumentList '/S' -Wait
 Start-Sleep 5
 if (Test-Path "$dir/engine/eomara.exe") { throw 'The app was not removed.' }
-Write-Output 'Installed, started, answered, stopped and removed.'
+Write-Output 'Installed, started, answered, stopped, updated and removed.'

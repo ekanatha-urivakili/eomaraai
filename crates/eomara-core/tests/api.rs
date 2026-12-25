@@ -149,6 +149,8 @@ impl T {
             mail_from: "Eomara AI <app@example.test>".into(),
             mailbox: None,
             otlp: None,
+            updates: None,
+            place: Default::default(),
         };
         change(&mut cfg);
         let app = App::in_memory(cfg).unwrap();
@@ -7048,4 +7050,133 @@ async fn a_picture_is_taken_only_when_allowed_and_each_guess_asks() {
         404,
         "it is not kept"
     );
+}
+
+/// A stand-in for the releases of GitHub, with one file. `sum` is what it says about the file.
+async fn releases(tag: &str, bytes: &'static [u8], sum: String) -> String {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    let assets: Vec<Value> = ["EomaraAI-macOS-arm64.dmg", "EomaraAI-Windows-x64-setup.exe"]
+        .iter()
+        .map(|n| json!({ "name": n, "size": bytes.len(), "digest": format!("sha256:{sum}"), "browser_download_url": format!("{at}/download/{tag}/{n}") }))
+        .collect();
+    let v = json!({ "tag_name": tag, "assets": assets });
+    let r = Router::new()
+        .route("/latest", get(move || async move { Json(v) }))
+        .route(
+            "/download/{tag}/{name}",
+            get(move || async move { Bytes::from_static(bytes) }),
+        );
+    tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
+    at
+}
+fn sum_of(b: &[u8]) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(b))
+}
+#[tokio::test]
+async fn a_newer_version_is_shown_and_installed_only_when_the_file_is_the_published_one() {
+    use eomara_core::updates::Place;
+    // There are installers only for these two.
+    let has_file = cfg!(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    ));
+    const FILE: &[u8] = b"a new version";
+    for (sum, good) in [(sum_of(FILE), true), (sum_of(b"another file"), false)] {
+        let d = Dir(temp().join(format!("eomara-up-{}", eomara_core::db::new_id())));
+        std::fs::create_dir_all(&d.0).unwrap();
+        let (at, data) = (releases("99.0.1", FILE, sum).await, d.0.clone());
+        let t = T::with(move |c| {
+            (c.data, c.updates, c.place) = (data, Some(at), Place::App);
+        })
+        .await;
+        let v = t.ok("GET", "/api/updates", Value::Null).await;
+        assert_eq!((&v["newer"], &v["latest"]), (&json!(false), &Value::Null));
+        assert_eq!(
+            t.call("POST", "/api/updates/install", json!({})).await.0,
+            409,
+            "nothing was found yet"
+        );
+        let v = t.ok("POST", "/api/updates/check", json!({})).await;
+        assert_eq!(
+            (&v["newer"], &v["latest"]),
+            (&json!(true), &json!("99.0.1"))
+        );
+        assert!(!d.0.join("updates").exists(), "looking downloads nothing");
+        if !has_file {
+            assert_eq!(v["install"], "no");
+            continue;
+        }
+        assert_eq!(v["install"], "yes");
+        t.ok("POST", "/api/updates/install", json!({})).await;
+        let v = t
+            .until("/api/updates", |v| {
+                v["step"] == "installing" || v["error"] != ""
+            })
+            .await;
+        let note = std::fs::read_to_string(d.0.join("updates/ready.json"));
+        if !good {
+            assert!(v["error"].as_str().unwrap().contains("thrown away"), "{v}");
+            assert!(note.is_err() && !d.0.join("updates").exists());
+            continue;
+        }
+        let note: Value = serde_json::from_str(&note.unwrap()).unwrap();
+        assert_eq!(note["version"], "99.0.1");
+        let file = d.0.join("updates").join(note["file"].as_str().unwrap());
+        assert_eq!(std::fs::read(file).unwrap(), FILE);
+        assert_eq!(
+            t.call("POST", "/api/updates/install", json!({})).await.0,
+            409,
+            "one at a time"
+        );
+        // The desktop app could not do it: the reason is shown, and it can be tried again.
+        std::fs::write(d.0.join("updates/problem.txt"), "The disk is full.").unwrap();
+        let v = t.ok("GET", "/api/updates", Value::Null).await;
+        assert_eq!(
+            (&v["step"], &v["error"]),
+            (&json!("idle"), &json!("The disk is full."))
+        );
+        t.ok("POST", "/api/updates/install", json!({})).await;
+    }
+}
+#[tokio::test]
+async fn an_update_is_refused_where_it_cannot_or_may_not_be_installed() {
+    use eomara_core::updates::Place;
+    let same = env!("CARGO_PKG_VERSION");
+    let at = releases(same, b"x", sum_of(b"x")).await;
+    let t = T::with(move |c| (c.updates, c.place) = (Some(at), Place::App)).await;
+    let v = t.ok("POST", "/api/updates/check", json!({})).await;
+    assert_eq!((&v["newer"], &v["latest"]), (&json!(false), &json!(same)));
+    let r = t.call("POST", "/api/updates/install", json!({})).await;
+    assert_eq!(r.0, 409, "the same version is not installed again");
+    // An engine from a terminal, and an app that still lies in its disk image.
+    for (place, word) in [
+        (Place::Elsewhere, "its page"),
+        (Place::Fixed, "Applications"),
+    ] {
+        let at = releases("99.0.1", b"x", sum_of(b"x")).await;
+        let t = T::with(move |c| (c.updates, c.place) = (Some(at), place)).await;
+        t.ok("POST", "/api/updates/check", json!({})).await;
+        let (s, v) = t.call("POST", "/api/updates/install", json!({})).await;
+        assert!(s == 400 && v.to_string().contains(word), "{s} {v}");
+    }
+    // Switched off, and for a person who is not the owner.
+    let t = T::new().await;
+    assert_eq!(
+        t.ok("GET", "/api/updates", Value::Null).await["possible"],
+        false
+    );
+    assert_eq!(t.call("POST", "/api/updates/check", json!({})).await.0, 409);
+    let other = client();
+    let who = json!({ "email": "b@example.test", "password": "test-password-2" });
+    t.as_(&other, "POST", "/api/auth/register", who).await;
+    for (m, p) in [
+        ("GET", "/api/updates"),
+        ("POST", "/api/updates/check"),
+        ("POST", "/api/updates/install"),
+        ("POST", "/api/host/permission"),
+    ] {
+        assert_eq!(t.as_(&other, m, p, json!({})).await.0, 403, "{m} {p}");
+    }
 }

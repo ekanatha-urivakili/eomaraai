@@ -69,6 +69,8 @@ open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"
 git fetch origin && git tag -m "Eomara AI 1.1.0" 1.1.0 origin/main && git push origin 1.1.0
 ```
 
+Every desktop app since 1.1.0 finds the new release by itself within six hours. It needs both files under the names that the workflow gives them.
+
 Neither installer is signed by a known publisher, because that needs paid accounts. So macOS and Windows warn before the first start. On a Mac, open System Settings, Privacy & Security, and press Open Anyway. On Windows, press More info, then Run anyway. Do this only with a file of a release of this repository or one that you built.
 
 **Data on Windows** is in `%LOCALAPPDATA%\EomaraAI\data`.
@@ -245,11 +247,12 @@ bash scripts/engines.sh voice  # voice dictation only
 | Pictures of readable text: checklists, notes, lists | Automated, browser, real `qwen3.5:4b` |
 | Desktop app: starts the engine, loads the app, ends with it | By hand on this Mac. The window itself was not looked at, and its shortcut was not pressed, because both need your permission |
 | Desktop app: start at login, icon in the menu bar, keys, question where to save | Its rules are automated, and it builds. Nobody pressed them in the real window yet |
+| Updates of the desktop app | Automated with a stand-in for GitHub: search, download, checksum, a wrong file, the old app stays when the new one is not right. On a Mac, the real app updated itself in the Applications folder from a made-up release and opened again. Nobody has updated from a real release yet. The setup for Windows is tried only by GitHub |
 | PWA: opens without the engine, keeps no private data | Chrome |
 
 ## What is not built
 
-- **Updates of the desktop app by itself, and signed installers:** both need paid accounts for signing. For a newer version, download the installer again.
+- **Installers signed by a known publisher:** they need paid accounts. Without them, macOS and Windows warn before the first start, and macOS forgets the permissions of the app with each update.
 - **Set aside until there is an API key:** OpenRouter and other cloud services, cost limits for cloud models, and running on a server without Ollama.
 - **An installer for Linux, for Macs with Intel, and for Windows on ARM.**
 - **From the Claude and Codex apps:** plans and payments, a choice about training (there is no vendor account), tasks that run in a cloud or on another computer, and suggestions while you type in the editor.

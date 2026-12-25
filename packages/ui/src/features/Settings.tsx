@@ -16,6 +16,7 @@ import { WORK } from './LocalModels';
 import { Failure, OnlyHere, Pick, Switch, useElsewhere } from './parts';
 import { PilotSettings } from './PilotParts';
 import { Devices } from './Security';
+import { UpdateSettings } from './Updates';
 
 const LOOK = { color_mode: 'system', theme: 'default', high_contrast: 'system', accent: 'default', bg_color: '', fg_color: '', font_size: 'medium', font_family: 'system',
   response_font: 'system', width: 'normal', motion: 'system', code_light: 'default', code_dark: 'default', code_font: 'system', code_size: '13' };
@@ -36,6 +37,7 @@ const SECTIONS: Section[] = [
   { id: 'pilot', label: 'Pilot', icon: 'mic', words: 'voice control computer apps open without asking ask first practice on off pause wait pace slow fast show frame pictures instructions remember memory notes', page: PilotSettings, local: true },
   { id: 'keyboard', label: 'Keyboard', icon: 'grid', words: 'shortcuts keys single-key', page: Keys },
   { id: 'desktop', label: 'Desktop app', icon: 'download', words: 'startup login menu bar tray shortcut keep awake downloads storage folder', page: DesktopSettings, local: true },
+  { id: 'updates', label: 'Updates', icon: 'refresh', words: 'new version install download latest release', page: UpdateSettings, local: true },
 ];
 
 /** The sections are beside the page on a wide screen. On a phone the list is a page of its own. */

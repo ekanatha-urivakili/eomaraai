@@ -1,6 +1,6 @@
 # Pilot next to Skydive: what is missing, and a plan
 
-As of 25 December 2026. Skydive is described from [its documentation](https://learn.chatgpt.com/docs/features/skydive). It was not tried. **Phases 1 to 6 are built.** Phase 0, working inside real Mac apps, still waits for the permission of the owner. The table below shows Pilot before phase 1, and is kept as the reason for the plan. What was tried and how is in [STATUS.md](STATUS.md).
+As of 25 December 2026. Skydive is described from [its documentation](https://learn.chatgpt.com/docs/features/skydive). It was not tried. **Phases 1 to 6 are built.** Phase 0, working inside real Mac apps, is prepared, and still waits for the permission of the owner, which only the owner can give. The table below shows Pilot before phase 1, and is kept as the reason for the plan. What was tried and how is in [STATUS.md](STATUS.md).
 
 ## Comparison
 
@@ -70,9 +70,13 @@ Switching **on** stays at the computer itself and needs the owner to be signed i
 
 Each phase is one pull request with tests, and is useful without the next one. Size **S** is less than the last pull request (apps and websites by name), **M** is about the same, and **L** is two or three times as much.
 
-### 0. Try it inside real Mac apps (S, with you)
+### 0. Try it inside real Mac apps (S, with you): prepared, not tried
 
 You allow the terminal or the desktop app under **Privacy & Security → Accessibility**. Then: write a note, move between tabs, search on a website. What fails there is repaired first, because everything below builds on it.
+
+- Prepared: the page of Pilot has **Open the settings of the Mac**, which leads to the right list. The text says what to do when the switch is on and it still does not work: macOS knows the app by its exact version, so an update needs the permission again
+- Use the desktop app for it, not the terminal. A permission for the terminal holds for every program in it
+- To try, in this order: “Open TextEdit and write buy milk”, a menu (“Save it”), another tab in the browser, a search on a website. Then a real mouse during a task, Esc twice, and a picture of a window
 
 ### 1. Switches and settings everywhere (M): built
 

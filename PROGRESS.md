@@ -224,3 +224,15 @@ Branch `feat/pilot-steer-see-speed`, from `main`. The owner asked for all phases
 - [ ] Phase 0, and with it real menus, a real Esc key, a real mouse during a task and a picture of a real window
 - [ ] `eomara pilot listen` with a real microphone
 - [ ] Waiting for the person and Esc on Windows and Linux
+
+## Updates of the desktop app, and phase 0 prepared (25 Dec 2026)
+
+Branch `feat/desktop-updates`, from `main`. The owner asked for the newest installer, updates that arrive by themselves with a button, and the rest of the plan for Pilot.
+
+- [x] The files of the README were those of 1.0.2 from 24 Dec, before pull requests 12 to 22. `main` is 1.1.0 and has no release yet
+- [x] The builds of `main` for the Mac did not fail in the code: GitHub had no free Mac for them (“not acquired by Runner”). Start such a run again
+- [x] Engine: `updates.rs` looks, downloads and compares the checksum. Desktop app: `update.rs` checks and replaces. Web: a line on every page and Settings, Updates. Command line: `eomara update`
+- [x] Tried with the real app in the Applications folder and a made-up release: it replaced itself and opened again. Found there: `open` without `-n` only shows another copy that runs, so the new one did not start
+- [x] Pilot: a button to the permission of macOS, and what to do after an update
+- [ ] After the merge and a passing build of `main`: push the tag 1.1.0 (`docs/STATUS.md`, “A new release”). Only then do the links in the README give the new version
+- [ ] Phase 0, as `docs/PILOT_PLAN.md` describes, after the owner has given the permission
