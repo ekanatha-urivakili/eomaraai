@@ -1,0 +1,285 @@
+# Chat
+== chat-send | Send a message and read the reply as it is written | web, phone, desktop
+what: The question is saved first. The reply is written on its own, so it goes on when the page is closed.
+code: packages/ui/src/state/chat.ts; crates/eomara-core/src/chat.rs (generate, begin, write, answer), prompt.rs
+with: person, web, chat, prompt, llm, model, db
+person > web: Writes and sends
+web > chat: `POST /api/branches/{id}/generations` with a key for this try
+chat > db: Was this key seen? Then give the same answer again
+chat > llm: Which model? It must fit pictures and the lock of the collection
+chat > db: Save the question
+chat >> web: 202 with the address of the events
+web > chat: `GET /api/generations/{id}/events`
+chat >> web: Snapshot of what is there already
+opt the model is on this computer
+chat > llm: Take the lane (“queued” is shown while waiting)
+end
+chat > prompt: Fit the chat, files, memory and rules into the context
+prompt >> chat: What fits, and what was left out
+chat >> web: Event `context`: how much was used and left out
+chat > llm: Run
+llm > model: Question with a fixed preamble
+loop while it writes
+model >> llm: Words
+llm >> chat: Words
+chat >> web: Event `token`, about every 33 ms
+end
+chat > db: Save the reply, with model, tokens and time
+chat >> web: Event `done`
+web >> person: The reply, with diagrams and code
+note: Nothing is cut silently: what does not fit is reported with the event `context`.
+note: Text of files, pages and tools reaches the model only as marked, untrusted data.
+
+== chat-resume | Come back to a reply that is still being written | web, phone, desktop
+what: Events have numbers. After a lost connection the page asks for the ones it missed.
+code: packages/ui/src/api/stream.ts; crates/eomara-core/src/chat.rs (events, snapshot)
+with: web, chat, model
+web > chat: `GET /api/generations/{id}/events`
+chat >> web: Events 1 to 40
+web > web: The phone sleeps, or the network is gone
+model >> chat: The reply goes on without the page
+web > chat: The same address with `Last-Event-ID: 40`
+alt the engine still has them
+chat >> web: Events from 41
+else it does not
+chat >> web: Snapshot of the whole reply so far
+end
+chat >> web: Event `done`
+note: A finished reply stays in memory for 10 minutes. After that the page reads it from the chat.
+
+== chat-stop | Stop a reply | web, phone, desktop, tui, vscode
+what: What was written so far stays in the chat.
+code: crates/eomara-core/src/chat.rs (cancel, write)
+with: person, web, chat, llm, db
+person > web: Stop
+web > chat: `POST /api/generations/{id}/cancel`
+chat > llm: End the request to the model
+chat > db: Save the part that exists as “interrupted”
+chat >> web: Event `cancelled`
+web >> person: The part, with a button to try again
+
+== chat-again | Answer again, edit, or go back to another version | web, phone, desktop
+what: Messages form a tree. A new answer or an edited question is a new branch, and the old one stays.
+code: crates/eomara-core/src/chat.rs (regenerate, generate, select)
+with: person, web, chat, db
+alt another answer
+person > web: Try again, with the same or another model
+web > chat: `POST /api/messages/{id}/regenerate`
+chat > db: Move to the question
+chat > chat: Write a new reply beside the old one
+else edit the question
+person > web: Changes the text
+web > chat: `POST /api/branches/{id}/generations` with the message it replaces
+chat > db: Save it beside the old question
+chat > chat: Write a reply to it
+else show an earlier version
+person > web: Arrow to version 1 of 2
+web > chat: `POST /api/branches/{id}/select`
+chat > db: Move to the newest message of that branch
+end
+chat >> web: The chat as it is now
+note: The page sends the revision that it shows. If another window changed the chat, the engine refuses with 409 and the page loads it again.
+
+== chat-fork | Continue in a new chat | web, phone, desktop
+what: A copy of the chat up to one message starts a chat of its own.
+code: crates/eomara-core/src/chat.rs (fork)
+with: person, web, chat, db
+person > web: New chat from here
+web > chat: `POST /api/branches/{id}/fork` with the message
+chat > db: Copy the messages up to that one
+chat > db: Keep the project and the collection
+chat >> web: 201 with the new chat
+web >> person: Opens it
+
+== chat-delete-message | Delete a message | web, phone, desktop
+what: One message goes, and what came after it is joined to the one before.
+code: crates/eomara-core/src/chat.rs (remove)
+with: person, web, chat, db
+person > web: Delete, and confirms
+web > chat: `DELETE /api/messages/{id}`
+chat > db: Find the message before it and another version of it
+chat > db: Join the later messages
+chat > db: Delete the message, and what memory learned from it
+chat > db: Delete its pictures, unless a chat or a shared copy still shows them
+chat >> web: Done
+
+== chat-files | Attach files and pictures | web, phone, desktop, tui, vscode
+what: Documents are read once into text. Pictures go only to a model that can see.
+code: packages/ui/src/state/chat.ts; crates/eomara-core/src/data.rs (file_new, upload), docs.rs
+with: person, web, data, chat, db, model
+person > web: Drops a file or takes a photo
+alt document
+web > data: `POST /api/files`
+data > data: Read the text of the PDF, Word file, table or code
+data > db: Keep the file and its text
+else picture
+web > data: `POST /api/uploads`
+data > data: Is it really a picture? At most 20 MB
+data > db: Keep it
+end
+data >> web: Its number or address
+person > web: Sends the question
+web > chat: The message with up to 5 files
+chat > chat: Can this model see pictures? If not, say so
+chat > chat: Choose the parts of long documents that fit the question
+chat > model: Question, parts and pictures
+
+== chat-temporary | Temporary chat | web, phone, desktop, vscode
+what: Nothing of it is saved. The page sends the whole chat each time.
+code: packages/ui/src/lib/temporary.ts; crates/eomara-core/src/chat.rs (temporary)
+with: person, web, chat, model
+person > web: New temporary chat
+person > web: Writes
+web > chat: `POST /api/chat/generations` with all messages so far
+chat > chat: At most 500 messages, and the last one is from the person
+chat > model: Question
+model >> chat: Words
+chat >> web: Events, as in every chat
+web > web: Keep it in this window only
+note: Memory is read only when the request asks for it, and nothing is learned from the chat.
+note: VS Code uses the same way for questions about code.
+
+== chat-search | Search in all chats | web, phone, desktop
+what: A full-text index finds words in every message of the person.
+code: crates/eomara-core/src/data.rs (search)
+with: person, web, data, db
+person > web: Types words (Ctrl or ⌘ K)
+web > data: `GET /api/search?q=…`
+data > data: Take up to 12 words, each quoted
+data > db: Full-text search in the messages of this person
+db >> data: 50 best places with a part of the text
+data >> web: Results
+person > web: Opens one
+web >> person: The chat, at that message
+
+== chat-share | Share a chat with a link | web, phone, desktop
+what: The link shows a copy as it was at that moment. It can be taken back at any time.
+code: crates/eomara-core/src/data.rs (share_new, shared, share_end); packages/ui/src/features/Shared.tsx
+with: person, web, data, db, browser
+person > web: Share
+web > data: `POST /api/conversations/{id}/share`
+data > db: Keep a copy of the messages and the hash of a random token
+data >> web: The link
+browser > data: Another person opens `GET /api/shared/{token}`
+data > db: Look up the hash of the token
+data >> browser: Title and messages, nothing else
+person > web: Stop sharing
+web > data: `DELETE /api/conversations/{id}/share`
+data > db: Delete the copy
+note: The sources of an answer from documents are not part of the copy.
+
+== chat-organise | Rename, pin, archive, delete, and use projects | web, phone, desktop
+what: Projects keep chats, files and instructions together. Their instructions go along with each question.
+code: crates/eomara-core/src/data.rs, chat.rs; packages/ui/src/features/Projects.tsx, Archive.tsx
+with: person, web, data, chat, db
+person > web: Makes a project with instructions
+web > data: `POST /api/projects`
+data > db: Save it
+person > web: Adds files, and moves a chat there
+web > chat: `PATCH /api/conversations/{id}` with the project
+chat > db: Save it
+person > web: Asks in that chat
+web > chat: Question
+chat > db: Read the instructions and the files of the project
+chat > chat: Put them into the prompt, as far as they fit
+opt archive or delete
+person > web: Archive, or delete
+web > chat: `PATCH` or `DELETE /api/conversations/{id}`
+chat > db: Save, or delete with its messages
+end
+
+== chat-diagram | Draw a diagram and change it by hand | web, phone, desktop
+what: The model writes a diagram as text. draw.io shows it, in a frame that has no session and no network.
+code: packages/ui/src/markdown/Diagram.tsx, DiagramEditor.tsx; crates/eomara-core/src/diagrams.rs, chat.rs (redraw)
+with: person, web, browser, chat, db
+chat >> web: A reply with a block of diagram text
+web > browser: Load the frame `/app/diagrams/edit.html`
+browser >> web: The picture
+person > browser: Edit: moves boxes, changes words
+browser >> web: The new diagram
+web > chat: `PUT /api/messages/{id}/diagram` with the text before and after
+chat > db: Replace that block, if it is still the same
+chat >> web: The message as it is now
+note: The person can download the diagram as a picture or as a draw.io file.
+
+== chat-memory | Remember things about a person | web, phone, desktop, cli, tui, vscode
+what: Memory holds short facts. Some are told on purpose, some are taken from a message, and all can be seen and deleted.
+code: crates/eomara-core/src/memory.rs; packages/ui/src/features/Memory.tsx
+with: person, web, chat, memory, model, db
+alt told on purpose
+person > web: `/remember I work in Leeds`
+web > chat: Question
+chat > memory: Keep this
+memory > db: Save it, without secrets
+else learned, if that is switched on
+chat > memory: The reply is complete
+memory > memory: Could this message hold a fact? Is the lane free?
+memory > model: Which facts are in this message?
+model >> memory: Up to 3 facts
+memory > memory: Keep only what stands in the message itself
+memory > db: Save it, with the message it came from
+end
+person > web: Another question, in another chat
+chat > memory: What fits this question?
+memory > db: Facts, and parts of earlier chats if that is on
+memory >> chat: Marked as untrusted data
+chat >> web: Event `context` says how many memories were used
+note: Memory goes to a cloud model only if the person allowed that.
+note: An export of another assistant can be pasted under Memory. Each line is checked in the same way.
+
+== chat-design | Write an architecture document | web, phone, desktop, cli, tui, vscode
+what: A local model makes a plan first and then writes one part at a time. A cloud model writes the document in one answer.
+code: crates/eomara-core/src/design.rs; crates/eomara-daemon/src/design.rs
+with: person, web, chat, design, llm, model
+person > web: `/design-doc` and what to build
+web > chat: Question
+chat > design: Write the document
+design > model: A short plan as JSON: parts, flows, phases
+model >> design: Plan
+design >> web: Title and summary
+loop for each part
+design > llm: Take the lane for this part
+opt the overview or the data model
+design > model: Connections or tables as JSON
+design > design: Draw them from what was checked
+end
+design > model: Write this part, with the plan at hand
+model >> design: Words
+design > design: Put headings and numbers right
+design >> web: Words and “part 4 of 12”
+end
+chat >> web: Event `done`
+person > web: Save as PDF
+note: The lane is free between two parts, so other work goes on.
+
+== chat-export-document | Save a reply as a document | web, phone, desktop, cli, vscode
+what: The engine makes the PDF itself. No text leaves the computer.
+code: packages/ui/src/features/Document.tsx; crates/eomara-core/src/pdf.rs (make)
+with: person, web, browser, engine
+person > web: Save as PDF
+web > browser: Draw the diagrams as JPEG
+browser >> web: Pictures
+web > engine: `POST /api/documents/pdf` with text and up to 100 pictures
+engine > engine: Set the pages
+engine >> web: PDF, and how many signs it could not show
+web >> person: The file
+
+== chat-voice | Dictate a question and hear the answer | web, phone, desktop
+what: Speech becomes text on this computer. Replies are read aloud by a voice of the device.
+code: packages/ui/src/state/voice.ts, lib/speech.ts; crates/eomara-core/src/media.rs (transcribe)
+with: person, web, browser, media, whisper
+person > web: Presses the microphone
+web > browser: May I listen?
+browser >> web: Recording
+person > web: Speaks, and presses again
+web > web: Make a WAV file with 16 kHz
+web > media: `POST /api/voice/transcriptions`
+media > media: Take the lane, and write a temporary file
+media > whisper: Which words are these?
+whisper >> media: Text
+media > media: Delete the file
+media >> web: Text
+web >> person: The words in the message box, to check and send
+opt “Read replies” is on
+web > browser: Speak the reply with a voice that works on the device
+end

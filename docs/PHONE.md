@@ -11,6 +11,8 @@ There are two ways to reach the app from a phone. You can use both.
 
 The Mac has to be awake and running the app. Chats, pictures and models stay on it.
 
+When **Pilot** is switched on at the Mac, your phone can also answer its approval prompts (including risky steps that require a button press) and switch Pilot off at any time — though new Pilot requests can only be started at the Mac itself.
+
 ## At home, with a local certificate
 
 1. On the Mac, run:

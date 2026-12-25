@@ -26,7 +26,16 @@ interface Message {
   files?: { name: string; text: string }[];
   images?: string[];
   imageNames?: string[];
+  sources?: Sources;
 }
+
+/** Where an answer comes from, and what in it is not in the documents. */
+export interface Sources {
+  name: string;
+  passages?: { n: number; name: string; place?: string; heading?: string; text: string; used?: boolean }[];
+  check?: { open?: { text: string; why: string }[] };
+}
+interface Collection { id: string; name: string; documents: number }
 
 export interface ModelCatalog {
   default: string;
@@ -56,6 +65,9 @@ export class Chat implements vscode.WebviewViewProvider {
   attachments: Attachment[] = [];
   catalog: ModelCatalog = { default: '', models: [], installed: [], voice: false };
   error = '';
+  collections: Collection[] = [];
+  /** The collection of documents that answers come from. */
+  knowledge = '';
   private view?: vscode.WebviewView;
   private stop?: AbortController;
   private waiting = '';
@@ -84,12 +96,14 @@ export class Chat implements vscode.WebviewViewProvider {
       workflow?: boolean;
       effort?: string;
       model?: string;
+      knowledge?: string;
       id?: string;
       files?: { name: string; kind: 'file' | 'image'; text?: string; dataUrl?: string }[];
       wavBase64?: string;
     }) => {
       if (m.type === 'ready') {
         void this.refreshModels();
+        void this.refreshKnowledge();
         this.show();
         if (this.waiting) { this.post({ type: 'fill', text: this.waiting }); this.waiting = ''; }
       }
@@ -116,6 +130,8 @@ export class Chat implements vscode.WebviewViewProvider {
         else void vscode.commands.executeCommand('eomara.model');
       }
       if (m.type === 'refreshModels') void this.refreshModels();
+      if (m.type === 'refreshKnowledge') void this.refreshKnowledge();
+      if (m.type === 'knowledge') { this.knowledge = m.knowledge ?? ''; this.show(); }
       if (m.type === 'mention') void this.guard(async () => {
         const f = await this.agent.pickFile();
         if (f) this.post({ type: 'insert', text: `@${f} ` });
@@ -193,6 +209,18 @@ export class Chat implements vscode.WebviewViewProvider {
     }
     this.show();
     return this.catalog;
+  }
+
+  /** The collections of documents. One that was deleted in the app is let go. */
+  async refreshKnowledge(): Promise<Collection[]> {
+    try {
+      this.collections = (await api<{ knowledge: Collection[] }>('/api/knowledge')).knowledge.map(({ id, name, documents }) => ({ id, name, documents }));
+      if (!this.collections.some((k) => k.id === this.knowledge)) this.knowledge = '';
+    } catch {
+      // An older engine has none, and one that is not running yet is asked again later.
+    }
+    this.post({ type: 'knowledge', collections: this.collections, knowledge: this.knowledge });
+    return this.collections;
   }
 
   async setModel(value: string): Promise<void> {
@@ -330,7 +358,7 @@ export class Chat implements vscode.WebviewViewProvider {
     this.messages.push(asked);
     this.show();
     await this.guard(async () => {
-      const run = await this.agent.start(goal, mode, attachedFiles, workflow);
+      const run = await this.agent.start(goal, mode, attachedFiles, workflow, this.knowledge);
       if (!run) this.messages = this.messages.filter((m) => m !== asked);
       if (!run || !this.messages.includes(asked)) { this.agent.forget(); return; } // deleted, or another chat was begun meanwhile
       asked.run = run.id;
@@ -354,6 +382,8 @@ export class Chat implements vscode.WebviewViewProvider {
       effort: effort() ?? '',
       stage: this.agent.busy && r?.workflow ? r.stage ?? '' : '',
       openFile: this.openFile(),
+      collections: this.collections,
+      knowledge: this.knowledge,
       voiceReady: this.catalog.voice,
       attachments: this.attachments.map((a) => ({ id: a.id, name: a.name, kind: a.kind, dataUrl: a.dataUrl })),
       plan: !this.agent.busy && r?.mode === 'plan' && r.state === 'done',
@@ -386,6 +416,7 @@ export class Chat implements vscode.WebviewViewProvider {
         mode: m.mode,
         files: m.files?.map((f) => f.name),
         imageNames: m.imageNames,
+        sources: m.sources,
       })),
     });
   }
@@ -457,6 +488,7 @@ export class Chat implements vscode.WebviewViewProvider {
         model: model(),
         memory: true,
         effort: effort(),
+        ...(this.knowledge ? { knowledge_id: this.knowledge } : {}),
       }));
       if (stop.signal.aborted) throw new Error('stopped'); // while the engine was asked
       this.messages.push(answer);
@@ -465,9 +497,11 @@ export class Chat implements vscode.WebviewViewProvider {
         if (e.name === 'snapshot') {
           answer.content = String(e.data.content ?? '');
           if (e.data.thinking) answer.thinking = String(e.data.thinking);
+          if (e.data.sources) answer.sources = e.data.sources as Sources;
         }
         if (e.name === 'thinking') answer.thinking = (answer.thinking ?? '') + String(e.data.delta ?? '');
         if (e.name === 'token') answer.content += String(e.data.delta ?? '');
+        if (e.name === 'sources') answer.sources = e.data as unknown as Sources; // shown below the answer when it ends
         if (e.name === 'progress' && e.data.stage === 'writing') step = `Writing part ${e.data.at} of ${e.data.of}: ${e.data.label}`;
         if (e.name === 'error') throw new Error(String(e.data.error ?? 'The model gave no answer.'));
         this.post({ type: 'part', content: answer.content, thinking: answer.thinking, step });

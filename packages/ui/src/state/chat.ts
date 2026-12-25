@@ -1,6 +1,6 @@
 import { ApiError, api, messageOf, newKey } from '../api/client';
 import { describeFit, followStream, type Outcome, type Reply, type Step } from '../api/stream';
-import type { Conversation, FileRef, Message, Started, Thread } from '../api/types';
+import type { Conversation, FileRef, Message, Sources, Started, Thread } from '../api/types';
 import {
   altOf, drawTextPage, imageModel, isMediaRequest, linksIn, photoForEngine, photoToChange, progressText, readJob, readLines, remixCount, remixText, requestText, resultText, titleOf,
   type Job, type Line, type Pic, type Plan,
@@ -18,6 +18,7 @@ interface ChatState {
   id: string; // of the open chat; empty for a new one
   project: string; // where a new chat will be
   temporary: boolean; // it is only here, and is never saved
+  knowledge: string; // the collection that answers come from
   conv: Conversation | null;
   messages: Message[]; revision: number;
   loading: boolean; missing: string;
@@ -26,13 +27,13 @@ interface ChatState {
   notices: Record<string, string>; // what did not fit into the context, by message
   draft: string; attachments: Attachment[];
 }
-const EMPTY = { id: '', project: '', temporary: false, conv: null, messages: [], revision: 0, loading: false, missing: '', busy: false, replyId: '', error: '' };
+const EMPTY = { id: '', project: '', temporary: false, knowledge: '', conv: null, messages: [], revision: 0, loading: false, missing: '', busy: false, replyId: '', error: '' };
 export const chat = createStore<ChatState>({ ...EMPTY, notices: {}, draft: '', attachments: [] });
 
 /** The reply that is being written. Apart from the rest, so that a token repaints only one message. */
-interface Live { on: boolean; text: string; thinking: string; hint: string; job: JobState | null; document: boolean; step: Step | null }
+interface Live { on: boolean; text: string; thinking: string; hint: string; job: JobState | null; document: boolean; step: Step | null; sources: Sources | null }
 export interface JobState { label: string; percent: number; detail: string; since: number }
-const QUIET: Live = { on: false, text: '', thinking: '', hint: '', job: null, document: false, step: null };
+const QUIET: Live = { on: false, text: '', thinking: '', hint: '', job: null, document: false, step: null, sources: null };
 export const live = createStore<Live>(QUIET);
 
 /** The document beside the chat: the id of its message, 'live' while it is written, or nothing. */
@@ -58,16 +59,16 @@ const threadOf = (conv: Conversation) => api<Thread>(`/api/branches/${branchOf(c
 const applyThread = (t: Thread) => chat.set({ messages: t.messages ?? [], revision: t.revision ?? 0 });
 const eventsOf = (id: string) => ({ id, events_url: `/api/generations/${id}/events` });
 
-afterChange((conv) => { if (chat.get().conv?.id === conv.id) chat.set({ conv }); });
+afterChange((conv) => { if (chat.get().conv?.id === conv.id) chat.set({ conv, knowledge: conv.knowledge_id ?? '' }); });
 
 /** where: for a new chat, the project it will be in, or that it is a temporary one. */
-export async function openChat(id: string, where: { project?: string; temporary?: boolean } = {}): Promise<void> {
-  const { project = '', temporary = false } = where;
+export async function openChat(id: string, where: { project?: string; temporary?: boolean; knowledge?: string } = {}): Promise<void> {
+  const { project = '', temporary = false, knowledge = '' } = where;
   const now = chat.get();
-  if (id === now.id && temporary === now.temporary && !now.missing) { if (!id) chat.set({ project }); void catchUp(); return; }
+  if (id === now.id && temporary === now.temporary && !now.missing) { if (!id) chat.set(knowledge ? { project, knowledge } : { project }); void catchUp(); return; }
   letGo();
   const mine = visit;
-  chat.set({ ...EMPTY, id, project, temporary, attachments: [] });
+  chat.set({ ...EMPTY, id, project, temporary, knowledge, attachments: [] });
   if (now.busy && now.id && !now.temporary) void refreshConvs(); // from here on the list has to be asked when that reply is ready
   if (!id) return;
   chat.set({ loading: true });
@@ -76,7 +77,7 @@ export async function openChat(id: string, where: { project?: string; temporary?
     const thread = await threadOf(conv);
     if (mine !== visit) return;
     applyThread(thread);
-    chat.set({ conv, loading: false });
+    chat.set({ conv, loading: false, knowledge: conv.knowledge_id ?? '' });
     rejoin(conv, thread);
   } catch (err) {
     if (mine !== visit) return;
@@ -114,17 +115,17 @@ function watch(started: { id: string; events_url: string }, ended: (outcome: Out
   const wait = (reply?: Reply) => {
     clearTimeout(hintTimer);
     if (reply?.text || reply?.thinking) return;
-    hintTimer = window.setTimeout(() => live.set({ hint: running ? 'Preparing the model…' : 'Waiting for another reply to finish…' }), running ? 5000 : 800);
+    hintTimer = window.setTimeout(() => live.set({ hint: reply?.searching ? 'Looking into your documents…' : running ? 'Preparing the model…' : 'Waiting for another reply to finish…' }), reply?.searching ? 0 : running ? 5000 : 800);
   };
   wait();
   const paint = (reply: Reply) => {
     frame = 0;
     if (reply.document && !opened) { opened = true; if (besideFits()) panel.set({ open: 'live' }); }
-    live.set({ document: reply.document, step: reply.step, text: reply.text, thinking: reply.thinking, ...(reply.text || reply.thinking ? { hint: '' } : {}) });
+    live.set({ document: reply.document, step: reply.step, sources: reply.sources, text: reply.text, thinking: reply.thinking, ...(reply.text || reply.thinking ? { hint: '' } : {}) });
   };
   const stop = followStream(started.events_url, {
     change(reply) {
-      if (reply.running !== running || reply.text || reply.thinking) { running = reply.running; wait(reply); }
+      if (reply.searching || reply.running !== running || reply.text || reply.thinking) { running = reply.running; wait(reply); }
       if (!frame) frame = requestAnimationFrame(() => paint(reply)); // once per frame, however fast the tokens come
     },
     end(outcome, reply) {
@@ -179,7 +180,7 @@ async function askTemporary(messages: Message[], model = currentModel(), effort 
   const sent = forModel(messages, sees);
   try {
     const started = await api<{ id: string; events_url: string }>('/api/chat/generations', 'POST', {
-      model: model || undefined, messages: sent.messages, effort,
+      model: model || undefined, messages: sent.messages, effort, knowledge_id: chat.get().knowledge || undefined,
     }, { 'Idempotency-Key': newKey() });
     if (mine !== visit) { cancel(started.id); return true; }
     followTemporary(started, model, sent.left, usedEffort(installed(model), effort));
@@ -203,7 +204,7 @@ function followTemporary(started: { id: string; events_url: string }, model: str
     if (mine !== visit) return;
     if (reply.text) {
       const status = outcome === 'done' ? 'complete' : outcome === 'cancelled' ? 'interrupted' : 'failed';
-      const answer = messageHere('assistant', reply.text, { thinking: reply.thinking || undefined, model, effort: used || undefined, status });
+      const answer = messageHere('assistant', reply.text, { thinking: reply.thinking || undefined, model, effort: used || undefined, status, sources: reply.sources ?? undefined });
       const fit = { ...reply.fit, dropped_messages: (reply.fit?.dropped_messages ?? 0) + left };
       chat.set((s) => ({ messages: [...s.messages, answer], notices: { ...s.notices, [answer.id]: describeFit(fit) } }));
       stayOpen(answer.id);
@@ -230,9 +231,27 @@ export function stopReply(): void {
 
 // ---- Sending ----
 
+/** Lets the answers of this chat come from a collection, or from none again. */
+export async function answerFrom(id: string): Promise<void> {
+  const { conv, knowledge } = chat.get();
+  chat.set({ knowledge: id });
+  if (!conv) return; // it goes along when the chat is made
+  try {
+    patchConv(conv.id, { knowledge_id: id || undefined });
+    const next = (await api<{ conversation: Conversation }>(`/api/conversations/${conv.id}`, 'PATCH', { knowledge_id: id })).conversation;
+    if (chat.get().conv?.id === conv.id) chat.set({ conv: next });
+  } catch (err) {
+    if (chat.get().conv?.id === conv.id) chat.set({ knowledge });
+    patchConv(conv.id, { knowledge_id: knowledge || undefined });
+    toast(messageOf(err));
+  }
+}
+
 export async function send(): Promise<void> {
   const { draft, attachments, busy, messages } = chat.get();
   const text = draft.trim();
+  const pilot = /^\/pilot(?:\s+([\s\S]*))?$/i.exec(text);
+  if (pilot) { app.set({ pilotGoal: pilot[1]?.trim() ?? '' }); chat.set({ draft: '' }); navigate('/app/pilot'); return; }
   if (busy || attachments.some((a) => !a.ready) || (!text && !attachments.length)) return;
   const pictures = attachments.filter((a) => a.kind === 'image');
   const attached = pictures.map((a) => ({ name: a.name, src: a.ref }));
@@ -257,7 +276,7 @@ export async function send(): Promise<void> {
   }
 }
 
-const newConv = async () => (await api<{ conversation: Conversation }>('/api/conversations', 'POST', { title: '', project_id: chat.get().project || undefined })).conversation;
+const newConv = async () => (await api<{ conversation: Conversation }>('/api/conversations', 'POST', { title: '', project_id: chat.get().project || undefined, knowledge_id: chat.get().knowledge || undefined })).conversation;
 
 async function deliver(content: string, files: FileRef[], replace?: Message): Promise<boolean> {
   if (chat.get().temporary) {

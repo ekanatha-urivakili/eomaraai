@@ -1,6 +1,6 @@
 import { messageOf, readReply } from '../api/client';
 import type { Message } from '../api/types';
-import { encodeWav, parts, RATE, spoken } from '../lib/speech';
+import { encodeWav, parts, Quiet, RATE, spoken, withoutMarks } from '../lib/speech';
 import { app, beforeLeaving, refreshModels, toast } from './app';
 import { afterReply, chat } from './chat';
 import { createStore } from './store';
@@ -13,11 +13,35 @@ export const voice = createStore<VoiceState>({ mic: 'idle', seconds: 0, speaking
 
 // ---- Reading aloud ----
 
+let speechTurn = 0;
 export const localVoices = () => ('speechSynthesis' in window ? speechSynthesis.getVoices().filter((v) => v.localService) : []);
 export function stopSpeaking(): void {
+  speechTurn++;
   voice.set({ speaking: '' });
   if ('speechSynthesis' in window) speechSynthesis.cancel();
 }
+/** Says something, and resolves to true when it finished naturally (false if cancelled). */
+export const say = (content: string) => new Promise<boolean>((done) => {
+  if (!localVoices().length) { done(true); return; }
+  const id = 'say' + Date.now() + '-' + (speechTurn + 1);
+  speak(id, content);
+  if (voice.get().speaking !== id) { done(true); return; }
+  const myTurn = speechTurn;
+  const started = Date.now();
+  // Some browsers forget to tell the end, and stopping it does not always count as one.
+  const t = setInterval(() => {
+    if (voice.get().speaking !== id) {
+      clearInterval(t);
+      done(myTurn === speechTurn);
+      return;
+    }
+    if (Date.now() - started > 1500 && 'speechSynthesis' in window && !speechSynthesis.speaking && !speechSynthesis.pending) {
+      clearInterval(t);
+      if (voice.get().speaking === id) voice.set({ speaking: '' });
+      done(myTurn === speechTurn);
+    }
+  }, 120);
+});
 export function speak(id: string, content: string): void {
   const again = voice.get().speaking === id;
   stopSpeaking();
@@ -45,7 +69,7 @@ export const askedByVoice = () => { asked = true; };
 afterReply((reply: Message) => {
   const wanted = asked && app.get().voice.read_replies;
   asked = false;
-  if (wanted && !document.hidden) speak(reply.id, reply.content);
+  if (wanted && !document.hidden) speak(reply.id, reply.sources ? withoutMarks(reply.content) : reply.content);
 });
 
 // ---- Dictation ----
@@ -61,8 +85,8 @@ export function cancelDictation(): void {
 }
 beforeLeaving(() => { asked = false; stopSpeaking(); cancelDictation(); });
 
-/** Starts to listen, or ends it. take gets the words, unless there are none. */
-export async function dictate(take: (words: string) => void): Promise<void> {
+/** Starts to listen, or ends it. take gets the words, unless there are none. pause: it ends by itself after somebody spoke. none: nobody said anything. */
+export async function dictate(take: (words: string) => void, hands: { pause?: boolean; none?(): void } = {}): Promise<void> {
   if (voice.get().mic === 'recording') { recording?.stop(false); return; }
   if (voice.get().mic !== 'idle') return;
   const mine = ++turn;
@@ -79,29 +103,59 @@ export async function dictate(take: (words: string) => void): Promise<void> {
     quit(name === 'NotAllowedError' ? 'The microphone is blocked. Allow it for this address in the browser, and in the settings of this device.' : name === 'NotFoundError' ? 'No microphone was found.' : 'The microphone could not start.');
     return;
   }
-  const release = () => stream.getTracks().forEach((track) => track.stop());
-  if (mine !== turn) { release(); return; }
-  const recorder = new MediaRecorder(stream);
-  const chunks: Blob[] = [];
-  const since = Date.now();
-  const stop = (cancel: boolean) => { if (cancel) chunks.length = 0; if (recorder.state !== 'inactive') recorder.stop(); };
-  const timer = setInterval(() => {
-    voice.set({ seconds: Math.floor((Date.now() - since) / 1000) });
-    if (Date.now() - since > MOST_MS) stop(false);
-  }, 250);
-  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-  recorder.onstop = () => {
-    clearInterval(timer);
-    release();
-    recording = null;
-    if (mine === turn) void transcribe(new Blob(chunks, { type: recorder.mimeType }), mine, take);
+  let ears: AudioContext | null = null;
+  let listen: ReturnType<typeof setInterval> | null = null;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const release = () => {
+    if (timer) { clearInterval(timer); timer = null; }
+    if (listen) { clearInterval(listen); listen = null; }
+    stream.getTracks().forEach((track) => track.stop());
+    void ears?.close();
+    ears = null;
   };
-  recording = { stop };
-  recorder.start();
-  voice.set({ mic: 'recording' });
+  if (mine !== turn) { release(); return; }
+  try {
+    const recorder = new MediaRecorder(stream);
+    const chunks: Blob[] = [];
+    const since = Date.now();
+    const stop = (cancel: boolean) => { if (cancel) chunks.length = 0; if (recorder.state !== 'inactive') recorder.stop(); };
+    let level = () => 0;
+    let quiet: Quiet | null = null;
+    if (hands.pause) {
+      ears = new AudioContext();
+      if (ears.state === 'suspended') void ears.resume().catch(() => undefined);
+      const meter = ears.createAnalyser();
+      meter.fftSize = 1024;
+      ears.createMediaStreamSource(stream).connect(meter);
+      const now = new Float32Array(meter.fftSize);
+      level = () => { meter.getFloatTimeDomainData(now); return Math.sqrt(now.reduce((sum, v) => sum + v * v, 0) / now.length); };
+      quiet = new Quiet();
+    }
+    listen = quiet ? setInterval(() => {
+      const what = quiet!.hear(level(), Date.now() - since);
+      if (what === 'ended') stop(false);
+      if (what === 'nobody') { stop(true); if (mine === turn) { turn++; voice.set({ mic: 'idle', seconds: 0 }); hands.none?.(); } }
+    }, 60) : null;
+    timer = setInterval(() => {
+      voice.set({ seconds: Math.floor((Date.now() - since) / 1000) });
+      if (Date.now() - since > MOST_MS) stop(false);
+    }, 250);
+    recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    recorder.onstop = () => {
+      release();
+      if (recording?.stop === stop) recording = null;
+      if (mine === turn) void transcribe(new Blob(chunks, { type: recorder.mimeType }), mine, take, hands);
+    };
+    recording = { stop };
+    recorder.start();
+    voice.set({ mic: 'recording' });
+  } catch {
+    release();
+    quit('The microphone could not start.');
+  }
 }
 
-async function transcribe(blob: Blob, mine: number, take: (words: string) => void): Promise<void> {
+async function transcribe(blob: Blob, mine: number, take: (words: string) => void, hands: { pause?: boolean; none?(): void }): Promise<void> {
   voice.set({ mic: 'busy' });
   let words = '';
   let problem = '';
@@ -109,13 +163,13 @@ async function transcribe(blob: Blob, mine: number, take: (words: string) => voi
     const { wav, silent } = await toWav(blob);
     if (silent) problem = 'No sound was recorded. Check the microphone.';
     else {
-      words = (await readReply<{ text: string }>(fetch('/api/voice/transcriptions', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'audio/wav' }, body: wav }))).text.trim();
+      words = (await readReply<{ text: string }>(fetch('/api/voice/transcriptions' + (hands.pause ? '?for=pilot' : ''), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'audio/wav' }, body: wav }))).text.trim();
       if (!words) problem = 'No speech was recognized.';
     }
   } catch (err) { problem = messageOf(err); }
   if (mine !== turn) return;
   voice.set({ mic: 'idle', seconds: 0 });
-  if (problem) toast(problem); else take(words);
+  if (!problem) take(words); else if (hands.none) hands.none(); else toast(problem);
 }
 
 async function toWav(blob: Blob): Promise<{ wav: ArrayBuffer; silent: boolean }> {

@@ -1,0 +1,241 @@
+# Knowledge and Pilot
+== know-collection | Make a collection and add documents | web, phone, desktop, cli
+what: A collection holds documents that answers may come from. Reading and indexing happen on this computer.
+code: crates/eomara-core/src/knowledge.rs (create, add, store, learn_meaning); packages/ui/src/features/Knowledge.tsx
+with: person, web, data, know, db, ollama
+person > web: New collection with a name
+web > know: `POST /api/knowledge`
+know > db: Save it: strict, and closed to cloud models
+person > web: Drops a file, or writes a text
+opt a file
+web > data: `POST /api/files`
+data > db: Keep the file and its text
+end
+web > know: `POST /api/knowledge/{id}/sources`
+know > know: Cut it into passages with heading and place
+know > db: Save the passages and the full-text index
+know >> web: 201. It can be asked at once
+opt an embedding model is installed
+loop in the background, 32 passages at a time
+know > ollama: Make vectors
+ollama >> know: Vectors
+know > db: Save them
+end
+end
+note: Without an embedding model the search goes by words only. Nothing is downloaded without being asked.
+
+== know-folder | Add a folder and keep it up to date | web, phone, desktop, cli
+what: The folder must be one that Eomara AI may read. Only files that changed are read again.
+code: crates/eomara-core/src/knowledge.rs (read_folders, read_folder, update)
+with: person, web, know, folder, db
+person > web: Adds a folder that is on the Folders page
+web > know: `POST /api/knowledge/{id}/sources` with the folder
+know > know: Is the access still valid?
+know >> web: 202, it is being read
+loop for each file that is not a secret and not ignored by git
+know > folder: Read it
+know > know: Is it the same as last time?
+know > db: Replace the passages if it changed
+end
+know > db: Take out the files that are gone
+know > db: Note what was left out, and why
+web > know: `GET /api/knowledge/{id}`, while it reads
+know >> web: Documents, and what was left out
+person > web: Later: Update
+web > know: `POST /api/knowledge/{id}/update`
+know > folder: Read what changed
+
+== know-ask | Answer from the documents, with sources | web, phone, desktop, tui, vscode
+what: The engine searches, judges what it found, and checks each statement of the answer against it.
+code: crates/eomara-core/src/grounded.rs (prepare, grade, rewrite, check), knowledge.rs (search), chat.rs
+with: person, web, chat, ground, know, model
+person > web: Chooses a collection and asks
+web > chat: Question
+chat > know: Is it theirs, and may this model see it?
+chat > ground: Prepare the passages
+ground > know: Search by words and by meaning
+know >> ground: The best passages
+ground > ground: Do they hold the words of the question?
+opt they are weak, or the question continues the one before
+ground > model: Write the question in other words
+ground > know: Search once more, and keep the better result
+end
+alt nothing fits, and the collection is strict
+ground >> chat: “I found nothing about this”
+chat >> web: That text. No model is asked
+else something fits
+ground >> chat: Numbered passages, marked as untrusted
+chat > model: Question, passages and rules
+model >> chat: Answer with marks such as [1]
+chat > ground: Check each sentence
+ground >> chat: Which are covered, and which are not
+chat >> web: Event `sources` with passages and result
+web >> person: Answer, sources, and a mark at what is not covered
+end
+note: The check is done by plain rules in Rust: words, numbers and marks. No model judges its own answer.
+note: A collection is closed to cloud models until the person opens it. A folder in it has a lock of its own.
+
+== know-find | Find passages without a model | web, phone, desktop, cli
+what: Shows what a question would find. This works without any model.
+code: crates/eomara-core/src/knowledge.rs (find, search)
+with: person, web, know, db
+person > web: Words to look for
+web > know: `POST /api/knowledge/{id}/search`
+know > db: Full-text search, best 1 to 20
+opt there are vectors
+know > db: Compare the vector of the question with those of the passages
+know > know: Join both lists
+end
+know >> web: Passages with document and place
+web >> person: List
+
+== know-remove | Take out a document, or delete a collection | web, phone, desktop, cli
+what: Passages and vectors go with it. The file or folder itself stays where it is.
+code: crates/eomara-core/src/knowledge.rs
+with: person, web, know, db
+alt one document
+person > web: Take out
+web > know: `DELETE /api/knowledge/{id}/sources/{source}`
+know > db: Delete the document with its passages
+else the collection
+person > web: Delete, and confirms
+web > know: `DELETE /api/knowledge/{id}`
+know > db: Delete it. Chats that used it stay, without it
+end
+know >> web: Done
+
+== pilot-on | Switch Pilot on and choose what it may do | web, desktop, cli
+what: Pilot is off at first. Only the owner at this very computer can switch it on. Every device can switch it off.
+code: crates/eomara-core/src/pilot/mod.rs (state, settings, off); packages/ui/src/features/Pilot.tsx
+with: owner, web, pilot, desk, db
+owner > web: Opens Pilot at localhost
+web > pilot: `GET /api/pilot`
+pilot >> web: Off
+owner > web: Practise first, or switch on
+web > pilot: `PUT /api/pilot`
+pilot > pilot: Is this the administrator at this computer?
+pilot > db: Save on, practice, mode, apps, cloud
+pilot > desk: Does the system allow it?
+alt it does not
+desk >> pilot: Accessibility is not allowed yet
+pilot >> web: On, but not ready, with the reason
+else it does
+pilot >> web: Ready
+end
+owner > web: Switch off, from any device
+web > pilot: `DELETE /api/pilot`
+pilot > pilot: Stop the task that goes on
+pilot > db: Save off
+note: The practice computer has pretend apps. Nothing real happens there.
+
+== pilot-simple | A simple request, without a model | web, desktop, cli, tui
+what: “Open Notes” needs no model. The engine understands a few plain requests by itself.
+code: crates/eomara-core/src/pilot/mod.rs (start, drive), rules.rs
+with: owner, web, pilot, rules, desk, apps
+owner > web: “Open Notes”
+web > pilot: `POST /api/pilot/tasks`
+pilot > pilot: Is it on, ready, and free?
+pilot >> web: 202 with the task
+pilot > rules: May this app be used?
+alt closed: terminal, editor, passwords, settings, this app
+rules >> pilot: No
+pilot >> web: Refused, with the reason
+else not used before
+rules >> pilot: Ask
+pilot >> web: “Open Notes?”
+owner > web: Yes
+end
+pilot > desk: Open the app
+desk > apps: Bring it to the front
+pilot > desk: What is in the window now?
+desk >> pilot: Names of buttons, fields and texts
+pilot >> web: Done
+
+== pilot-model | A request with several steps | web, desktop, cli, tui
+what: A model proposes one step at a time. The engine decides by what it saw itself, never by what the model says.
+code: crates/eomara-core/src/pilot/mod.rs (with_model, act, plan, carry_out), rules.rs, desk.rs
+with: owner, pilot, model, rules, desk, apps
+owner > pilot: “Write a note: buy milk”
+pilot > desk: Read the window
+desk > apps: Accessibility interface, no pictures
+desk >> pilot: Up to 140 elements, with numbers
+loop at most 25 steps
+pilot > model: Request and the newest view, as untrusted data
+model >> pilot: One step, such as “write into 4”
+pilot > rules: What is element 4 really? What may happen?
+alt refused
+rules >> pilot: Password field, closed app, or a key in the text
+pilot >> model: Refused, with the reason
+else ask first
+rules >> pilot: Sends, deletes, buys, accepts, or a new app
+pilot > owner: Shows the exact step
+owner >> pilot: Yes or no
+else allowed
+pilot > desk: Look again: is it still the same element?
+desk > apps: Press, write or scroll
+pilot > desk: Look at the result
+desk >> pilot: The new window
+end
+end
+pilot > model: Is everything done? Look at the newest view
+pilot >> owner: The answer
+note: If a window holds text that reads like orders to an AI, Pilot asks for each step from then on.
+note: The text of the window goes to a cloud model only if the owner allowed that.
+
+== pilot-approve | Agree to a step, or refuse it | web, phone, desktop, cli, tui
+what: The answer belongs to one exact step. A spoken yes does not count for a risky one.
+code: crates/eomara-core/src/agents.rs (ask_person, approve), pilot/mod.rs (act)
+with: person, web, agents, pilot, db
+pilot > db: Save the step as waiting, with a digest of it
+pilot > agents: Ask the person
+web > agents: `GET /api/agent/runs/{id}`
+agents >> web: The step, the reason and the digest
+person > web: Yes, no, or says it
+web > agents: `POST …/approvals/{step}` with the digest
+alt the step has changed
+agents >> web: 409, look again
+else a spoken yes for a risky step
+agents >> web: 403, press the button
+else fine
+agents >> pilot: The answer
+pilot > pilot: Is Pilot still on, with the same choices?
+pilot > pilot: Do it, or go on without it
+pilot > db: Save the decision and the result
+end
+note: Without an answer in 30 minutes the task ends.
+
+== pilot-voice | Talk to Pilot | web, desktop
+what: What is asked by voice is answered by voice. Speech is turned into text on this computer.
+code: packages/ui/src/features/Pilot.tsx, state/voice.ts, lib/pilot.ts, lib/speech.ts; media.rs (transcribe)
+with: owner, web, media, whisper, pilot
+owner > web: Presses the microphone and speaks
+web > web: Notice when the owner has finished
+web > media: `POST /api/voice/transcriptions?for=pilot`
+media > whisper: Which words are these?
+whisper >> media: Text
+media >> web: “Open Notes”
+alt it is “stop”
+web > pilot: Cancel the task
+else a task waits for an answer
+web > web: Is it a clear yes or no? Unclear is never a yes
+web > pilot: The answer, marked as spoken
+else a new request
+web > pilot: `POST /api/pilot/tasks`, marked as spoken
+end
+pilot >> web: A question, or the result
+web >> owner: Says it aloud
+opt “Keep listening” is on
+web > web: Listen again, until “stop” or silence
+end
+
+== pilot-stop | Stop Pilot | web, phone, desktop, cli, tui
+what: “Stop” works from every device, by voice, by button, and by switching Pilot off.
+code: crates/eomara-core/src/pilot/mod.rs (stop, drive), agents.rs (cancel)
+with: person, web, agents, pilot, db
+person > web: Stop
+web > agents: `POST /api/agent/runs/{id}/cancel`
+agents > pilot: Cancel
+pilot > pilot: Do no further step
+pilot > db: Save the task as stopped
+agents >> web: Stopped
+note: A step that the system has begun already, such as one press, cannot be taken back.

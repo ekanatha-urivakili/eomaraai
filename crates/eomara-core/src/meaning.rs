@@ -18,7 +18,7 @@ const PATIENCE: Duration = Duration::from_secs(20);
 const KEEP: i64 = 60_000;
 
 /// Some models want to know which side of the search a text is on.
-fn framed(model: &str, text: &str, question: bool) -> String {
+pub(crate) fn framed(model: &str, text: &str, question: bool) -> String {
     let text = clip(text, 6000);
     match (model, question) {
         (m, true) if m.starts_with("nomic-embed-text") => format!("search_query: {text}"),
@@ -30,14 +30,14 @@ fn framed(model: &str, text: &str, question: bool) -> String {
         _ => text,
     }
 }
-fn unit(mut v: Vec<f32>) -> Vec<f32> {
+pub(crate) fn unit(mut v: Vec<f32>) -> Vec<f32> {
     let len = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     if len > 0.0 {
         v.iter_mut().for_each(|x| *x /= len);
     }
     v
 }
-fn dot(a: &[f32], b: &[f32]) -> f32 {
+pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 

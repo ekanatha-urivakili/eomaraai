@@ -8,6 +8,8 @@
 | Decision | Go 1.27 backend with a direct Ollama adapter, existing React/TypeScript UI, PostgreSQL 17 + Redis 8.x + Mailpit in Docker, native Ollama on macOS, Tauri desktop shell, official MCP Go SDK. Validate Eino for Plan/Agent. |
 | Scope | Migrate working non-extension behaviors and inventory partial and advertised options. Keep local inference as the default. |
 
+> The app as it is built today is drawn in [docs/architecture](docs/architecture/README.md): the high-level design on one page, and a numbered sequence diagram for each use case.
+
 ## Contents
 
 0. [As built](#0-as-built)
@@ -266,6 +268,19 @@ sequenceDiagram
 #### What was left out on purpose
 
 Plans and payments, tasks in a cloud, other computers as a place to run, and a choice about training have no counterpart: there is no vendor account, and the engine runs on this computer.
+
+### 0.7 Rust edition: Knowledge and Pilot
+
+Knowledge answers from the documents of a person and compares the answer with them. Pilot operates the apps of the computer, step by step and with permission. The high-level design, the low-level design with numbered sequence diagrams, the choices between frameworks and the threats are in [docs/KNOWLEDGE_AND_PILOT.md](docs/KNOWLEDGE_AND_PILOT.md).
+
+| Part | Where |
+| --- | --- |
+| Collections, cutting, search | `crates/eomara-core/src/knowledge.rs` |
+| Search, grade, rewrite once, answer or say that nothing was found, check | `crates/eomara-core/src/grounded.rs` |
+| Shorter command output | `crates/eomara-core/src/compact.rs` |
+| Rules, views, approvals, practice computer | `crates/eomara-core/src/pilot/` |
+| Commands and the MCP server for a collection | `crates/eomara-daemon/src/{knowledge,pilot,mcp_serve}.rs` |
+| Pages | `packages/ui/src/features/{Knowledge,Pilot,Sources}.tsx` |
 
 ## 1. Recommendation and latency review
 

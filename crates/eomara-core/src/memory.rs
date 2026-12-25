@@ -287,7 +287,7 @@ pub async fn learn(app: &S, user: &str, message: &str, model: &str) {
 static COMMON: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     "about above after again all also always and any are because been before between both but can chat could did does done each earlier few for from get give had has have her here him his how into its just last let like make many may more most much must need not now off one only other our out over please previous said same say she should show some such tell than that the their them then there these they this those through time told too under until use used using very want was way were what when where which while who why will with would write yes you your".split(' ').collect()
 });
-fn key_words(text: &str) -> impl Iterator<Item = String> {
+pub(crate) fn key_words(text: &str) -> impl Iterator<Item = String> {
     let mut seen = HashSet::new();
     words(text).into_iter().filter(move |w| {
         w.chars().count() > 2 && !COMMON.contains(w.as_str()) && seen.insert(w.clone())

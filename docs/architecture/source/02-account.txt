@@ -1,0 +1,142 @@
+# Sign-in and account
+== register | Create the first account | web, phone, desktop
+what: The first person to register becomes the administrator. From another device this needs the setup token.
+code: packages/ui/src/features/Auth.tsx; crates/eomara-core/src/auth.rs (register)
+with: person, web, guard, auth, db
+person > web: Email and password
+web > guard: `POST /api/auth/register`
+guard > auth: Passed on
+auth > auth: Check the address and the length of the password
+alt a setup token is set and this one is wrong, or none is set and the address is not localhost
+auth >> web: 403
+else allowed
+auth > auth: Hash the password with Argon2, off the main threads
+auth > db: Insert the person. The first one is the administrator
+auth > db: Insert a session. Only the hash of its token is kept
+auth >> web: 201 and the session cookie
+web >> person: The start page
+end
+
+== login | Sign in with a password | web, phone, desktop
+what: The password comes first. With an authenticator app or a passkey a second step follows.
+code: packages/ui/src/features/Auth.tsx; crates/eomara-core/src/auth.rs (login, login_code)
+with: person, web, auth, db
+person > web: Email and password
+web > auth: `POST /api/auth/login`
+auth > auth: Too many failed tries for this address?
+auth > db: Look up the person
+auth > auth: Compare with Argon2, also when there is no such person
+alt wrong
+auth >> web: 401, the same words for both cases
+else right, and there is no second step
+auth > db: New session
+auth >> web: Session cookie
+else right, and there is a second step
+auth >> web: 202 with a ticket and what can be used
+person > web: Code of the app, or a recovery code
+web > auth: `POST /api/auth/login/code` with the ticket
+auth > db: Is the code right and not used before?
+auth > db: New session
+auth >> web: Session cookie
+end
+note: A recovery code works once. A code of the app is refused the second time too.
+
+== passkey-login | Sign in with a passkey | web, phone, desktop
+what: The device proves that it has the private key. It works as the only step or as the second one.
+code: packages/ui/src/lib/passkeys.ts; crates/eomara-core/src/passkeys.rs (login_options, login)
+with: person, web, browser, passkeys, db
+person > web: Sign in with a passkey
+web > passkeys: `POST /api/auth/login/passkey/options`
+passkeys >> web: A ticket and a random challenge
+web > browser: Ask for a signature
+browser > person: Fingerprint, face or code of the device
+person >> browser: Agrees
+browser >> web: Signature
+web > passkeys: `POST /api/auth/login/passkey`
+passkeys > db: Look up the public key
+passkeys > passkeys: Check host, challenge, signature and counter
+passkeys > db: Save the counter
+passkeys > db: New session
+passkeys >> web: Session cookie
+
+== second-step | Add an authenticator app or a passkey | web, phone, desktop
+what: Security settings ask for the password again, and what they allow lasts ten minutes.
+code: packages/ui/src/features/Security.tsx; crates/eomara-core/src/auth.rs, passkeys.rs
+with: person, web, auth, passkeys, db
+person > web: Add a second step
+web > auth: `POST /api/auth/reauth` with the password
+auth > db: This session is fresh for 10 minutes
+alt authenticator app
+web > auth: `POST /api/auth/mfa/totp/setup`
+auth >> web: Secret and QR code
+person > web: Scans it, and enters the first code
+web > auth: `POST /api/auth/mfa/totp/enable`
+auth > db: Keep the secret, sealed
+auth >> web: Recovery codes, shown once
+else passkey
+web > passkeys: `POST /api/auth/passkeys/options`
+passkeys >> web: Ticket and challenge
+web > web: The device makes a pair of keys
+web > passkeys: `POST /api/auth/passkeys` with the public key
+passkeys > passkeys: Check the answer of the device
+passkeys > db: Keep the public key
+passkeys >> web: Recovery codes, if there were none
+end
+
+== forgot-password | Choose a new password | web, phone, desktop, cli
+what: The code comes by mail, or from the command line when no mail server is set up.
+code: crates/eomara-core/src/auth.rs (forgot, reset); crates/eomara-daemon/src/main.rs (ResetCode)
+with: person, web, cli, auth, db, smtp
+alt there is a mail server
+person > web: Forgot the password
+web > auth: `POST /api/auth/forgot-password`
+auth >> web: The same answer, whether the address exists or not
+auth > db: In the background: keep the hash of a new code
+auth > smtp: Mail with the link
+else there is none
+person > cli: `eomara reset-code`
+cli > db: Keep the hash of a new code
+cli >> person: The code
+end
+person > web: Code and new password
+web > auth: `POST /api/auth/reset-password`
+auth > db: Is the code known and still valid?
+auth > db: New password; all codes and all sessions are removed
+auth >> web: Sign in again
+
+== sessions | See and end sessions | web, phone, desktop
+what: A person sees where they are signed in, and can end one session or all others.
+code: packages/ui/src/features/Security.tsx; crates/eomara-core/src/auth.rs
+with: person, web, auth, db
+person > web: Opens Security
+web > auth: `GET /api/auth/sessions`
+auth > db: Sessions of this person
+auth >> web: List with device and last use
+alt end one
+person > web: End this session
+web > auth: `DELETE /api/auth/sessions/{id}`
+auth > db: Delete it
+else end all others
+person > web: Sign out everywhere else
+web > auth: `POST /api/auth/logout-others`
+auth > db: Delete all but this one
+else change the password
+person > web: Current and new password
+web > auth: `POST /api/auth/change-password`
+auth > db: New hash, and the other sessions end
+end
+
+== delete-account | Delete the account | web, phone, desktop
+what: Everything that belongs to the person goes with the account.
+code: crates/eomara-core/src/data.rs (account_delete)
+with: person, web, auth, data, db
+person > web: Delete my account
+web > auth: `POST /api/auth/reauth` with the password
+web > data: `DELETE /api/account`
+data > data: Was the password entered in the last 10 minutes?
+data > db: Delete the person. Their chats, files, runs and keys go with them
+opt no administrator is left
+data > db: The person who has been here longest becomes one
+end
+data >> web: Done
+web >> person: The sign-in page

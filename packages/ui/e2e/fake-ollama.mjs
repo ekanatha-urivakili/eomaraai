@@ -82,11 +82,20 @@ createServer(async (req, res) => {
   const part = JSON.stringify(body.messages).match(/write only (?:the part \\"([^"\\]+)|about the flow \\"([^"\\]+))/i);
   const slow = /slow/.test(asked);
   const text = part ? (/Checkout/.test(part[0]) ? '```mermaid\nsequenceDiagram\n  actor U as Customer\n  participant A as Order API\n  U->>A: POST /orders\n  A-->>U: 201\n```\n\nStep 1 creates the order.' : `About ${part[1]}.`)
+    : /Passages from the person/.test(raw) ? 'Refunds are paid within 14 days [1].\n\nThey cost 99 euros [1].'
     : /what do you know/.test(asked) ? 'All I got: ' + body.messages.map((m) => m.content + (m.images ? ` (${m.images.length} picture)` : '')).join(' / ').replace(/[<>*`]/g, '')
     : /sketch/.test(asked) ? '```mermaid\nflowchart TB\n  api[API] --> db[(Orders)]\n```'
     : /drawing/.test(asked) ? 'Here:\n\n```mermaid\nflowchart TB\n  subgraph data["Data"]\n    db[("Orders")]\n  end\n  api["API (v2)"] -->|"SQL"| db\n  x["<img src=x onerror=alert(1)>"] --> api\n```\n\nAnd:\n\n```mermaid\nnothing known\n```\n\nDone.'
     : /markup/.test(asked) ? 'Before <img src=x onerror="document.title=\'hacked\'"> and [link](javascript:alert`1`) after'
     : /long|slow/.test(asked) ? Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the reply.`).join('\n\n') : `Reply from **${body.model}** with \`code\`.`;
+  if (body.tools?.some((t) => t.function.name === 'open_app')) { // Pilot on the practice computer: writes a note and sends a mail
+    const mail = /mail/i.test(body.messages.find((m) => /^(Write|Send)/.test(m.content))?.content ?? '');
+    const steps = mail ? [['open_app', { name: 'Mail' }], ['type_text', { element: 1, text: 'ann@example.org' }], ['press', { element: 4 }]] : [['open_app', { name: 'Notes' }], ['type_text', { element: 3, text: 'Buy milk' }], ['press', { element: 4 }]];
+    const next = steps[body.messages.filter((m) => m.role === 'tool').length];
+    line(next ? { tool_calls: [{ function: { name: next[0], arguments: next[1] } }] } : { content: mail ? 'The mail is not sent, because you said no.' : 'The note is written and saved.' });
+    line({}, { done: true, done_reason: 'stop', eval_count: 5 });
+    return res.end();
+  }
   if (body.tools) { // an agent: its goal says what to do, and its answer repeats what the tool said
     const goal = body.messages.map((m) => m.content).join('\n').match(/(read|write|publish) (\S+\.txt)(?:: (.*))?/);
     const done = body.messages.filter((m) => m.role === 'tool').length;

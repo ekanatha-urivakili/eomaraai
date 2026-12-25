@@ -70,6 +70,8 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 - **Settings in One Place** — Usage, look, effort, notifications, privacy, wellbeing, code and the desktop app, with a search over all of them.
 - **Architecture Documents** — Ask for the architecture of a system and get HLD, LLD with numbered sequence diagrams, data model, APIs and detailed phases, in a live preview beside the chat. Save it as **Markdown** or **PDF**, and change any diagram with the drawing surface of **draw.io**.
 - **Memory You Control** — Facts you tell it (`/remember`) and matching parts of earlier chats help in new ones. Everything is listed, editable and local, and cloud models get none of it unless you say so.
+- **Knowledge: Answers from Your Documents** — Put PDFs, Word files, texts and folders into a collection, and get answers with numbered sources. Each sentence is compared with the passage it names, and the app says so when nothing fits, instead of guessing. Only matching passages are sent, which saves most of the tokens. LangGraph and other agents can search a collection over MCP.
+- **Pilot: Say It, and It Is Done** — Type or say “Open Notes, write a shopping list and save it”, and Pilot operates the apps of your computer through the accessibility interface. Off by default, with a practice computer, permission for each app, and a press of a button before anything that sends, deletes, buys or accepts.
 - **Models for Each Kind of Work** — Download Ollama models in the app, and choose one each for coding, code review, thinking and architecture.
 - **Line-Pinned AI Code Review** — Reviews git diffs against real changed lines, applies verified fixes with undo checkpoints, and exports SARIF.
 - **Create Studio** — Local image generation, style transfer, remixing, looping GIFs, short videos, readable text cards, and **Carousel Studio** for Instagram slides (with optional Buffer publishing).
@@ -119,6 +121,20 @@ One agent reads the folder and makes a plan. The agent that you chose does the w
 </p>
 
 Tick **Plan, work, check** in Agents, choose it from the effort menu of a chat, switch it on in the **`+`** menu of VS Code, or use `eomara ask --workflow "…"` and `/workflow …` in the terminal.
+
+### 📚 Knowledge: Grounded Answers from Your Documents (Web, Desktop, PWA, CLI, VS Code & MCP)
+Group PDFs, Office files, folders, and notes into a collection under **More → Knowledge**, then pick it with the book button beside any chat. Hybrid keyword + semantic search finds the relevant passages, cites each statement with clickable `[1]` badges that open the exact passage, marks unsupported claims, and abstains without calling a model when nothing fits. Expose any collection to external agents (including LangGraph) via `eomara mcp-serve --knowledge NAME`.
+
+<p align="center">
+  <img src="docs/assets/web-knowledge.gif" alt="Eomara AI Knowledge: grounded answers with numbered sources and abstention in Light and Dark themes" width="820" />
+</p>
+
+### 🎙️ Pilot: Operate Your Computer by Text or Voice (Web, Desktop, PWA & CLI)
+Open **More → Pilot** (or run `eomara pilot on --practice` to try it on pretend apps first). Pilot reads the OS accessibility tree without taking screenshots, acts step by step under Rust-enforced safety rules (terminals, editors, password managers, system settings, and password fields stay closed), and requires a real button press — never a spoken "yes" — for risky steps like sending, deleting, or paying. A paired phone can answer approval prompts and stop Pilot remotely.
+
+<p align="center">
+  <img src="docs/assets/web-pilot.gif" alt="Eomara AI Pilot operating apps step by step with approvals and safety rules in Light and Dark themes" width="820" />
+</p>
 
 ### ⚙️ Settings, Usage and Wellbeing (Web, Desktop & PWA)
 Press your name at the foot of the sidebar, or <kbd>⌘</kbd> <kbd>,</kbd>. On a phone: **More → Settings**.
@@ -181,7 +197,7 @@ A quiet sidebar inside VS Code, with one message box and three dropdowns, for th
 - **Mode dropdown** — **Chat** (changes nothing), **Ask first**, **Accept edits**, **Plan**, **Auto** (autonomous edits + safe sandboxed commands), and **Turbo** (fewest stops), each with one line that says what it may do
 - **Model dropdown** — models on this computer, and cloud models (`anthropic/`, `openai/`, `gemini/`) under a heading that says your code is sent there
 - **Effort dropdown** — the levels of the chosen model, or as set in the app
-- **`+` menu** — upload files or images, mention a workspace file, send the open file along, and **Plan, work, check** for a large task. Drag-and-drop, paste and `@` work too (secret files like `.env` and `*.pem` are blocked)
+- **`+` menu** — upload files or images, mention a workspace file, send the open file along, choose a **Knowledge** collection (**Answer from your documents**, with inline numbered sources and warnings), and **Plan, work, check** for a large task. Drag-and-drop, paste and `@` work too (secret files like `.env` and `*.pem` are blocked)
 - **Copy or delete each message** — a deleted message is gone for good, and the rest of the chat stays
 - **Documents and memory** — `/design-doc` writes an architecture document that opens as a Markdown file or is saved as PDF, and `/remember` keeps a fact for later
 - **Inline Code Review** — line-pinned findings, Problems panel diagnostics, one-click suggested fix, and side-by-side proposed diffs
@@ -193,7 +209,7 @@ VS Code gives no sidebar access to the microphone, so voice dictation works in t
 </p>
 
 ### ⌨️ CLI & Interactive Terminal TUI (Dark & Light)
-Everything the VS Code extension does — autonomous coding (`--mode auto` / `--mode turbo`), interactive TUI (`eomara chat` with `/auto`, `/turbo`, `/workflow`, `/effort`, `/attach`, `/review`, `/model`), AI code review (`eomara review`), undo checkpoints (`eomara undo`), and MCP serving (`eomara mcp-serve`) — right from your terminal.
+Everything the VS Code extension does — autonomous coding (`--mode auto` / `--mode turbo`), interactive TUI (`eomara chat` with `/auto`, `/turbo`, `/workflow`, `/effort`, `/knowledge`, `/pilot`, `/attach`, `/review`, `/model`), AI code review (`eomara review`), undo checkpoints (`eomara undo`), and MCP serving (`eomara mcp-serve`) — right from your terminal.
 
 <p align="center">
   <img src="docs/assets/cli-tui.gif" alt="Eomara AI CLI Setup and Interactive TUI in Dark and Light themes" width="820" />
@@ -251,7 +267,7 @@ export PATH="$HOME/.local/bin:$PATH"   # add to ~/.zshrc or ~/.bashrc
 Once set up (with `./start.sh` or `eomara serve` running), use the CLI for the exact same workflows as the VS Code extension:
 
 ```bash
-# Interactive Terminal TUI (chat, /auto, /turbo, /workflow, /effort, /attach, /review, /model, /mode)
+# Interactive Terminal TUI (chat, /auto, /turbo, /workflow, /effort, /knowledge, /pilot, /attach, /review, /model, /mode)
 eomara chat
 
 # Run the coding agent autonomously (Auto or Turbo mode)
@@ -288,6 +304,13 @@ eomara design "an e-commerce platform" --save design.md
 eomara memory list
 eomara memory import facts.md       # a list from another AI app
 
+# Answers from your own documents, and the apps of this computer
+eomara knowledge create Handbook
+eomara knowledge add Handbook ./handbook.pdf
+eomara knowledge ask Handbook "When do refunds arrive?"
+eomara pilot on --practice          # a pretend computer, to try it out
+eomara pilot do "Open Notes and write Buy milk"
+
 # MCP tool servers and diagnostics
 eomara mcp list
 eomara doctor
@@ -302,6 +325,7 @@ eomara doctor
 | **Health Diagnostics** | `eomara doctor` |
 | **CLI Code Review** | `eomara review` |
 | **MCP Server (for other editors)** | `eomara mcp-serve --folder /path/to/project` |
+| **Your documents for LangGraph and other AI apps** | `eomara mcp-serve --knowledge Handbook` |
 | **Desktop App (Tauri)** | `sh apps/desktop/build.sh && open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"` |
 | **VS Code Extension** | `code --install-extension apps/vscode/eomara.vsix` |
 | **Installers (`.dmg` on a Mac, setup `.exe` on Windows)** | [Download](#-download), or build them with `sh apps/desktop/build.sh` |
@@ -309,7 +333,7 @@ eomara doctor
 | **Folder for two hours** | `eomara folder add --hours 2 .` |
 | **Agent in the Terminal (Auto / Turbo / Plan)** | `eomara ask --agent engineer --mode auto "Add a dark theme"` |
 | **Large task: plan, work, check** | `eomara ask --effort high --workflow "Add a dark theme"` |
-| **Local Picture & Voice Engines (Whisper)** | `bash scripts/engines.sh` |
+| **Local Picture & Voice Engines (Whisper)** | `bash scripts/engines.sh`, or only voice with `bash scripts/engines.sh voice` |
 
 ---
 
@@ -327,6 +351,8 @@ flowchart LR
     subgraph Daemon["eomarad (Single Rust Binary)"]
         API["Axum HTTP / SSE / TLS\nAuth, Passkeys, Rate Limits"]
         Agents["Agents & Code Review\nDiff Approvals, Undo, Symbols"]
+        Know["Knowledge\nSearch, Grade, Answer, Check"]
+        Pilot["Pilot\nRules, Views, Approvals"]
         Guard["Security Guard\nUntrusted Fencing, SSRF, Secret Filter"]
         Effort["effort.rs\nLevel for each model"]
         Lane["Llm::take_lane\nSingle-Lane Scheduler"]
@@ -338,6 +364,7 @@ flowchart LR
         Cloud["Claude / OpenAI / Gemini\n(Explicit provider/model only)"]
         Media["Local Image, Video & Whisper"]
         MCP["MCP Tool Servers\n(stdio / HTTP + OAuth 2.1)"]
+        Apps["Apps of this Computer\n(Accessibility interface)"]
     end
 
     Clients --> API
@@ -350,9 +377,12 @@ flowchart LR
     Lane --> Cloud
     Lane --> Media
     Agents --> MCP
+    API --> Know --> Lane
+    API --> Pilot --> Lane
+    Pilot --> Apps
 ```
 
-How effort, large tasks and the settings work inside is in [ARCHITECTURE.md, section 0.6](ARCHITECTURE.md#06-rust-edition-effort-large-tasks-and-settings).
+The whole design is also drawn in draw.io: the [high-level design](docs/architecture/hld.html) on one page, and a [numbered sequence diagram for each use case](docs/architecture/README.md) of the web app, phone, desktop, command line, VS Code and MCP. How Knowledge and Pilot work inside, with numbered sequence diagrams, is in [docs/KNOWLEDGE_AND_PILOT.md](docs/KNOWLEDGE_AND_PILOT.md). How effort, large tasks and the settings work inside is in [ARCHITECTURE.md, section 0.6](ARCHITECTURE.md#06-rust-edition-effort-large-tasks-and-settings).
 
 ### Repository Layout
 
@@ -365,6 +395,7 @@ How effort, large tasks and the settings work inside is in [ARCHITECTURE.md, sec
 ├── apps/
 │   ├── desktop/           # Tauri window around `eomarad`, and the installers for macOS and Windows
 │   └── vscode/            # VS Code extension (agent, inline review comments, fixes, embedded app)
+├── examples/              # A LangGraph agent that searches a Knowledge collection over MCP
 ├── scripts/               # Local HTTPS (`https.sh`), Cloudflare Tunnel (`tunnel.sh`), engines (`engines.sh`)
 └── docs/                  # Status (`STATUS.md`), iPhone setup (`PHONE.md`), feature GIFs (`assets/`)
 ```
@@ -410,6 +441,9 @@ npm run e2e
 ## 📚 Documentation
 
 - [docs/STATUS.md](docs/STATUS.md) — Detailed feature matrix, setup recipes, and known limits
+- [docs/KNOWLEDGE_AND_PILOT_GUIDE.md](docs/KNOWLEDGE_AND_PILOT_GUIDE.md) — How to use Knowledge and Pilot, with questions and answers
+- [docs/architecture/](docs/architecture/README.md) — The high-level design on one page, and 95 numbered sequence diagrams for the use cases of every app, as draw.io files in HTML
+- [docs/KNOWLEDGE_AND_PILOT.md](docs/KNOWLEDGE_AND_PILOT.md) — Their design: HLD, LLD with sequence diagrams, choices and threats
 - [docs/PHONE.md](docs/PHONE.md) — Running Eomara AI on iPhone over local HTTPS, Cloudflare Tunnel, or Tailscale
 - [SECURITY.md](SECURITY.md) — Security model, threat boundaries, and hardening details
 - [OBSERVABILITY.md](OBSERVABILITY.md) — OpenTelemetry tracing and local diagnostics
@@ -425,6 +459,8 @@ Eomara AI builds on outstanding open-source software:
 - **[whisper.cpp](https://github.com/ggml-org/whisper.cpp)** — Fast local speech-to-text powering voice dictation in the Web App and PWA (`/api/voice/transcriptions`)
 - **[Axum](https://github.com/tokio-rs/axum) & [Tokio](https://tokio.rs)** — High-performance async Rust HTTP/SSE server
 - **[SQLite](https://www.sqlite.org/) (`rusqlite`)** — Embedded single-file local database
+- **[text-splitter](https://crates.io/crates/text-splitter)** — Cuts documents at headings, paragraphs and sentences for Knowledge
+- **[xa11y](https://crates.io/crates/xa11y)** — One interface to the accessibility trees of macOS, Windows and Linux for Pilot
 - **[Tree-sitter](https://tree-sitter.github.io/tree-sitter/)** — AST symbol parsing for Rust, TypeScript, JavaScript, Python, and Go
 - **[Model Context Protocol (`rmcp`)](https://modelcontextprotocol.io)** — Standard tool-server client & server protocol
 - **[Ratatui](https://ratatui.rs) & [Crossterm](https://github.com/crossterm-rs/crossterm)** — Interactive terminal UI (`eomara chat`)

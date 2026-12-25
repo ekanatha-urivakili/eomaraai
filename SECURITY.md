@@ -37,6 +37,10 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 | Desktop app | A window around the web app without access to the system. Its shortcut only shows and hides the window. Other websites open in your browser. The engine writes the choices for it to `desktop.json`, only for the administrator, and the app only reads them. It starts at login only when you switched that on. With “Ask where to save”, a download waits in the cache of the app and is deleted when you cancel |
 | VS Code extension | Talks to 127.0.0.1 with the token file `cli.token`, which only you can read. It asks before the engine may read or change a folder, and leaves files with secrets out of the chat. A change that waits is shown as a diff, and is written only by the engine after you approve it |
 | Memory | Kept on this computer, for each person alone. Seen, changed and deleted under More, Memory. Text that looks like a password, a key or a personal number is refused, also in a list from another app. Cloud models get none of it until you switch that on. Temporary chats neither read nor write it |
+| Collections of documents | Belong to one person. A cloud model gets passages only when the collection and every folder in it allow it, and known forms of secrets are taken out first. A folder whose time is over is left out of the search at once. Passages reach a model only as marked data. Files with secrets are never read |
+| Collections over MCP | `eomara mcp-serve --knowledge` offers the search in one collection, and no files. The other app may send the passages to its own model, and the lock for cloud models does not reach there |
+| Pilot to the apps of this computer | Off until the owner switches it on at this computer, and requests are taken only there. The rules are in Rust and use what the engine saw, never what a model says. Terminals, code editors, password managers, system settings, this app and password fields stay closed. It asks before each new app. Sending, deleting, buying, accepting, installing, Enter, paste and similar steps always need a press, and the engine refuses a spoken yes for them. Each answer belongs to one exact step, and the engine looks again before it acts. No pictures of the screen are taken |
+| Screen text to a cloud | A switch of its own, off by default. Known forms of secrets are taken out first |
 | Diagram editor | The drawing surface of draw.io in a frame without an origin, a session or a network. It gives back a file, and the engine accepts only a draw.io file in place of a diagram that is in the message |
 | Cloud models | Used only when a `provider/model` name is chosen, and blocked for folders that are locked to local models |
 
@@ -44,7 +48,7 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 
 | Risk | What this app does |
 |---|---|
-| ASI01 Goal hijack | Untrusted text is wrapped. Changes and commands always ask. After a run has read outside text, allowed tools of MCP servers ask too |
+| ASI01 Goal hijack | Untrusted text is wrapped. When a window holds text that reads like orders, every step of Pilot asks from then on. Changes and commands always ask. After a run has read outside text, allowed tools of MCP servers ask too |
 | ASI02 Tool misuse | Fewest tools for each role, checked arguments, approval bound to a digest of the exact action |
 | ASI03 Identity and privilege abuse | Folder permission is read again for every call, so taking it back, or the end of its time, stops a running agent |
 | ASI04 Supply chain | `Cargo.lock` and `package-lock.json`, npm scripts off, MCP servers need trust, and a changed MCP tool asks again |
@@ -52,7 +56,7 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 | ASI06 Memory and context poisoning | Only words of the person become a memory, never those of a model, a file or a page. A learned fact must be in the message that it came from, and goes when that message is deleted. Memories and parts of earlier chats are marked as untrusted, and the reply says which chats were used. Agents get neither |
 | ASI07 Communication between agents | Agents do not talk to each other |
 | ASI08 Cascading failures | Step, time and output limits. The same call three times ends the run |
-| ASI09 Misplaced trust | The exact change is shown before approval, and AI output is labelled |
+| ASI09 Misplaced trust | The exact change is shown before approval, and AI output is labelled. Statements that are not in the sources are marked. The words in a question of Pilot come from the engine, not from the model |
 | ASI10 Rogue agents | Stop button, audit log, checkpoints with undo |
 
 ## Secrets
@@ -72,6 +76,10 @@ Provider keys come from the environment, from `~/.local/share/eomara/keys.env`, 
 - The notice about a licence reads the file and the usual names. It is not legal advice, and it does not look at the licences of dependencies. For a new package an agent is told to say its licence, and a change to a package file always asks.
 - In Auto and Turbo, commands run in the sandbox without asking. A script that such a command starts could make a commit on this computer. It cannot push, because it has no network and no key. Turbo also writes the files that name packages, and then sends you a notice to check their licences.
 - Local tool servers that you add run with your rights, without the sandbox.
+- The comparison of an answer with its sources looks at words and numbers. It can miss a wrong statement, and it can mark a right one.
+- Pilot works with your rights in the apps that you allow, and cannot take back what an app has done. Its list of risky words is English, and an app can give a button a harmless name. The choice “Ask each step” is the safe one.
+- Text in a window that gives orders is noticed only in known forms. Do not let Pilot work by itself where strangers can write, such as an inbox or a website.
+- On a Mac, the permission for accessibility belongs to the program that runs the engine. When that is a terminal, every program in that terminal has it too. The desktop app is the narrower choice.
 - A tool server says itself whether a tool only reads. The app cannot check that, so allow only tools of servers that you trust. The digest covers what a server says about a tool, not what the server does.
 - The descriptions of single arguments reach the model without the mark for untrusted text, because they are part of the format for tools. A change in them makes the tool ask again.
 - Agents read the resources of a server without asking when you have allowed it, or when the server is set to reading only and you have looked at its tools. When text from outside is in the run, they ask. A prompt of a server only fills in the form for agents. You read it before you start.

@@ -21,7 +21,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 use unicode_width::UnicodeWidthChar;
 
-const HELP: &str = "Write and press Return to chat. Esc stops an answer, Page Up/Down scroll, Ctrl-C ends.\n/auto GOAL        run the coding agent in Auto mode (edits + safe sandboxed commands)\n/turbo GOAL       run the coding agent in Turbo mode (fastest autonomous execution)\n/agent NAME GOAL  let a specific agent work in the folder\n/agents           list the agents\n/mode ask|edits|plan|auto|turbo  choose how agents work\n/attach PATH      attach a file to your next message or agent task\n/effort LEVEL     low, medium, high, extra, max, or auto as in the app (/think is high)\n/workflow GOAL    a large task: one agent plans, one works, one checks\n/review           review the git changes of the folder\n/design GOAL      write an architecture document with diagrams and phases\n/save PATH        save the last answer, as Markdown or, with .pdf, as a PDF\n/remember TEXT    keep something about you for later chats (/memory lists it)\n/model NAME       use another model (/models lists them)\n/new              start a new chat\n/quit             end";
+const HELP: &str = "Write and press Return to chat. Esc stops an answer, Page Up/Down scroll, Ctrl-C ends.\n/auto GOAL        run the coding agent in Auto mode (edits + safe sandboxed commands)\n/turbo GOAL       run the coding agent in Turbo mode (fastest autonomous execution)\n/agent NAME GOAL  let a specific agent work in the folder\n/agents           list the agents\n/mode ask|edits|plan|auto|turbo  choose how agents work\n/attach PATH      attach a file to your next message or agent task\n/effort LEVEL     low, medium, high, extra, max, or auto as in the app (/think is high)\n/workflow GOAL    a large task: one agent plans, one works, one checks\n/review           review the git changes of the folder\n/knowledge NAME   answer from a collection of your documents, or off\n/pilot GOAL       operate the apps of this computer (eomara pilot on switches it on)\n/design GOAL      write an architecture document with diagrams and phases\n/save PATH        save the last answer, as Markdown or, with .pdf, as a PDF\n/remember TEXT    keep something about you for later chats (/memory lists it)\n/model NAME       use another model (/models lists them)\n/new              start a new chat\n/quit             end";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Who {
@@ -45,6 +45,8 @@ enum Ev {
     Chat(String),
     Model(String),
     Attached(String, String),
+    /// The id and the name of the collection that answers come from.
+    Knowledge(Option<(String, String)>),
     /// Which part of a document is being written.
     Step(String),
     Done,
@@ -252,9 +254,17 @@ async fn follow(
     to: &UnboundedSender<Ev>,
     stop: &CancellationToken,
 ) -> Res<()> {
+    let mut from = Value::Null;
     let whole = events(api, id, stop, &mut |name, v| {
         let e = match name {
-            "snapshot" => Ev::Answer(t(&v["content"]).into(), true),
+            "snapshot" => {
+                from = v["sources"].clone();
+                Ev::Answer(t(&v["content"]).into(), true)
+            }
+            "sources" => {
+                from = v["data"].clone();
+                return;
+            }
             "token" => Ev::Answer(t(&v["data"]["delta"]).into(), false),
             "progress" => match step(&v["data"]) {
                 Some(s) => Ev::Step(format!("{s}  Esc stops")),
@@ -265,6 +275,10 @@ async fn follow(
         let _ = to.send(e);
     })
     .await?;
+    let from = crate::knowledge::sources(&from);
+    if !from.is_empty() {
+        let _ = to.send(Ev::Say(Who::Note, from.trim().into()));
+    }
     if !whole {
         let _ = to.send(Ev::Say(Who::Note, "Stopped.".into()));
     }
@@ -353,6 +367,7 @@ struct ChatReq<'a> {
     text: &'a str,
     effort: &'a str,
     attached: &'a [(String, String)],
+    knowledge: Option<&'a str>,
 }
 
 async fn chat(
@@ -366,7 +381,10 @@ async fn chat(
         None => {
             let title: String = req.text.chars().take(60).collect();
             let c = api
-                .post("/api/conversations", json!({ "title": title }))
+                .post(
+                    "/api/conversations",
+                    json!({ "title": title, "knowledge_id": req.knowledge }),
+                )
                 .await?;
             let id = t(&c["conversation"]["id"]).to_string();
             let _ = to.send(Ev::Chat(id.clone()));
@@ -388,13 +406,37 @@ async fn chat(
         .await?;
     follow(api, t(&g["id"]), to, stop).await
 }
+/// Finds a collection, and lets the chat that is open answer from it. `off` ends that.
+async fn collection(api: &Api, name: &str, chat: Option<String>) -> Res<Option<(String, String)>> {
+    let k = if name.eq_ignore_ascii_case("off") || name.eq_ignore_ascii_case("none") {
+        None
+    } else {
+        let k = crate::knowledge::named(api, name).await?;
+        Some((t(&k["id"]).to_string(), t(&k["name"]).to_string()))
+    };
+    if let Some(c) = chat {
+        let id = k.as_ref().map_or("", |k| k.0.as_str());
+        api.call(
+            reqwest::Method::PATCH,
+            &format!("/api/conversations/{c}"),
+            Some(json!({ "knowledge_id": id })),
+        )
+        .await?;
+    }
+    Ok(k)
+}
 async fn agent(
     api: &Api,
+    start: &str,
     body: Value,
     to: &UnboundedSender<Ev>,
     stop: &CancellationToken,
 ) -> Res<()> {
-    let r = api.post("/api/agent/runs", body).await?;
+    let r = api.post(start, body).await?;
+    if r["stopped"] == true {
+        let _ = to.send(Ev::Say(Who::Note, "Stopped.".into()));
+        return Ok(());
+    }
     let path = format!("/api/agent/runs/{}", t(&r["id"]));
     let (mut shown, mut asked, mut stage) = (0, String::new(), String::new());
     loop {
@@ -414,9 +456,13 @@ async fn agent(
         {
             shown += 1;
             let args: String = x["args"].to_string().chars().take(140).collect();
+            // Pilot says in words what a step does.
+            let what = x["says"]
+                .as_str()
+                .map_or_else(|| format!("{} {args}", t(&x["tool"])), str::to_string);
             let _ = to.send(Ev::Say(
                 Who::Note,
-                format!("· {} {args} [{}]", t(&x["tool"]), t(&x["decision"])),
+                format!("· {what} [{}]", t(&x["decision"])),
             ));
         }
         match t(&r["state"]) {
@@ -437,11 +483,14 @@ async fn agent(
                         step: asked.clone(),
                         digest: t(&p["action_digest"]).into(),
                     },
-                    format!(
-                        "The agent wants to use {}. {}\n{what}",
-                        t(&p["tool"]),
-                        t(&p["reason"])
-                    ),
+                    match p["says"].as_str() {
+                        Some(says) => format!("{says}? {}", t(&p["reason"])),
+                        None => format!(
+                            "The agent wants to use {}. {}\n{what}",
+                            t(&p["tool"]),
+                            t(&p["reason"])
+                        ),
+                    },
                 ));
             }
             _ => {}
@@ -504,6 +553,7 @@ pub async fn run(
 ) -> Res<()> {
     let mut mode = String::from("auto");
     let mut attached: Vec<(String, String)> = vec![];
+    let mut known: Option<(String, String)> = None;
     let models = api.get("/api/models").await?;
     let mut v = View {
         model: model.unwrap_or_else(|| t(&models["default"]).into()),
@@ -539,33 +589,33 @@ pub async fn run(
         };
         match e {
             Ev::Term(Event::Paste(p)) if v.wait.is_none() => v.input.push_str(&safe(&p)),
-            Ev::Term(Event::Key(k)) => {
-                match v.key(k) {
-                    Do::Nothing => {}
-                    Do::Quit => break Ok(()),
-                    Do::Stop => stop.cancel(),
-                    Do::Answer(w, yes) => {
-                        v.say(Who::Note, if yes { "Allowed." } else { "Refused." });
-                        let (api, to) = (api.clone(), to.clone());
-                        tokio::spawn(async move {
-                            let r = api
-                                .post(
-                                    &format!("{}/approvals/{}", w.path, w.step),
-                                    json!({ "action_digest": w.digest, "approved": yes }),
-                                )
-                                .await;
-                            if let Err(e) = r {
-                                let _ = to.send(Ev::Say(Who::Problem, e));
-                            }
-                        });
-                    }
-                    Do::Send(text) => {
-                        v.say(Who::Me, format!("> {text}"));
-                        let (cmd, rest) = text.split_once(' ').unwrap_or((&text, ""));
-                        let rest = rest.trim();
-                        let id = folder.as_ref().map(|f| f["id"].clone());
-                        let need = "Start this in a folder that agents may use, or name one with --folder.";
-                        match cmd {
+            Ev::Term(Event::Key(k)) => match v.key(k) {
+                Do::Nothing => {}
+                Do::Quit => break Ok(()),
+                Do::Stop => stop.cancel(),
+                Do::Answer(w, yes) => {
+                    v.say(Who::Note, if yes { "Allowed." } else { "Refused." });
+                    let (api, to) = (api.clone(), to.clone());
+                    tokio::spawn(async move {
+                        let r = api
+                            .post(
+                                &format!("{}/approvals/{}", w.path, w.step),
+                                json!({ "action_digest": w.digest, "approved": yes }),
+                            )
+                            .await;
+                        if let Err(e) = r {
+                            let _ = to.send(Ev::Say(Who::Problem, e));
+                        }
+                    });
+                }
+                Do::Send(text) => {
+                    v.say(Who::Me, format!("> {text}"));
+                    let (cmd, rest) = text.split_once(' ').unwrap_or((&text, ""));
+                    let rest = rest.trim();
+                    let id = folder.as_ref().map(|f| f["id"].clone());
+                    let need =
+                        "Start this in a folder that agents may use, or name one with --folder.";
+                    match cmd {
                         "/quit" | "/exit" => break Ok(()),
                         "/help" => v.say(Who::Note, HELP),
                         "/new" => {
@@ -757,7 +807,28 @@ pub async fn run(
                                 }
                             });
                         }
-                        "/design" | "/remember" if rest.is_empty() => {
+                        "/knowledge" if rest.is_empty() => v.say(
+                            Who::Note,
+                            match &known {
+                                Some((_, name)) => format!(
+                                    "Answering from {}. Use /knowledge NAME to switch, or /knowledge off.",
+                                    safe(name)
+                                ),
+                                None => "Write /knowledge NAME to answer from a collection, or /knowledge off.".into(),
+                            },
+                        ),
+                        "/knowledge" => {
+                            let (api, to, name, here) =
+                                (api.clone(), to.clone(), rest.to_string(), here.clone());
+                            tokio::spawn(async move {
+                                let e = match collection(&api, &name, here).await {
+                                    Ok(k) => Ev::Knowledge(k),
+                                    Err(e) => Ev::Say(Who::Problem, e),
+                                };
+                                let _ = to.send(e);
+                            });
+                        }
+                        "/design" | "/remember" | "/pilot" if rest.is_empty() => {
                             v.say(Who::Problem, format!("Write what it is about after {cmd}."))
                         }
                         "/agent" | "/auto" | "/turbo" | "/workflow" | "/review" if id.is_none() => {
@@ -783,6 +854,7 @@ pub async fn run(
                                 v.effort,
                             );
                             let (cmd, rest) = (cmd.to_string(), rest.to_string());
+                            let known = known.clone();
                             let mode = mode.clone();
                             let files = std::mem::take(&mut attached);
                             v.attached_count = 0;
@@ -793,17 +865,20 @@ pub async fn run(
                                     .collect();
                                 let r = match cmd.as_str() {
                                     "/auto" => {
-                                        agent(&api, at(json!({ "agent": "engineer", "goal": rest, "folder": id, "model": model, "mode": "auto", "files": file_json }), effort), &to, &stop).await
+                                        agent(&api, "/api/agent/runs", at(json!({ "agent": "engineer", "goal": rest, "folder": id, "model": model, "mode": "auto", "files": file_json }), effort), &to, &stop).await
                                     }
                                     "/workflow" => {
-                                        agent(&api, at(json!({ "agent": "engineer", "goal": rest, "folder": id, "model": model, "mode": if mode == "plan" { "auto" } else { &mode }, "workflow": true, "files": file_json }), effort), &to, &stop).await
+                                        agent(&api, "/api/agent/runs", at(json!({ "agent": "engineer", "goal": rest, "folder": id, "model": model, "mode": if mode == "plan" { "auto" } else { &mode }, "workflow": true, "files": file_json }), effort), &to, &stop).await
                                     }
                                     "/turbo" => {
-                                        agent(&api, at(json!({ "agent": "engineer", "goal": rest, "folder": id, "model": model, "mode": "turbo", "files": file_json }), effort), &to, &stop).await
+                                        agent(&api, "/api/agent/runs", at(json!({ "agent": "engineer", "goal": rest, "folder": id, "model": model, "mode": "turbo", "files": file_json }), effort), &to, &stop).await
                                     }
                                     "/agent" => {
                                         let (who, goal) = rest.split_once(' ').expect("checked");
-                                        agent(&api, at(json!({ "agent": who, "goal": goal, "folder": id, "model": model, "mode": mode, "files": file_json }), effort), &to, &stop).await
+                                        agent(&api, "/api/agent/runs", at(json!({ "agent": who, "goal": goal, "folder": id, "model": model, "mode": mode, "files": file_json }), effort), &to, &stop).await
+                                    }
+                                    "/pilot" => {
+                                        agent(&api, "/api/pilot/tasks", at(json!({ "goal": rest, "model": model }), effort), &to, &stop).await
                                     }
                                     "/review" => {
                                         review(&api, &id.expect("checked"), &model, effort, &to, &stop)
@@ -822,6 +897,7 @@ pub async fn run(
                                                 text: &text,
                                                 effort,
                                                 attached: &files,
+                                                knowledge: known.as_ref().map(|k| k.0.as_str()),
                                             },
                                             &to,
                                             &stop,
@@ -836,9 +912,8 @@ pub async fn run(
                             });
                         }
                     }
-                    }
                 }
-            }
+            },
             Ev::Term(_) => {}
             Ev::Answer(text, whole) => {
                 let text = safe(&text);
@@ -870,6 +945,16 @@ pub async fn run(
                 v.say(Who::Note, text);
                 v.up = 0;
                 v.wait = Some(w);
+            }
+            Ev::Knowledge(k) => {
+                v.say(
+                    Who::Note,
+                    match &k {
+                        Some(k) => format!("Answers come from {} now.", safe(&k.1)),
+                        None => "Answers come from what the model knows.".into(),
+                    },
+                );
+                known = k;
             }
             Ev::Chat(id) => here = Some(id),
             Ev::Step(s) => v.step = safe(&s),

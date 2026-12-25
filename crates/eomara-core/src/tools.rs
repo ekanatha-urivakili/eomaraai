@@ -230,7 +230,7 @@ pub fn resolve(root: &Path, rel: &str) -> R<PathBuf> {
     }
     Ok(real)
 }
-fn show(root: &Path, p: &Path) -> String {
+pub(crate) fn show(root: &Path, p: &Path) -> String {
     let t = p.strip_prefix(root).unwrap_or(p).display().to_string();
     if cfg!(windows) {
         t.replace('\\', "/")
@@ -238,7 +238,7 @@ fn show(root: &Path, p: &Path) -> String {
         t
     }
 }
-fn walk(root: &Path, at: &Path) -> impl Iterator<Item = PathBuf> {
+pub(crate) fn walk(root: &Path, at: &Path) -> impl Iterator<Item = PathBuf> {
     let root = root.to_path_buf();
     WalkBuilder::new(at)
         .hidden(false)

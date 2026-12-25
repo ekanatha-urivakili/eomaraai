@@ -156,3 +156,21 @@ Branch `feat/effort-and-settings`, on top of the tenth part. Version 1.1.0, exte
 - [ ] The desktop window by hand: start at login, icon, keys, question where to save
 - [ ] Effort with a real cloud model. There is no key on this Mac
 - [ ] A release 1.1.0. Only the owner decides that
+
+## Twelfth part: Knowledge and Pilot
+
+Branch `feat/knowledge-and-computer-control`. The design is in `docs/KNOWLEDGE_AND_PILOT.md`, the guide in `docs/KNOWLEDGE_AND_PILOT_GUIDE.md`.
+
+- [x] Knowledge (`knowledge.rs`, `grounded.rs`, `schema_8.sql`): collections, search by words and meaning, one rewrite, “nothing found” without a model, comparison of each sentence with its passage
+- [x] Fewer tokens: passages in place of documents, shorter command output (`compact.rs`), only the newest view of a window
+- [x] Pilot (`pilot/`): rules, views, approvals, practice computer, the real one through `xa11y`, simple requests without a model
+- [x] Voice: works without the picture engine, a hint with typical requests, a spoken yes is refused for risky steps
+- [x] Pages, sources below answers, command line, terminal app, VS Code, MCP server for one collection, LangGraph example
+- [x] Tried with real `qwen3.5:4b` and `gemma4:12b`, with real apps on a Linux desktop in a container, and with recorded speech
+- [ ] Pilot with real apps on macOS. It needs the permission for accessibility, which only the owner can give
+- [ ] Pilot with real apps on Windows
+- [ ] Search by meaning with a real embedding model, and both features with a real cloud model
+- [x] GIFs for Knowledge (`docs/assets/web-knowledge.gif`) and Pilot (`docs/assets/web-pilot.gif`) in `README.md`
+- [ ] A new `eomara.vsix`
+- [x] Diagrams (`docs/architecture`, `scripts/architecture.mjs`): the high-level design on one page with the explanation on the right, and 95 numbered sequence diagrams, one for each use case of every app. They are draw.io files in HTML, made from short texts in `docs/architecture/source`. Every one was drawn in a browser and searched for text that overlaps, and the import code of draw.io reads each page
+- [x] Second review of the whole branch. Each of these has a test that fails without its fix, but for the two that are named: orders that appear just before a step stop it, a stopped call to the system keeps its turn, secrets in kept arguments, earlier requests that do not fit the context, no way between runs of Pilot and of agents, a guess beside “the documents do not say it”, old text of a file that cannot be read any more, a collection keeps its folders (`schema_9.sql`), numbers below an answer. Without a test: a folder that is taken away while another one is read, and Ctrl-C at a question of `eomara pilot do`, which was tried by hand

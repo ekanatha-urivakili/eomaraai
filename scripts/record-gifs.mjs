@@ -35,6 +35,7 @@ writeFileSync(join(repo, 'invoice.js'), invoice(WRONG));
 const ANSWERS = [
   [/travel/i, 'Everything stays on this computer:\n\n```mermaid\nflowchart LR\n  you["You"] --> app["Web app"]\n  app --> engine["Engine (Rust)"]\n  engine --> model["Ollama"]\n  engine --> db[("SQLite")]\n```\n\nThe **engine** checks your sign-in, adds the context, and streams the answer of the model back word by word. The chat is saved in one local database file.'],
   [/rate limit/i, 'Take a **token bucket** for each tenant.\n\n| | Token bucket | Sliding window |\n|---|---|---|\n| Short bursts | allowed, up to a limit | refused |\n| Memory for each tenant | two numbers | one entry for each request |\n\nDecide first what happens when the store is down: let requests through, or refuse them.'],
+  [/refunds/i, 'Refunds are paid within **14 days** after the request [1]. Standard shipping is free on orders over 50 euros [1].'],
   [/leave/i, 'By default, **nothing**. A message goes to a cloud only when:\n\n1. you stored a key for that company, and\n2. you chose one of its models, such as `anthropic/…`.\n\nA key alone never moves a local chat.'],
 ];
 // The workflow comes first, because its plan and its check also hold the words of the task.
@@ -74,10 +75,17 @@ const demo = createServer(async (req, res) => {
   if (req.url.startsWith('/v1/models')) return json(CLAUDE);
   if (req.url !== '/api/chat') return json({});
   const body = JSON.parse(raw), said = body.messages.filter((m) => m.role === 'user').map((m) => m.content).join('\n'), last = body.messages.at(-1).content;
-  if (!body.stream && !body.format) return json({ model: body.model, message: { role: 'assistant', content: 'How a request travels' }, done: true });
+  if (!body.stream && !body.format) return json({ model: body.model, message: { role: 'assistant', content: /volcanoes/i.test(said) ? 'volcanoes erupted' : 'How a request travels' }, done: true });
   const line = (message, more = {}) => res.write(JSON.stringify({ model: body.model, message: { role: 'assistant', content: '', ...message }, done: false, ...more }) + '\n');
   if (body.format) {
     line({ content: JSON.stringify({ findings: !said.includes(WRONG.trim()) ? [] : [{ line: 3, end_line: 3, severity: 'high', category: 'correctness', title: 'The tax rate is added to the amount', explanation: 'The rate itself, such as 0.2, is added once more after the tax. Every total is too high.', original: WRONG, replacement: RIGHT }] }) });
+  } else if (body.tools?.some((t) => t.function.name === 'open_app')) {
+    const mail = /mail/i.test(said);
+    const steps = mail ? [['open_app', { name: 'Mail' }], ['type_text', { element: 1, text: 'ann@example.org' }], ['press', { element: 4 }]] : [['open_app', { name: 'Notes' }], ['type_text', { element: 3, text: 'Buy milk' }], ['press', { element: 4 }]];
+    const step = steps[body.messages.filter((m) => m.role === 'tool').length];
+    await pause(300);
+    if (step) line({ tool_calls: [{ function: { name: step[0], arguments: step[1] } }] });
+    else line({ content: mail ? 'The mail is not sent, because you said no.' : 'The note is written and saved.' });
   } else if (body.tools) {
     const task = AGENTS.find((a) => a.goal.test(said)) ?? AGENTS[0];
     const checked = task.checked && said.includes('Another agent checked your changes');
@@ -86,7 +94,8 @@ const demo = createServer(async (req, res) => {
     if (step) line({ tool_calls: [{ function: { name: step[0], arguments: step[1] } }] }); else line({ content: checked ? task.final : task.answer });
   } else {
     if (body.think) for (const word of THOUGHTS.split(/(?<= )/)) { line({ thinking: word }); await pause(12); }
-    for (const word of (ANSWERS.find(([asked]) => asked.test(last))?.[1] ?? 'Done.').split(/(?<= |\n)/)) { line({ content: word }); await pause(12); }
+    const reply = last.includes('source="the conversation"') ? 'volcanoes erupted' : (ANSWERS.find(([asked]) => asked.test(last))?.[1] ?? 'Done.');
+    for (const word of reply.split(/(?<= |\n)/)) { line({ content: word }); await pause(12); }
   }
   line({}, { done: true, done_reason: 'stop', eval_count: 96, total_duration: 2.4e9 });
   res.end();
@@ -333,6 +342,51 @@ async function run() {
       await go(page, '/app/', 'Chats'); await theme(page, 'light');
       await page.getByRole('button', { name: 'Account', exact: true }).click(); await pause(300); await snap(page);
       for (const [part, look] of views) { await go(page, `/app/settings/${part}`, 'Settings'); await theme(page, look); await snap(page); }
+    });
+
+    await gif('web-knowledge', 1.8, async (snap) => {
+      await go(page, '/app/knowledge', 'Knowledge'); await theme(page, 'light');
+      await page.getByLabel('Name of a new collection').fill('Handbook');
+      await page.getByRole('button', { name: 'Create', exact: true }).click();
+      await page.getByRole('button', { name: 'Write a text' }).click();
+      await page.getByLabel('Name of the text').fill('Refund policy');
+      await page.getByLabel('Text', { exact: true }).fill('# Refunds\n\nRefunds are paid within 14 days after the request.\nStandard shipping is free on orders over 50 euros.');
+      await page.getByRole('button', { name: 'Save the text' }).click();
+      await page.getByRole('button', { name: 'Take out: Refund policy' }).waitFor(); await pause(300); await snap(page);
+      await page.getByRole('button', { name: 'Ask about it' }).click();
+      await page.getByText('Answers come only from Handbook').waitFor(); await pause(250);
+      await send(page, 'When are refunds paid?'); await answered(page, 1); await snap(page);
+      await page.getByRole('button', { name: /^Source 1: Refund policy/ }).first().click();
+      await page.getByRole('dialog', { name: 'Source 1' }).waitFor(); await pause(350); await snap(page);
+      await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+      await theme(page, 'dark'); await pause(250);
+      await send(page, 'Which volcanoes erupted yesterday?');
+      await page.getByText(/Nothing in “Handbook” fits this question/).waitFor(); await pause(350); await snap(page);
+    });
+
+    await gif('web-pilot', 1.8, async (snap) => {
+      await go(page, '/app/pilot', 'Pilot'); await theme(page, 'light'); await snap(page);
+      await page.getByRole('button', { name: 'Practise first' }).click();
+      await page.getByText('Practice computer: nothing real happens').waitFor(); await pause(300); await snap(page);
+      const goal = page.getByLabel('What to do');
+      await goal.fill('Open Notes');
+      await page.getByRole('button', { name: 'Do it' }).click();
+      await page.getByRole('alert').waitFor(); await pause(300); await snap(page);
+      await page.getByRole('button', { name: 'Yes, and always allow Notes' }).click();
+      await page.getByText('Done.', { exact: true }).waitFor(); await pause(300);
+      await page.getByRole('radio', { name: 'Ask for risky steps' }).click(); await pause(250);
+      await goal.fill('Write Buy milk into my note and save it');
+      await page.getByRole('button', { name: 'Do it' }).click();
+      await page.getByText('The note is written and saved.').waitFor(); await pause(300); await snap(page);
+      await theme(page, 'dark');
+      await page.getByRole('button', { name: 'Start fresh' }).click();
+      await goal.fill('Send a mail to Ann');
+      await page.getByRole('button', { name: 'Do it' }).click();
+      await page.getByRole('alert').waitFor();
+      await page.getByRole('button', { name: 'Yes, do it' }).click();
+      await page.getByText('A spoken yes does not count for this step.').waitFor(); await pause(350); await snap(page);
+      await page.getByRole('alert').getByRole('button', { name: 'No' }).click();
+      await page.getByText('The mail is not sent, because you said no.').waitFor(); await pause(350); await snap(page);
     });
 
     await gif('web-agents', 1.7, async (snap) => {

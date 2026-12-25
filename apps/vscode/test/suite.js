@@ -36,7 +36,8 @@ async function all() {
   await editor.edit((e) => e.insert(new vscode.Position(0, 0), 'x'));
   await vscode.commands.executeCommand('eomara.apply', reviews.threads[0]);
   assert.match(said.at(-1), /Save the file first/);
-  await vscode.commands.executeCommand('undo');
+  // Not with the command `undo`: that goes to whatever has the focus, and the chat takes it a moment after `followUp`.
+  await editor.edit((e) => e.delete(new vscode.Range(0, 0, 0, 1)));
   await editor.document.save();
   await vscode.commands.executeCommand('eomara.apply', reviews.threads[0]);
   assert.equal(readFileSync(file.fsPath, 'utf8'), 'start\nthe end\n', said.join(' | '));
@@ -103,6 +104,21 @@ async function all() {
   assert.deepEqual(large.steps.filter((s) => /^workflow_/.test(s.tool)).map((s) => s.tool), ['workflow_plan', 'workflow_check']);
   chat.agent.forget();
   await chat.setEffort('');
+
+  // Knowledge: an answer from a collection has its sources and says what is not in them, and a collection that is gone is let go.
+  const { api } = require('../out/engine.js');
+  const { knowledge: made_k } = await api('/api/knowledge', 'POST', { name: 'Handbook' });
+  await api(`/api/knowledge/${made_k.id}/sources`, 'POST', { name: 'refunds.md', text: 'Refunds are paid within 14 days.' });
+  assert.deepEqual((await chat.refreshKnowledge()).map((k) => k.name), ['Handbook']);
+  for (let i = 0; i < 50 && (await api(`/api/knowledge/${made_k.id}`)).knowledge.job; i++) await new Promise((r) => setTimeout(r, 100));
+  chat.knowledge = made_k.id;
+  assert.match(await chat.ask('When are refunds paid?', false), /14 days \[1\]/, chat.error);
+  const { sources } = chat.messages.at(-1);
+  assert.deepEqual([sources.name, sources.passages[0].name], ['Handbook', 'refunds.md']);
+  assert.match(sources.check.open[0].text, /99 euros/);
+  await api(`/api/knowledge/${made_k.id}`, 'DELETE');
+  await chat.refreshKnowledge();
+  assert.equal(chat.knowledge, '');
 
   // Deleting a message: only that one goes, a reply that is still written stops, and the agent does not go on from a deleted task.
   const middle = chat.messages.at(-2), rest = chat.messages.filter((m) => m !== middle);

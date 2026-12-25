@@ -1,0 +1,454 @@
+//! What Pilot may do. Everything here is decided from what the engine itself saw, never from what a model says about it.
+//! The words are English. An app in another language has other names on its buttons, so there “ask each time” is the safe choice.
+use super::desk::{Combo, Node, plain};
+use crate::guard;
+use regex::Regex;
+use std::sync::LazyLock;
+
+#[derive(Debug, PartialEq)]
+pub enum Verdict {
+    No(String),
+    /// The person decides, with a press: a spoken yes can come from anybody in the room.
+    Ask(String),
+    Go,
+}
+
+fn ask(why: &str) -> Verdict {
+    Verdict::Ask(why.into())
+}
+
+/// Apps that open the whole computer, hold passwords, or set the limits. The first list is compared as a whole name.
+const CLOSED: &[&str] = &[
+    "terminal",
+    "code",
+    "code oss",
+    "vscodium",
+    "cursor",
+    "zed",
+    "xcode",
+    "settings",
+    "passwords",
+    "console",
+    "hyper",
+    "warp",
+    "kitty",
+    "xterm",
+    "uxterm",
+    "cmd",
+    "run",
+    "automator",
+    "shortcuts",
+    "emacs",
+    "vim",
+    "gvim",
+    "neovide",
+    "installer",
+    "wsl",
+    "putty",
+    "foot",
+    "urxvt",
+    "rxvt",
+    "tabby",
+    "mintty",
+];
+/// These are closed wherever they stand in a name.
+const CLOSED_PART: &[&str] = &[
+    "eomara",
+    "iterm",
+    "ghostty",
+    "alacritty",
+    "wezterm",
+    "konsole",
+    "tilix",
+    "terminator",
+    "guake",
+    "yakuake",
+    "git bash",
+    "terminal",
+    "powershell",
+    "command prompt",
+    "visual studio",
+    "intellij",
+    "pycharm",
+    "webstorm",
+    "android studio",
+    "sublime text",
+    "windsurf",
+    "script editor",
+    "1password",
+    "bitwarden",
+    "keychain",
+    "lastpass",
+    "dashlane",
+    "keepass",
+    "proton pass",
+    "seahorse",
+    "password",
+    "system settings",
+    "system preferences",
+    "control panel",
+    "control center",
+    "control centre",
+    "registry editor",
+    "regedit",
+    "task manager",
+    "activity monitor",
+    "disk utility",
+    "directory utility",
+    "migration assistant",
+    "local security policy",
+    "computer management",
+    "group policy",
+    "authenticator",
+];
+/// Why this app stays closed, if it does.
+pub fn closed(app: &str, window: &str) -> Option<String> {
+    let (a, w) = (plain(app), window.to_lowercase());
+    if w.contains("eomara ai") || a.contains("eomara") {
+        return Some("This is the window of Eomara AI itself. Pilot never uses it, so that it cannot answer its own questions. Open the app that you need with open_app.".into());
+    }
+    if a.is_empty() {
+        return Some(
+            "This window does not say which app it belongs to, so it stays closed.".into(),
+        );
+    }
+    (CLOSED.contains(&a.as_str()) || CLOSED_PART.iter().any(|p| a.contains(p))).then(|| {
+        format!("{app} stays closed for Pilot: it could change the computer, or shows passwords.")
+    })
+}
+
+static RISKY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)\b(send|reply|forward|post|publish|share|tweet|comment|submit|upload|invite|call|dial|",
+        r"delete|remove|erase|clear|empty|discard|overwrite|replace|reset|restore|revert|trash|bin|unsubscribe|",
+        r"destroy|wipe|format|purge|terminate|deactivate|revoke|",
+        r"buy|pay|purchase|order|checkout|check\s+out|book|subscribe|donate|transfer|withdraw|deposit|bid|trade|sell|",
+        r"accept|agree|allow|approve|authori[sz]e|grant|confirm|consent|enable|disable|turn\s+(on|off)|trust|decline|reject|deny|",
+        r"install|uninstall|update|upgrade|download|run|execute|open\s+with|",
+        r"sign|signin|signout|log|login|logout|quit|exit|shut|shutdown|restart|reboot|close|leave|block|report|merge|deploy|push|commit|",
+        r"yes|ok|okay|continue|proceed|next|done|finish|apply|don'?t\s+save)\b"
+    ))
+    .expect("pattern")
+});
+/// What a click on an element could do that cannot be taken back.
+fn hard(n: &Node) -> Option<String> {
+    if n.name.is_empty() {
+        return Some("The element has no name, so nobody can tell what it does.".into());
+    }
+    if n.dialog {
+        return Some("It answers a question of the app.".into());
+    }
+    // An app can call a button “C” and say elsewhere that it clears everything.
+    RISKY
+        .find(&n.name)
+        .or_else(|| RISKY.find(&n.hint))
+        .map(|m| {
+            format!(
+                "“{}” can do something that cannot be taken back.",
+                m.as_str()
+            )
+        })
+}
+pub fn press(n: &Node) -> Verdict {
+    if !n.enabled {
+        return Verdict::No("This element is switched off at the moment.".into());
+    }
+    if n.password {
+        return Verdict::No("Pilot does not touch password fields.".into());
+    }
+    // Text can be a link in disguise, but there is no reason to press it.
+    if n.reads() {
+        return Verdict::No("This is only text. Choose an element with a number.".into());
+    }
+    if n.writes() {
+        return Verdict::Go; // It only gets the cursor.
+    }
+    hard(n).map_or(Verdict::Go, Verdict::Ask)
+}
+pub fn write(n: &Node, text: &str, replace: bool) -> Verdict {
+    if n.password {
+        return Verdict::No(
+            "Pilot does not write into password fields. The person has to do that.".into(),
+        );
+    }
+    if !n.writes() {
+        return Verdict::No("Nothing can be written there.".into());
+    }
+    if !n.enabled {
+        return Verdict::No("This field is switched off at the moment.".into());
+    }
+    if text.is_empty() || text.chars().count() > 4000 {
+        return Verdict::No("The text must have 1 to 4000 characters.".into());
+    }
+    if text.contains(['\n', '\t']) && !n.long() {
+        return Verdict::No(
+            "This field has one line. A new line there would be the Enter key.".into(),
+        );
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Verdict::No("The text has signs that are not text.".into());
+    }
+    let found = guard::redact(text).1;
+    if let Some(k) = found
+        .iter()
+        .find(|k| !["mail address", "phone number"].contains(k))
+    {
+        return Verdict::No(format!(
+            "The text looks like it holds a {k}. Pilot does not write such things."
+        ));
+    }
+    if replace && (!n.value.is_empty() || n.long()) {
+        return ask("It replaces the text that is in the field now.");
+    }
+    if n.name.is_empty() && !n.focused {
+        return ask("The field has no name, so nobody can tell what it is for.");
+    }
+    Verdict::Go
+}
+
+const KEYS: &[&str] = &[
+    "enter",
+    "escape",
+    "tab",
+    "backspace",
+    "delete",
+    "up",
+    "down",
+    "left",
+    "right",
+    "home",
+    "end",
+    "page up",
+    "page down",
+];
+/// Letters that may be pressed together with cmd or ctrl: all, bold, copy, find, italic, new, print, save, paste, cut, undo.
+const WITH_CMD: &str = "abcfinpsvxz";
+/// Reads `cmd+shift+z`, `Ctrl S` or `return`. Keys that are not on the list do not exist for Pilot, such as those that quit, lock
+/// or switch apps.
+pub fn combo(text: &str) -> Result<Combo, String> {
+    let low = text.trim().to_lowercase().replace(['+', '-'], " ");
+    let mut c = Combo {
+        key: String::new(),
+        cmd: false,
+        shift: false,
+    };
+    let mut rest = vec![];
+    for w in low.split_whitespace() {
+        match w {
+            "cmd" | "command" | "ctrl" | "control" | "meta" | "⌘" => c.cmd = true,
+            "shift" | "⇧" => c.shift = true,
+            "the" | "key" => {}
+            "arrow" | "arrowup" | "arrowdown" => rest.push(w.trim_start_matches("arrow")),
+            w => rest.push(w),
+        }
+    }
+    let k = rest.join(" ").trim().to_string();
+    c.key = match k.as_str() {
+        "return" => "enter".into(),
+        "esc" => "escape".into(),
+        "pageup" => "page up".into(),
+        "pagedown" => "page down".into(),
+        _ => k,
+    };
+    let ok = if c.cmd {
+        c.key.len() == 1 && WITH_CMD.contains(&c.key) && (!c.shift || c.key == "z")
+    } else {
+        KEYS.contains(&c.key.as_str())
+    };
+    if ok {
+        Ok(c)
+    } else {
+        let asked = guard::clip(text.trim(), 40);
+        Err(if c.key.chars().count() == 1 && !c.cmd {
+            format!(
+                "press_key has no single letters or digits. To press a button named “{asked}”, use press with its number. To write, use type_text with the number of a field."
+            )
+        } else {
+            format!(
+                "The keys “{asked}” are not on the list of Pilot. There are {}, and cmd with one of these letters: {WITH_CMD}.",
+                KEYS.join(", ")
+            )
+        })
+    }
+}
+pub fn key(c: &Combo) -> Verdict {
+    match (c.cmd, c.key.as_str()) {
+        (false, "enter") => ask("Enter sends or confirms in many apps."),
+        (false, "delete" | "backspace") => {
+            ask("It deletes what is selected, and in some apps that is a file or a mail.")
+        }
+        (true, "v") => {
+            ask("It pastes what you copied last, and nobody has looked at what that is.")
+        }
+        (true, "x") => ask("It takes out what is selected."),
+        (true, "p") => ask("It prints."),
+        _ => Verdict::Go,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn n(role: &str, name: &str) -> Node {
+        Node {
+            role: role.into(),
+            name: name.into(),
+            enabled: true,
+            ..Default::default()
+        }
+    }
+    fn is_risky(v: Verdict) -> bool {
+        matches!(v, Verdict::Ask(_))
+    }
+    fn is_no(v: Verdict) -> bool {
+        matches!(v, Verdict::No(_))
+    }
+    #[test]
+    fn dangerous_apps_stay_closed() {
+        for a in [
+            "Terminal",
+            "iTerm2",
+            "Windows Terminal",
+            "GNOME Terminal",
+            "Code",
+            "Visual Studio Code",
+            "1Password 8",
+            "Keychain Access",
+            "System Settings",
+            "Settings",
+            "Eomara AI",
+            "Command Prompt",
+            "KeePassXC",
+            "",
+        ] {
+            assert!(closed(a, "x").is_some(), "{a}");
+        }
+        assert!(closed("Google Chrome", "Eomara AI - Google Chrome").is_some());
+        for a in [
+            "Notes",
+            "Mail",
+            "TextEdit",
+            "Google Chrome",
+            "Codeword Game",
+        ] {
+            assert!(closed(a, "Untitled").is_none(), "{a}");
+        }
+    }
+    #[test]
+    fn what_cannot_be_taken_back_always_asks() {
+        for b in [
+            "Send",
+            "Delete note",
+            "Buy now",
+            "Pay £12.00",
+            "OK",
+            "Continue",
+            "Move to Trash",
+            "",
+            "Don't Save",
+            "Place order",
+            "Sign out",
+        ] {
+            assert!(is_risky(press(&n("button", b))), "{b}");
+        }
+        for b in ["Save", "New note", "Bold", "Search", "Sender list"] {
+            assert_eq!(press(&n("button", b)), Verdict::Go, "{b}");
+        }
+        let d = Node {
+            dialog: true,
+            ..n("button", "Keep both")
+        };
+        assert!(is_risky(press(&d)));
+        assert!(is_no(press(&n("text", "Read me"))));
+        let c = Node {
+            hint: "Clear display".into(),
+            ..n("button", "C")
+        };
+        assert!(is_risky(press(&c)), "what the app says about it counts too");
+    }
+    #[test]
+    fn secrets_are_never_written() {
+        let f = n("text field", "Search");
+        let p = Node {
+            password: true,
+            ..n("text field", "Password")
+        };
+        assert!(is_no(write(&p, "x", false)) && is_no(press(&p)));
+        assert!(is_no(write(&f, "4111 1111 1111 1111", false)));
+        assert!(is_no(write(
+            &f,
+            "ghp_abcdefghijklmnopqrstuvwxyz0123",
+            false
+        )));
+        assert!(is_no(write(&f, "one\ntwo", false)));
+        assert!(is_no(write(&f, "a\u{1b}[A", false)));
+        assert_eq!(
+            write(&n("text area", "Note"), "one\ntwo", false),
+            Verdict::Go
+        );
+        assert_eq!(write(&f, "ann@example.org", false), Verdict::Go);
+        let full = Node {
+            value: "old".into(),
+            ..f
+        };
+        assert!(is_risky(write(&full, "new", true)));
+        assert_eq!(write(&full, "new", false), Verdict::Go);
+        let area = Node {
+            role: "text area".into(),
+            name: "Document".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(is_risky(write(&area, "new", true)));
+        assert!(closed("Git Bash", "").is_some());
+        assert!(closed("PuTTY", "").is_some());
+        assert!(is_risky(press(&Node {
+            role: "button".into(),
+            name: "Logout".into(),
+            enabled: true,
+            ..Default::default()
+        })));
+        assert!(is_risky(press(&Node {
+            role: "button".into(),
+            name: "Shutdown".into(),
+            enabled: true,
+            ..Default::default()
+        })));
+    }
+    #[test]
+    fn only_known_keys_exist() {
+        for bad in [
+            "cmd+q",
+            "cmd+w",
+            "cmd+tab",
+            "ctrl+alt+delete",
+            "cmd+space",
+            "space",
+            "f4",
+            "alt+f4",
+            "cmd+shift+s",
+            "cmd+l",
+            "a",
+            "cmd+enter",
+            "",
+        ] {
+            assert!(combo(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            combo("Command + S").unwrap(),
+            Combo {
+                key: "s".into(),
+                cmd: true,
+                shift: false
+            }
+        );
+        assert_eq!(combo("Return").unwrap().key, "enter");
+        assert_eq!(combo("arrow down").unwrap().key, "down");
+        assert!(is_risky(key(&combo("enter").unwrap())));
+        assert!(is_risky(key(&combo("cmd+v").unwrap())));
+        assert_eq!(key(&combo("cmd+s").unwrap()), Verdict::Go);
+    }
+}

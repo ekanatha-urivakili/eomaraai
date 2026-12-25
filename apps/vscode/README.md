@@ -7,6 +7,7 @@ Works with the engine of Eomara AI on this computer. Open the Eomara AI app firs
 - **Documents:** *More*, *Write an architecture document*, or `/design-doc` in the chat. Below a long answer, one button opens it as a Markdown file with its preview, and another saves it as PDF. Whether the preview draws Mermaid depends on your VS Code and its extensions. The whole app always draws it.
 - **Memory:** `/remember` keeps a fact. The chat uses what the app remembers about you, as the app does. Switch it off in the app under More, Memory.
 - **`+`** below the message box: upload files or images, mention a file of the project, send the open file along or not, and *Plan, work, check* for a large task: one agent plans it, one does it, and one checks the changes.
+- **Knowledge:** in the same menu, *Answer from your documents* chooses a collection that you made in the app. The answer then has its sources below, with a warning when a statement is not in them, and an agent task can search the collection.
 - **Effort** in the dropdown beside the model, or *Choose the Effort* in the Command Palette: how thorough the model is. It shows the levels that the model has. Without a choice, the setting of the app counts.
 - **Copy and Delete** below each message. A deleted message is gone for good. What an agent did stays in its history in the app, and its changes stay in your files.
 - **Model** in the dropdown beside the mode, or *Choose the Model* in the Command Palette: an Ollama model on this computer, or a model of Claude, OpenAI or Gemini if you stored a key in the app.

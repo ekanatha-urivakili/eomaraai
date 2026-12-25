@@ -10,6 +10,7 @@ use crate::{
     guard::{clip, wrap_untrusted},
     http::Body,
     keys::sha,
+    knowledge::{self, Collection},
     llm::{Msg, Req, ToolCall, is_cloud, s},
     mcp::{self, Hub, Rule},
     prompt::tokens,
@@ -29,6 +30,8 @@ use tokio_util::sync::CancellationToken;
 struct Waiting {
     step: String,
     digest: String,
+    /// Whether a spoken yes is enough. A no always is.
+    by_voice: bool,
     answer: oneshot::Sender<bool>,
 }
 struct Ctl {
@@ -83,7 +86,7 @@ pub async fn roles(_u: User) -> Json<Value> {
         json!({ "agents": ROLES.iter().map(|r| json!({ "id": r.id, "name": r.name, "description": r.description, "step_budget": r.step_budget, "work": crate::models::work_of(&r.id), "tools": tools::defs(&r.kind).into_iter().map(|t| t.name).collect::<Vec<_>>() })).collect::<Vec<_>>() }),
     )
 }
-const RUN: &str = "SELECT id,agent,model,folder,goal,mode,parent_id AS \"parent_id!o\",effort AS \"effort!o\",workflow AS \"workflow!b\",stage AS \"stage!o\",worktree AS \"worktree!o\",branch AS \"branch!o\",brought_at AS \"brought_at!o\",created_at,state,tainted AS \"tainted!b\",web AS \"web!b\",final_answer AS \"final_answer!o\",halt_reason AS \"halt_reason!o\",pending AS \"pending_approval!j\" FROM runs";
+const RUN: &str = "SELECT id,agent,model,folder,goal,mode,parent_id AS \"parent_id!o\",effort AS \"effort!o\",workflow AS \"workflow!b\",stage AS \"stage!o\",worktree AS \"worktree!o\",branch AS \"branch!o\",brought_at AS \"brought_at!o\",created_at,state,tainted AS \"tainted!b\",web AS \"web!b\",final_answer AS \"final_answer!o\",halt_reason AS \"halt_reason!o\",knowledge_id AS \"knowledge_id!o\",saved_tokens,pending AS \"pending_approval!j\" FROM runs";
 pub fn view(app: &S, user: &str, id: &str) -> R<Value> {
     let mut r = app
         .db
@@ -94,9 +97,18 @@ pub fn view(app: &S, user: &str, id: &str) -> R<Value> {
     }
     let mut steps = app.db.rows("SELECT id,seq,tool,args AS \"args!j\",action_digest,decision,result AS \"result!o\",note AS \"note!o\" FROM run_steps WHERE run_id=?1 ORDER BY seq", [id])?;
     for x in &mut steps {
-        x["says"] = json!(says(&s(&x["tool"]), &x["args"]));
+        let tool = s(&x["tool"]);
+        x["says"] = json!(
+            crate::pilot::says(&tool, &x["args"])
+                .filter(|_| r["agent"] == crate::pilot::ID)
+                .unwrap_or_else(|| says(&tool, &x["args"]))
+        );
     }
     r["steps"] = json!(steps);
+    if r["agent"] == crate::pilot::ID {
+        r["step_budget"] = json!(crate::pilot::STEPS);
+        return Ok(r);
+    }
     r["step_budget"] = json!(ROLES.iter().find(|x| r["agent"] == x.id.as_str()).map(|x| {
         Effort::read(&s(&r["effort"])).map_or(x.step_budget, |e| e.steps(x.step_budget))
     }));
@@ -129,6 +141,7 @@ fn says(tool: &str, a: &Value) -> String {
             clip_line(&format!("Runs {} {}", t("program"), args.join(" ")))
         }
         "web_fetch" => format!("Opens {}", t("url")),
+        SEARCH => format!("Searches your documents for “{}”", t("query")),
         "ask_agents" => "Asks other agents to look at the folder".into(),
         PLAN => "Another agent looks at the folder and makes a plan".into(),
         CHECK => "Another agent checks the changes".into(),
@@ -141,7 +154,7 @@ fn says(tool: &str, a: &Value) -> String {
     }
 }
 /// The first line, and not too much of it.
-fn clip_line(text: &str) -> String {
+pub(crate) fn clip_line(text: &str) -> String {
     let l = text.trim().lines().next().unwrap_or("");
     if l.chars().count() > 160 {
         format!("{}…", l.chars().take(160).collect::<String>())
@@ -149,10 +162,16 @@ fn clip_line(text: &str) -> String {
         l.into()
     }
 }
-pub async fn list(State(app): State<S>, u: User) -> R<Json<Value>> {
+/// The tasks of agents, or with `?agent=pilot` what Pilot was asked for.
+pub async fn list(
+    State(app): State<S>,
+    u: User,
+    Query(q): Query<HashMap<String, String>>,
+) -> R<Json<Value>> {
+    let pilot = q.get("agent").is_some_and(|a| a == crate::pilot::ID);
     let ids = app.db.rows(
-        "SELECT id FROM runs WHERE user_id=?1 ORDER BY created_at DESC LIMIT 50",
-        [&u.id],
+        "SELECT id FROM runs WHERE user_id=?1 AND (agent=?2)=?3 ORDER BY created_at DESC LIMIT 50",
+        (&u.id, crate::pilot::ID, pilot),
     )?;
     Ok(Json(
         json!({ "runs": ids.iter().map(|r| view(&app, &u.id, &s(&r["id"]))).collect::<R<Vec<_>>>()? }),
@@ -171,7 +190,7 @@ pub async fn start(State(app): State<S>, u: User, b: Body) -> R<Response> {
     Ok((StatusCode::ACCEPTED, Json(view(&app, &u.id, &id)?)).into_response())
 }
 /// What a run goes on from: the goals and answers before it, oldest first, and whether text from outside was in them.
-fn before(app: &S, user: &str, parent: &str) -> R<(Vec<Msg>, bool, Value)> {
+pub(crate) fn before(app: &S, user: &str, parent: &str) -> R<(Vec<Msg>, bool, Value)> {
     let (mut turns, mut tainted, mut at, mut first) =
         (vec![], false, parent.to_string(), Value::Null);
     for _ in 0..6 {
@@ -238,6 +257,10 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
     } else {
         before(app, user, &parent)?
     };
+    // Pilot has a page of its own, and what it saw on the screen has its own lock for cloud models.
+    if last["agent"] == crate::pilot::ID {
+        return Err(bad("A request to Pilot goes on only in Pilot."));
+    }
     let name = if last.is_null() {
         b.str("folder")
     } else {
@@ -287,6 +310,13 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
             attached.push((name, clip(&text, 16_000)));
         }
     }
+    let known = match b.0["knowledge_id"]
+        .as_str()
+        .or(last["knowledge_id"].as_str())
+    {
+        Some(k) if !k.is_empty() => Some(knowledge::open(app, user, k, Some(&model.name))?),
+        _ => None,
+    };
     let web = b.0["web"] == true;
     let id = new_id();
     let main = f
@@ -311,8 +341,8 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
         .as_ref()
         .and_then(|f| f.tree.as_ref())
         .map(|t| t.display().to_string());
-    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted,web,effort,workflow) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
-        rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted, web, model.at(effort).map(Effort::name), workflow])?;
+    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted,web,effort,workflow,knowledge_id) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
+        rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted, web, model.at(effort).map(Effort::name), workflow, known.as_ref().map(|k| &k.id)])?;
     app.audit(user, "agent.start", Some(&role.id), Some(&mode), None);
     let cancel = app.runs.begin(&id, user);
     tokio::spawn(drive(
@@ -332,11 +362,13 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
             effort,
             workflow,
             planned: b.0["planned"] == true,
+            known,
         },
         cancel,
     ));
     Ok(id)
 }
+const SEARCH: &str = "search_knowledge";
 struct Task {
     user: String,
     id: String,
@@ -355,6 +387,8 @@ struct Task {
     workflow: bool,
     /// It was started by the clock.
     planned: bool,
+    /// The person's own documents that it may search.
+    known: Option<Collection>,
 }
 impl Task {
     /// The tools of the role, and the web when the person allowed to ask for it.
@@ -369,6 +403,14 @@ impl Task {
         }
         if self.f.is_none() {
             l.retain(|t| t.name == "web_fetch");
+        }
+        if self.known.is_some() {
+            l.push(tools::def(
+                SEARCH,
+                "Find passages about a question in the documents that the person collected for this task.",
+                json!({ "query": { "type": "string" } }),
+                &["query"],
+            ));
         }
         l
     }
@@ -415,7 +457,16 @@ pub async fn approve(
             )
             .code("stale_approval"));
         }
-        let _ = w.take().expect("checked").answer.send(yes);
+        if yes && b.0["by"] == "voice" && !w.as_ref().is_some_and(|w| w.by_voice) {
+            return Err(ApiError::new(
+                403,
+                "A spoken yes is not enough for this step, because anybody in the room can say it. Press the button.",
+            )
+            .code("needs_press"));
+        }
+        if let Some(w) = w.take() {
+            let _ = w.answer.send(yes);
+        }
     }
     for _ in 0..25 {
         let v = view(&app, &u.id, &id)?;
@@ -427,13 +478,13 @@ pub async fn approve(
     Ok(Json(view(&app, &u.id, &id)?))
 }
 
-fn set(app: &S, id: &str, state: &str) {
+pub(crate) fn set(app: &S, id: &str, state: &str) {
     let _ = app.db.exec(
         "UPDATE runs SET state=?2, pending=NULL, updated_at=?3 WHERE id=?1",
         (id, state, now()),
     );
 }
-struct Halt(String);
+pub(crate) struct Halt(pub String);
 impl From<ApiError> for Halt {
     fn from(e: ApiError) -> Self {
         Halt(e.msg)
@@ -539,7 +590,12 @@ pub fn shrink(messages: &mut [Msg], room: usize) {
             .saturating_sub((total - room) * 3)
             .max(600);
         total -= tokens(&m.content);
+        let marked = m.content.contains("<untrusted_data");
         m.content = clip(&m.content, keep);
+        // Without its end, what follows would count as data too.
+        if marked && !m.content.contains("</untrusted_data>") {
+            m.content.push_str("\n</untrusted_data>");
+        }
         total += tokens(&m.content);
     }
 }
@@ -579,6 +635,9 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
     }
     if task.web {
         system.push_str("\nYou may ask to open web pages with web_fetch. The person decides about each one. Pages belong to their authors: when you use code or longer text from one, name the page and its licence, and do not copy it when there is none.");
+    }
+    if let Some(k) = &task.known {
+        system.push_str(&format!("\nThe person has a collection of documents named “{}”. Look there with search_knowledge before you say what their rules, facts or plans are. Name the document and the place after each statement from it, and say so when it holds nothing about the question.", k.name));
     }
     if task.mode == "plan" {
         system.push_str("\nYou are planning only, and you cannot change anything. Read what matters first. Then answer with a plan that the person can approve: the goal in one sentence, numbered steps with the paths they touch, how to check the result, and open questions. No code longer than a few lines.");
@@ -1019,12 +1078,69 @@ async fn help(
     Err(bad("The agent used all of its steps."))
 }
 
+/// An action that waits for the person.
+pub(crate) struct Question<'a> {
+    pub user: &'a str,
+    pub run: &'a str,
+    pub agent: &'a str,
+    pub name: &'a str,
+    pub step: &'a str,
+    pub digest: &'a str,
+    pub tool: &'a str,
+    /// What the notification says.
+    pub body: String,
+    /// What the page shows, made by the engine.
+    pub shown: Value,
+}
+/// Shows an action and waits for the answer to exactly that one. Nothing comes back when nobody answered in 30 minutes.
+pub(crate) async fn ask_person(app: &S, q: Question<'_>) -> R<Option<bool>> {
+    let (tx, rx) = oneshot::channel();
+    if let Some(c) = app.runs.0.lock().unwrap().get(q.run) {
+        *c.waiting.lock().unwrap() = Some(Waiting {
+            step: q.step.into(),
+            digest: q.digest.into(),
+            by_voice: q.shown["by_voice"] == true,
+            answer: tx,
+        });
+    }
+    app.db.exec(
+        "UPDATE runs SET state='awaiting_approval', pending=?2, updated_at=?3 WHERE id=?1",
+        (q.run, q.shown.to_string(), now()),
+    )?;
+    if app.settings(q.user)["notifications"]["agent_approvals"] != false {
+        app.notify(
+            q.user,
+            "agent",
+            &format!("{} waits for you", q.name),
+            &q.body,
+            Some(("agent_run", q.run)),
+        );
+    }
+    let answer = match tokio::time::timeout(Duration::from_secs(1800), rx).await {
+        Ok(Ok(y)) => Some(y),
+        _ => None,
+    };
+    let decision = match answer {
+        Some(true) => "approved",
+        Some(false) => "rejected",
+        None => "expired",
+    };
+    app.audit(
+        q.user,
+        "agent.approval",
+        Some(q.agent),
+        Some(decision),
+        Some(q.tool),
+    );
+    Ok(answer)
+}
+
 fn blocked(server: &str) -> String {
     format!("The owner does not allow this tool of the server {server}.")
 }
 /// Why a call cannot be done. The model hears it and goes on in another way, unless a permission ran out: then the run ends,
 /// and the person can allow it again and go on from here.
-fn told(e: ApiError) -> Result<String, Halt> {
+pub(crate) fn told(e: ApiError) -> Result<String, Halt> {
     if matches!(e.code, Some("expired" | "github_off")) {
         return Err(Halt(e.msg));
     }
@@ -1200,49 +1316,21 @@ async fn act(
         if let Some(x) = sending.as_ref().filter(|x| !x.shown.is_empty()) {
             p["diff"] = json!(clip(&x.shown, 60_000));
         }
-        let (tx, rx) = oneshot::channel();
-        if let Some(c) = app.runs.0.lock().unwrap().get(id) {
-            *c.waiting.lock().unwrap() = Some(Waiting {
-                step: step.clone(),
-                digest: digest.into(),
-                answer: tx,
-            });
-        }
-        app.db.exec(
-            "UPDATE runs SET state='awaiting_approval', pending=?2, updated_at=?3 WHERE id=?1",
-            (id, p.to_string(), now()),
-        )?;
-        if app.settings(user)["notifications"]["agent_approvals"] != false {
-            app.notify(
-                user,
-                "agent",
-                &format!("{} waits for you", role.name),
-                &format!("It wants to use {}. {reason}", call.name),
-                Some(("agent_run", id)),
-            );
-        }
-        let answer = tokio::time::timeout(Duration::from_secs(1800), rx).await;
-        let yes = match answer {
-            Ok(Ok(y)) => y,
-            _ => {
-                let _ = save("expired", None);
-                app.audit(
-                    user,
-                    "agent.approval",
-                    Some(&role.id),
-                    Some("expired"),
-                    Some(&call.name),
-                );
-                return Err(Halt("Nobody answered the approval in 30 minutes.".into()));
-            }
-        };
-        app.audit(
+        let q = Question {
             user,
-            "agent.approval",
-            Some(&role.id),
-            Some(if yes { "approved" } else { "rejected" }),
-            Some(&call.name),
-        );
+            run: id,
+            agent: &role.id,
+            name: &role.name,
+            step: &step,
+            digest,
+            tool: &call.name,
+            body: format!("It wants to use {}. {reason}", call.name),
+            shown: p,
+        };
+        let Some(yes) = ask_person(app, q).await? else {
+            let _ = save("expired", None);
+            return Err(Halt("Nobody answered the approval in 30 minutes.".into()));
+        };
         if !yes {
             let _ = save("rejected", Some("The person said no."));
             set(app, id, "thinking");
@@ -1349,6 +1437,13 @@ async fn act(
                     t.into_owned()
                 })
             }
+            SEARCH => {
+                // The locks of the collection and its folders are read again, as for any other call.
+                let k = task.known.as_ref().map_or("", |k| k.id.as_str());
+                let k = knowledge::open(app, user, k, Some(model))?;
+                *tainted = true;
+                knowledge::for_agent(app, &k, &s(&call.args["query"]), is_cloud(model)).await
+            }
             "ask_agents" => ask_agents(app, task, f.expect("known"), &call.args).await,
             "search_codebase" => {
                 tools::search_code(app, user, f.expect("known"), &s(&call.args["query"])).await
@@ -1363,6 +1458,16 @@ async fn act(
     }
     let ended = done.as_ref().err().and_then(|e| told(e.clone()).err());
     let (text, out) = match done {
+        Ok(t) if call.name == "run_command" => {
+            let whole = clip(&t, 24_000);
+            let short = clip(&crate::compact::output(&t), 24_000);
+            let saved = tokens(&whole).saturating_sub(tokens(&short)) as i64;
+            app.db.exec(
+                "UPDATE runs SET saved_tokens=saved_tokens+?2 WHERE id=?1",
+                (id, saved),
+            )?;
+            (wrap_untrusted(&call.name, &short), t)
+        }
         Ok(t) => (wrap_untrusted(&call.name, &clip(&t, 24_000)), t),
         Err(e) => (format!("Error: {}", e.msg), format!("Error: {}", e.msg)),
     };
@@ -1551,6 +1656,24 @@ pub async fn undo(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Js
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_shortened_result_still_ends_as_data() {
+        let mut l = vec![
+            Msg::user("Look"),
+            Msg {
+                role: "tool",
+                content: wrap_untrusted("the window", &"[1] button\n".repeat(2000)),
+                ..Default::default()
+            },
+        ];
+        shrink(&mut l, 700);
+        assert!(l[1].content.contains("more characters were left out"));
+        assert!(
+            l[1].content.ends_with("</untrusted_data>"),
+            "{}",
+            l[1].content
+        );
+    }
     #[test]
     fn steps_are_told_in_words() {
         for (tool, args, want) in [

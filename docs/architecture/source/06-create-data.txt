@@ -1,0 +1,232 @@
+# Models, creating and own data
+== model-pull | Download, switch off or delete a local model | web, phone, desktop, cli
+what: The administrator manages the models of Ollama. A download can be stopped and goes on later.
+code: crates/eomara-core/src/models.rs (pull, stop, switch, free, delete)
+with: person, web, models, ollama, db
+person > web: Downloads a model
+web > models: `POST /api/models/pulls`
+models > models: Administrator? At most 3 at once
+models > ollama: Pull
+loop until it is complete
+ollama >> models: How much is there
+web > models: `GET /api/models/local`
+models >> web: “3.1 of 5.2 GB”
+end
+models > db: Tell the person
+alt switch off
+web > models: `PUT /api/models/switch`
+models > ollama: Unload it, if nothing uses it
+else free the memory
+web > models: `POST /api/models/free`
+models > ollama: Unload, if the lane is free
+else delete
+web > models: `DELETE /api/models/local/{name}`
+models > ollama: Delete it
+end
+
+== provider-key | Add a key for a cloud | web, desktop, cli
+what: A key alone moves nothing: a chat goes to a cloud only when a model named `provider/model` is chosen.
+code: crates/eomara-core/src/data.rs (provider_put), llm.rs (set_provider); crates/eomara-daemon/src/main.rs (Key)
+with: owner, web, data, seal, cloud, db
+owner > web: Enters a key
+web > data: `PUT /api/providers/{name}`
+data > data: Administrator, and password in the last 10 minutes?
+data > seal: Seal the key
+data > db: Keep the sealed key
+data > cloud: Which models are there?
+alt the key works
+cloud >> data: List
+data >> web: Works, with the number of models
+else it does not
+cloud >> data: Refused
+data >> web: Saved, but it was not accepted
+end
+note: The key is never sent to a page again.
+
+== model-choose | Choose a model and its effort | web, phone, desktop, cli, tui, vscode
+what: The choice of one message counts first, then the setting for the kind of work, then the general one.
+code: crates/eomara-core/src/llm.rs (pick), models.rs (for_work), effort.rs (chosen); packages/ui/src/features/ModelMenu.tsx
+with: person, web, data, llm, db
+person > web: Opens the list
+web > data: `GET /api/models`
+data > llm: Models of Ollama, and of each cloud with a key
+data >> web: Models, what they can do, and their levels of effort
+person > web: Model and effort for this chat, or in Settings for each kind of work
+web > data: `PUT /api/settings`
+data > db: Save it
+person > web: Sends a question
+web > llm: Model and effort of the question, if chosen
+llm > db: Otherwise: the setting for this work, then the general one
+llm > llm: Use the nearest level that this model has
+
+== make-picture | Make pictures | web, phone, desktop
+what: A picture engine on this computer starts for the job and ends with it. The chat model leaves the memory for that time.
+code: crates/eomara-core/src/media.rs (images, remix, make); packages/ui/src/features/Create.tsx
+with: person, web, media, llm, model, sd
+person > web: Describes 1 to 6 pictures, or gives a photo to change
+web > media: `POST /api/images/generations`
+media >> web: A stream of lines: “waiting”
+media > llm: Take the lane
+opt examples of a style, or a remix
+media > model: Describe the style, or plan the pictures
+model >> media: Words
+end
+media > llm: Unload the chat model
+media > sd: Start it, on this computer only
+loop for each picture
+media > sd: Prompt
+sd >> media: Progress
+media >> web: Percent
+sd >> media: Picture
+media >> web: Picture
+end
+media > sd: End it
+web > web: Save the pictures into the chat, as with a photo
+note: Pages with much text, such as notes, are written by the chat model and drawn by the page, because picture models cannot spell.
+
+== make-clip | Make a GIF or a video | web, phone, desktop
+what: The same way as a picture, with a video model. A GIF is made from the frames in Rust.
+code: crates/eomara-core/src/media.rs (gifs, videos), gifs.rs
+with: person, web, media, sd, db
+person > web: Describes the clip
+web > media: `POST /api/gifs/generations` or `/videos/…`
+media > media: Is the video model installed? Take the lane
+media > sd: Make the frames
+sd >> media: Clip
+alt GIF
+media > media: Choose colours and write the GIF
+media >> web: GIF
+else video
+media > db: Keep it
+media >> web: Its address
+end
+
+== carousel | Make a carousel | web, phone, desktop
+what: The model or a public list of topics gives the words. The page draws the slides itself.
+code: crates/eomara-core/src/carousel.rs (draft, write); packages/ui/src/features/Create.tsx
+with: person, web, carousel, model, internet
+person > web: A brief, or “current topics”, and 2 to 6 slides
+web > carousel: `POST /api/carousel`
+alt a brief
+carousel > model: Pages as JSON
+model >> carousel: Pages
+carousel > carousel: Exactly so many, with title and lines? Else ask once more
+else current topics
+carousel > internet: Public list of topics
+internet >> carousel: Topics
+end
+carousel >> web: Words of the slides
+web >> person: Slides to change and download
+
+== buffer-post | Post pictures through Buffer | web, phone, desktop
+what: The person signs in at Buffer, picks the channel, and presses the button. No model and no agent can reach this.
+code: crates/eomara-core/src/buffer.rs (connect, complete, access, publish); packages/ui/src/features/Post.tsx
+with: person, web, buffer, idp, bufferapp, seal
+person > web: Connect Buffer
+web > buffer: `POST /api/buffer/connect`
+buffer >> web: Address with state and challenge
+person > idp: Signs in at Buffer and agrees
+idp >> web: Code
+web > buffer: `POST /api/buffer/complete`
+buffer > seal: Keep the grant, sealed
+person > web: Channel, words and pictures. Presses Post
+web > buffer: `POST /api/buffer/posts`
+buffer > buffer: Is Buffer on? Renew the token if it is about to end
+loop for each picture
+buffer > bufferapp: Ask for a place, then upload
+end
+buffer > bufferapp: Are the pictures ready?
+buffer > bufferapp: Create the post or the draft
+buffer >> web: Done
+
+== job-search | Search for a job | web, phone, desktop
+what: Postings come from Reed with the key of the person, or from a list they import. Plain rules score them, no model.
+code: crates/eomara-core/src/jobs.rs (search_now, reject, score, clock, report)
+with: person, web, jobs, reed, db, mail
+person > web: Titles, places, pay, words, CV and time
+web > jobs: `PUT /api/jobs/settings`, `/cv` and `/reed-key`
+jobs > db: Save them, the key sealed
+alt search now
+person > web: Search
+web > jobs: `POST /api/jobs/runs`
+else at the chosen time
+jobs > jobs: The clock looks once a minute
+end
+jobs > reed: Search
+reed >> jobs: Postings
+jobs > db: Keep new ones
+jobs > jobs: Leave out what does not fit, and count why
+jobs > jobs: Score the rest, with a reason for each point
+jobs > db: Save the result
+opt there are new good ones
+jobs > mail: A digest, if that is on
+jobs > db: Tell the person
+end
+person > web: Saves, applies or hides a posting; downloads the report
+
+== mail-inbox | Mail of the app | web, phone, desktop
+what: What the app writes is kept in an inbox. With a mail server it is sent too.
+code: crates/eomara-core/src/mail.rs (post, send, test)
+with: person, web, mail, db, smtp
+person > web: Send a test mail
+web > mail: `POST /api/inbox/test`
+mail > mail: Not too many in a short time
+mail > db: Keep it in the inbox
+opt a mail server is set up
+mail > smtp: Send it to the address of the person
+end
+mail >> web: Sent, or only kept here
+person > web: Opens the inbox
+web > mail: `GET /api/inbox`
+mail >> web: Mails
+
+== data-export | Export and import | web, phone, desktop, cli
+what: One file holds everything of the person. Chats of the earlier app and of an export come back the same way.
+code: crates/eomara-core/src/data.rs (export), import.rs, import_first.rs
+with: person, web, data, db, folder
+alt export
+person > web: Export
+web > data: `GET /api/export`
+data > db: Every table, only rows of this person
+data >> web: JSON file, without passwords and keys
+else import an export
+person > web: Chooses the file
+web > data: `POST /api/import/chats`
+data > db: Add chats that are not there yet, all or none
+data >> web: How many were new, there already, or empty
+else import from the first app
+person > web: Database file and folder with pictures
+web > data: `POST /api/import/first-app`, first only to count
+data > folder: Read it, without changing it
+data >> web: What would come over
+person > web: Import
+web > data: The same, with `apply`
+data > db: Chats with branches, pictures and documents
+end
+
+== settings | Change settings | web, phone, desktop
+what: The engine checks each setting. Those of the desktop app can be changed only at this computer.
+code: crates/eomara-core/src/prefs.rs, data.rs (settings_put); packages/ui/src/features/Settings.tsx
+with: person, web, data, db, desktop
+person > web: Changes a setting
+web > data: `PUT /api/settings` with this part only
+data > data: Is the name known, and the value allowed?
+data > db: Join it with the others
+data >> web: All settings
+opt shortcut, icon in the menu bar, start at login, downloads
+web > data: `PUT /api/host/desktop`
+data > data: The owner, at this computer?
+data > desktop: `desktop.json`
+desktop > desktop: Notices the change within 2 seconds
+end
+
+== usage | See what was used | web, phone, desktop, cli
+what: Tokens and time of chats and agents are counted per day and model.
+code: crates/eomara-core/src/prefs.rs (report), data.rs (usage)
+with: person, web, data, db
+person > web: Opens Usage
+web > data: `GET /api/usage/report`
+data > db: Add up replies and runs of this person
+db >> data: Numbers for each day and model
+data >> web: Report
+web >> person: Charts, and what shorter output saved

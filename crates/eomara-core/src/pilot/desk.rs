@@ -1,0 +1,665 @@
+//! The computer as Pilot sees it: windows as lists of named elements, never as a picture. This side only looks and acts.
+//! What is allowed is decided in `rules.rs`.
+use std::{
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+use xa11y::{App, AppExt, CaptureOptions, Element, Error, Key, Role, ScrollDelta, Toggled};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Node {
+    /// `button`, `text field` and so on.
+    pub role: String,
+    pub name: String,
+    /// What the app says about it besides the name. A button “C” can be “Clear display”.
+    pub hint: String,
+    pub value: String,
+    pub enabled: bool,
+    pub password: bool,
+    pub focused: bool,
+    pub checked: Option<bool>,
+    /// Whether it belongs to a question of the app, where “OK” can mean anything.
+    pub dialog: bool,
+}
+impl Node {
+    pub fn writes(&self) -> bool {
+        matches!(
+            self.role.as_str(),
+            "text field" | "text area" | "combo box" | "spin button"
+        )
+    }
+    pub fn long(&self) -> bool {
+        self.role == "text area"
+    }
+    /// Text to read, with nothing to press.
+    pub fn reads(&self) -> bool {
+        matches!(self.role.as_str(), "text" | "heading" | "status")
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct Seen {
+    pub app: String,
+    pub pid: u32,
+    pub window: String,
+    pub nodes: Vec<Node>,
+    /// There was more than could be read.
+    pub cut: bool,
+}
+/// A key with the keys that are held, such as `cmd+shift+z`. `cmd` is the control key outside macOS.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Combo {
+    pub key: String,
+    pub cmd: bool,
+    pub shift: bool,
+}
+pub type Did<T> = Result<T, String>;
+
+pub trait Desk: Send + Sync {
+    /// Why the system does not let us, if it does not.
+    fn ready(&self) -> Did<()>;
+    /// The window in front, or the front window of an app. Later calls name its elements by their place in the list.
+    fn look(&self, pid: Option<u32>) -> Did<Seen>;
+    /// The full name of an app that is installed or runs.
+    fn find(&self, name: &str) -> Option<String>;
+    /// Names that are near, for a person who said it a little differently. Without any, a part of what there is.
+    fn like(&self, name: &str) -> Vec<String>;
+    fn open(&self, name: &str) -> Did<u32>;
+    /// Brings an app to the front, and fails when another one stays there.
+    fn front(&self, pid: u32) -> Did<()>;
+    fn press(&self, at: usize) -> Did<()>;
+    fn write(&self, at: usize, text: &str, replace: bool) -> Did<()>;
+    fn key(&self, k: &Combo) -> Did<()>;
+    fn scroll(&self, at: Option<usize>, down: bool) -> Did<()>;
+}
+
+/// The name without case, ending and signs, to compare what somebody said with what is installed.
+pub fn plain(name: &str) -> String {
+    let n = name.trim().to_lowercase();
+    let n = n
+        .strip_suffix(".app")
+        .or(n.strip_suffix(".exe"))
+        .unwrap_or(&n);
+    n.chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ')
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+pub fn near_names(name: &str, all: impl IntoIterator<Item = String>) -> Vec<String> {
+    let want = plain(name);
+    let mut all: Vec<String> = all
+        .into_iter()
+        .filter(|a| super::rules::closed(a, "").is_none())
+        .collect();
+    all.sort();
+    all.dedup();
+    let near = |a: &&String| {
+        let a = plain(a);
+        a.contains(&want) || want.split(' ').any(|w| w.len() > 3 && a.contains(w))
+    };
+    let l: Vec<String> = all.iter().filter(near).take(5).cloned().collect();
+    if l.is_empty() {
+        all.truncate(60);
+        return all;
+    }
+    l
+}
+
+/// This computer, through the interface that screen readers use.
+#[derive(Default)]
+pub struct Real {
+    last: Mutex<Vec<Element>>,
+}
+const NONE: &str = "No window of an app is in front. Open the app that you need with open_app.";
+const WAIT: Duration = Duration::from_secs(2);
+
+fn told(e: Error) -> String {
+    match e {
+        Error::SelectorNotMatched { .. } => NONE.into(),
+        Error::PermissionDenied { .. } if cfg!(target_os = "macos") => "macOS does not allow it yet. Open System Settings, Privacy & Security, Accessibility, and switch on the app that runs Eomara AI: the desktop app, or the terminal where you started it. Then start Eomara AI again.".into(),
+        Error::PermissionDenied { instructions } => instructions,
+        Error::AccessibilityNotEnabled { app, .. } => format!("{app} shows nothing to assistive technology, so it cannot be used this way."),
+        Error::ElementStale { .. } => "It is not there any more.".into(),
+        Error::ActionNotSupported { .. } => "This element cannot do that.".into(),
+        Error::Timeout { .. } => "The app did not answer in time.".into(),
+        other => crate::guard::clip(&other.to_string(), 300),
+    }
+}
+fn role(r: Role) -> &'static str {
+    match r {
+        Role::Button => "button",
+        Role::CheckBox => "checkbox",
+        Role::RadioButton => "radio button",
+        Role::TextField => "text field",
+        Role::TextArea => "text area",
+        Role::StaticText => "text",
+        Role::Heading => "heading",
+        Role::Status | Role::Alert => "status",
+        Role::ComboBox => "combo box",
+        Role::ListItem => "list item",
+        Role::MenuItem => "menu item",
+        Role::Tab => "tab",
+        Role::TableRow => "row",
+        Role::TableCell => "cell",
+        Role::Slider => "slider",
+        Role::Link => "link",
+        Role::TreeItem => "tree item",
+        Role::Switch => "switch",
+        Role::SpinButton => "spin button",
+        _ => "",
+    }
+}
+fn one_line(t: &str, most: usize) -> String {
+    let t: String = xa11y::strip_bidi(t)
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() > most {
+        format!("{}…", t.chars().take(most).collect::<String>())
+    } else {
+        t
+    }
+}
+fn windows(app: &App) -> Did<Vec<Element>> {
+    let mut l: Vec<Element> = app.windows().map_err(told)?;
+    // GTK shows a question as an alert, which counts as no window here. An app can begin with one.
+    if (cfg!(target_os = "linux") || l.is_empty())
+        && let Ok(all) = app.children()
+    {
+        l.extend(all.into_iter().filter(|e| e.role == Role::Alert));
+    }
+    l.retain(|w| w.states.minimized != Some(true));
+    let asks = |w: &Element| matches!(w.role, Role::Dialog | Role::Alert);
+    // The one that is in use comes first. An open question of the app belongs to what a person sees.
+    l.sort_by_key(|w| (!w.states.active, !asks(w)));
+    let first = l.first().map(|w| w.role);
+    let mut n = 0;
+    l.retain(|w| {
+        n += 1;
+        n == 1 || (asks(w) && first == Some(Role::Window))
+    });
+    Ok(l)
+}
+impl Real {
+    fn at(&self, i: usize) -> Did<Element> {
+        self.last
+            .lock()
+            .unwrap()
+            .get(i)
+            .cloned()
+            .ok_or_else(|| "There is no such element.".into())
+    }
+}
+impl Desk for Real {
+    fn ready(&self) -> Did<()> {
+        App::list().map(|_| ()).map_err(told)
+    }
+    fn look(&self, pid: Option<u32>) -> Did<Seen> {
+        let app = match pid {
+            Some(p) => App::by_pid(p, WAIT),
+            None => App::foreground(WAIT),
+        }
+        .map_err(told)?;
+        let mut out = Seen {
+            app: one_line(&app.name, 80),
+            pid: app.pid.or(pid).unwrap_or(0),
+            ..Default::default()
+        };
+        let mut kept = vec![];
+        for (i, w) in windows(&app)?.iter().enumerate() {
+            if i == 0 {
+                out.window = one_line(w.name.as_deref().unwrap_or(""), 160);
+            }
+            let o = CaptureOptions::new()
+                .max_nodes(2500)
+                .max_depth(60)
+                .timeout(Duration::from_secs(5));
+            let c = w
+                .capture(&o)
+                .map_err(|e| crate::guard::clip(&e.to_string(), 300))?;
+            let mut dialog = vec![false; c.nodes.len()];
+            for n in &c.nodes {
+                let e = &n.element;
+                let in_dialog = n
+                    .parent
+                    .and_then(|p| dialog.get(p).copied())
+                    .unwrap_or(false)
+                    || matches!(e.role, Role::Dialog | Role::Alert)
+                    || e.states.modal;
+                if let Some(slot) = dialog.get_mut(n.index) {
+                    *slot = in_dialog;
+                }
+                out.cut |= n.children_truncated;
+                let r = role(e.role);
+                if r.is_empty() || !e.states.visible {
+                    continue;
+                }
+                let value = if e.states.password {
+                    ""
+                } else {
+                    e.value.as_deref().unwrap_or("")
+                };
+                let mut said = [&e.name, &e.description, &e.placeholder]
+                    .into_iter()
+                    .flatten()
+                    .map(|n| one_line(n, 120))
+                    .filter(|n| !n.is_empty());
+                let mut name = said.next().unwrap_or_default();
+                let hint = said.find(|h| *h != name).unwrap_or_default();
+                let mut value = one_line(value, 200);
+                if matches!(r, "text" | "heading" | "status") {
+                    // Some systems keep what is written there as the name, and others as the value.
+                    if name.is_empty() {
+                        name = std::mem::take(&mut value);
+                    }
+                    if name.is_empty() {
+                        continue;
+                    }
+                }
+                out.nodes.push(Node {
+                    role: r.into(),
+                    name,
+                    hint,
+                    value,
+                    enabled: e.states.enabled,
+                    password: e.states.password,
+                    focused: e.states.focused,
+                    checked: e.states.checked.map(|t| t == Toggled::On),
+                    dialog: in_dialog,
+                });
+                kept.push(e.clone());
+            }
+        }
+        *self.last.lock().unwrap() = kept;
+        Ok(out)
+    }
+    fn find(&self, name: &str) -> Option<String> {
+        let want = plain(name);
+        let runs = || {
+            App::list()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|a| a.name.clone())
+        };
+        if want.is_empty() {
+            return None;
+        }
+        installed()
+            .into_iter()
+            .map(|a| a.0)
+            .find(|n| plain(n) == want)
+            .or_else(|| runs().find(|n| plain(n) == want))
+    }
+    fn like(&self, name: &str) -> Vec<String> {
+        near_names(name, installed().into_iter().map(|a| a.0))
+    }
+    fn open(&self, name: &str) -> Did<u32> {
+        let want = plain(name);
+        let named = |a: &App| plain(&a.name) == want;
+        let runs = App::list().map_err(told)?;
+        // An app can go on without a window. Starting it again then opens one.
+        if let Some(a) = runs.iter().find(|a| named(a))
+            && let Some(pid) = a.pid
+            && windows(a).is_ok_and(|w| !w.is_empty())
+        {
+            return self.front(pid).map(|()| pid);
+        }
+        let before: Vec<u32> = runs.iter().filter_map(|a| a.pid).collect();
+        let (_, at) = installed()
+            .into_iter()
+            .find(|a| plain(&a.0) == want)
+            .ok_or("There is no app with this name.")?;
+        start(&at)?;
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_secs(12) {
+            std::thread::sleep(Duration::from_millis(300));
+            let now = App::list().map_err(told)?;
+            // Its own name can differ from the name of its file, so a new app in front counts too.
+            let found = now.iter().find(|a| named(a)).or_else(|| {
+                now.iter()
+                    .find(|a| a.is_foreground() && a.pid.is_some_and(|p| !before.contains(&p)))
+            });
+            if let Some(a) = found
+                && let Some(pid) = a.pid
+                && windows(a).is_ok_and(|w| !w.is_empty())
+            {
+                return self.front(pid).map(|()| pid);
+            }
+        }
+        Err("The app was started, but no window of it appeared.".into())
+    }
+    fn front(&self, pid: u32) -> Did<()> {
+        let is = || App::foreground(Duration::ZERO).is_ok_and(|a| a.pid == Some(pid));
+        if is() {
+            return Ok(());
+        }
+        let app = App::by_pid(pid, WAIT).map_err(told)?;
+        let w = windows(&app)?;
+        w.first()
+            .ok_or("The app has no open window.")?
+            .activate()
+            .map_err(told)?;
+        let begun = Instant::now();
+        while begun.elapsed() < WAIT {
+            if is() {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Err("Another app stayed in front. Maybe a menu or a question is open there, which the person has to close.".into())
+    }
+    fn press(&self, at: usize) -> Did<()> {
+        let e = self.at(at)?;
+        // GTK apps answer nobody while a dialog is open that was opened over the bus of assistive technology, so there a
+        // press is a click in the middle of the element. Under Wayland nobody knows where that is.
+        if cfg!(target_os = "linux")
+            && std::env::var_os("WAYLAND_DISPLAY").is_none()
+            && e.bounds.is_some()
+            && xa11y::input_sim().is_ok_and(|i| i.mouse().click(&e).is_ok())
+        {
+            return Ok(());
+        }
+        let first = match e.role {
+            Role::ListItem | Role::TreeItem | Role::Tab | Role::RadioButton | Role::TableRow => {
+                e.select()
+            }
+            Role::TextField | Role::TextArea => e.focus(),
+            _ => e.press(),
+        };
+        match first {
+            Err(Error::ActionNotSupported { .. }) => match e.role {
+                Role::CheckBox | Role::Switch => e.toggle(),
+                Role::ComboBox => e.expand(),
+                _ => e.press(),
+            }
+            .map_err(told),
+            r => r.map_err(told),
+        }
+    }
+    fn write(&self, at: usize, text: &str, replace: bool) -> Did<()> {
+        let e = self.at(at)?;
+        if replace || e.value.as_deref().unwrap_or("").is_empty() {
+            match e.set_value(text) {
+                Err(Error::ActionNotSupported { .. } | Error::TextValueNotSupported) => {}
+                r => return r.map_err(told),
+            }
+        }
+        // From here on the text is typed. A new line would be the Enter key, which sends a message in many apps.
+        if text.contains(['\n', '\t']) {
+            return Err(if replace || e.value.as_deref().unwrap_or("").is_empty() {
+                "This field takes no text with several lines."
+            } else {
+                "Several lines cannot be added to a text that is there already. Add them one by one, or write the whole text with replace."
+            }
+            .into());
+        }
+        e.focus().map_err(told)?;
+        if replace {
+            // What is selected is what the next text takes the place of.
+            self.key(&Combo {
+                key: "a".into(),
+                cmd: true,
+                shift: false,
+            })?;
+        }
+        match e.type_text(text) {
+            Err(Error::ActionNotSupported { .. } | Error::TextValueNotSupported) => {
+                xa11y::input_sim()
+                    .and_then(|i| i.keyboard().type_text(text))
+                    .map_err(told)
+            }
+            r => r.map_err(told),
+        }
+    }
+    fn key(&self, k: &Combo) -> Did<()> {
+        let key = match k.key.as_str() {
+            "enter" => Key::Enter,
+            "escape" => Key::Escape,
+            "tab" => Key::Tab,
+            "backspace" => Key::Backspace,
+            "delete" => Key::Delete,
+            "up" => Key::ArrowUp,
+            "down" => Key::ArrowDown,
+            "left" => Key::ArrowLeft,
+            "right" => Key::ArrowRight,
+            "home" => Key::Home,
+            "end" => Key::End,
+            "page up" => Key::PageUp,
+            "page down" => Key::PageDown,
+            one => match one.chars().next() {
+                Some(c) if one.len() == 1 => Key::Char(c),
+                _ => return Err("There is no such key.".into()),
+            },
+        };
+        let mut held = vec![];
+        if k.cmd {
+            held.push(if cfg!(target_os = "macos") {
+                Key::Meta
+            } else {
+                Key::Ctrl
+            });
+        }
+        if k.shift {
+            held.push(Key::Shift);
+        }
+        xa11y::input_sim()
+            .and_then(|i| i.keyboard().chord(key, &held))
+            .map_err(told)
+    }
+    fn scroll(&self, at: Option<usize>, down: bool) -> Did<()> {
+        let sim = xa11y::input_sim().map_err(told)?;
+        let list = self.last.lock().unwrap().clone();
+        let e = match at {
+            Some(i) => list.get(i),
+            // Without a place, the middle of what can be seen is what a person would scroll.
+            None => list
+                .iter()
+                .filter(|e| e.bounds.is_some())
+                .nth(list.iter().filter(|e| e.bounds.is_some()).count() / 2),
+        }
+        .ok_or("There is nothing to scroll.")?;
+        let lines = if down { 8 } else { -8 };
+        sim.mouse()
+            .scroll(e, ScrollDelta::vertical(lines))
+            .map_err(told)
+    }
+}
+
+// ---- the apps of this computer ----
+/// The name of each installed app, and what starts it.
+#[cfg(target_os = "macos")]
+fn installed() -> Vec<(String, PathBuf)> {
+    let mut out = vec![];
+    let mut dirs = vec![
+        PathBuf::from("/Applications"),
+        "/System/Applications".into(),
+        crate::app::home().join("Applications"),
+    ];
+    let mut depth = 0;
+    while depth < 2 {
+        let mut next = vec![];
+        for d in dirs {
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.extension().is_some_and(|x| x == "app") {
+                    let name = p.file_stem().unwrap_or_default().to_string_lossy();
+                    out.push((name.into_owned(), p));
+                } else if e.file_type().is_ok_and(|t| t.is_dir()) {
+                    next.push(p);
+                }
+            }
+        }
+        dirs = next;
+        depth += 1;
+    }
+    out.push((
+        "Finder".into(),
+        "/System/Library/CoreServices/Finder.app".into(),
+    ));
+    out
+}
+#[cfg(target_os = "macos")]
+fn start(at: &std::path::Path) -> Did<()> {
+    run(Command::new("/usr/bin/open").arg(at))
+}
+#[cfg(windows)]
+fn installed() -> Vec<(String, PathBuf)> {
+    ["ProgramData", "APPDATA"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|d| PathBuf::from(d).join("Microsoft/Windows/Start Menu/Programs"))
+        .flat_map(|d| ignore::WalkBuilder::new(d).max_depth(Some(4)).build())
+        .flatten()
+        .map(|e| e.into_path())
+        .filter(|p| p.extension().is_some_and(|x| x == "lnk"))
+        .map(|p| {
+            let name = p.file_stem().unwrap_or_default().to_string_lossy();
+            (name.into_owned(), p)
+        })
+        .collect()
+}
+#[cfg(windows)]
+fn start(at: &std::path::Path) -> Did<()> {
+    // The explorer opens a link of the start menu as a click on it does. It always ends with 1, so its answer says nothing.
+    Command::new("explorer.exe")
+        .arg(at)
+        .stdin(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| "The app could not be started.".into())
+}
+#[cfg(not(any(target_os = "macos", windows)))]
+fn installed() -> Vec<(String, PathBuf)> {
+    let dirs = [
+        PathBuf::from("/usr/share/applications"),
+        "/usr/local/share/applications".into(),
+        "/var/lib/flatpak/exports/share/applications".into(),
+        crate::app::home().join(".local/share/applications"),
+    ];
+    let mut out = vec![];
+    for e in dirs
+        .iter()
+        .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
+    {
+        let p = e.path();
+        if p.extension().is_none_or(|x| x != "desktop") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&p).unwrap_or_default();
+        let main = text.split("\n[").next().unwrap_or("");
+        let line = |k: &str| {
+            main.lines()
+                .find_map(|l| l.strip_prefix(k))
+                .map(|v| v.trim().to_string())
+        };
+        // An app that runs in a terminal is a terminal.
+        if line("NoDisplay=").as_deref() == Some("true")
+            || line("Terminal=").as_deref() == Some("true")
+        {
+            continue;
+        }
+        if let Some(n) = line("Name=") {
+            out.push((n, p));
+        }
+    }
+    out
+}
+#[cfg(not(any(target_os = "macos", windows)))]
+fn start(at: &std::path::Path) -> Did<()> {
+    let text = std::fs::read_to_string(at).unwrap_or_default();
+    let line = text
+        .split("\n[")
+        .next()
+        .and_then(|m| m.lines().find_map(|l| l.strip_prefix("Exec=")))
+        .unwrap_or("");
+    let words = command_words(line);
+    let (program, args) = words
+        .split_first()
+        .ok_or("The app says no way to start it.")?;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "The app could not be started.")?;
+    // Somebody has to wait for its end, or it stays in the list of processes.
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+/// The words of an `Exec` line. No shell reads it, and `%U` and the like stand for files that nobody gave.
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
+fn command_words(line: &str) -> Vec<String> {
+    let (mut out, mut word, mut quoted, mut begun) = (vec![], String::new(), false, false);
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                begun = true;
+            }
+            '\\' if quoted => word.extend(chars.next()),
+            '%' if !quoted => {
+                if chars.next() == Some('%') {
+                    word.push('%');
+                }
+            }
+            c if c.is_whitespace() && !quoted => {
+                if begun || !word.is_empty() {
+                    out.push(std::mem::take(&mut word));
+                }
+                begun = false;
+            }
+            c => word.push(c),
+        }
+    }
+    if begun || !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+#[cfg(target_os = "macos")]
+fn run(c: &mut Command) -> Did<()> {
+    let ok = c
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if ok {
+        Ok(())
+    } else {
+        Err("The app could not be started.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_start_entry_is_read_without_a_shell() {
+        let w = |l: &str| command_words(l);
+        assert_eq!(w("mousepad %U"), ["mousepad"]);
+        assert_eq!(
+            w(r#""/opt/My App/run" --title="a b" ; rm -rf x"#),
+            ["/opt/My App/run", "--title=a b", ";", "rm", "-rf", "x"]
+        );
+        assert_eq!(w(r#"sh -c "echo \"100%\"""#), ["sh", "-c", "echo \"100%\""]);
+        assert!(w("").is_empty());
+    }
+    #[test]
+    fn names_are_compared_as_people_say_them() {
+        assert_eq!(plain("TextEdit.app"), plain("textedit"));
+        let all = || ["Terminal", "Mail", "Google Chrome"].map(String::from);
+        assert_eq!(near_names("chrome browser", all()), ["Google Chrome"]);
+        assert_eq!(
+            near_names("xyz", all()),
+            ["Google Chrome", "Mail"],
+            "never a closed one"
+        );
+    }
+}

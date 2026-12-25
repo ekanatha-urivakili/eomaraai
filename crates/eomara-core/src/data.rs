@@ -45,7 +45,7 @@ pub fn named(v: &str, most: usize, what: &str) -> R<String> {
 // ---- chats ----
 pub async fn convs(State(app): State<S>, u: User, q: Q) -> J {
     let archived = q.get("archived").is_some_and(|v| v == "true" || v == "1");
-    let mut list = app.db.rows("SELECT id,user_id,title,archived AS \"archived!b\",id AS active_branch_id,project_id AS \"project_id!o\",created_at,updated_at,pinned_at FROM conversations
+    let mut list = app.db.rows("SELECT id,user_id,title,archived AS \"archived!b\",id AS active_branch_id,project_id AS \"project_id!o\",knowledge_id AS \"knowledge_id!o\",created_at,updated_at,pinned_at FROM conversations
         WHERE user_id=?1 AND archived=?2 ORDER BY pinned_at IS NULL, pinned_at DESC, updated_at DESC LIMIT ?3 OFFSET ?4", (&u.id, archived, num(&q, "limit", 200, 500), num(&q, "offset", 0, 1 << 40)))?;
     for c in &mut list {
         c["generating"] = json!(app.gens.of_conv(&s(&c["id"])).is_some());
@@ -63,6 +63,13 @@ fn own_project(app: &S, user: &str, id: &str) -> R<()> {
         Err(gone("project"))
     }
 }
+/// The collection that a request names, if it belongs to this person.
+fn own_collection(app: &S, user: &str, b: &Body) -> R<Option<String>> {
+    match b.0["knowledge_id"].as_str().filter(|k| !k.is_empty()) {
+        Some(k) => Ok(Some(crate::knowledge::open(app, user, k, None)?.id)),
+        None => Ok(None),
+    }
+}
 pub async fn conv_new(State(app): State<S>, u: User, b: Body) -> R<Response> {
     let title = if b.str("title").trim().is_empty() {
         "New chat".into()
@@ -73,8 +80,9 @@ pub async fn conv_new(State(app): State<S>, u: User, b: Body) -> R<Response> {
     if let Some(p) = project {
         own_project(&app, &u.id, p)?;
     }
+    let known = own_collection(&app, &u.id, &b)?;
     let id = new_id();
-    app.db.exec("INSERT INTO conversations(id,user_id,project_id,title,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?5)", (&id, &u.id, project, title, now()))?;
+    app.db.exec("INSERT INTO conversations(id,user_id,project_id,title,created_at,updated_at,knowledge_id) VALUES(?1,?2,?3,?4,?5,?5,?6)", (&id, &u.id, project, title, now(), known))?;
     Ok(made(
         json!({ "conversation": chat::conv(&app, &u.id, &id)? }),
     ))
@@ -101,6 +109,12 @@ pub async fn conv_patch(State(app): State<S>, u: User, Path(id): Path<String>, b
     if let Some(a) = b.0["archived"].as_bool() {
         app.db
             .exec("UPDATE conversations SET archived=?2 WHERE id=?1", (&id, a))?;
+    }
+    if b.has("knowledge_id") {
+        app.db.exec(
+            "UPDATE conversations SET knowledge_id=?2 WHERE id=?1",
+            (&id, own_collection(&app, &u.id, &b)?),
+        )?;
     }
     if b.has("project_id") {
         let p = b.0["project_id"].as_str().filter(|p| !p.is_empty());
@@ -648,6 +662,11 @@ pub async fn export(State(app): State<S>, u: User) -> R<Response> {
             "SELECT id,project_id,name,kind,media_type,bytes,text,created_at FROM files WHERE user_id=?1",
         ),
         ("memories", "SELECT * FROM memories WHERE user_id=?1"),
+        ("knowledge", "SELECT * FROM knowledge WHERE user_id=?1"),
+        (
+            "knowledge_documents",
+            "SELECT s.*,(SELECT json_group_array(json_object('place',p.place,'heading',p.heading,'text',p.text)) FROM knowledge_pieces p WHERE p.source_id=s.id) AS \"pieces!j\" FROM knowledge_sources s JOIN knowledge k ON k.id=s.knowledge_id WHERE k.user_id=?1",
+        ),
         ("folders", "SELECT * FROM folders WHERE user_id=?1"),
         ("agent_runs", "SELECT * FROM runs WHERE user_id=?1"),
         (
