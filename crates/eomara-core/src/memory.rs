@@ -125,6 +125,43 @@ pub async fn add(State(app): State<S>, u: User, b: Body) -> R<Response> {
     let m = save(&app, &u.id, &b.str("text"), None)?;
     Ok((StatusCode::CREATED, Json(json!({ "memory": m }))).into_response())
 }
+/// Entries from a text, one in each line, such as the list that another assistant gave. What cannot be saved is named with its reason.
+pub async fn import(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
+    let text = b.str("text");
+    let lines = entries(&text);
+    if lines.is_empty() {
+        return Err(bad(
+            "There is nothing to import. Put one entry in each line.",
+        ));
+    }
+    if lines.len() as i64 > MOST {
+        return Err(bad(format!("At most {MOST} entries can be kept.")));
+    }
+    let before = all(&app, &u.id)?.len();
+    let mut skipped = vec![];
+    // The first line is the newest in the list, as in the text.
+    for l in lines.iter().rev() {
+        if let Err(e) = save(&app, &u.id, l, None) {
+            skipped.push(json!({ "text": clip(&redact(l).0, 80), "why": e.msg }));
+        }
+    }
+    let added = all(&app, &u.id)?.len().saturating_sub(before);
+    app.audit(&u.id, "memory.import", None, None, None);
+    Ok(Json(
+        json!({ "added": added, "known": lines.len() - skipped.len() - added, "skipped": skipped }),
+    ))
+}
+/// The lines of a list without their marks. Headings and fences of Markdown are no entries.
+fn entries(text: &str) -> Vec<String> {
+    static MARK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:[-*•–]\s+|\d{1,3}[.)]\s+)?(?:\[[ xX]\]\s+)?(?:[\[(]?\d{4}-\d{2}-\d{2}[\])]?\s*[-–:]?\s*)?").expect("pattern")
+    });
+    text.lines()
+        .filter(|l| !l.trim_start().starts_with('#') && !l.trim_start().starts_with("```"))
+        .map(|l| MARK.replace(l, "").trim().to_string())
+        .filter(|l| !l.is_empty() && *l != "---")
+        .collect()
+}
 pub async fn change(
     State(app): State<S>,
     u: User,

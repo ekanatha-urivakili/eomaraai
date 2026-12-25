@@ -22,6 +22,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../data/schema_4.sql"),
     include_str!("../data/schema_5.sql"),
     include_str!("../data/schema_6.sql"),
+    include_str!("../data/schema_7.sql"),
 ];
 
 /// Whether the pages of a database file fit together. The file is only read.

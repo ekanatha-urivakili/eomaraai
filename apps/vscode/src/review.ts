@@ -1,7 +1,7 @@
 // Shows the findings of a code review as comments beside the code, and as marks in the Problems list.
 import { isAbsolute, relative } from 'node:path';
 import * as vscode from 'vscode';
-import { api, model } from './engine';
+import { api, model, effort } from './engine';
 
 export interface Folder { id: string; path: string; access: 'read' | 'write' }
 interface Finding { id: string; path: string; line: number; end_line: number; severity: string; category: string; title: string; body: string; original: string | null; replacement: string | null; state: string }
@@ -43,7 +43,7 @@ export class Reviews implements vscode.Disposable {
       const folder = await this.folder();
       if (!folder) return;
       await vscode.workspace.saveAll(false);
-      const { id } = await api<Review>('/api/reviews', 'POST', { folder_id: folder.id, mode, base, model: model() });
+      const { id } = await api<Review>('/api/reviews', 'POST', { folder_id: folder.id, mode, base, model: model(), effort: effort() });
       const done = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Eomara AI reads your changes', cancellable: true }, async (_, stop) => {
         stop.onCancellationRequested(() => void api(`/api/reviews/${id}/cancel`, 'POST', {}).catch(() => {}));
         for (;;) {

@@ -1,7 +1,8 @@
 //! The routes, and the checks that every request passes.
 use crate::{
     agents, app::S, auth, buffer, carousel, chat, data, err::ApiError, github, host, import, jobs,
-    mail, mcp, mcp_auth, mcp_found, media, memory, models, passkeys, pdf, review, schedules, work,
+    mail, mcp, mcp_auth, mcp_found, media, memory, models, passkeys, pdf, prefs, review, schedules,
+    work,
 };
 use axum::{
     Router,
@@ -28,6 +29,8 @@ pub fn router(app: S) -> Router {
         .route("/auth/passkeys/{id}", delete(passkeys::remove))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/logout-others", post(auth::logout_others))
+        .route("/auth/sessions", get(auth::sessions))
+        .route("/auth/sessions/{id}", delete(auth::session_end))
         .route("/auth/reauth", post(auth::reauth))
         .route("/auth/change-password", post(auth::change_password))
         .route(
@@ -60,6 +63,7 @@ pub fn router(app: S) -> Router {
                 .post(data::share_new)
                 .delete(data::share_end),
         )
+        .route("/shares", get(data::shares))
         .route("/shared/{token}", get(data::shared))
         .route("/shared/{token}/uploads/{id}", get(data::shared_upload))
         .route(
@@ -104,6 +108,7 @@ pub fn router(app: S) -> Router {
         .route("/notifications/{id}", delete(data::note_delete))
         .route("/logs", get(data::logs))
         .route("/usage", get(data::usage))
+        .route("/usage/report", get(prefs::report))
         .route("/health", get(data::health))
         .route("/observability", get(data::health))
         .route(
@@ -150,6 +155,10 @@ pub fn router(app: S) -> Router {
         .route("/workspace/file", get(host::file).put(host::save))
         .route("/host", get(host::info))
         .route("/host/extension", post(host::install_extension))
+        .route(
+            "/host/desktop",
+            get(prefs::desktop_get).put(prefs::desktop_put),
+        )
         .route("/host/cli", post(host::install_cli))
         .route("/host/pick-folder", post(host::pick))
         .route("/host/command", post(host::command))
@@ -162,6 +171,7 @@ pub fn router(app: S) -> Router {
             "/memories",
             get(memory::list).post(memory::add).delete(memory::clear),
         )
+        .route("/memories/import", post(memory::import))
         .route(
             "/memories/{id}",
             patch(memory::change).delete(memory::remove),

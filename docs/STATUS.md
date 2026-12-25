@@ -55,7 +55,7 @@ EOMARA_SMTP_URL=smtps://user:password@smtp.example.com
 EOMARA_MAIL_FROM=Eomara AI <you@example.com>
 ```
 
-**Desktop app:** `sh apps/desktop/build.sh` builds it, and this opens it. It uses the engine that runs, or starts its own. Control, Option and E show and hide its window from anywhere. For other keys, write for example `Cmd+Shift+E`, or `off`, into `~/.local/share/eomara/desktop.shortcut`.
+**Desktop app:** `sh apps/desktop/build.sh` builds it, and this opens it. It uses the engine that runs, or starts its own. Control, Option and E show and hide its window from anywhere. Settings, Desktop app has other keys, the start at login, the icon in the menu bar and where downloads go. The app takes a change within a few seconds.
 
 ```bash
 open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"
@@ -66,12 +66,26 @@ open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"
 **A new release:** raise the version in `Cargo.toml` (also in the `eomara-core` line of `crates/eomara-daemon/Cargo.toml`), and in `apps/desktop` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`. When that is on `main`, push a tag with the same number. The workflow `installers.yml` builds and tries both installers again and publishes them. It refuses a tag that does not name the version of the app or is not on `main`, and never replaces a file of a published release.
 
 ```bash
-git fetch origin && git tag -m "Eomara AI 1.0.2" 1.0.2 origin/main && git push origin 1.0.2
+git fetch origin && git tag -m "Eomara AI 1.1.0" 1.1.0 origin/main && git push origin 1.1.0
 ```
 
 Neither installer is signed by a known publisher, because that needs paid accounts. So macOS and Windows warn before the first start. On a Mac, open System Settings, Privacy & Security, and press Open Anyway. On Windows, press More info, then Run anyway. Do this only with a file of a release of this repository or one that you built.
 
 **Data on Windows** is in `%LOCALAPPDATA%\EomaraAI\data`.
+
+**Effort:** in the menu beside the message box, choose Low, Medium, High, Extra or Max. A model shows only the levels that it has. More, Settings, Models and effort has the default, and one for each kind of work. In the terminal, this sets the default for all apps:
+
+```bash
+./target/release/eomara effort high
+```
+
+**A large task:** tick “Plan, work, check” in Agents. One agent plans, one works, and one checks the changes.
+
+```bash
+./target/release/eomara ask --agent engineer --mode auto --workflow "Add discounts to the invoices, with tests"
+```
+
+**Settings:** press your name at the foot of the sidebar, or More, Settings on a phone. “Find a setting” searches all of them.
 
 **Agents like in other coding tools:** in Agents, choose Ask first, Accept edits or Plan first. A task can work in a separate git copy, and you take its changes when they are good. More, Project shows changes, commits, files and a terminal. More, Planned tasks starts an agent at a time of day while the app runs.
 
@@ -170,6 +184,11 @@ bash scripts/engines.sh
 | Diagrams (Mermaid, draw.io), and changing them in the chat | Automated, browser |
 | Architecture documents with preview, .md and PDF | Automated, browser, real `qwen3.5:4b`: about five minutes for one document |
 | Memory: facts, earlier chats, switches | Automated, browser, real `qwen3.5:4b` |
+| Effort for chats, agents, reviews, planned tasks and each kind of work, in every app | Automated, browser, VS Code, real `qwen3.5:4b` at Low (7 seconds) and High (117 seconds). Claude, OpenAI and Gemini only against stand-in servers |
+| Plan, work, check | Automated, browser, VS Code, real `qwen3.5:4b`: one task went through all stages in 37 seconds and was right. In another, at Low, the model repeated itself and was stopped before the check |
+| Settings in parts, usage, signed-in devices, shared chats, quiet hours, breaks, code themes, single keys | Automated, browser at the width of a desktop and of a phone |
+| Blocked websites, memory from a list | Automated, browser |
+| Banners of the system, sound | Automated for when they appear. A real banner was not looked at |
 | Models that are switched off, or taken out of memory | Automated, browser, by command, with a stand-in for Ollama |
 | Passkeys, alone or as the second step | Automated, Chrome with a virtual passkey device. Not with a real Touch ID |
 | Carousel Studio | Browser with a fake model, real `qwen3.5:4b` for a brief. Google Trends and X were not called |
@@ -193,6 +212,7 @@ bash scripts/engines.sh
 | Traces for OpenTelemetry, off by default | Automated and with real runs, with a stand-in collector |
 | Pictures of readable text: checklists, notes, lists | Automated, browser, real `qwen3.5:4b` |
 | Desktop app: starts the engine, loads the app, ends with it | By hand on this Mac. The window itself was not looked at, and its shortcut was not pressed, because both need your permission |
+| Desktop app: start at login, icon in the menu bar, keys, question where to save | Its rules are automated, and it builds. Nobody pressed them in the real window yet |
 | PWA: opens without the engine, keeps no private data | Chrome |
 
 ## What is not built
@@ -200,7 +220,7 @@ bash scripts/engines.sh
 - **Updates of the desktop app by itself, and signed installers:** both need paid accounts for signing. For a newer version, download the installer again.
 - **Set aside until there is an API key:** OpenRouter and other cloud services, cost limits for cloud models, and running on a server without Ollama.
 - **An installer for Linux, for Macs with Intel, and for Windows on ARM.**
-- **From the Claude and Codex apps:** tasks that run in a cloud, control of the screen and other programs, and suggestions while you type in the editor.
+- **From the Claude and Codex apps:** plans and payments, a choice about training (there is no vendor account), tasks that run in a cloud or on another computer, control of the screen and other programs, and suggestions while you type in the editor.
 - **The rest of MCP:** a tool server cannot ask the person a question or use the model of this app. Services that accept only apps that they have approved, such as Vercel, Square and the web server of Figma, cannot be connected and are not in the list. Canva, Zapier and PayPal are not in it either, because their documentation did not give an address that could be confirmed.
 
 - **For GitHub:** GitHub Enterprise, other services such as GitLab, a sign-in in the browser (it needs an app that is registered at GitHub), files of Git LFS, submodules, and issues.
@@ -213,6 +233,8 @@ bash scripts/engines.sh
 
 ## Known limits
 
+- High effort with a small local model can take minutes. In one test `qwen3.5:4b` thought for 117 seconds about a question that it also answered right in 7.
+- A task that stops early, for example because the model repeats itself, has no check. Look at its changes yourself, or undo them.
 - The 4B model on this Mac handles small changes. In one test it explained code wrongly, and in one it claimed a change that had been refused. Read the change and the result, or use a larger model for real work.
 - With 16 GB, `gemma4:12b` makes macOS move other apps out of memory while it works. `gemma4:26b` (16 GB) and `medgemma2:26b` (18 GB) are switched off for that reason and were not tried.
 - An architecture document by a small local model is a draft. In a test it gave a date that did not match its own schedule, and other databases for the tables than in the plan. Read it before you build on it.

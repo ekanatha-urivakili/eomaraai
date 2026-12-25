@@ -7,6 +7,13 @@ import { workspace } from 'vscode';
 const setting = <T>(name: string) => workspace.getConfiguration('eomara').get<T>(name);
 export const port = () => setting<number>('port') || 5310;
 export const model = () => setting<string>('model') || undefined;
+
+/** How much work the model puts into an answer. Without a choice here, the setting of the app counts. */
+export const LEVELS = [
+  ['low', 'Low', 'Short and quick'], ['medium', 'Medium', 'A balance of speed and care'], ['high', 'High', 'Thinks first, and checks more'],
+  ['xhigh', 'Extra', 'For long and hard tasks'], ['max', 'Max', 'As thorough as the model can be'],
+] as const;
+export const effort = () => LEVELS.find(([id]) => id === setting<string>('effort'))?.[0];
 const base = () => `http://127.0.0.1:${port()}`;
 
 const home = () => (process.platform === 'win32' && process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'EomaraAI', 'data') : join(homedir(), '.local/share/eomara'));

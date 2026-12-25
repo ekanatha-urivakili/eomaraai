@@ -35,7 +35,7 @@ fn place(app: &S, run: &str) -> PathBuf {
     PathBuf::from(d).join(run)
 }
 /// A second checkout of the folder on a branch of its own. Returns the path, the branch and the commit it starts from.
-pub async fn separate(app: &S, f: &Folder, run: &str) -> R<(PathBuf, String, String)> {
+pub async fn separate(app: &S, user: &str, f: &Folder, run: &str) -> R<(PathBuf, String, String)> {
     let top = git(&f.root, &["rev-parse", "--show-toplevel"])
         .await
         .map_err(|_| {
@@ -56,7 +56,11 @@ pub async fn separate(app: &S, f: &Folder, run: &str) -> R<(PathBuf, String, Str
         std::fs::create_dir_all(d)?;
         crate::keys::only_owner(d)?;
     }
-    let branch = format!("eomara/{}", &run[run.len().saturating_sub(8)..]);
+    let branch = format!(
+        "{}/{}",
+        crate::prefs::branch_prefix(app, user),
+        &run[run.len().saturating_sub(8)..]
+    );
     let to = at.display().to_string();
     git(
         &f.root,

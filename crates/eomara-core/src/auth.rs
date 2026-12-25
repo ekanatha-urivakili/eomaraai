@@ -9,7 +9,7 @@ use crate::{
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
 use axum::{
     Json,
-    extract::{FromRequestParts, State},
+    extract::{FromRequestParts, Path, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
     response::{AppendHeaders, IntoResponse, Response},
 };
@@ -91,6 +91,8 @@ impl FromRequestParts<S> for User {
         }
         let hash = sha(cookie(&parts.headers).ok_or_else(out)?);
         let u = app.db.row("SELECT u.id,u.email,u.is_admin AS \"is_admin!b\",u.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?1 AND s.expires_at>?2", (&hash, now()))?.ok_or_else(out)?;
+        // Not at every request, so that reading a page does not write each time.
+        app.db.exec("UPDATE sessions SET seen_at=?2 WHERE token_hash=?1 AND (seen_at IS NULL OR seen_at<?3)", (&hash, now(), after(-300)))?;
         Ok(Self::of(&u, Some(hash)))
     }
 }
@@ -232,15 +234,15 @@ fn late() -> ApiError {
 fn ended(name: &str) -> String {
     format!("{name}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
 }
-fn session(app: &S, user: &str) -> R<String> {
+fn session(app: &S, user: &str, h: &HeaderMap) -> R<String> {
     let t = token();
-    app.db.exec("INSERT INTO sessions(token_hash,user_id,created_at,expires_at,reauth_until) VALUES(?1,?2,?3,?4,?5)", (sha(&t), user, now(), after(DAYS * 86400), after(600)))?;
+    app.db.exec("INSERT INTO sessions(token_hash,user_id,created_at,expires_at,reauth_until,id,device,seen_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?3)", (sha(&t), user, now(), after(DAYS * 86400), after(600), new_id(), device(h)))?;
     Ok(format!(
         "{COOKIE}={t}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}",
         DAYS * 86400
     ))
 }
-pub fn signed_in(app: &S, id: &str, how: &str) -> R<Response> {
+pub fn signed_in(app: &S, id: &str, how: &str, h: &HeaderMap) -> R<Response> {
     let u = app
         .db
         .row(
@@ -251,7 +253,7 @@ pub fn signed_in(app: &S, id: &str, how: &str) -> R<Response> {
     app.audit(id, how, None, None, None);
     Ok((
         AppendHeaders([
-            (header::SET_COOKIE, session(app, id)?),
+            (header::SET_COOKIE, session(app, id, h)?),
             (header::SET_COOKIE, ended(OLD_COOKIE)),
         ]),
         Json(User::of(&u, None).json()),
@@ -320,7 +322,7 @@ pub async fn register(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response
             "There is already an account with this address.",
         ));
     }
-    let mut r = signed_in(&app, &id, "auth.register")?;
+    let mut r = signed_in(&app, &id, "auth.register", &h)?;
     *r.status_mut() = StatusCode::CREATED;
     Ok(r)
 }
@@ -360,9 +362,9 @@ pub async fn login(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {
             "challenge": base64::Engine::encode(&base64::prelude::BASE64_STANDARD, challenge), "rp_id": host, "credential_ids": ids } }))).into_response());
     }
     app.limits.good(&email);
-    signed_in(&app, &id, "auth.login")
+    signed_in(&app, &id, "auth.login", &h)
 }
-pub async fn login_code(State(app): State<S>, b: Body) -> R<Response> {
+pub async fn login_code(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {
     let ticket = b.str("ticket");
     let user = app
         .limits
@@ -390,7 +392,7 @@ pub async fn login_code(State(app): State<S>, b: Body) -> R<Response> {
     }
     app.limits.take(&ticket)?;
     app.limits.good(&user);
-    signed_in(&app, &user, "auth.login_mfa")
+    signed_in(&app, &user, "auth.login_mfa", &h)
 }
 pub async fn logout(State(app): State<S>, u: User) -> R<Response> {
     if let Some(h) = &u.session {
@@ -413,6 +415,53 @@ pub async fn logout_others(State(app): State<S>, u: User) -> R<Json<Value>> {
     )?;
     app.audit(&u.id, "auth.sign_out_others", None, None, None);
     Ok(Json(json!({ "revoked": n })))
+}
+/// The browser and the system, in a few words. The whole text of a browser says too much to keep.
+fn device(h: &HeaderMap) -> String {
+    let ua = h
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let first =
+        |l: &[(&str, &'static str)]| l.iter().find(|(k, _)| ua.contains(k)).map(|(_, n)| *n);
+    let system = first(&[
+        ("iPhone", "iPhone"),
+        ("iPad", "iPad"),
+        ("Android", "Android"),
+        ("Windows", "Windows"),
+        ("Mac OS", "Mac"),
+        ("Linux", "Linux"),
+    ]);
+    let browser = first(&[
+        ("Edg", "Edge"),
+        ("OPR/", "Opera"),
+        ("Firefox/", "Firefox"),
+        ("FxiOS", "Firefox"),
+        ("CriOS", "Chrome"),
+        ("Chrome/", "Chrome"),
+        ("Safari/", "Safari"),
+        ("AppleWebKit", "The app"),
+    ]);
+    match (browser, system) {
+        (Some(b), Some(s)) => format!("{b} on {s}"),
+        (b, s) => b.or(s).unwrap_or("Another program").into(),
+    }
+}
+/// Where the person is signed in, the newest first.
+pub async fn sessions(State(app): State<S>, u: User) -> R<Json<Value>> {
+    let l = app.db.rows("SELECT id,COALESCE(device,'') AS device,created_at,seen_at AS \"seen_at!o\",token_hash=?2 AS \"current!b\" FROM sessions WHERE user_id=?1 AND expires_at>?3 ORDER BY COALESCE(seen_at,created_at) DESC", (&u.id, u.session.clone().unwrap_or_default(), now()))?;
+    Ok(Json(json!({ "sessions": l })))
+}
+pub async fn session_end(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
+    let n = app.db.exec(
+        "DELETE FROM sessions WHERE id=?1 AND user_id=?2",
+        (&id, &u.id),
+    )?;
+    if n == 0 {
+        return Err(crate::err::gone("sign-in"));
+    }
+    app.audit(&u.id, "auth.sign_out_one", None, None, None);
+    Ok(Json(json!({ "ok": true })))
 }
 async fn check_password(app: &S, u: &User, password: String) -> R<()> {
     app.limits.check(&u.email)?;

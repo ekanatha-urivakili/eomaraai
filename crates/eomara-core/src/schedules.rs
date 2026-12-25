@@ -17,7 +17,7 @@ use axum::{
 use chrono::Datelike;
 use serde_json::{Value, json};
 
-const ROW: &str = "SELECT s.id,s.name,s.agent,s.model,s.folder_id,f.name AS folder,s.goal,s.days,s.at,s.zone,s.enabled AS \"enabled!b\",s.last_day AS \"last_day!o\",s.last_run AS \"last_run!o\",s.last_error AS \"last_error!o\" FROM schedules s JOIN folders f ON f.id=s.folder_id";
+const ROW: &str = "SELECT s.id,s.name,s.agent,s.model,s.effort AS \"effort!o\",s.folder_id,f.name AS folder,s.goal,s.days,s.at,s.zone,s.enabled AS \"enabled!b\",s.last_day AS \"last_day!o\",s.last_run AS \"last_run!o\",s.last_error AS \"last_error!o\" FROM schedules s JOIN folders f ON f.id=s.folder_id";
 
 /// Days are written as numbers, Monday is 1.
 fn on(days: &str, weekday: u32) -> bool {
@@ -83,9 +83,10 @@ pub async fn save(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     }
     // A time that has passed today counts from tomorrow on.
     let last = when.due(chrono::Utc::now());
+    let effort = crate::effort::of(&b.0["effort"])?.map(|e| e.name());
     let id = new_id();
-    app.db.exec("INSERT INTO schedules(id,user_id,name,agent,model,folder_id,goal,days,at,zone,last_day,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-        (&id, &u.id, &name, &role.id, b.str("model"), &folder.id, &goal, &days, &when.time, &when.time_zone, last, now()))?;
+    app.db.exec("INSERT INTO schedules(id,user_id,name,agent,model,folder_id,goal,days,at,zone,last_day,created_at,effort) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)",
+        rusqlite::params![id, u.id, name, role.id, b.str("model"), folder.id, goal, days, when.time, when.time_zone, last, now(), effort])?;
     app.audit(&u.id, "schedule.add", Some(&role.id), None, None);
     Ok(Json(
         app.db
@@ -133,7 +134,7 @@ pub async fn now_(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Js
 }
 async fn start(app: &S, user: &str, r: &Value) -> R<String> {
     let body = Body(
-        json!({ "agent": r["agent"], "goal": r["goal"], "model": r["model"], "folder": r["folder_id"] }),
+        json!({ "agent": r["agent"], "goal": r["goal"], "model": r["model"], "folder": r["folder_id"], "effort": r["effort"], "planned": true }),
     );
     let done = agents::launch(app, user, &body).await;
     let (run, error) = match &done {
@@ -170,6 +171,7 @@ pub async fn tick(app: &S, at: chrono::DateTime<chrono::Utc>) {
         let user = s(&r["user_id"]);
         if let Err(e) = start(app, &user, &r).await {
             tracing::warn!(event = "planned_task_failed", detail = %e.msg, "schedules");
+            // Said in any case, because nobody would notice otherwise.
             app.notify(
                 &user,
                 "agent",

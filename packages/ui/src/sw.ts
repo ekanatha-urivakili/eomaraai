@@ -9,13 +9,15 @@ declare const __VERSION__: string;
 
 interface WorkerEvent extends Event { waitUntil(work: Promise<unknown>): void }
 interface FetchEvent extends WorkerEvent { request: Request; respondWith(answer: Promise<Response>): void }
+interface NoteEvent extends WorkerEvent { notification: { close(): void; data?: { path?: unknown } } }
 interface Worker {
   skipWaiting(): Promise<void>;
-  clients: { claim(): Promise<void> };
+  clients: { claim(): Promise<void>; openWindow(url: string): Promise<unknown>; matchAll(which: { type: 'window' }): Promise<{ focus(): Promise<unknown>; navigate(url: string): Promise<unknown> }[]> };
   location: Location;
   addEventListener(type: 'install' | 'activate', fn: (e: WorkerEvent) => void): void;
   addEventListener(type: 'fetch', fn: (e: FetchEvent) => void): void;
   addEventListener(type: 'message', fn: (e: MessageEvent) => void): void;
+  addEventListener(type: 'notificationclick', fn: (e: NoteEvent) => void): void;
 }
 const worker = globalThis as unknown as Worker;
 
@@ -38,6 +40,19 @@ worker.addEventListener('activate', (e) => {
 });
 
 worker.addEventListener('message', (e) => { if (e.data === 'activate') void worker.skipWaiting(); });
+
+// A press on a banner opens the place that it is about, in a window that is open already if there is one.
+worker.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const path = String(e.notification.data?.path ?? '');
+  const to = path.startsWith(SHELL) ? path : SHELL;
+  e.waitUntil((async () => {
+    const open = (await worker.clients.matchAll({ type: 'window' }))[0];
+    if (!open) { await worker.clients.openWindow(to); return; }
+    await open.focus();
+    await open.navigate(to).catch(() => undefined);
+  })());
+});
 
 worker.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);

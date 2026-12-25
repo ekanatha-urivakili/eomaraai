@@ -55,6 +55,21 @@ enum Cmd {
         save: Option<PathBuf>,
         #[arg(long)]
         model: Option<String>,
+        #[arg(long, value_enum)]
+        effort: Option<Level>,
+    },
+    /// Show how much work the model puts into an answer, or set it for the app, the editor and this command
+    Effort {
+        #[arg(value_enum)]
+        level: Option<Level>,
+        /// Let each model work as it does by itself
+        #[arg(long, conflicts_with = "level")]
+        reset: bool,
+    },
+    /// What you used: replies, tokens and agent tasks, counted on this computer
+    Usage {
+        #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=365))]
+        days: u32,
     },
     /// What the app remembers about you
     Memory {
@@ -78,6 +93,12 @@ enum Cmd {
         /// `ask` before each change, accept `edits`, only `plan`, or run autonomously (`auto` / `turbo`)
         #[arg(long, value_enum, default_value = "ask")]
         mode: Mode,
+        /// How much work the model puts into it: more takes longer, and gives the agent more steps
+        #[arg(long, value_enum)]
+        effort: Option<Level>,
+        /// For a large task: one agent plans, this one works, and another checks the changes
+        #[arg(long)]
+        workflow: bool,
         /// Work in a separate git copy, so that the folder stays as it is until you take the changes in the app
         #[arg(long)]
         copy: bool,
@@ -99,6 +120,9 @@ enum Cmd {
         base: Option<String>,
         #[arg(long)]
         model: Option<String>,
+        /// For cloud models. A local model reviews in a fixed way
+        #[arg(long, value_enum)]
+        effort: Option<Level>,
         #[arg(long, value_enum, default_value = "text")]
         format: Format,
         /// End with status 1 when there is a critical or high finding
@@ -114,6 +138,8 @@ enum Cmd {
         folder: Option<PathBuf>,
         #[arg(long)]
         model: Option<String>,
+        #[arg(long, value_enum)]
+        effort: Option<Level>,
     },
     /// Keep the key that protects your stored keys in the macOS keychain, or in a file again
     Keychain { place: Place },
@@ -161,6 +187,38 @@ enum Place {
     On,
     Off,
 }
+/// How much work a model puts into an answer. A model without the level uses the nearest lower one.
+#[derive(ValueEnum, Clone, Copy, PartialEq, Debug)]
+enum Level {
+    Low,
+    Medium,
+    High,
+    #[value(alias = "xhigh")]
+    Extra,
+    Max,
+}
+impl Level {
+    fn name(self) -> &'static str {
+        match self {
+            Level::Low => "low",
+            Level::Medium => "medium",
+            Level::High => "high",
+            Level::Extra => "xhigh",
+            Level::Max => "max",
+        }
+    }
+}
+/// The level as people call it.
+fn called(level: &str) -> &str {
+    if level == "xhigh" { "extra" } else { level }
+}
+/// Adds the level to a request. Without one, the engine uses the setting of the account.
+fn with_effort(mut body: Value, level: Option<Level>) -> Value {
+    if let Some(l) = level {
+        body["effort"] = json!(l.name());
+    }
+    body
+}
 #[derive(ValueEnum, Clone, Copy, PartialEq)]
 enum Mode {
     Ask,
@@ -200,6 +258,10 @@ enum MemoryCmd {
     List,
     Add {
         text: String,
+    },
+    /// Take over a list that another assistant wrote: one entry for each line of a text file
+    Import {
+        file: PathBuf,
     },
     /// Forget one entry, by the id that `list` shows
     Remove {
@@ -397,6 +459,7 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
         model,
         format,
         strict,
+        effort,
         standalone: true,
     } = cmd
     {
@@ -404,20 +467,24 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
             .as_deref()
             .is_some_and(|m| eomara_core::llm::split(m).0 != "ollama");
         let api = standalone(cfg, &folder, cloud).await?;
-        return review(&api, folder, staged, base, model, format, strict).await;
+        return review(&api, folder, staged, base, model, effort, format, strict).await;
     }
     let api = Api::new(&cfg)?;
     match cmd {
         Cmd::Serve | Cmd::Setup { .. } | Cmd::ResetCode { .. } | Cmd::Keychain { .. } => {
             unreachable!()
         }
-        Cmd::Chat { folder, model } => {
+        Cmd::Chat {
+            folder,
+            model,
+            effort,
+        } => {
             // Without a folder of agents, the chat itself still works.
             let f = match &folder {
                 Some(p) => Some(api.folder(p).await?),
                 None => api.folder(&".".into()).await.ok(),
             };
-            tui::run(api, f, model).await?;
+            tui::run(api, f, model, effort.map(Level::name)).await?;
         }
         Cmd::Status => {
             let h = api.get("/api/health").await?;
@@ -450,13 +517,20 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
         Cmd::Models {
             cmd: Some(ModelCmd::Off { name }),
         } => switch(&api, &name, false).await?,
-        Cmd::Design { goal, save, model } => design::run(&api, &goal, save, model).await?,
+        Cmd::Design {
+            goal,
+            save,
+            model,
+            effort,
+        } => design::run(&api, &goal, save, model, effort).await?,
+        Cmd::Effort { level, reset } => effort(&api, level, reset).await?,
+        Cmd::Usage { days } => usage(&api, days).await?,
         Cmd::Memory { cmd } => memory(&api, cmd.unwrap_or(MemoryCmd::List)).await?,
         Cmd::Models { cmd: None } => {
             let m = api.get("/api/models").await?;
             for x in m["installed"].as_array().into_iter().flatten() {
                 println!(
-                    "{}{}  [{}]",
+                    "{}{}  [{}]{}",
                     t(&x["name"]),
                     if x["name"] == m["default"] {
                         " (default)"
@@ -469,7 +543,8 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
                         .flatten()
                         .map(t)
                         .collect::<Vec<_>>()
-                        .join(", ")
+                        .join(", "),
+                    levels(x)
                 );
             }
             // Which are off is for the one who manages the models. For others there is nothing to see here.
@@ -489,6 +564,8 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
             model,
             file,
             mode,
+            effort,
+            workflow,
             copy,
             after,
         } => {
@@ -500,7 +577,10 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
             let f = api.folder(&folder).await?;
             ask(
                 &api,
-                json!({ "agent": agent, "goal": goal, "folder": f["id"], "model": model, "mode": mode.name(), "isolated": copy, "parent": after }),
+                with_effort(
+                    json!({ "agent": agent, "goal": goal, "folder": f["id"], "model": model, "mode": mode.name(), "isolated": copy, "parent": after, "workflow": workflow }),
+                    effort,
+                ),
             )
             .await?;
         }
@@ -511,8 +591,9 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
             model,
             format,
             strict,
+            effort,
             ..
-        } => review(&api, folder, staged, base, model, format, strict).await?,
+        } => review(&api, folder, staged, base, model, effort, format, strict).await?,
         Cmd::McpServe { folder } => mcp_serve::run(&api, &folder).await?,
         Cmd::Folder(FolderCmd::List) => {
             for f in api.get("/api/workspace").await?["folders"]
@@ -796,6 +877,7 @@ async fn review(
     staged: bool,
     base: Option<String>,
     model: Option<String>,
+    effort: Option<Level>,
     format: Format,
     strict: bool,
 ) -> Res<()> {
@@ -810,7 +892,10 @@ async fn review(
     let r = api
         .post(
             "/api/reviews",
-            json!({ "folder_id": f["id"], "mode": mode, "base": base, "model": model }),
+            with_effort(
+                json!({ "folder_id": f["id"], "mode": mode, "base": base, "model": model }),
+                effort,
+            ),
         )
         .await?;
     let path = format!("/api/reviews/{}", t(&r["id"]));
@@ -886,6 +971,70 @@ async fn switch(api: &Api, name: &str, on: bool) -> Res<()> {
     );
     Ok(())
 }
+/// The levels of a model, for the list.
+fn levels(m: &Value) -> String {
+    let all: Vec<&str> = m["efforts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| called(t(e)))
+        .collect();
+    if all.is_empty() {
+        String::new()
+    } else {
+        format!("  effort: {}", all.join(", "))
+    }
+}
+async fn effort(api: &Api, level: Option<Level>, reset: bool) -> Res<()> {
+    if level.is_some() || reset {
+        let name = level.map_or("", Level::name);
+        api.call(
+            Method::PUT,
+            "/api/settings",
+            Some(json!({ "preferences": { "effort": name } })),
+        )
+        .await?;
+    }
+    let set = api.get("/api/settings").await?;
+    let set = &set["settings"]["preferences"];
+    println!(
+        "Effort: {}",
+        match t(&set["effort"]) {
+            "" => "what each model does by itself",
+            l => called(l),
+        }
+    );
+    for (work, l) in set["work_efforts"].as_object().into_iter().flatten() {
+        if !t(l).is_empty() {
+            println!("  for {work}: {}", called(t(l)));
+        }
+    }
+    Ok(())
+}
+async fn usage(api: &Api, days: u32) -> Res<()> {
+    let r = api.get(&format!("/api/usage/report?days={days}")).await?;
+    let sum = |list: &Value, key: &str| -> i64 {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x[key].as_i64())
+            .sum()
+    };
+    println!(
+        "Last {days} days: {} messages, {} agent tasks",
+        sum(&r["per_day"], "messages"),
+        r["runs"]
+    );
+    for m in r["models"].as_array().into_iter().flatten() {
+        println!(
+            "  {}  {} replies, {} tokens",
+            safe(t(&m["model"])),
+            m["replies"],
+            m["tokens"]
+        );
+    }
+    Ok(())
+}
 /// The end of an id. The start of it is a time, which entries can share.
 fn short(id: &str) -> &str {
     id.get(id.len().saturating_sub(8)..).unwrap_or(id)
@@ -914,6 +1063,17 @@ async fn memory(api: &Api, cmd: MemoryCmd) -> Res<()> {
         MemoryCmd::Add { text } => {
             api.post("/api/memories", json!({ "text": text })).await?;
             println!("Saved.");
+        }
+        MemoryCmd::Import { file } => {
+            let text = std::fs::read_to_string(&file)
+                .map_err(|e| format!("Could not read {}: {e}", file.display()))?;
+            let r = api
+                .post("/api/memories/import", json!({ "text": text }))
+                .await?;
+            println!("{} added, {} known already.", r["added"], r["known"]);
+            for x in r["skipped"].as_array().into_iter().flatten() {
+                println!("Left out: {}", safe(t(&x["why"])));
+            }
         }
         MemoryCmd::Remove { id } => {
             let list = all().await?;
@@ -990,13 +1150,30 @@ async fn pull(api: &Api, name: &str) -> Res<()> {
         tokio::time::sleep(Duration::from_millis(700)).await;
     }
 }
+/// Says it once when a planned and checked task goes on to its next part.
+fn new_stage(run: &Value, before: &mut String) -> Option<&'static str> {
+    let now = t(&run["stage"]);
+    if run["workflow"] != true || now == before {
+        return None;
+    }
+    *before = now.into();
+    match now {
+        "planning" => Some("== 1 of 3: plan"),
+        "working" => Some("== 2 of 3: work"),
+        "checking" => Some("== 3 of 3: check"),
+        _ => None,
+    }
+}
 async fn ask(api: &Api, body: Value) -> Res<()> {
     let r = api.post("/api/agent/runs", body).await?;
     eprintln!("· task {}", t(&r["id"]));
     let path = format!("/api/agent/runs/{}", t(&r["id"]));
-    let mut shown = 0;
+    let (mut shown, mut stage) = (0, String::new());
     loop {
         let r = api.get(&path).await?;
+        if let Some(s) = new_stage(&r, &mut stage) {
+            eprintln!("{s}");
+        }
         for x in r["steps"]
             .as_array()
             .into_iter()
@@ -1159,10 +1336,58 @@ async fn setup_cli(cfg: &Config, folder: Option<PathBuf>, write: bool) -> Res<()
     );
     println!("  eomara ask --agent engineer --mode auto \"...\"   # autonomous coding agent");
     println!("  eomara ask --agent engineer --mode turbo \"...\"  # fast autonomous mode");
+    println!("  eomara ask --agent engineer --effort high --workflow \"...\"  # plan, work, check");
+    println!(
+        "  eomara effort high                              # how much work goes into an answer"
+    );
     println!(
         "  eomara design \"...\" --save design.md            # architecture document (.md or .pdf)"
     );
     println!("  eomara review                                   # AI code review on git diff");
     println!("  eomara undo                                     # roll back the last agent edit");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn effort_is_read_and_sent_only_when_it_was_given() {
+        let level = |a: &[&str]| match Cli::try_parse_from(a).map(|c| c.cmd) {
+            Ok(Cmd::Ask {
+                effort, workflow, ..
+            }) => Some((effort, workflow)),
+            _ => None,
+        };
+        let ask = ["eomara", "ask", "goal"];
+        assert_eq!(level(&ask), Some((None, false)));
+        for (word, name) in [("extra", "xhigh"), ("xhigh", "xhigh"), ("low", "low")] {
+            let (l, w) = level(&[&ask[..], &["--effort", word, "--workflow"]].concat()).unwrap();
+            assert_eq!((l.unwrap().name(), w), (name, true));
+        }
+        assert_eq!(level(&[&ask[..], &["--effort", "huge"]].concat()), None);
+        assert_eq!(with_effort(json!({}), None), json!({}));
+        assert_eq!(
+            with_effort(json!({}), Some(Level::Extra)),
+            json!({ "effort": "xhigh" })
+        );
+    }
+    #[test]
+    fn every_level_of_the_command_is_one_of_the_engine() {
+        for l in Level::value_variants() {
+            assert_eq!(
+                eomara_core::effort::Effort::read(l.name()).map(|e| e.name()),
+                Some(l.name())
+            );
+        }
+    }
+    #[test]
+    fn a_stage_is_said_once() {
+        let mut before = String::new();
+        let run = json!({ "workflow": true, "stage": "planning" });
+        assert!(new_stage(&run, &mut before).is_some_and(|s| s.contains("plan")));
+        assert_eq!(new_stage(&run, &mut before), None);
+        let plain = json!({ "workflow": false, "stage": "working" });
+        assert_eq!(new_stage(&plain, &mut before), None);
+    }
 }

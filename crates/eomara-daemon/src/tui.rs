@@ -21,7 +21,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 use unicode_width::UnicodeWidthChar;
 
-const HELP: &str = "Write and press Return to chat. Esc stops an answer, Page Up/Down scroll, Ctrl-C ends.\n/auto GOAL        run the coding agent in Auto mode (edits + safe sandboxed commands)\n/turbo GOAL       run the coding agent in Turbo mode (fastest autonomous execution)\n/agent NAME GOAL  let a specific agent work in the folder\n/agents           list the agents\n/mode ask|edits|plan|auto|turbo  choose how agents work\n/attach PATH      attach a file to your next message or agent task\n/think            toggle extended thinking for chat replies\n/review           review the git changes of the folder\n/design GOAL      write an architecture document with diagrams and phases\n/save PATH        save the last answer, as Markdown or, with .pdf, as a PDF\n/remember TEXT    keep something about you for later chats (/memory lists it)\n/model NAME       use another model (/models lists them)\n/new              start a new chat\n/quit             end";
+const HELP: &str = "Write and press Return to chat. Esc stops an answer, Page Up/Down scroll, Ctrl-C ends.\n/auto GOAL        run the coding agent in Auto mode (edits + safe sandboxed commands)\n/turbo GOAL       run the coding agent in Turbo mode (fastest autonomous execution)\n/agent NAME GOAL  let a specific agent work in the folder\n/agents           list the agents\n/mode ask|edits|plan|auto|turbo  choose how agents work\n/attach PATH      attach a file to your next message or agent task\n/effort LEVEL     low, medium, high, extra, max, or auto as in the app (/think is high)\n/workflow GOAL    a large task: one agent plans, one works, one checks\n/review           review the git changes of the folder\n/design GOAL      write an architecture document with diagrams and phases\n/save PATH        save the last answer, as Markdown or, with .pdf, as a PDF\n/remember TEXT    keep something about you for later chats (/memory lists it)\n/model NAME       use another model (/models lists them)\n/new              start a new chat\n/quit             end";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Who {
@@ -56,7 +56,8 @@ struct View {
     model: String,
     folder: String,
     mode: String,
-    think: bool,
+    /// Empty: as set in the app.
+    effort: &'static str,
     attached_count: usize,
     busy: bool,
     wait: Option<Wait>,
@@ -126,7 +127,11 @@ impl View {
         };
         let extra = format!(
             "  [{mode_tag}]{}{}",
-            if self.think { " [think]" } else { "" },
+            if self.effort.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", crate::called(self.effort))
+            },
             if self.attached_count > 0 {
                 format!(" [{} file(s)]", self.attached_count)
             } else {
@@ -328,11 +333,25 @@ pub async fn events(
         }
     }
 }
+/// Adds the level to a request, unless the setting of the app is to decide.
+fn at(mut body: Value, effort: &str) -> Value {
+    if !effort.is_empty() {
+        body["effort"] = json!(effort);
+    }
+    body
+}
+/// What `/effort` was given: a level, or nothing for the setting of the app.
+fn level(word: &str) -> Option<&'static str> {
+    if word.eq_ignore_ascii_case("auto") {
+        return Some("");
+    }
+    eomara_core::effort::Effort::read(word).map(|e| e.name())
+}
 struct ChatReq<'a> {
     chat: Option<String>,
     model: &'a str,
     text: &'a str,
-    think: bool,
+    effort: &'a str,
     attached: &'a [(String, String)],
 }
 
@@ -361,7 +380,10 @@ async fn chat(
     let g = api
         .post(
             &format!("/api/branches/{id}/generations"),
-            json!({ "content": content, "model": req.model, "think": req.think }),
+            at(
+                json!({ "content": content, "model": req.model }),
+                req.effort,
+            ),
         )
         .await?;
     follow(api, t(&g["id"]), to, stop).await
@@ -374,13 +396,16 @@ async fn agent(
 ) -> Res<()> {
     let r = api.post("/api/agent/runs", body).await?;
     let path = format!("/api/agent/runs/{}", t(&r["id"]));
-    let (mut shown, mut asked) = (0, String::new());
+    let (mut shown, mut asked, mut stage) = (0, String::new(), String::new());
     loop {
         if stop.is_cancelled() {
             api.post(&format!("{path}/cancel"), json!({})).await?;
             return Err("Stopped.".into());
         }
         let r = api.get(&path).await?;
+        if let Some(s) = crate::new_stage(&r, &mut stage) {
+            let _ = to.send(Ev::Say(Who::Note, s.into()));
+        }
         let steps = r["steps"].as_array().cloned().unwrap_or_default();
         for x in steps
             .iter()
@@ -428,13 +453,17 @@ async fn review(
     api: &Api,
     folder: &Value,
     model: &str,
+    effort: &str,
     to: &UnboundedSender<Ev>,
     stop: &CancellationToken,
 ) -> Res<()> {
     let r = api
         .post(
             "/api/reviews",
-            json!({ "folder_id": folder, "mode": "working", "model": model }),
+            at(
+                json!({ "folder_id": folder, "mode": "working", "model": model }),
+                effort,
+            ),
         )
         .await?;
     let path = format!("/api/reviews/{}", t(&r["id"]));
@@ -467,7 +496,12 @@ async fn review(
     Ok(())
 }
 
-pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<()> {
+pub async fn run(
+    api: Api,
+    folder: Option<Value>,
+    model: Option<String>,
+    effort: Option<&'static str>,
+) -> Res<()> {
     let mut mode = String::from("auto");
     let mut attached: Vec<(String, String)> = vec![];
     let models = api.get("/api/models").await?;
@@ -477,6 +511,7 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
             .as_ref()
             .map_or("no folder".into(), |f| safe(t(&f["path"]))),
         mode: mode.clone(),
+        effort: effort.unwrap_or_default(),
         ..Default::default()
     };
     v.say(Who::Note, HELP);
@@ -609,16 +644,33 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
                             "Write /mode ask, /mode edits, /mode plan, /mode auto or /mode turbo.",
                         ),
                         "/think" => {
-                            v.think = !v.think;
+                            v.effort = if v.effort == "high" { "" } else { "high" };
                             v.say(
                                 Who::Note,
-                                if v.think {
-                                    "Extended thinking is ON."
+                                if v.effort.is_empty() {
+                                    "The effort is as set in the app."
                                 } else {
-                                    "Extended thinking is OFF."
+                                    "The effort is high. The model thinks first, if it can."
                                 },
                             );
                         }
+                        "/effort" => match level(rest) {
+                            Some(l) => {
+                                v.effort = l;
+                                v.say(
+                                    Who::Note,
+                                    if l.is_empty() {
+                                        "The effort is as set in the app.".into()
+                                    } else {
+                                        format!("The effort is {} now.", crate::called(l))
+                                    },
+                                );
+                            }
+                            None => v.say(
+                                Who::Problem,
+                                "Write /effort low, medium, high, extra, max or auto.",
+                            ),
+                        },
                         "/attach" if rest.is_empty() => {
                             v.say(Who::Problem, "Write /attach path/to/file");
                         }
@@ -708,10 +760,10 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
                         "/design" | "/remember" if rest.is_empty() => {
                             v.say(Who::Problem, format!("Write what it is about after {cmd}."))
                         }
-                        "/agent" | "/auto" | "/turbo" | "/review" if id.is_none() => {
+                        "/agent" | "/auto" | "/turbo" | "/workflow" | "/review" if id.is_none() => {
                             v.say(Who::Problem, need)
                         }
-                        "/auto" | "/turbo" if rest.is_empty() => v.say(
+                        "/auto" | "/turbo" | "/workflow" if rest.is_empty() => v.say(
                             Who::Problem,
                             format!("Write it like this: {cmd} Add unit tests for auth.rs"),
                         ),
@@ -722,13 +774,13 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
                         _ => {
                             v.busy = true;
                             stop = CancellationToken::new();
-                            let (api, to, stop, model, here, think) = (
+                            let (api, to, stop, model, here, effort) = (
                                 api.clone(),
                                 to.clone(),
                                 stop.clone(),
                                 v.model.clone(),
                                 here.clone(),
-                                v.think,
+                                v.effort,
                             );
                             let (cmd, rest) = (cmd.to_string(), rest.to_string());
                             let mode = mode.clone();
@@ -741,17 +793,20 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
                                     .collect();
                                 let r = match cmd.as_str() {
                                     "/auto" => {
-                                        agent(&api, json!({ "agent": "engineer", "goal": rest, "folder": id, "model": model, "mode": "auto", "files": file_json }), &to, &stop).await
+                                        agent(&api, at(json!({ "agent": "engineer", "goal": rest, "folder": id, "model": model, "mode": "auto", "files": file_json }), effort), &to, &stop).await
+                                    }
+                                    "/workflow" => {
+                                        agent(&api, at(json!({ "agent": "engineer", "goal": rest, "folder": id, "model": model, "mode": if mode == "plan" { "auto" } else { &mode }, "workflow": true, "files": file_json }), effort), &to, &stop).await
                                     }
                                     "/turbo" => {
-                                        agent(&api, json!({ "agent": "engineer", "goal": rest, "folder": id, "model": model, "mode": "turbo", "files": file_json }), &to, &stop).await
+                                        agent(&api, at(json!({ "agent": "engineer", "goal": rest, "folder": id, "model": model, "mode": "turbo", "files": file_json }), effort), &to, &stop).await
                                     }
                                     "/agent" => {
                                         let (who, goal) = rest.split_once(' ').expect("checked");
-                                        agent(&api, json!({ "agent": who, "goal": goal, "folder": id, "model": model, "mode": mode, "files": file_json }), &to, &stop).await
+                                        agent(&api, at(json!({ "agent": who, "goal": goal, "folder": id, "model": model, "mode": mode, "files": file_json }), effort), &to, &stop).await
                                     }
                                     "/review" => {
-                                        review(&api, &id.expect("checked"), &model, &to, &stop)
+                                        review(&api, &id.expect("checked"), &model, effort, &to, &stop)
                                             .await
                                     }
                                     _ => {
@@ -765,7 +820,7 @@ pub async fn run(api: Api, folder: Option<Value>, model: Option<String>) -> Res<
                                                 chat: here,
                                                 model: &model,
                                                 text: &text,
-                                                think,
+                                                effort,
                                                 attached: &files,
                                             },
                                             &to,
@@ -940,6 +995,23 @@ mod tests {
         assert!(screen(&mut v).contains("line 49"));
         v.up = 1000;
         assert!(screen(&mut v).contains("a[2Jb"));
+    }
+    #[test]
+    fn the_effort_is_read_shown_and_sent() {
+        assert_eq!(
+            ["extra", "HIGH", "auto", "huge", ""].map(level),
+            [Some("xhigh"), Some("high"), Some(""), None, None]
+        );
+        assert_eq!(
+            at(json!({}), ""),
+            json!({}),
+            "the setting of the app decides"
+        );
+        assert_eq!(at(json!({}), "max"), json!({ "effort": "max" }));
+        let mut v = View::default();
+        assert!(!screen(&mut v).contains("[extra]"));
+        v.effort = "xhigh";
+        assert!(screen(&mut v).contains("[extra]"));
     }
     #[test]
     fn secret_paths_are_rejected_for_attach() {

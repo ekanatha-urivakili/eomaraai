@@ -2,6 +2,7 @@
 //! and it gets no access to Tauri, so it can do nothing here that it could not do in a browser.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use std::{
+    collections::HashMap,
     fs::OpenOptions,
     io::{Read, Write},
     net::TcpStream,
@@ -16,6 +17,8 @@ use tauri::{
     tray::TrayIconBuilder,
     webview::{DownloadEvent, NewWindowResponse},
 };
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 /// The engine, when this app started it. One that ran before stays running after.
@@ -103,7 +106,7 @@ fn outside(u: &Url) {
         let _ = Command::new("xdg-open").arg(u.as_str()).spawn();
     }
 }
-fn window(app: &AppHandle, works: bool) -> tauri::Result<()> {
+fn window(app: &AppHandle, works: bool, seen: bool) -> tauri::Result<()> {
     let at = if works {
         WebviewUrl::External(
             format!("http://localhost:{}/app/", port())
@@ -117,6 +120,7 @@ fn window(app: &AppHandle, works: bool) -> tauri::Result<()> {
         .title("Eomara AI")
         .inner_size(1200.0, 820.0)
         .min_inner_size(380.0, 560.0)
+        .visible(seen)
         .on_navigation(|u| {
             let inside = ours(u) || matches!(u.scheme(), "tauri" | "about" | "blob");
             if !inside {
@@ -130,10 +134,44 @@ fn window(app: &AppHandle, works: bool) -> tauri::Result<()> {
             NewWindowResponse::Deny
         })
         .on_download(|view, e| {
-            if let DownloadEvent::Requested { destination, .. } = e
-                && let Ok(dir) = view.path().download_dir()
-            {
-                *destination = free(dir, destination);
+            let app = view.app_handle();
+            match e {
+                DownloadEvent::Requested { url, destination } => {
+                    // When the person is asked, the file waits in a folder of this app. A question here would hold up the page.
+                    let ask = chosen(app).ask_downloads;
+                    let dir = if ask {
+                        app.path()
+                            .app_cache_dir()
+                            .map(|d| d.join("downloads"))
+                            .ok()
+                            .filter(|d| std::fs::create_dir_all(d).is_ok())
+                    } else {
+                        None
+                    };
+                    let asked = dir.is_some();
+                    if let Some(dir) = dir.or_else(|| app.path().download_dir().ok()) {
+                        *destination = free(dir, destination);
+                        if asked {
+                            let wait = &app.state::<Downloads>().0;
+                            wait.lock()
+                                .unwrap()
+                                .insert(url.to_string(), destination.clone());
+                        }
+                    }
+                }
+                // macOS does not say here where the file is.
+                DownloadEvent::Finished { url, success, .. } => {
+                    let from = app
+                        .state::<Downloads>()
+                        .0
+                        .lock()
+                        .unwrap()
+                        .remove(url.as_str());
+                    if let Some(from) = from.filter(|_| success) {
+                        place(app, from);
+                    }
+                }
+                _ => {}
             }
             true
         })
@@ -169,8 +207,7 @@ fn show(app: &AppHandle) {
         let _ = w.set_focus();
     }
 }
-/// The keys that show and hide the window from anywhere. The file `desktop.shortcut` in the data folder can hold other
-/// keys, such as `Cmd+Shift+E`, or the word `off`.
+/// The keys that show and hide the window from anywhere: those that were chosen, such as `Cmd+Shift+E`, or the word `off`.
 fn shortcut(chosen: Option<&str>) -> Result<Option<Shortcut>, String> {
     match chosen.map(str::trim).filter(|s| !s.is_empty()) {
         None => Ok(Some(Shortcut::new(
@@ -185,11 +222,71 @@ fn shortcut(chosen: Option<&str>) -> Result<Option<Shortcut>, String> {
         },
     }
 }
-fn listen(app: &AppHandle) {
-    let chosen = data(app)
-        .ok()
-        .and_then(|d| std::fs::read_to_string(d.join("desktop.shortcut")).ok());
-    let done = shortcut(chosen.as_deref()).and_then(|k| {
+/// What the person chose under Settings, Desktop app. The engine writes the file, and this app only reads it.
+#[derive(Clone, Debug, PartialEq)]
+struct Choices {
+    /// None: the usual keys, or those of the older file `desktop.shortcut`.
+    shortcut: Option<String>,
+    tray: bool,
+    /// None: never chosen, so what the system has stays as it is.
+    login: Option<bool>,
+    ask_downloads: bool,
+}
+fn choices(json: &str, older: Option<String>) -> Choices {
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    Choices {
+        shortcut: v["shortcut"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .or(older),
+        tray: v["tray"] != false,
+        login: v["login"].as_bool(),
+        ask_downloads: v["ask_downloads"] == true,
+    }
+}
+fn chosen(app: &AppHandle) -> Choices {
+    let read = |name: &str| {
+        data(app)
+            .ok()
+            .and_then(|d| std::fs::read_to_string(d.join(name)).ok())
+    };
+    choices(
+        &read("desktop.json").unwrap_or_default(),
+        read("desktop.shortcut"),
+    )
+}
+/// The choices that are in force now, and where each download that is still running goes.
+struct Now(Mutex<Option<Choices>>);
+struct Downloads(Mutex<HashMap<String, PathBuf>>);
+
+/// Takes over what changed since the last look.
+fn apply(app: &AppHandle) {
+    let new = chosen(app);
+    let old = app.state::<Now>().0.lock().unwrap().replace(new.clone());
+    if old.is_none_or(|o| o.shortcut != new.shortcut) {
+        listen(app, new.shortcut.as_deref());
+    }
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_visible(new.tray);
+    }
+    if let Some(wanted) = new.login {
+        let login = app.autolaunch();
+        if login.is_enabled().is_ok_and(|on| on != wanted) {
+            let done = if wanted {
+                login.enable()
+            } else {
+                login.disable()
+            };
+            if let Err(e) = done {
+                eprintln!("Open at login was not changed: {e}");
+            }
+        }
+    }
+}
+fn listen(app: &AppHandle, chosen: Option<&str>) {
+    let _ = app.global_shortcut().unregister_all();
+    let done = shortcut(chosen).and_then(|k| {
         let Some(k) = k else { return Ok(()) };
         app.global_shortcut()
             .on_shortcut(k, |app, _, e| {
@@ -213,6 +310,31 @@ fn listen(app: &AppHandle) {
         Err(e) => eprintln!("The shortcut was not set: {e}"), // another program may use these keys
     }
 }
+/// Asks where a finished download is to be, and moves it there. Without an answer the file is thrown away.
+fn place(app: &AppHandle, from: PathBuf) {
+    let name = from
+        .file_name()
+        .map_or("download".into(), |n| n.to_string_lossy().into_owned());
+    let mut ask = app.dialog().file().set_file_name(name);
+    if let Ok(dir) = app.path().download_dir() {
+        ask = ask.set_directory(dir);
+    }
+    ask.save_file(move |to| {
+        let moved = match to.and_then(|t| t.into_path().ok()) {
+            Some(to) => std::fs::rename(&from, &to).or_else(|_| {
+                std::fs::copy(&from, &to)?; // another disk
+                std::fs::remove_file(&from)
+            }),
+            None => std::fs::remove_file(&from),
+        };
+        if let Err(e) = moved {
+            eprintln!("The download is still at {}: {e}", from.display());
+        }
+    });
+}
+
+/// How the system starts this app at login.
+const HIDDEN: &str = "--hidden";
 
 fn main() {
     let app = tauri::Builder::default();
@@ -220,6 +342,13 @@ fn main() {
     #[cfg(windows)]
     let app = app.plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)));
     app.plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![HIDDEN]),
+        ))
+        .manage(Now(Mutex::new(None)))
+        .manage(Downloads(Mutex::new(HashMap::new())))
         .setup(|app| {
             let h = app.handle();
             let mut works = ready();
@@ -236,19 +365,19 @@ fn main() {
                     Err(e) => eprintln!("The engine did not start: {e}"),
                 }
             }
-            window(h, works)?;
-            listen(h);
+            // At login it starts out of the way, if there is a place to open it from.
+            let quiet = std::env::args().any(|a| a == HIDDEN) && chosen(h).tray;
+            window(h, works, !quiet)?;
             let open = MenuItem::with_id(h, "open", "Open Eomara AI", true, None::<&str>)?;
             let quit = MenuItem::with_id(h, "quit", "Quit", true, None::<&str>)?;
-            TrayIconBuilder::new()
-                // The menu bar of macOS gives a template its colour, light or dark. The tray of Windows shows the app icon.
-                .icon(if cfg!(target_os = "macos") {
-                    tauri::include_image!("icons/tray.png")
-                } else {
-                    app.default_window_icon().expect("icon").clone()
-                })
-                .icon_as_template(cfg!(target_os = "macos"))
-                .tooltip("Eomara AI")
+            // The menu bar of macOS gives a template its colour, light or dark. The tray of Windows shows the app icon.
+            let icon = TrayIconBuilder::with_id("main");
+            let icon = if cfg!(target_os = "macos") {
+                icon.icon_templated(tauri::include_image!("icons/tray.png"))
+            } else {
+                icon.icon(app.default_window_icon().expect("icon").clone())
+            };
+            icon.tooltip("Eomara AI")
                 .menu(&Menu::with_items(h, &[&open, &quit])?)
                 .on_menu_event(|app, e| match e.id().as_ref() {
                     "open" => show(app),
@@ -256,13 +385,32 @@ fn main() {
                     _ => {}
                 })
                 .build(app)?;
+            apply(h);
+            // The page has no way to call this app, so it looks for a change of the file itself.
+            let h = h.clone();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_secs(2));
+                    let new = chosen(&h);
+                    let same = h.state::<Now>().0.lock().unwrap().as_ref() == Some(&new);
+                    if !same {
+                        let on = h.clone();
+                        let _ = h.run_on_main_thread(move || apply(&on));
+                    }
+                }
+            });
             Ok(())
         })
         .on_window_event(|w, e| {
-            // Closing the window keeps the engine for jobs, the browser and the editor. Quit ends it.
+            // Closing the window keeps the engine for jobs, the browser and the editor. Quit ends it. Without the icon in the
+            // menu bar nobody would see that it still runs, so then closing ends it, too.
             if let WindowEvent::CloseRequested { api, .. } = e {
-                api.prevent_close();
-                let _ = w.hide();
+                if chosen(w.app_handle()).tray {
+                    api.prevent_close();
+                    let _ = w.hide();
+                } else {
+                    w.app_handle().exit(0);
+                }
             }
         })
         .build(tauri::generate_context!())
@@ -303,5 +451,36 @@ mod tests {
         assert_eq!(shortcut(Some("off\n")), Ok(None));
         assert_ne!(shortcut(Some("Cmd+Shift+E")), shortcut(None));
         assert!(shortcut(Some("E")).is_err() && shortcut(Some("nonsense+")).is_err());
+        // What the settings page writes: every key that it can send is understood here.
+        for keys in [
+            "Ctrl+Alt+E",
+            "Shift+Super+K",
+            "Ctrl+7",
+            "Alt+Space",
+            "Super+F12",
+        ] {
+            assert!(shortcut(Some(keys)).is_ok(), "{keys}");
+        }
+    }
+    #[test]
+    fn choices_come_from_the_file_and_have_defaults() {
+        let first = choices("", None);
+        assert!(first.tray && first.login.is_none() && !first.ask_downloads);
+        assert_eq!(first.shortcut, None);
+        assert_eq!(
+            choices("not json", Some("off".into())).shortcut.as_deref(),
+            Some("off")
+        );
+        let c = choices(
+            r#"{"shortcut":"Ctrl+Alt+K","tray":false,"login":true,"ask_downloads":true}"#,
+            Some("off".into()),
+        );
+        assert_eq!(c.shortcut.as_deref(), Some("Ctrl+Alt+K"));
+        assert_eq!(
+            (c.tray, c.login, c.ask_downloads),
+            (false, Some(true), true)
+        );
+        // "Usual" in the settings is an empty text, and the older file still counts then.
+        assert_eq!(choices(r#"{"shortcut":""}"#, None).shortcut, None);
     }
 }

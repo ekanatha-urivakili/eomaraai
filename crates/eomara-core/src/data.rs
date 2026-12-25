@@ -163,6 +163,11 @@ pub async fn search(State(app): State<S>, u: User, q: Q) -> J {
 }
 
 // ---- sharing: a frozen copy behind an address that cannot be guessed ----
+/// Every chat of the person that has a link. The links themselves are kept nowhere.
+pub async fn shares(State(app): State<S>, u: User) -> J {
+    let l = app.db.rows("SELECT s.conversation_id AS id,c.title,s.created_at FROM shares s JOIN conversations c ON c.id=s.conversation_id WHERE c.user_id=?1 ORDER BY s.created_at DESC", [&u.id])?;
+    Ok(Json(json!({ "shares": l })))
+}
 pub async fn share_get(State(app): State<S>, u: User, Path(id): Path<String>) -> J {
     chat::conv(&app, &u.id, &id)?;
     let at = app.db.text(
@@ -285,7 +290,12 @@ pub async fn upload_get(State(app): State<S>, u: User, Path(id): Path<String>) -
 }
 /// Takes a picture from a public web address into the chat.
 pub async fn image_import(State(app): State<S>, u: User, b: Body) -> R<Response> {
-    let (data, _) = crate::fetch::get(&b.str("url"), docs::MAX_FILE).await?;
+    let (data, _) = crate::fetch::get(
+        &b.str("url"),
+        docs::MAX_FILE,
+        &crate::prefs::blocked_sites(&app, &u.id),
+    )
+    .await?;
     if !sniff(&data).is_some_and(|m| m.starts_with("image/")) {
         return Err(bad("There is no picture at this address."));
     }
@@ -484,18 +494,10 @@ pub async fn settings_put(State(app): State<S>, u: User, b: Body) -> J {
             .clone();
     let mut all = app.settings(&u.id);
     for (k, v) in given.as_object().into_iter().flatten() {
-        if ![
-            "preferences",
-            "profile",
-            "instructions",
-            "voice",
-            "notifications",
-            "memory",
-        ]
-        .contains(&k.as_str())
-        {
+        if !crate::prefs::PARTS.contains(&k.as_str()) {
             return Err(bad(format!("Unknown setting: {k}")));
         }
+        let v = &crate::prefs::checked(k, v)?;
         match (all.get_mut(k), v) {
             (Some(Value::Object(old)), Value::Object(new)) => {
                 for (a, b) in new {

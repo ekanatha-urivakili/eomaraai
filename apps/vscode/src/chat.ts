@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { basename, extname } from 'node:path';
 import * as vscode from 'vscode';
 import { Agent, type Mode } from './agent';
-import { api, apiRaw, events, model, pdf } from './engine';
+import { api, apiRaw, effort, events, LEVELS, model, pdf } from './engine';
 import { page } from './page';
 import type { Reviews } from './review';
 
@@ -31,7 +31,7 @@ interface Message {
 export interface ModelCatalog {
   default: string;
   models: string[];
-  installed: { name: string; capabilities?: string[]; provider?: string }[];
+  installed: { name: string; capabilities?: string[]; provider?: string; efforts?: string[]; effort_by?: string }[];
   voice: boolean;
 }
 
@@ -77,7 +77,8 @@ export class Chat implements vscode.WebviewViewProvider {
       text?: string;
       context?: boolean;
       mode?: string;
-      think?: boolean;
+      workflow?: boolean;
+      effort?: string;
       model?: string;
       id?: string;
       files?: { name: string; kind: 'file' | 'image'; text?: string; dataUrl?: string }[];
@@ -90,8 +91,8 @@ export class Chat implements vscode.WebviewViewProvider {
       }
       if (m.type === 'send' && (m.text?.trim() || this.attachments.length)) {
         const text = (m.text ?? '').trim();
-        if (m.mode && m.mode !== 'chat') void this.task(text || 'Inspect the attached files.', m.mode as Mode);
-        else void this.ask(text, m.context !== false, !!m.think);
+        if (m.mode && m.mode !== 'chat') void this.task(text || 'Inspect the attached files.', m.mode as Mode, !!m.workflow);
+        else void this.ask(text, m.context !== false);
       }
       if (m.type === 'stop') { this.stop?.abort(); void this.guard(() => this.agent.stop()); }
       if (m.type === 'new') {
@@ -105,6 +106,7 @@ export class Chat implements vscode.WebviewViewProvider {
       }
       if (m.type === 'approve' || m.type === 'reject') void this.guard(() => this.agent.decide(m.type === 'approve'));
       if (m.type === 'diff') void this.guard(() => this.agent.diff());
+      if (m.type === 'effort') void this.guard(() => this.setEffort(m.effort ?? ''));
       if (m.type === 'model') {
         if (typeof m.model === 'string') void this.guard(() => this.setModel(m.model!));
         else void vscode.commands.executeCommand('eomara.model');
@@ -191,6 +193,11 @@ export class Chat implements vscode.WebviewViewProvider {
 
   async setModel(value: string): Promise<void> {
     await vscode.workspace.getConfiguration('eomara').update('model', value || undefined, vscode.ConfigurationTarget.Global);
+    this.show();
+  }
+
+  async setEffort(value: string): Promise<void> {
+    await vscode.workspace.getConfiguration('eomara').update('effort', value || undefined, vscode.ConfigurationTarget.Global);
     this.show();
   }
 
@@ -310,7 +317,7 @@ export class Chat implements vscode.WebviewViewProvider {
   }
 
   /** A task for the agent. The next one goes on from it until the person presses New. */
-  async task(goal: string, mode: Mode) {
+  async task(goal: string, mode: Mode, workflow = false) {
     if (this.stop || this.agent.busy) return;
     this.error = '';
     const attachedFiles = this.attachments.filter((a) => a.kind === 'file' && a.text).map((a) => ({ name: a.name, text: a.text! }));
@@ -319,7 +326,7 @@ export class Chat implements vscode.WebviewViewProvider {
     this.messages.push(asked);
     this.show();
     await this.guard(async () => {
-      const run = await this.agent.start(goal, mode, attachedFiles);
+      const run = await this.agent.start(goal, mode, attachedFiles, workflow);
       if (!run) this.messages = this.messages.filter((m) => m !== asked);
       if (!run || !this.messages.includes(asked)) { this.agent.forget(); return; } // deleted, or another chat was begun meanwhile
       asked.run = run.id;
@@ -334,12 +341,14 @@ export class Chat implements vscode.WebviewViewProvider {
     const currentModel = model() ?? '';
     const activeName = currentModel || this.catalog.default || '';
     const installedEntry = this.catalog.installed.find((x) => x.name === activeName);
-    const canThink = !!installedEntry?.capabilities?.includes('thinking');
+    const has = installedEntry?.efforts ?? [];
     return {
       model: currentModel,
       models: this.catalog.models,
       defaultModel: this.catalog.default,
-      canThink,
+      levels: LEVELS.filter(([id]) => has.includes(id)),
+      effort: effort() ?? '',
+      stage: this.agent.busy && r?.workflow ? r.stage ?? '' : '',
       openFile: this.openFile(),
       voiceReady: this.catalog.voice,
       attachments: this.attachments.map((a) => ({ id: a.id, name: a.name, kind: a.kind, dataUrl: a.dataUrl })),
@@ -401,7 +410,7 @@ export class Chat implements vscode.WebviewViewProvider {
     return [{ name: some ? `${name}, lines ${editor.selection.start.line + 1} to ${editor.selection.end.line + 1}` : name, text: text + (problems.length ? `\n\nProblems that the editor shows:\n${problems.join('\n')}` : '') }];
   }
 
-  async ask(text: string, withContext: boolean, think = false): Promise<string> {
+  async ask(text: string, withContext: boolean): Promise<string> {
     if (this.stop || this.agent.busy) return '';
     const fact = /^\/remember\s+([^]+)/.exec(text)?.[1]?.trim();
     if (fact) { // nothing to ask a model
@@ -443,7 +452,7 @@ export class Chat implements vscode.WebviewViewProvider {
         messages: payload,
         model: model(),
         memory: true,
-        ...(think ? { think: true } : {}),
+        effort: effort(),
       }));
       if (stop.signal.aborted) throw new Error('stopped'); // while the engine was asked
       this.messages.push(answer);

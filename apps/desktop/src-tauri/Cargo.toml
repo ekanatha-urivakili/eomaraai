@@ -2,7 +2,7 @@
 [workspace]
 [package]
 name = "eomara-desktop"
-version = "1.0.2"
+version = "1.1.0"
 edition = "2024"
 license = "MIT"
 [build-dependencies]
@@ -11,6 +11,10 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon"] }
 serde_json = "1"
 tauri-plugin-global-shortcut = "2"
+# Open at login, on macOS and Windows.
+tauri-plugin-autostart = "2"
+# Asks where to save a download.
+tauri-plugin-dialog = "2"
 # One window for each person. macOS has this built in.
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-single-instance = "2"

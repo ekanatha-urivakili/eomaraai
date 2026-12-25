@@ -9,9 +9,10 @@ import { Dot } from '../features/Dot';
 import { Guide } from '../features/Guide';
 import { More } from '../features/More';
 import { ProjectPage } from '../features/Projects';
+import { Reminder } from '../features/Reminder';
 import { Space } from '../features/Space';
 import { applyUpdate } from '../pwa';
-import { app, routeOf, sharedToken, start, type Route } from '../state/app';
+import { app, hideToast, routeOf, sharedToken, start, type Route } from '../state/app';
 import { chat } from '../state/chat';
 import { useStore } from '../state/store';
 import { Dialogs } from './Dialogs';
@@ -41,6 +42,7 @@ const PAGES: Partial<Record<NonNullable<Route['page']>, ComponentType>> = { guid
 export function App() {
   const phase = useStore(app, (s) => s.phase);
   const toastText = useStore(app, (s) => s.toast);
+  const stays = useStore(app, (s) => s.prefs.keep_popups);
   const toastRef = useRef<HTMLDivElement>(null);
   const [token] = useState(sharedToken);
   useEffect(() => {
@@ -55,7 +57,7 @@ export function App() {
     <>
       {token ? <Shared token={token} /> : phase === 'ready' ? <Shell /> : phase === 'signed-out' ? <Auth /> : <Waiting phase={phase} />}
       <Dialogs />
-      <div ref={toastRef} popover="manual" className={'toast' + (toastText ? ' show' : '')} role="status">{toastText}</div>
+      <div ref={toastRef} popover="manual" className={'toast' + (toastText ? ' show' : '') + (stays ? ' stays' : '')} role="status">{toastText}{stays && toastText && <button type="button" onClick={hideToast}>Close</button>}</div>
     </>
   );
 }
@@ -71,6 +73,7 @@ function Shell() {
       <Sidebar />
       <main id="main" tabIndex={-1}>
         <UpdateBanner />
+        <Reminder />
         {chats && !inChat && <div className="only-narrow"><ChatList /></div>}
         {chats && <div className={'chat-slot' + (inChat ? '' : ' only-wide')}><ChatView id={route.chat === 'new' || route.chat === 'temporary' ? '' : route.chat ?? ''} project={route.project} temporary={route.chat === 'temporary'} /></div>}
         {route.tab === 'chats' && !chats && (route.page === 'archive' ? <Archive /> : <ProjectPage key={route.project} id={route.project!} />)}

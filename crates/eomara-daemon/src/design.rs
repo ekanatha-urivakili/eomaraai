@@ -1,5 +1,5 @@
 //! `eomara design`, and saving an answer as Markdown or PDF.
-use crate::{Api, Res, safe, t, tui};
+use crate::{Api, Level, Res, safe, t, tui, with_effort};
 use serde_json::json;
 use std::{
     io::Write,
@@ -66,7 +66,13 @@ pub async fn save(api: &Api, text: &str, p: &Path) -> Res<String> {
 }
 
 /// Writes an architecture document. It is a chat of the app, too, where its diagrams can be seen and changed.
-pub async fn run(api: &Api, goal: &str, file: Option<PathBuf>, model: Option<String>) -> Res<()> {
+pub async fn run(
+    api: &Api,
+    goal: &str,
+    file: Option<PathBuf>,
+    model: Option<String>,
+    effort: Option<Level>,
+) -> Res<()> {
     if let Some(p) = &file {
         free(p)?;
     }
@@ -78,7 +84,10 @@ pub async fn run(api: &Api, goal: &str, file: Option<PathBuf>, model: Option<Str
     let g = api
         .post(
             &format!("/api/branches/{id}/generations"),
-            json!({ "content": format!("/design-doc {goal}"), "model": model }),
+            with_effort(
+                json!({ "content": format!("/design-doc {goal}"), "model": model }),
+                effort,
+            ),
         )
         .await?;
     let stop = CancellationToken::new();

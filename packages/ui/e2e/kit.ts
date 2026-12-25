@@ -23,6 +23,14 @@ export async function ask(page: Page, text: string) {
   await page.getByRole('button', { name: 'Send' }).click();
 }
 
+/** Opens a part of the settings, from the list on a phone and from the side elsewhere. */
+export async function section(page: Page, name: string) {
+  const list = page.getByRole('navigation', { name: 'Settings' });
+  if (narrow(page) && !(await list.isVisible())) await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
+  await list.getByRole('link', { name, exact: true }).click();
+  await expect(page.getByRole('heading', { name, level: 2, exact: true })).toBeVisible();
+}
+
 // A blocked script or style, or an error in the code, fails any test. Each file calls this once.
 export function watch(): string[] {
   const problems: string[] = [];
