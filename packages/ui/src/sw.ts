@@ -12,7 +12,7 @@ interface FetchEvent extends WorkerEvent { request: Request; respondWith(answer:
 interface NoteEvent extends WorkerEvent { notification: { close(): void; data?: { path?: unknown } } }
 interface Worker {
   skipWaiting(): Promise<void>;
-  clients: { claim(): Promise<void>; openWindow(url: string): Promise<unknown>; matchAll(which: { type: 'window' }): Promise<{ focus(): Promise<unknown>; navigate(url: string): Promise<unknown> }[]> };
+  clients: { claim(): Promise<void>; openWindow(url: string): Promise<unknown>; matchAll(which: { type: 'window' }): Promise<{ focus(): Promise<unknown>; navigate(url: string): Promise<unknown>; postMessage?(msg: unknown): void }[]> };
   location: Location;
   addEventListener(type: 'install' | 'activate', fn: (e: WorkerEvent) => void): void;
   addEventListener(type: 'fetch', fn: (e: FetchEvent) => void): void;
@@ -50,7 +50,8 @@ worker.addEventListener('notificationclick', (e) => {
     const open = (await worker.clients.matchAll({ type: 'window' }))[0];
     if (!open) { await worker.clients.openWindow(to); return; }
     await open.focus();
-    await open.navigate(to).catch(() => undefined);
+    if (open.postMessage) open.postMessage({ type: 'navigate', path: to });
+    else await open.navigate(to).catch(() => undefined);
   })());
 });
 

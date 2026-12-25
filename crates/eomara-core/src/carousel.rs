@@ -18,7 +18,7 @@ const ASK: &str = "Write the actual readable text for exactly {n} slides of an I
 fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.trim().is_empty())
 }
-pub async fn draft(State(app): State<S>, _u: User, b: Body) -> R<Json<Value>> {
+pub async fn draft(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     let n = b.0["count"].as_u64().unwrap_or(0) as usize;
     if !(2..=6).contains(&n) {
         return Err(bad("Choose 2 to 6 slides."));
@@ -28,10 +28,11 @@ pub async fn draft(State(app): State<S>, _u: User, b: Body) -> R<Json<Value>> {
             let region = env("CAROUSEL_NEWS_REGION")
                 .filter(|r| r.len() == 2 && r.chars().all(|c| c.is_ascii_alphabetic()))
                 .unwrap_or_else(|| "GB".into());
+            let blocked = crate::prefs::blocked_sites(&app, &u.id);
             let (feed, _) = crate::fetch::get(
                 &format!("https://trends.google.com/trending/rss?geo={region}"),
                 2 << 20,
-                &[],
+                &blocked,
             )
             .await
             .map_err(|_| ApiError::new(502, "Google Trends is unavailable."))?;

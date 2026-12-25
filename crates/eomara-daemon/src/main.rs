@@ -1006,7 +1006,7 @@ async fn effort(api: &Api, level: Option<Level>, reset: bool) -> Res<()> {
     );
     for (work, l) in set["work_efforts"].as_object().into_iter().flatten() {
         if !t(l).is_empty() {
-            println!("  for {work}: {}", called(t(l)));
+            println!("  for {}: {}", safe(work), called(t(l)));
         }
     }
     Ok(())
