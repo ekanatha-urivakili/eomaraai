@@ -207,6 +207,7 @@ pub struct App {
     pub gens: Gens,
     pub logs: LogRing,
     pub runs: crate::agents::Runs,
+    pub teams: crate::teams::Teams,
     pub limits: crate::auth::Limits,
     pub buffer: crate::buffer::Buffer,
     pub sign_ins: crate::mcp_auth::SignIns,
@@ -245,6 +246,7 @@ impl App {
         let (db, seal) = (Arc::new(db), Arc::new(seal));
         // Work that a stop of the engine cut off cannot go on: it says so instead of looking busy for ever.
         db.exec("UPDATE runs SET state='halted', halt_reason='The engine was restarted.', pending=NULL WHERE state NOT IN ('done','halted')", [])?;
+        crate::teams::after_a_restart(&db)?;
         db.exec("UPDATE reviews SET status='failed', error='The engine was restarted.', finished_at=?1 WHERE status='running'", [now()])?;
         db.exec("DELETE FROM sessions WHERE expires_at < ?1", [now()])?;
         db.exec("DELETE FROM pairing_codes WHERE expires_at < ?1", [now()])?;
@@ -270,6 +272,7 @@ impl App {
             gens: Default::default(),
             logs,
             runs: Default::default(),
+            teams: Default::default(),
             limits: Default::default(),
             buffer: Default::default(),
             sign_ins: Default::default(),

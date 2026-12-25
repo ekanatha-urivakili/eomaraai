@@ -3,7 +3,7 @@ use super::*;
 use eomara_core::work;
 
 /// A model of the fake OpenAI, which runs beside the local one.
-async fn with_cloud(t: &T) {
+pub async fn with_cloud(t: &T) {
     t.ok(
         "PUT",
         "/api/providers/openai",
@@ -130,7 +130,7 @@ async fn the_tokens_of_a_task_are_counted() {
 }
 
 /// An engine with a data folder of its own, because copies lie beside it.
-async fn apart() -> (T, Dir) {
+pub async fn apart() -> (T, Dir) {
     let at = temp().join(format!("eomara-copies-{}", eomara_core::db::new_id()));
     std::fs::create_dir_all(at.join("data")).unwrap();
     let data = at.join("data");

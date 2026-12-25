@@ -1,0 +1,23 @@
+[{
+  "id": "pair",
+  "name": "Pair",
+  "about": "One agent does it, a second one writes the tests.",
+  "tasks": [
+    { "role": "engineer", "title": "{goal}", "detail": "{goal}" },
+    { "role": "test-writer", "title": "Test it", "detail": "Write or extend the tests for what task 1 changed. Test what a user of the code relies on, also with empty and wrong values. Do not change the code itself: when it is wrong, say so in your answer.", "needs": [1] }
+  ]
+}, {
+  "id": "bug",
+  "name": "Fix a bug",
+  "about": "One agent finds the cause, a second one repairs it, a third one writes a test for it.",
+  "tasks": [
+    { "role": "debugger", "title": "Find the cause", "detail": "Find the cause of this problem, and prove it with the lines of code that cause it. Say what the smallest repair is.\n\nThe problem:\n{goal}" },
+    { "role": "engineer", "title": "Repair it", "detail": "Repair the cause that task 1 found, with the smallest change. Look at the code yourself before you believe it.\n\nThe problem:\n{goal}", "needs": [1] },
+    { "role": "test-writer", "title": "Write a test for it", "detail": "Write a test that fails without the repair of task 2 and passes with it.\n\nThe problem:\n{goal}", "needs": [2] }
+  ]
+}, {
+  "id": "own",
+  "name": "My own tasks",
+  "about": "Each line is a task.",
+  "tasks": []
+}]

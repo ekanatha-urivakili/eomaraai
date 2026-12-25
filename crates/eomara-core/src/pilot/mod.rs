@@ -560,14 +560,14 @@ async fn drive(app: S, task: Task, cancel: CancellationToken) {
         };
         tokio::select! {
             biased;
-            _ = cancel.cancelled() => Err(Halt("Stopped.".into())),
-            () = live::esc_twice(desk.clone()) => Err(Halt("Stopped, because you pressed Esc twice.".into())),
+            _ = cancel.cancelled() => Err(Halt::new("Stopped.")),
+            () = live::esc_twice(desk.clone()) => Err(Halt::new("Stopped, because you pressed Esc twice.")),
             r = work(&app, task, c, desk) => r,
         }
     };
     let (state, column, text) = match &end {
         Ok(t) => ("done", "final_answer", t),
-        Err(Halt(t)) => ("halted", "halt_reason", t),
+        Err(Halt(t, _)) => ("halted", "halt_reason", t),
     };
     let _ = app.db.exec(
         &format!("UPDATE runs SET state=?2, {column}=?3, pending=NULL, updated_at=?4 WHERE id=?1"),
@@ -1053,7 +1053,7 @@ impl From<String> for No {
 }
 impl From<ApiError> for No {
     fn from(e: ApiError) -> Self {
-        No::End(Halt(e.msg))
+        No::End(e.into())
     }
 }
 impl From<Halt> for No {
@@ -1223,8 +1223,8 @@ impl Session<'_> {
                 break;
             }
             if begun.elapsed() > Duration::from_secs(1800) {
-                return Err(Halt(
-                    "You used the computer for 30 minutes, so Pilot stopped waiting.".into(),
+                return Err(Halt::new(
+                    "You used the computer for 30 minutes, so Pilot stopped waiting.",
                 ));
             }
             self.app.pilot.now.pause(true);
@@ -1543,10 +1543,10 @@ impl Session<'_> {
         };
         let c = choice(app, &task.user);
         if !c.on || c.practice != self.practice {
-            return Err(Halt("Pilot was switched off.".into()));
+            return Err(Halt::new("Pilot was switched off."));
         }
         if self.cloud && !c.cloud {
-            return Err(Halt("Cloud models were switched off for Pilot.".into()));
+            return Err(Halt::new("Cloud models were switched off for Pilot."));
         }
         let planned = match given.is_object() && given.get("_unreadable").is_none() {
             true => self.plan(tool, given).await,
@@ -1626,6 +1626,7 @@ impl Session<'_> {
                     "risky": risky, "by_voice": !risky, "new_app": new_app.then_some(&name), "taint_forced": self.wary, "expires_at": after(1800),
                     "picture": matches!(act, Act::At(..)),
                 }),
+                team: None,
             };
             let answer = agents::ask_person(app, q).await;
             app.pilot.now.unmark();
@@ -1648,16 +1649,16 @@ impl Session<'_> {
                 }
                 None => {
                     save(&args, &digest, "expired", None)?;
-                    return Err(Halt("Nobody answered in 30 minutes.".into()));
+                    return Err(Halt::new("Nobody answered in 30 minutes."));
                 }
             }
             // The answer can come much later, and the owner may have changed the settings meanwhile.
             let c = choice(app, &task.user);
             if !c.on || c.practice != self.practice {
-                return Err(Halt("Pilot was switched off.".into()));
+                return Err(Halt::new("Pilot was switched off."));
             }
             if self.cloud && !c.cloud {
-                return Err(Halt("Cloud models were switched off for Pilot.".into()));
+                return Err(Halt::new("Cloud models were switched off for Pilot."));
             }
         }
         let decision = if asked { "approved" } else { "auto" };
@@ -1760,7 +1761,7 @@ impl Session<'_> {
             let did = match &r {
                 Ok(_) => "Opened.".to_string(),
                 Err(No::Told(t)) => format!("Error: {t}"),
-                Err(No::End(h)) => return Err(Halt(h.0.clone())),
+                Err(No::End(h)) => return Err(Halt(h.0.clone(), h.1)),
             };
             save(&args, &digest, decision, Some(&did))?;
             return Ok(did);
@@ -2195,10 +2196,12 @@ async fn work(app: &S, task: Task, c: Choice, desk: Arc<dyn Desk>) -> Result<Str
     let model = app.llm.pick(task.model.as_deref()).await?;
     // The default model can be one in a cloud too.
     if is_cloud(&model.name) && !c.cloud {
-        return Err(Halt("What is on your screen stays on this computer. Allow cloud models for Pilot, or choose a local model.".into()));
+        return Err(Halt::new(
+            "What is on your screen stays on this computer. Allow cloud models for Pilot, or choose a local model.",
+        ));
     }
     if !model.capabilities.iter().any(|c| c == "tools") {
-        return Err(Halt(format!(
+        return Err(Halt::new(format!(
             "{} cannot use tools. Choose another model.",
             model.name
         )));
@@ -2219,7 +2222,7 @@ async fn work(app: &S, task: Task, c: Choice, desk: Arc<dyn Desk>) -> Result<Str
 }
 fn ended(n: No) -> Halt {
     match n {
-        No::Told(t) => Halt(t),
+        No::Told(t) => Halt::new(t),
         No::End(h) => h,
     }
 }
@@ -2232,7 +2235,7 @@ async fn only_open(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
             let app = x.on(move |d| Ok(d.browser(want.as_deref()))).await;
             let app = app.map_err(ended)?;
             (
-                app.ok_or_else(|| Halt(no_browser(named.as_deref())))?,
+                app.ok_or_else(|| Halt::new(no_browser(named.as_deref())))?,
                 Some(url),
             )
         }
@@ -2244,7 +2247,7 @@ async fn only_open(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
                     let real = x.app.pilot.real();
                     let found = in_turn(&x.app.pilot.busy, move || real.find(&said)).await;
                     if let Some(app) = found.flatten() {
-                        return Err(Halt(format!(
+                        return Err(Halt::new(format!(
                             "{app} is on this computer, but not on the practice computer, which has only pretend apps. Switch “Practice computer” off to use your real apps."
                         )));
                     }
@@ -2269,7 +2272,7 @@ async fn only_open(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
     x.only_opens = false;
     let r = r?;
     if r.starts_with("Error: ") {
-        return Err(Halt(for_person(&r)));
+        return Err(Halt::new(for_person(&r)));
     }
     let pretend = if x.practice {
         " This is the practice computer, so nothing real was opened."
@@ -2331,7 +2334,7 @@ async fn without_model(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
                 .act("point", &json!({ "element": i + 1 }), None, true)
                 .await?;
             return if r.starts_with("Error: ") {
-                Err(Halt(for_person(&r)))
+                Err(Halt::new(for_person(&r)))
             } else {
                 Ok(Some(r))
             };
@@ -2349,7 +2352,9 @@ async fn without_model(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
                 // Words that are meant for the place of the cursor go there or nowhere. A model would look for another
                 // place, and that can be a document of the person.
                 if seen.nodes.iter().any(|n| n.password && n.focused) {
-                    return Err(Halt("The cursor is in a password field. Pilot never writes there, so please type it yourself.".into()));
+                    return Err(Halt::new(
+                        "The cursor is in a password field. Pilot never writes there, so please type it yourself.",
+                    ));
                 }
                 let cursor = seen.nodes.iter().any(|n| n.writes() && n.focused);
                 let types = x
@@ -2359,7 +2364,7 @@ async fn without_model(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
                     .split_whitespace()
                     .any(|t| t == "type");
                 if types && !cursor {
-                    return Err(Halt(format!(
+                    return Err(Halt::new(format!(
                         "No text field of {} has the cursor. Click into the field first, or say which app and which field you mean.",
                         seen.app
                     )));
@@ -2412,7 +2417,7 @@ async fn without_model(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
         if tool == "open_app" && e.starts_with(BEHIND) {
             return Ok(Some("It is open, and this page of Eomara AI is in front there. Say which website to open, such as “open example.org”. To let Pilot work in this browser, keep this page in another browser or use the desktop app.".into()));
         }
-        return Err(Halt(e));
+        return Err(Halt::new(e));
     }
     // Scrolling at the end of a page changes nothing, and that is no fault.
     if tool != "scroll" && x.picture.is_none() && r.contains(NOTHING) {
@@ -2619,7 +2624,7 @@ async fn with_model(
                 continue;
             }
             if nudged {
-                return Err(Halt("The model gave no answer.".into()));
+                return Err(Halt::new("The model gave no answer."));
             }
             nudged = true;
             messages.push(Msg::user(
@@ -2650,9 +2655,8 @@ async fn with_model(
                 let n = same.entry(call.clone()).or_insert(0);
                 *n += 1;
                 if *n > 4 && name != "scroll" && name != "look" {
-                    return Err(Halt(
-                        "The model asked for the same step again and again, so it was stopped."
-                            .into(),
+                    return Err(Halt::new(
+                        "The model asked for the same step again and again, so it was stopped.",
                     ));
                 }
                 let r = if call == std::mem::take(&mut idle) {
@@ -2686,7 +2690,7 @@ async fn with_model(
                     let n = failed.entry(format!("{call}{why}")).or_insert(0);
                     *n += 1;
                     if *n == 3 {
-                        return Err(Halt(format!(
+                        return Err(Halt::new(format!(
                             "It did not work, also not when tried again. {why}"
                         )));
                     }
@@ -2702,7 +2706,7 @@ async fn with_model(
             });
         }
     }
-    Err(Halt(format!("Pilot used all of its {STEPS} steps.")))
+    Err(Halt::new(format!("Pilot used all of its {STEPS} steps.")))
 }
 
 #[cfg(test)]

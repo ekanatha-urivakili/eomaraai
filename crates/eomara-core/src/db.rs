@@ -29,6 +29,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../data/schema_11.sql"),
     include_str!("../data/schema_12.sql"),
     include_str!("../data/schema_13.sql"),
+    include_str!("../data/schema_14.sql"),
 ];
 
 /// Whether the pages of a database file fit together. The file is only read.
@@ -66,6 +67,17 @@ pub fn now() -> String {
 pub fn after(seconds: i64) -> String {
     (chrono::Utc::now() + chrono::Duration::seconds(seconds))
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+/// A time as the clock of this computer shows it.
+pub fn clock(time: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(time).map_or_else(
+        |_| String::new(),
+        |d| {
+            d.with_timezone(&chrono::Local)
+                .format("%H:%M:%S")
+                .to_string()
+        },
+    )
 }
 pub fn new_id() -> String {
     uuid::Uuid::now_v7().to_string()

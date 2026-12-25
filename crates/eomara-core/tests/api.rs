@@ -20,6 +20,8 @@ use std::{
 
 #[path = "api/runs.rs"]
 mod runs;
+#[path = "api/teams.rs"]
+mod teams;
 
 /// Answers a request by what is in it, for agents that work side by side.
 type Script = Box<dyn Fn(&Value) -> Option<Value> + Send>;
@@ -69,7 +71,23 @@ async fn fake() -> (F, String, So) {
     ) -> Result<String, (axum::http::StatusCode, String)> {
         f.headers.lock().unwrap().push(h);
         let level = b["reasoning_effort"].as_str().map(str::to_string);
+        let scripted = f.script.lock().unwrap().as_ref().and_then(|s| s(&b));
         f.asked.lock().unwrap().push(b);
+        if let Some(r) = scripted {
+            let wait = *f.delay.lock().unwrap();
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            if let Some(code) = r["status"].as_u64() {
+                let code = axum::http::StatusCode::from_u16(code as u16).unwrap();
+                return Err((code, json!({ "error": { "message": "no" } }).to_string()));
+            }
+            let calls: Vec<Value> = r["tool_calls"].as_array().into_iter().flatten().enumerate().map(|(i, c)| json!({ "index": i, "id": format!("c{i}"), "function": { "name": c["function"]["name"], "arguments": c["function"]["arguments"].to_string() } })).collect();
+            let delta = json!({ "content": r["content"], "tool_calls": calls });
+            return Ok(format!(
+                "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+                json!({ "choices": [{ "delta": delta }] }),
+                json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }], "usage": { "prompt_tokens": 7, "completion_tokens": 5 } })
+            ));
+        }
         if level.is_some_and(|l| l != "low" && l != "medium") {
             let e = json!({ "error": { "message": "Unsupported value: 'reasoning_effort' does not support this value with this model.", "code": "unsupported_value" } });
             return Err((axum::http::StatusCode::BAD_REQUEST, e.to_string()));

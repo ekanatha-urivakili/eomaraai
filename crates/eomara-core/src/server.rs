@@ -2,7 +2,7 @@
 use crate::{
     agents, app::S, auth, buffer, carousel, chat, data, err::ApiError, github, host, import, jobs,
     knowledge, mail, mcp, mcp_auth, mcp_found, media, memory, models, passkeys, pdf, pilot, prefs,
-    review, schedules, updates, work,
+    review, schedules, teams, updates, work,
 };
 use axum::{
     Router,
@@ -231,6 +231,23 @@ pub fn router(app: S) -> Router {
             patch(schedules::patch).delete(schedules::delete),
         )
         .route("/schedules/{id}/run", post(schedules::now_))
+        .route("/teams", get(teams::list).post(teams::create))
+        .route("/teams/kinds", get(teams::kinds))
+        .route("/needs-you", get(teams::needs_you))
+        .route(
+            "/teams/{id}",
+            get(teams::get).patch(teams::change).delete(teams::remove),
+        )
+        .route("/teams/{id}/start", post(teams::start))
+        .route("/teams/{id}/pause", post(teams::pause))
+        .route("/teams/{id}/stop", post(teams::stop))
+        .route("/teams/{id}/next", post(teams::next_round))
+        .route("/teams/{id}/changes", get(teams::changes))
+        .route("/teams/{id}/take", post(teams::take))
+        .route("/teams/{id}/copies", delete(teams::clean))
+        .route("/teams/{id}/cards", post(teams::card_new))
+        .route("/teams/{id}/cards/{card}", patch(teams::card_change))
+        .route("/teams/{id}/cards/{card}/{what}", post(teams::card_do))
         .route("/reviews", get(review::list).post(review::start))
         .route("/reviews/{id}", get(review::get).delete(review::delete))
         .route("/reviews/{id}/cancel", post(review::cancel))

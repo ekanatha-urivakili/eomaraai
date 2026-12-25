@@ -707,6 +707,23 @@ pub async fn export(State(app): State<S>, u: User) -> R<Response> {
             "agent_steps",
             "SELECT s.* FROM run_steps s JOIN runs r ON r.id=s.run_id WHERE r.user_id=?1",
         ),
+        ("teams", "SELECT * FROM teams WHERE user_id=?1"),
+        (
+            "team_tasks",
+            "SELECT c.*,(SELECT json_group_array(needs_id) FROM card_needs n WHERE n.card_id=c.id) AS \"needs!j\" FROM cards c JOIN teams t ON t.id=c.team_id WHERE t.user_id=?1 ORDER BY c.team_id,c.n",
+        ),
+        (
+            "team_notes",
+            "SELECT n.* FROM card_notes n JOIN teams t ON t.id=n.team_id WHERE t.user_id=?1",
+        ),
+        (
+            "team_history",
+            "SELECT e.* FROM team_events e JOIN teams t ON t.id=e.team_id WHERE t.user_id=?1",
+        ),
+        (
+            "team_rounds",
+            "SELECT r.* FROM team_rounds r JOIN teams t ON t.id=r.team_id WHERE t.user_id=?1",
+        ),
         ("reviews", "SELECT * FROM reviews WHERE user_id=?1"),
         (
             "notifications",
@@ -733,6 +750,7 @@ pub async fn export(State(app): State<S>, u: User) -> R<Response> {
 pub async fn account_delete(State(app): State<S>, u: User) -> J {
     u.recent(&app)?;
     // First what is on the disk, because afterwards nothing knows whose it was.
+    crate::teams::remove_all(&app, &u.id).await?;
     app.runs.stop_all_of(&u.id).await;
     crate::work::remove_all(&app, &u.id, None).await?;
     app.db.exec("DELETE FROM users WHERE id=?1", [&u.id])?;
