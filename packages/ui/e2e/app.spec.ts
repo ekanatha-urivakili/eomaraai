@@ -348,6 +348,7 @@ test('makes videos, GIFs and a new set', async ({ page }) => {
 test('a picture goes on while another chat is open, and can be stopped', async ({ page }) => {
   await signUp(page);
   await page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).getByRole('link', { name: 'Create' }).click();
+  await page.getByRole('tab', { name: 'Image & Motion Lab' }).click();
   await page.getByRole('button', { name: 'Picture Describe it' }).click();
   await expect(box(page)).toHaveValue('/generate-image ');
   await box(page).fill('/generate-image a slow boat');

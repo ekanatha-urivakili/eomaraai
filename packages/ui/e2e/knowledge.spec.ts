@@ -152,9 +152,10 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   await expect(page.getByRole('listitem').filter({ hasText: 'You added: “in blue, please”' })).toBeVisible();
 
   // Listening all the time: what is said starts a request, more words steer it, and “stop listening” ends it.
+  // Turning “in blue” into text takes long here, so “stop listening” comes right after it.
   const heardAll: string[] = [];
   const nextWords: string[] = [];
-  await page.route('**/api/voice/transcriptions?for=pilot', (r) => { const text = nextWords.shift() ?? ''; if (text) heardAll.push(text); return r.fulfill({ json: { text, clear: /^(Open|Stop)/.test(text) } }); });
+  await page.route('**/api/voice/transcriptions?for=pilot', async (r) => { const text = nextWords.shift() ?? ''; if (text) heardAll.push(text); if (text === 'in blue') await new Promise((ok) => setTimeout(ok, 2200)); return r.fulfill({ json: { text, clear: /^(Open|Stop)/.test(text) } }); });
   await page.evaluate(() => {
     navigator.mediaDevices.getUserMedia = async () => { // a word, a pause, a word, and so on
       const sound = new AudioContext(), tone = sound.createOscillator(), loud = sound.createGain(), out = sound.createMediaStreamDestination();

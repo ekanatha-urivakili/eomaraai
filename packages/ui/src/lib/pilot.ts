@@ -23,7 +23,7 @@ export function echo(heard: string, saying: string): boolean {
   const got = wordsOf(heard);
   return got.length > 0 && own.size > 0 && got.filter((w) => own.has(w)).length / got.length >= 0.75;
 }
-/** The words so far with the new ones. “Stop” counts alone, whatever was said before it. */
-export const joined = (before: string, now: string) => (/^\W*(stop|cancel|halt|abort)\W*$/i.test(now) ? now : (before + ' ' + now).trim());
+/** The words so far with the new ones. “Stop” and “stop listening” count alone, whatever was said before them. */
+export const joined = (before: string, now: string) => (/^\W*(stop|cancel|halt|abort)\W*$/i.test(now) || enough(now) ? now : (before + ' ' + now).trim());
 /** Ends listening, and not the task. */
 export const enough = (words: string) => /^\W*(please\s+)?(stop|end|quit)\s+listening\W*$/i.test(words);

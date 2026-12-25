@@ -32,7 +32,7 @@ printf '#!/bin/sh\nwhile [ "$1" != "--listen-port" ]; do shift; done\nexec "%s" 
 for f in $(grep -oE '"[a-z_0-9]+/[^" ]+\.(gguf|safetensors)"' crates/eomara-core/src/media.rs | tr -d '"'); do mkdir -p "$engine/models/$(dirname "$f")"; echo x > "$engine/models/$f"; done
 node packages/ui/e2e/fake-ollama.mjs "$model" & pids+=($!)
 node packages/ui/e2e/fake-github.mjs "$hub" "$work/hub" & pids+=($!)
-HOME="$E2E_HOME" EOMARA_DATA="$work/data" EOMARA_PORT="$port" OLLAMA_URL="$E2E_MODEL" EOMARA_MODEL=fake:1b EOMARA_HOSTS=mac.localhost EOMARA_BUFFER_URL="$E2E_MODEL/buffer" EOMARA_GITHUB_URL="http://127.0.0.1:$hub" EOMARA_GH="$work/no-gh" EOMARA_REPOS="$work/repos" EOMARA_ENGINE="$engine" EOMARA_WEB="$PWD/packages/ui/dist" ./target/release/eomarad > "$work/log" 2>&1 & pids+=($!)
+HOME="$E2E_HOME" EOMARA_DATA="$work/data" EOMARA_PORT="$port" OLLAMA_URL="$E2E_MODEL" EOMARA_MODEL=fake:1b EOMARA_HOSTS=mac.localhost EOMARA_BUFFER_URL="$E2E_MODEL/buffer" EOMARA_GITHUB_URL="http://127.0.0.1:$hub" EOMARA_GH="$work/no-gh" EOMARA_REPOS="$work/repos" EOMARA_UPDATES_URL=off EOMARA_ENGINE="$engine" EOMARA_WEB="$PWD/packages/ui/dist" ./target/release/eomarad > "$work/log" 2>&1 & pids+=($!)
 for _ in $(seq 1 50); do curl -fs "$BASE_URL/readyz" >/dev/null && break; sleep 0.1; done
 for project in phone desktop; do curl -fs -o /dev/null -H 'content-type: application/json' "$BASE_URL/api/auth/register" -d "{\"email\":\"admin-$project@example.com\",\"password\":\"password1\"}"; done
 sqlite3 "$work/data/eomara.db" "UPDATE users SET is_admin=1 WHERE email LIKE 'admin-%'"

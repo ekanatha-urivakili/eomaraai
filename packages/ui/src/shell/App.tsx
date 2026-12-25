@@ -12,6 +12,7 @@ import { PilotBar } from '../features/PilotParts';
 import { ProjectPage } from '../features/Projects';
 import { Reminder } from '../features/Reminder';
 import { Space } from '../features/Space';
+import { NewVersion } from '../features/Updates';
 import { applyUpdate } from '../pwa';
 import { app, hideToast, routeOf, sharedToken, start, type Route } from '../state/app';
 import { chat } from '../state/chat';
@@ -77,6 +78,7 @@ function Shell() {
       <Sidebar />
       <main id="main" tabIndex={-1}>
         <UpdateBanner />
+        <NewVersion />
         <PilotBar />
         <Reminder />
         {chats && !inChat && <div className="only-narrow"><ChatList /></div>}

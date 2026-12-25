@@ -2,7 +2,7 @@
 use crate::{
     agents, app::S, auth, buffer, carousel, chat, data, err::ApiError, github, host, import, jobs,
     knowledge, mail, mcp, mcp_auth, mcp_found, media, memory, models, passkeys, pdf, pilot, prefs,
-    review, schedules, work,
+    review, schedules, updates, work,
 };
 use axum::{
     Router,
@@ -160,6 +160,10 @@ pub fn router(app: S) -> Router {
             get(prefs::desktop_get).put(prefs::desktop_put),
         )
         .route("/host/cli", post(host::install_cli))
+        .route("/host/permission", post(host::permission))
+        .route("/updates", get(updates::state))
+        .route("/updates/check", post(updates::check))
+        .route("/updates/install", post(updates::install))
         .route("/host/pick-folder", post(host::pick))
         .route("/host/command", post(host::command))
         .route("/models/local", get(models::local))

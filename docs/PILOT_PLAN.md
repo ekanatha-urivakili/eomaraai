@@ -1,12 +1,12 @@
 # Pilot next to Skydive: what is missing, and a plan
 
-As of 25 December 2026. Skydive is described from [its documentation](https://learn.chatgpt.com/docs/features/skydive). It was not tried. **Phases 1 to 6 are built.** Phase 0, working inside real Mac apps, still waits for the permission of the owner. The table below shows Pilot before phase 1, and is kept as the reason for the plan. What was tried and how is in [STATUS.md](STATUS.md).
+As of 25 December 2026. Skydive is described from [its documentation](https://learn.chatgpt.com/docs/features/skydive). It was not tried. **All phases are done.** Phase 0, working inside real Mac apps, was tried in TextEdit, Firefox and Safari, and what failed is repaired. The table below shows Pilot before phase 1, and is kept as the reason for the plan. What was tried and how is in [STATUS.md](STATUS.md).
 
 ## Comparison
 
 | Skydive | Pilot today | Gap | Phase |
 | --- | --- | --- | --- |
-| Works across apps by voice or typing | Yes. Working **inside** real Mac apps was never tried | Try it | 0 |
+| Works across apps by voice or typing | Yes. Working **inside** real Mac apps was never tried before phase 0 | Try it | 0 |
 | A button in the sidebar | Under **More → Pilot** | Yes | 1 |
 | Its own settings page | Choices are on the page of Pilot | Yes | 1 |
 | Shortcut that opens it from any app, and can be changed | The desktop app has one that shows the whole window | Yes | 2 |
@@ -70,9 +70,21 @@ Switching **on** stays at the computer itself and needs the owner to be signed i
 
 Each phase is one pull request with tests, and is useful without the next one. Size **S** is less than the last pull request (apps and websites by name), **M** is about the same, and **L** is two or three times as much.
 
-### 0. Try it inside real Mac apps (S, with you)
+### 0. Try it inside real Mac apps (S, with you): done
 
 You allow the terminal or the desktop app under **Privacy & Security → Accessibility**. Then: write a note, move between tabs, search on a website. What fails there is repaired first, because everything below builds on it.
+
+- Prepared: the page of Pilot has **Open the settings of the Mac**, which leads to the right list. The text says what to do when the switch is on and it still does not work: macOS knows the app by its exact version, so an update needs the permission again
+- Found on the first day, on macOS 27: with accessibility allowed, Pilot still could not look, and blamed accessibility. From macOS 26 on the names in windows also need the permission to record the screen. The text and the button now name the one that is missing
+- Use the desktop app for it, not the terminal. A permission for the terminal holds for every program in it
+- Works in TextEdit: reading the window, “Type buy milk”, “Save it”, and an entry of a menu
+- Failed in Firefox, and is repaired: Firefox says yes when it is asked to choose a tab, and stays where it is, so tabs are clicked with the mouse now. “Go to the tab Wikipedia” needs no model any more. A press without an effect is not called done
+- Failed with a small model, and is repaired: it said that a refused step had worked, so the engine names the refused steps first. It opened an invented address for “search this website”, so it has to look at the window first
+- Second round, in Safari: tabs work. A search on Wikipedia did not, because the text was written without the cursor in the field, and because the next page was not waited for. Both are repaired, and the search then opened the article by one request
+- `gemma4:12b` found and pressed the button in the picture of a real window once. Then it failed: the picture is a part of the screen, and the window of another app lay there. That app was in the picture, and the click was refused or missed. Repaired: the window comes to the front first, and a picture with another app in front is thrown away
+- With a real mouse and a real keyboard, in Safari: Pilot waited while the mouse moved and did nothing on the page, and Esc twice ended the task. Right after a yes it does not wait, because the yes itself uses the mouse
+- The picture with that repair, with another window laid over it before each step: the right button was pressed twice out of two
+- For whoever tries it: Pilot opens browsers by their name, so a second copy of a browser with an empty profile does not keep it away from the windows of the owner. Say no to every step that opens something, and use a browser without private tabs
 
 ### 1. Switches and settings everywhere (M): built
 
@@ -114,4 +126,4 @@ For apps that tell screen readers nothing. Off at first, needs the permission fo
 
 ## Order
 
-Planned: 0, 1, 2, 3, then 4 and 5, and 6 only if something is still missing. Built: 1, and then 2 to 6 together, as the owner asked. Phase 0 is next.
+Planned: 0, 1, 2, 3, then 4 and 5, and 6 only if something is still missing. Built: 1, and then 2 to 6 together, as the owner asked. Then most of 0.

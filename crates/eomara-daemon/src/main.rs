@@ -74,6 +74,8 @@ enum Cmd {
         #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=365))]
         days: u32,
     },
+    /// Look whether there is a newer version. It installs nothing: the desktop app has a button for that
+    Update,
     /// What the app remembers about you
     Memory {
         #[command(subcommand)]
@@ -541,6 +543,10 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
             effort,
         } => design::run(&api, &goal, save, model, effort).await?,
         Cmd::Effort { level, reset } => effort(&api, level, reset).await?,
+        Cmd::Update => println!(
+            "{}",
+            newer(&api.post("/api/updates/check", json!({})).await?)
+        ),
         Cmd::Usage { days } => usage(&api, days).await?,
         Cmd::Memory { cmd } => memory(&api, cmd.unwrap_or(MemoryCmd::List)).await?,
         Cmd::Models { cmd: None } => {
@@ -1037,6 +1043,19 @@ async fn effort(api: &Api, level: Option<Level>, reset: bool) -> Res<()> {
     }
     Ok(())
 }
+/// What the search for a newer version found, in words.
+fn newer(v: &Value) -> String {
+    let (now, new) = (t(&v["current"]), t(&v["latest"]));
+    if v["newer"] != true {
+        return format!("Eomara AI {now} is the newest version.");
+    }
+    let how = if v["install"] == "yes" {
+        "Install it in the app under Settings, Updates".to_string()
+    } else {
+        format!("Download it from {}", t(&v["page"]))
+    };
+    format!("Eomara AI {new} is available. You have {now}. {how}.")
+}
 async fn usage(api: &Api, days: u32) -> Res<()> {
     let r = api.get(&format!("/api/usage/report?days={days}")).await?;
     let sum = |list: &Value, key: &str| -> i64 {
@@ -1386,6 +1405,15 @@ async fn setup_cli(cfg: &Config, folder: Option<PathBuf>, write: bool) -> Res<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_newer_version_is_told_with_the_way_to_it() {
+        let mut v = json!({ "current": "1.1.0", "latest": "1.1.0", "newer": false });
+        assert!(newer(&v).contains("newest"));
+        v = json!({ "current": "1.1.0", "latest": "1.2.0", "newer": true, "install": "no", "page": "https://example.test/1.2.0" });
+        assert!(newer(&v).contains("https://example.test/1.2.0"));
+        v["install"] = json!("yes");
+        assert!(newer(&v).contains("Settings, Updates"));
+    }
     #[test]
     fn effort_is_read_and_sent_only_when_it_was_given() {
         let level = |a: &[&str]| match Cli::try_parse_from(a).map(|c| c.cmd) {

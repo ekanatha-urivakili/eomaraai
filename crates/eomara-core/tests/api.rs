@@ -149,6 +149,8 @@ impl T {
             mail_from: "Eomara AI <app@example.test>".into(),
             mailbox: None,
             otlp: None,
+            updates: None,
+            place: Default::default(),
         };
         change(&mut cfg);
         let app = App::in_memory(cfg).unwrap();
@@ -6282,6 +6284,170 @@ async fn pilot_refuses_secrets_and_looks_again_before_it_acts() {
     }
 }
 #[tokio::test]
+async fn what_the_trial_in_real_apps_found_stays_repaired() {
+    let t = T::new().await;
+    t.pilot(json!({ "mode": "ask", "apps": ["Browser"] })).await;
+    let practice = t.app.pilot.practice();
+    practice.show("Notes");
+    // A key without a look before it: one question, and then it is done.
+    t.replies([
+        call("press_key", json!({ "keys": "cmd+s" })),
+        json!({ "content": "It is saved." }),
+    ]);
+    let p = t.told_pilot(json!({ "goal": "Save it" })).await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(practice.log(), ["key cmd+s"], "{r}");
+    assert_eq!(r["steps"].as_array().unwrap().len(), 1, "{r}");
+    // What the person refused is named, whatever the model says about it.
+    t.replies([
+        call("press_key", json!({ "keys": "enter" })),
+        json!({ "content": "I pressed enter successfully." }),
+    ]);
+    let p = t.told_pilot(json!({ "goal": "Send it off" })).await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    t.says_to(&p, &r, json!({ "approved": false })).await;
+    let r = t.reaches(&p, "done").await;
+    let said = r["final_answer"].as_str().unwrap();
+    assert!(
+        said.starts_with("Not done, because you said no: Presses the key enter in Notes."),
+        "{said}"
+    );
+    assert_eq!(practice.log().len(), 1);
+    // A tab needs no model, and a press without an effect is not called done.
+    practice.tabs(&["Wikipedia, the free encyclopedia", "Example Domain"]);
+    practice.show("Browser");
+    let p = t
+        .told_pilot(json!({ "goal": "Go to the tab Wikipedia" }))
+        .await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(r["final_answer"], "Done.", "{r}");
+    let p = t
+        .told_pilot(json!({ "goal": "Press the Wikipedia tab" }))
+        .await;
+    let r = t.reaches(&p, "done").await;
+    assert!(
+        r["final_answer"]
+            .as_str()
+            .unwrap()
+            .contains("Nothing changed that Pilot can read"),
+        "{r}"
+    );
+    // “This website” is the one that is open, so no address is made up before a look.
+    t.replies([
+        call(
+            "open_site",
+            json!({ "address": "https://example.net/made-up" }),
+        ),
+        json!({ "content": "I could not find it." }),
+        json!({ "content": "I could not find it." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Search this website for Ada Lovelace" }))
+        .await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(r["steps"][0]["decision"], "denied", "{r}");
+    assert!(!practice.log().join(" ").contains("made-up"));
+}
+#[tokio::test]
+async fn a_picture_shows_the_window_and_no_other_app() {
+    let t = T::new().await;
+    t.f.sees.store(true, std::sync::atomic::Ordering::Relaxed);
+    t.pilot(json!({ "mode": "auto", "apps": ["Paint"], "pictures": "local" }))
+        .await;
+    let steps = || {
+        [
+            call("open_app", json!({ "name": "Paint" })),
+            call(
+                "press_at",
+                json!({ "x": 500, "y": 500, "what": "the red button" }),
+            ),
+            json!({ "content": "Pressed." }),
+            json!({ "content": "Pressed." }),
+        ]
+    };
+    // Another app lies on the window. The window comes to the front before the picture, so the place is right.
+    t.app.pilot.practice().cover(false);
+    t.replies(steps());
+    let goal = json!({ "goal": "Press the red button in Paint" });
+    let p = t.told_pilot(goal.clone()).await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(t.done(), ["open Paint", "click at 500,380"], "{r}");
+    // The other app comes back each time. Its picture reaches no model, and nothing is pressed.
+    t.app.pilot.practice().cover(true);
+    t.f.asked.lock().unwrap().clear();
+    t.replies(steps());
+    let p = t.told_pilot(goal).await;
+    let r = t.reaches(&p, "done").await;
+    let sent = json!(*t.f.asked.lock().unwrap()).to_string();
+    assert!(!sent.contains("\"images\":[\""), "{r}");
+    assert!(
+        r["steps"].to_string().contains("Another app came in front"),
+        "{r}"
+    );
+    assert_eq!(
+        t.done(),
+        ["open Paint", "click at 500,380", "open Paint"],
+        "{r}"
+    );
+}
+#[tokio::test]
+async fn the_frame_of_pilot_does_not_stop_its_own_click() {
+    let t = T::new().await;
+    t.f.sees.store(true, std::sync::atomic::Ordering::Relaxed);
+    t.pilot(json!({ "mode": "auto", "apps": ["Paint"], "pictures": "local" }))
+        .await;
+    t.replies([
+        call("open_app", json!({ "name": "Paint" })),
+        call(
+            "press_at",
+            json!({ "x": 500, "y": 500, "what": "the red button" }),
+        ),
+        json!({ "content": "Pressed." }),
+        json!({ "content": "Pressed." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Press the red button in Paint" }))
+        .await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    // It is still on the screen when the next pictures are taken.
+    t.app.pilot.practice().framed(2);
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(t.done(), ["open Paint", "click at 500,380"], "{r}");
+}
+#[tokio::test]
+async fn a_search_on_a_page_reaches_its_results() {
+    let t = T::new().await;
+    t.pilot(json!({ "mode": "auto", "apps": ["Browser"] }))
+        .await;
+    let p = t.told_pilot(json!({ "goal": "Open example.org" })).await;
+    t.reaches(&p, "done").await;
+    t.replies([
+        call("look", json!({})),
+        call("type_text", json!({ "element": 3, "text": "tea" })),
+        call("press_key", json!({ "keys": "enter" })),
+        json!({ "content": "Here are the results." }),
+        json!({ "content": "Here are the results." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Search this website for tea" }))
+        .await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert_eq!(
+        r["pending_approval"]["says"],
+        "Presses the key enter in Browser"
+    );
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    let r = t.reaches(&p, "done").await;
+    // The cursor was in the field, and the view after Enter is the new page, not the old one.
+    let after = r["steps"][2]["result"].as_str().unwrap();
+    assert!(after.contains("Results for tea"), "{r}");
+}
+#[tokio::test]
 async fn typed_words_go_to_the_cursor_or_nowhere() {
     let t = T::new().await;
     t.pilot(json!({ "mode": "auto", "apps": ["Mail", "Notes"] }))
@@ -7050,6 +7216,134 @@ async fn a_picture_is_taken_only_when_allowed_and_each_guess_asks() {
     );
 }
 
+/// A stand-in for the releases of GitHub, with one file. `sum` is what it says about the file.
+async fn releases(tag: &str, bytes: &'static [u8], sum: String) -> String {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", l.local_addr().unwrap());
+    let assets: Vec<Value> = ["EomaraAI-macOS-arm64.dmg", "EomaraAI-Windows-x64-setup.exe"]
+        .iter()
+        .map(|n| json!({ "name": n, "size": bytes.len(), "digest": format!("sha256:{sum}"), "browser_download_url": format!("{at}/download/{tag}/{n}") }))
+        .collect();
+    let v = json!({ "tag_name": tag, "assets": assets });
+    let r = Router::new()
+        .route("/latest", get(move || async move { Json(v) }))
+        .route(
+            "/download/{tag}/{name}",
+            get(move || async move { Bytes::from_static(bytes) }),
+        );
+    tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
+    at
+}
+fn sum_of(b: &[u8]) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(b))
+}
+#[tokio::test]
+async fn a_newer_version_is_shown_and_installed_only_when_the_file_is_the_published_one() {
+    use eomara_core::updates::Place;
+    // There are installers only for these two.
+    let has_file = cfg!(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    ));
+    const FILE: &[u8] = b"a new version";
+    for (sum, good) in [(sum_of(FILE), true), (sum_of(b"another file"), false)] {
+        let d = Dir(temp().join(format!("eomara-up-{}", eomara_core::db::new_id())));
+        std::fs::create_dir_all(&d.0).unwrap();
+        let (at, data) = (releases("99.0.1", FILE, sum).await, d.0.clone());
+        let t = T::with(move |c| {
+            (c.data, c.updates, c.place) = (data, Some(at), Place::App);
+        })
+        .await;
+        let v = t.ok("GET", "/api/updates", Value::Null).await;
+        assert_eq!((&v["newer"], &v["latest"]), (&json!(false), &Value::Null));
+        assert_eq!(
+            t.call("POST", "/api/updates/install", json!({})).await.0,
+            409,
+            "nothing was found yet"
+        );
+        let v = t.ok("POST", "/api/updates/check", json!({})).await;
+        assert_eq!(
+            (&v["newer"], &v["latest"]),
+            (&json!(true), &json!("99.0.1"))
+        );
+        assert!(!d.0.join("updates").exists(), "looking downloads nothing");
+        if !has_file {
+            assert_eq!(v["install"], "no");
+            continue;
+        }
+        assert_eq!(v["install"], "yes");
+        t.ok("POST", "/api/updates/install", json!({})).await;
+        let v = t
+            .until("/api/updates", |v| {
+                v["step"] == "installing" || v["error"] != ""
+            })
+            .await;
+        let note = std::fs::read_to_string(d.0.join("updates/ready.json"));
+        if !good {
+            assert!(v["error"].as_str().unwrap().contains("thrown away"), "{v}");
+            assert!(note.is_err() && !d.0.join("updates").exists());
+            continue;
+        }
+        let note: Value = serde_json::from_str(&note.unwrap()).unwrap();
+        assert_eq!(note["version"], "99.0.1");
+        let file = d.0.join("updates").join(note["file"].as_str().unwrap());
+        assert_eq!(std::fs::read(file).unwrap(), FILE);
+        assert_eq!(
+            t.call("POST", "/api/updates/install", json!({})).await.0,
+            409,
+            "one at a time"
+        );
+        // The desktop app could not do it: the reason is shown, and it can be tried again.
+        std::fs::write(d.0.join("updates/problem.txt"), "The disk is full.").unwrap();
+        let v = t.ok("GET", "/api/updates", Value::Null).await;
+        assert_eq!(
+            (&v["step"], &v["error"]),
+            (&json!("idle"), &json!("The disk is full."))
+        );
+        t.ok("POST", "/api/updates/install", json!({})).await;
+    }
+}
+#[tokio::test]
+async fn an_update_is_refused_where_it_cannot_or_may_not_be_installed() {
+    use eomara_core::updates::Place;
+    let same = env!("CARGO_PKG_VERSION");
+    let at = releases(same, b"x", sum_of(b"x")).await;
+    let t = T::with(move |c| (c.updates, c.place) = (Some(at), Place::App)).await;
+    let v = t.ok("POST", "/api/updates/check", json!({})).await;
+    assert_eq!((&v["newer"], &v["latest"]), (&json!(false), &json!(same)));
+    let r = t.call("POST", "/api/updates/install", json!({})).await;
+    assert_eq!(r.0, 409, "the same version is not installed again");
+    // An engine from a terminal, and an app that still lies in its disk image.
+    for (place, word) in [
+        (Place::Elsewhere, "its page"),
+        (Place::Fixed, "Applications"),
+    ] {
+        let at = releases("99.0.1", b"x", sum_of(b"x")).await;
+        let t = T::with(move |c| (c.updates, c.place) = (Some(at), place)).await;
+        t.ok("POST", "/api/updates/check", json!({})).await;
+        let (s, v) = t.call("POST", "/api/updates/install", json!({})).await;
+        assert!(s == 400 && v.to_string().contains(word), "{s} {v}");
+    }
+    // Switched off, and for a person who is not the owner.
+    let t = T::new().await;
+    assert_eq!(
+        t.ok("GET", "/api/updates", Value::Null).await["possible"],
+        false
+    );
+    assert_eq!(t.call("POST", "/api/updates/check", json!({})).await.0, 409);
+    let other = client();
+    let who = json!({ "email": "b@example.test", "password": "test-password-2" });
+    t.as_(&other, "POST", "/api/auth/register", who).await;
+    for (m, p) in [
+        ("GET", "/api/updates"),
+        ("POST", "/api/updates/check"),
+        ("POST", "/api/updates/install"),
+        ("POST", "/api/host/permission"),
+    ] {
+        assert_eq!(t.as_(&other, m, p, json!({})).await.0, 403, "{m} {p}");
+    }
+}
 #[tokio::test]
 async fn studio_carousels_and_brand_kits_are_scoped_per_user() {
     let t = T::new().await;

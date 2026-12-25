@@ -58,6 +58,10 @@ impl Runs {
     pub fn end(&self, id: &str) {
         self.0.lock().unwrap().remove(id);
     }
+    /// Whether anything goes on, for anybody.
+    pub fn any(&self) -> bool {
+        !self.0.lock().unwrap().is_empty()
+    }
     pub fn cancel_all(&self) {
         for c in self.0.lock().unwrap().values() {
             c.cancel.cancel();

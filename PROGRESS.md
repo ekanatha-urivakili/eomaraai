@@ -209,7 +209,7 @@ Branch `feat/pilot-settings-everywhere`, on top of `feat/pilot-opens-apps-and-we
 - [x] Command line: `eomara pilot set`, and `/pilot on|off|stop|set` in `eomara chat`. `eomara pilot on` keeps how much it asks, where it used to go back to “each step”
 - [x] Desktop: Open Pilot, Stop Pilot and Turn off Pilot in the menu bar
 - [ ] Pressing the menu in the real desktop app
-- [ ] Phase 0: working inside real apps on macOS. It needs the permission for accessibility
+- [x] Phase 0: working inside real apps on macOS, tried in TextEdit and Firefox. What is left stands at the end
 
 ## Sixteenth part: Pilot next to Skydive, phases 2 to 6
 
@@ -221,6 +221,23 @@ Branch `feat/pilot-steer-see-speed`, from `main`. The owner asked for all phases
 - [x] Phase 5: a frame of the desktop app around what is used next, “show me where”
 - [x] Phase 6: pictures of windows that say nothing about themselves, off at first, each step with a press
 - [x] Found with the real `gemma4:12b`: it pressed “New note” until it was stopped. A step that changed nothing is now refused once, and the practice app says that the note is open. With pictures it pressed on after it was done, until the request and the steps stood beside each new picture
-- [ ] Phase 0, and with it real menus, a real Esc key, a real mouse during a task and a picture of a real window
+- [x] Of phase 0: a real Esc key and a real mouse during a task, in Safari
 - [ ] `eomara pilot listen` with a real microphone
 - [ ] Waiting for the person and Esc on Windows and Linux
+
+## Updates of the desktop app, and phase 0 prepared (25 Dec 2026)
+
+Branch `feat/desktop-updates`, from `main`. The owner asked for the newest installer, updates that arrive by themselves with a button, and the rest of the plan for Pilot.
+
+- [x] The files of the README were those of 1.0.2 from 24 Dec, before pull requests 12 to 22. `main` is 1.1.0 and has no release yet
+- [x] The builds of `main` for the Mac did not fail in the code: GitHub had no free Mac for them (“not acquired by Runner”). Start such a run again
+- [x] Engine: `updates.rs` looks, downloads and compares the checksum. Desktop app: `update.rs` checks and replaces. Web: a line on every page and Settings, Updates. Command line: `eomara update`
+- [x] Tried with the real app in the Applications folder and a made-up release: it replaced itself and opened again. Found there: `open` without `-n` only shows another copy that runs, so the new one did not start
+- [x] Pilot: a button to the permission of macOS, and what to do after an update
+- [ ] After the merge and a passing build of `main`: push the tag 1.1.0 (`docs/STATUS.md`, “A new release”). Only then do the links in the README give the new version
+- [x] Phase 0, first find: on macOS 26 and later Pilot needs a second permission, to record the screen, and blamed accessibility for it (`pilot/desk.rs`, `denied`)
+- [x] Phase 0, the trial in TextEdit and Firefox, and the repairs: tabs are clicked, refused steps are named by the engine, a key asks once, no invented address for “this website” (`what_the_trial_in_real_apps_found_stays_repaired`)
+- [x] Second round in Safari: “Go to the tab …” works. Repaired: the cursor goes into a field before writing, a page is waited for, and the frame of Pilot does not stop its own click
+- [x] “Stop listening” right after other words left the microphone on, and stopped the task instead (`joined` in `lib/pilot.ts`)
+- [x] Third round: “Search this website for …” on Wikipedia works by one request. A picture could show another app that lay on the window; repaired in `desk::shot`
+- [x] With the build after that: a picture of a real window with another one laid over it, twice out of two. Phase 0 is done
