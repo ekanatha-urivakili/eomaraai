@@ -176,7 +176,8 @@ pub async fn prepare(app: &S, a: &Asked<'_>) -> R<(Found, Value)> {
     {
         let more = knowledge::search(app, c, &q, MOST).await?;
         let g = grade(&q, &more);
-        if g.1 > all || follows {
+        // A small model can write something useless. That must not take the place of what was found already.
+        if g.1 > all || (follows && (g.1 >= ENOUGH || near(&more))) {
             (best, all) = g;
             list = more;
         }

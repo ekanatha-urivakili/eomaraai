@@ -5071,6 +5071,26 @@ impl T {
     }
 }
 #[tokio::test]
+async fn a_useless_rewrite_does_not_lose_what_was_found() {
+    let t = T::new().await;
+    let k = t.collection(json!({})).await;
+    t.replies([
+        json!({ "content": "feline zebra" }),
+        json!({ "content": "Within 14 days [1]." }),
+    ]);
+    // Short, and not the first question, so the model is asked for a better one.
+    let g = t.ok("POST", "/api/chat/generations", json!({ "knowledge_id": k, "messages": [{ "role": "user", "content": "Hello" }, { "role": "assistant", "content": "Hi." }, { "role": "user", "content": "When are refunds paid?" }] })).await;
+    let v = t
+        .until(
+            &format!("/api/generations/{}/snapshot", g["id"].as_str().unwrap()),
+            |v| v["status"] == "done",
+        )
+        .await;
+    assert_eq!(t.asked(), 2, "one rewrite, one answer");
+    assert_eq!(v["sources"]["state"], "found", "{v}");
+    assert_eq!(v["content"], "Within 14 days [1].");
+}
+#[tokio::test]
 async fn an_answer_comes_from_the_documents_and_is_compared_with_them() {
     let t = T::new().await;
     let k = t.collection(json!({})).await;
@@ -5346,6 +5366,16 @@ async fn a_folder_is_read_and_read_again() {
     );
     let hit = find("When does the ferry leave?").await.to_string();
     assert!(hit.contains("midnight") && !hit.contains("noon"), "{hit}");
+    // The engine ends while it reads: what it did not reach is not gone.
+    let stopping = |x| {
+        t.app
+            .stopping
+            .store(x, std::sync::atomic::Ordering::Relaxed)
+    };
+    stopping(true);
+    t.ok("POST", &format!("{path}/update"), json!({})).await;
+    assert_eq!(t.read(&k).await["documents"], 1);
+    stopping(false);
     // When the time of the folder is over, its passages are no longer found.
     t.end_folder(&f);
     assert_eq!(

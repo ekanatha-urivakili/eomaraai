@@ -384,7 +384,12 @@ impl Desk for Real {
         }
         // From here on the text is typed. A new line would be the Enter key, which sends a message in many apps.
         if text.contains(['\n', '\t']) {
-            return Err("This field takes no text with several lines.".into());
+            return Err(if replace || e.value.as_deref().unwrap_or("").is_empty() {
+                "This field takes no text with several lines."
+            } else {
+                "Several lines cannot be added to a text that is there already. Add them one by one, or write the whole text with replace."
+            }
+            .into());
         }
         e.focus().map_err(told)?;
         if replace {

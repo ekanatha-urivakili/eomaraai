@@ -30,7 +30,7 @@ export class Agent implements vscode.Disposable {
   dispose() { this.registered.dispose(); }
   get busy() { return this.going; }
 
-  async start(goal: string, mode: Mode, files?: { name: string; text: string }[], workflow = false): Promise<Run | undefined> {
+  async start(goal: string, mode: Mode, files?: { name: string; text: string }[], workflow = false, knowledge = ''): Promise<Run | undefined> {
     if (this.going) return;
     this.going = true;
     this.show();
@@ -47,6 +47,7 @@ export class Agent implements vscode.Disposable {
         ...(workflow && mode !== 'plan' ? { workflow } : {}),
         folder: this.folder.id,
         parent: this.run?.id,
+        ...(knowledge ? { knowledge_id: knowledge } : {}),
         ...(files?.length ? { files } : {}),
       });
       let shown = '';

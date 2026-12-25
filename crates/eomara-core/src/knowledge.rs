@@ -369,7 +369,8 @@ async fn read_folder(app: &S, user: &str, collection: &str, folder: &str) -> R<V
         // The time of the folder can end, and the engine can stop, while this goes on.
         tools::folder(app, user, folder)?;
         if app.stopping.load(std::sync::atomic::Ordering::Relaxed) {
-            break;
+            // What was not reached is not gone.
+            return Ok(left_out);
         }
         let rel = tools::show(&f.root, &p);
         let document = DOCUMENTS.contains(&kind_of(&p).as_str());

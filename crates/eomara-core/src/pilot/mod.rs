@@ -166,6 +166,7 @@ pub async fn settings(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Va
     }
     for (what, a, z) in [
         ("pilot.on", was.on, is.on),
+        ("pilot.practice", was.practice, is.practice),
         ("pilot.cloud", was.cloud, is.cloud),
         ("pilot.auto", was.auto, is.auto),
     ] {
@@ -325,7 +326,7 @@ fn defs() -> Vec<ToolDef> {
         ),
         def(
             "type_text",
-            "Write into a field with a number. The text is added at the end, unless replace is true.",
+            "Write into a field with a number. The text is added to what is there, unless replace is true.",
             json!({ "element": element, "text": { "type": "string" }, "replace": { "type": "boolean" } }),
             &["element", "text"],
         ),

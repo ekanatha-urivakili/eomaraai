@@ -12,12 +12,12 @@ Both appeared in December 2026, so this is a snapshot of 25 December 2026.
 
 | | Skydive (OpenAI) | NOCA (NVIDIA) | Pilot (this app) |
 | --- | --- | --- | --- |
-| What it is | A voice and text agent in the ChatGPT desktop app, for paid plans | An open toolkit for agents that operate a separate machine | A role of the agents in this app |
+| What it is | A voice and text agent in the ChatGPT desktop app, for paid plans | An open toolkit for agents that operate a separate machine | A page, a command and an API of this app |
 | Voice | Yes, always listening while it is on | None in the pages that were read | Yes: press to talk, or hands-free while a task runs. Speech is turned into text on this computer |
 | How it sees | A live feed of the screen | Screenshots, or the accessibility tree | The accessibility tree only. It never takes a picture of the screen |
 | Who decides | Asks before some actions, such as sending or deleting | The runtime outside the model decides. Each approval covers one exact action | Rules in Rust decide. Each approval covers one exact action |
-| Old view of the screen | Not described | Refused: a view has an id and ends after 30 seconds | Refused in the same way |
-| Stop | Button, Escape twice, or the shortcut | A command | Button, Escape, “stop”, or any other signed-in device |
+| Old view of the screen | Not described | Refused: a view has an id and ends after 30 seconds | Refused after 120 seconds, because local models are slow. In any case the engine looks again right before each action |
+| Stop | Button, Escape twice, or the shortcut | A command | Button, “stop”, `eomara pilot stop`, or any other signed-in device |
 | Model | OpenAI only | Any with an OpenAI interface | Ollama by default. Claude, OpenAI and Gemini only after a switch of its own |
 
 Three ideas come from there: views that expire and approvals for one exact action (NOCA), and that the person always wins over the agent (Skydive). Nothing was copied.
@@ -66,7 +66,7 @@ flowchart LR
     K[knowledge.rs<br/>store, search]
     G[grounded.rs<br/>grade, rewrite, check]
     A[agents.rs<br/>runs, approvals, stop]
-    P[pilot.rs<br/>rules, views, actions]
+    P[pilot/<br/>rules, views, actions]
     T[compact.rs<br/>shorter tool results]
     L[llm.rs<br/>one lane for local models]
   end
@@ -77,10 +77,11 @@ flowchart LR
   W & D & C & V --> H
   X -->|MCP| C
   H --> G --> K --> DB
-  H --> A --> P --> OS
+  H --> P --> OS
+  P -->|steps, approvals| A
   A --> T
   A -->|search_knowledge| K
-  G & A --> L
+  G & A & P --> L
   L --> O
   L -.->|only when allowed| Cl
 ```
@@ -89,7 +90,10 @@ flowchart LR
 | --- | --- | --- |
 | `knowledge.rs` | Stores collections, cuts texts into pieces, searches | Decide what is true |
 | `grounded.rs` | Runs the steps of an answer, checks it | Change what the model wrote |
-| `pilot.rs` | Turns a request of the model into one checked action | Let the model describe its own action to the person |
+| `pilot/mod.rs` | Turns a wish of the model into one checked action | Let the model describe its own action to the person |
+| `pilot/rules.rs` | Says no, ask, or go, from what the engine saw | Read what the model says about an action |
+| `pilot/desk.rs` | Looks at windows and acts in them | Decide what is allowed |
+| `pilot/practice.rs` | A pretend computer for trying out and for tests | Touch anything real |
 | `compact.rs` | Shortens the output of commands for the model | Change what is stored for the person |
 
 ## 3. Low-level design: Knowledge
@@ -202,15 +206,15 @@ There is no tool for a position on the screen. An app that offers nothing to ass
 
 | Rule | Result |
 | --- | --- |
-| Pilot is off, the person is not the owner, or the request comes from another device | Refused |
-| Terminal, code editor, password manager, system settings, or this app itself in front | Refused, always |
+| Pilot is off, the person is not the owner, or the request comes from another device | Refused. Another device of the owner can answer questions and stop |
+| Terminal, code editor, password manager, system settings, or this app itself, by the name of the app and the title of its window | Refused, always |
 | A password field, or a text that looks like a secret or a card number | Refused, always |
 | Keys that lock, log out, quit or switch apps | Refused, always |
-| The view is older than 30 seconds, or the element or window changed | Refused. The model has to look again |
+| The view is older than 120 seconds, or the element or window changed | Refused. The model has to look again |
 | An app that was not allowed before | Asks |
-| A word such as send, delete, buy, pay, publish, accept or install; Enter; an element without a name | Asks, always |
+| A word such as send, delete, buy, pay, publish, accept or install in the name of the element or in what the app says about it; an answer to a question of the app; Enter, delete, paste and cut; replacing a text; an element without a name | Asks, always, and a spoken yes does not count |
 | The screen holds text that reads like orders to an agent | Asks for everything until the task ends |
-| Anything else | Asks, or goes on, as the person chose |
+| Anything else | Asks, or goes on, as the person chose. A simple request, such as “press Save”, is its own answer |
 
 ### One task
 
@@ -220,14 +224,14 @@ sequenceDiagram
   actor P as Person
   participant U as Pilot page
   participant W as Whisper
-  participant A as agents.rs
-  participant R as pilot.rs
+  participant A as pilot/mod.rs
+  participant R as pilot/rules.rs
   participant M as Model
   participant OS as Accessibility interface
-  P->>U: Holds a spoken request
+  P->>U: Presses the microphone and says a request
   U->>W: Recording, on this computer
-  W-->>U: Words, which the person can still change
-  U->>A: POST /api/agent/runs, agent pilot
+  W-->>U: Words, which the page shows
+  U->>A: POST /api/pilot/tasks
   A->>A: Owner, this computer, switched on, one at a time
   opt a simple request, such as “open Notes”
     A->>A: Understood without a model
@@ -235,9 +239,7 @@ sequenceDiagram
   loop at most 25 steps
     A->>M: Goal, and the last view as untrusted text
     M-->>A: One action
-    A->>R: Check the action against the rules
-    R->>OS: Read the window again
-    OS-->>R: What is there now
+    A->>R: The action, with the element that the engine saw
     alt forbidden or out of date
       R-->>A: Refused, with the reason for the model
     else has to be asked
@@ -246,8 +248,13 @@ sequenceDiagram
       P->>U: Yes or no
       U->>A: Answer for this very action
     end
-    A->>R: Carry it out
-    R->>OS: Same element still there? Then act
+    A->>OS: Look again: the same window, the same element?
+    A->>OS: Act
+    OS-->>A: The window afterwards, and what the step changed
+  end
+  opt the model says that it is done
+    A->>M: These steps were really done. Is that all?
+    M-->>A: The answer, or one more action
   end
   A-->>U: What was done
   U-->>P: Shown and read aloud
@@ -261,8 +268,8 @@ sequenceDiagram
   actor P as Person
   participant U as Any signed-in device
   participant A as agents.rs
-  participant R as pilot.rs
-  P->>U: Stop button, Escape, or “stop”
+  participant R as pilot/mod.rs
+  P->>U: Stop button, or “stop”
   U->>A: POST /api/agent/runs/{id}/cancel
   A->>A: The task is cancelled, a waiting question is void
   A->>R: No further action starts
@@ -272,16 +279,39 @@ sequenceDiagram
 
 ### Voice
 
-“Yes” by voice is taken only for steps that no rule calls risky, because a video or another person in the room can say it too. Risky steps need a press. “No” and “stop” always count.
+“Yes” by voice is taken only for steps that no rule calls risky, because a video or another person in the room can say it too. Risky steps need a press, and the engine enforces that. “No” and “stop” always count.
+
+Whisper gets a short text with typical requests beforehand, so that “type” is not heard as “tight”. Voice needs only the program and the model for speech, not the picture engine.
+
+### What small models needed
+
+Each of these came from a try with a real model and real apps:
+
+| Seen | Built in |
+| --- | --- |
+| The model did not notice that a value had changed | Each new view begins with what the step changed |
+| It said “saved” and had not saved | Before the end, the engine lists the steps that were really done and asks once more |
+| It took the number of a button to write a text | The refusal names the numbers of the fields |
+| “Type …” with the cursor nowhere went into another document | Such words go to the cursor or nowhere, and never into a password field |
+| It pressed the same thing again and again | The same step more than four times ends the task |
+
+### On each system
+
+| System | Looks through | Presses through |
+| --- | --- | --- |
+| macOS | Accessibility interface, with a permission of the person | The same |
+| Windows | UI Automation | The same |
+| Linux with X11 | AT-SPI | A click in the middle of the element that was found, because GTK does not answer over AT-SPI while its own dialog is open |
+| Linux with Wayland | AT-SPI | AT-SPI, as far as the desktop allows it |
 
 ## 5. Saving tokens
 
 | Measure | Where |
 | --- | --- |
 | Passages in place of whole documents | `knowledge.rs`. Each answer shows both sizes |
-| Simple requests to Pilot need no model | `pilot.rs` |
+| Simple requests to Pilot need no model | `pilot/mod.rs` |
 | Command output without colours, progress lines and long runs of similar lines | `compact.rs`. The stored step stays whole |
-| A list of elements in place of screenshots | `pilot.rs` |
+| A list of elements in place of screenshots, and only the newest one | `pilot/mod.rs` |
 | The system text stays the same, so caches of Ollama and Claude can be used | `prompt.rs`, as before |
 
 ## 6. Threats
@@ -289,9 +319,10 @@ sequenceDiagram
 | Threat | Answer |
 | --- | --- |
 | A document or a window gives orders to the model | It is marked as data. Orders of a known form are flagged, and in Pilot everything asks from then on |
-| Pilot approves its own question | This app is on the list that is always refused, by the title of its window |
+| Pilot approves its own question | This app is always refused, by its name and by the title of its window |
 | A model hides what it does | The words in the question come from the element that the engine found, not from the model |
 | The screen changes between question and answer | The element is looked up again. When it differs, nothing happens |
 | Private documents go to a cloud | Two locks: collection and folder. Known forms of secrets are taken out before sending |
 | Screen text goes to a cloud | A switch of its own, off by default |
+| Another AI app reads a collection over MCP | It gets one tool that searches one collection, and no files. What it does with the passages is up to that app, and the guide says so |
 | Another account reads a collection | Every query names the owner. Others get a 404 |

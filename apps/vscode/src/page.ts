@@ -32,6 +32,8 @@ svg.sm{width:12px;height:12px;stroke-width:2}
 .m-meta{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
 .tag{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;font-size:10.5px;background:var(--vscode-badge-background);color:var(--vscode-badge-foreground)}
 .tag.mode{font-weight:600}
+.src{margin-top:8px;font-size:11.5px}.src summary{cursor:pointer;color:var(--vscode-descriptionForeground)}.src div{margin:6px 0 0 4px;padding-left:8px;border-left:2px solid var(--vscode-textBlockQuote-border,rgba(128,128,128,.4));white-space:pre-wrap;overflow-wrap:anywhere}
+.src b{display:block;font-weight:600}.warn{margin-top:8px;font-size:11.5px;color:var(--vscode-editorWarning-foreground,inherit);overflow-wrap:anywhere}
 details.think{margin:0 0 6px;padding:6px 8px;border-radius:6px;background:var(--vscode-textBlockQuote-background,rgba(128,128,128,.1));font-size:11.5px;color:var(--vscode-descriptionForeground)}
 details.think summary{cursor:pointer;font-weight:600;user-select:none}
 .code-wrap{position:relative;margin:6px 0}
@@ -157,6 +159,7 @@ const ICON={
   file:'M9 1.8H4.5A1.2 1.2 0 0 0 3.3 3v10a1.2 1.2 0 0 0 1.2 1.2h7a1.2 1.2 0 0 0 1.2-1.2V5.5zM9 1.8v3.7h3.7',
   clip:'M13 7.5l-5.2 5.2a3.2 3.2 0 0 1-4.5-4.5l5.5-5.5a2.1 2.1 0 0 1 3 3l-5.5 5.5a1 1 0 0 1-1.5-1.5l5-5',
 eye:'M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8zM8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6',
+  book:'M8 4.2C6.6 3 4.6 2.7 2.4 2.8v9.4c2.2-.1 4.2.2 5.6 1.4 1.4-1.2 3.4-1.5 5.6-1.4V2.8C11.4 2.7 9.4 3 8 4.2zM8 4.2v9.4',
   check:'M3 8.5l3.2 3.2L13 4.8',
   list:'M2.5 4.5l1 1 1.8-2M2.5 10.5l1 1 1.8-2M8 4.8h5.5M8 10.8h5.5',
   panel:'M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM6.2 2.5v11',
@@ -201,7 +204,7 @@ $('menu').onkeydown=(e)=>{
 addEventListener('pointerdown',(e)=>{if(opener&&!$('menu').contains(e.target)&&!opener.contains(e.target))closeMenu();});
 addEventListener('blur',()=>closeMenu());
 
-let models=[],model='',defaultModel='',levels=[],effort='',openFile='',withFile=true,attached=[];
+let models=[],model='',defaultModel='',levels=[],effort='',openFile='',withFile=true,attached=[],collections=[],knowledge='';
 const post=(type,more)=>vscode.postMessage({type,...more});
 const setMode=(m)=>{
   currentMode=m;const [,label,,hint]=MODES.find((x)=>x[0]===m);
@@ -218,12 +221,13 @@ $('model').onclick=()=>{
 };
 $('effort').onclick=()=>openMenu($('effort'),[{title:'Effort: higher is more thorough, and takes longer'},{label:'Automatic',hint:'As set in the app',on:!effort,run:()=>post('effort',{effort:''})},
   ...levels.map(([id,label,hint])=>({label,hint,on:id===effort,run:()=>post('effort',{effort:id})}))]);
-$('add').onclick=()=>openMenu($('add'),[
+$('add').onclick=()=>{post('refreshKnowledge');openMenu($('add'),[
   {label:'Upload files or images',icon:'clip',run:()=>post('pickFiles')},
   {label:'Mention a file of this project',icon:'file',run:()=>post('mention')},
   ...(currentMode==='chat'?['-',{label:'Send the open file along',icon:'eye',on:withFile,toggle:true,run:()=>{withFile=!withFile;chips();}},
 ]:currentMode!=='plan'?['-',{label:'Plan, work, check',hint:'For a large task: agents plan it, do it and check it',icon:'list',on:workflow,toggle:true,run:()=>{workflow=!workflow;chips();}}]:[]),
-]);
+  ...(collections.length?[{title:'Answer from your documents'},...collections.map((k)=>({label:k.name,hint:k.documents+(k.documents===1?' document':' documents'),icon:'book',on:k.id===knowledge,toggle:true,run:()=>post('knowledge',{knowledge:k.id===knowledge?'':k.id})}))]:[]),
+]);};
 $('more').onclick=()=>openMenu($('more'),[
   {label:'Review my changes',icon:'list',run:()=>post('review')},
   {label:'Write an architecture document',icon:'file',run:()=>{setMode('chat');$('text').value='/design-doc ';ready();$('text').focus();}},
@@ -258,6 +262,16 @@ const fill=(at,content,thinking)=>{
     }
   });
 };
+// Where an answer comes from. Everything is put in as text.
+const from=(at,s)=>{
+  const open=(s.check&&s.check.open)||[],all=s.passages||[],used=all.filter((p)=>p.used),list=used.length?used:all;
+  open.forEach((x)=>{const w=document.createElement('div');w.className='warn';w.textContent='Not fully in the sources: “'+x.text+'” '+x.why;at.append(w);});
+  if(!list.length)return;
+  const d=document.createElement('details');d.className='src';
+  const t=document.createElement('summary');t.textContent=list.length+(list.length===1?' source':' sources')+' from '+s.name;d.append(t);
+  list.forEach((p)=>{const b=document.createElement('div'),h=document.createElement('b');h.textContent='['+p.n+'] '+[p.name,p.place,p.heading].filter(Boolean).join(', ');b.append(h,p.text);d.append(b);});
+  at.append(d);
+};
 const add=(m)=>{
   const e=document.createElement('div');e.className='m '+m.role;
   fill(e,m.content,m.thinking);
@@ -267,6 +281,7 @@ const add=(m)=>{
     tags.forEach((t)=>{const s=document.createElement('span');s.className='tag '+(t.cls||'');s.textContent=t.label;meta.append(s);});
     e.append(meta);
   }
+  if(m.sources)from(e,m.sources);
   if(m.id){
     const acts=document.createElement('div');acts.className='acts';
     const act=(icon,label,cls,run)=>{const b=document.createElement('button');b.type='button';b.className='icon-btn '+cls;b.title=label;b.setAttribute('aria-label',label);b.append(svg(ICON[icon]));b.onclick=run;acts.append(b);};
@@ -293,6 +308,8 @@ const planned=()=>workflow&&!['chat','plan'].includes(currentMode);
 const chips=()=>{
   $('attBar').replaceChildren();
   if(currentMode==='chat'&&withFile&&openFile)chip(openFile,'Do not send the open file',()=>{withFile=false;chips();}).prepend(svg(ICON.eye,'sm'));
+  const book=collections.find((k)=>k.id===knowledge);
+  if(book)chip(book.name,'Do not answer from '+book.name,()=>post('knowledge',{knowledge:''})).prepend(svg(ICON.book,'sm'));
   if(planned())chip('Plan, work, check','Do not plan and check',()=>{workflow=false;chips();}).prepend(svg(ICON.list,'sm'));
   attached.forEach((a)=>{
     const c=chip(a.name,'Remove '+a.name,()=>post('removeAttachment',{id:a.id}));
@@ -318,7 +335,7 @@ addEventListener('message',({data:m})=>{
     $('list').replaceChildren();m.messages.forEach(add);
     $('empty').hidden=m.messages.length>0;
     setSendIcon(busy);
-    models=m.models||[];model=m.model||'';defaultModel=m.defaultModel||'';levels=m.levels||[];effort=m.effort||'';openFile=m.openFile||'';attached=m.attachments||[];
+    models=m.models||[];model=m.model||'';defaultModel=m.defaultModel||'';levels=m.levels||[];effort=m.effort||'';openFile=m.openFile||'';attached=m.attachments||[];collections=m.collections||[];knowledge=m.knowledge||'';
     $('model').firstElementChild.textContent=(model||defaultModel||'Default model').replace(/^(anthropic|openai|gemini)\\//,'');
     $('model').title='Model: '+(model||(defaultModel?'default, '+defaultModel:'default'));$('model').setAttribute('aria-label',$('model').title);
     const level=levels.filter((l)=>LEVELS.indexOf(l[0])<=LEVELS.indexOf(effort)).pop()||levels[0];
