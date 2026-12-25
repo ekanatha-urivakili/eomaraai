@@ -23,5 +23,6 @@ it('says what an agent does at every state', () => {
   expect(workingOn(run('thinking', []))).toBe('Reads your goal and decides how to start');
   expect(workingOn(run('executing'))).toBe('Reads src/a.rs');
   expect(workingOn(run('thinking'))).toContain('Last: Reads src/a.rs');
+  expect(workingOn(run('waiting'))).toContain('Waits for its turn');
   expect(workingOn(run('awaiting_approval'))).toBe('Waits for your answer: Reads src/a.rs');
 });

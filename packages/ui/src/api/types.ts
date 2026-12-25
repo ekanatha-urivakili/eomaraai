@@ -90,13 +90,13 @@ export interface PendingApproval {
 
 export interface AgentRun {
   id: string; agent: string; model: string; folder?: string; goal: string; created_at: string;
-  state: 'thinking' | 'awaiting_approval' | 'executing' | 'done' | 'halted';
+  state: 'waiting' | 'thinking' | 'awaiting_approval' | 'executing' | 'done' | 'halted'; // waiting: another task uses the local model
   tainted: boolean; final_answer?: string; halt_reason?: string;
   pending_approval?: PendingApproval; steps: AgentStep[];
   mode: AgentMode; parent_id?: string; worktree?: string; branch?: string; brought_at?: string;
   paused?: boolean; // Pilot waits while somebody uses the mouse or the keyboard
   step_budget?: number; web?: boolean; // web: it may ask to open web pages
-  effort?: string; workflow?: boolean; stage?: string; saved_tokens?: number; // workflow: planned and checked by other agents. stage: planning, working or checking
+  effort?: string; workflow?: boolean; stage?: string; saved_tokens?: number; input_tokens?: number; output_tokens?: number; // workflow: planned and checked by other agents. stage: planning, working or checking
 }
 /** ask: every change waits. edits: file edits are written at once. plan: only a plan. auto: autonomous edits and sandboxed commands. turbo: fastest autonomous execution. */
 export type AgentMode = 'ask' | 'edits' | 'plan' | 'auto' | 'turbo';
@@ -138,7 +138,7 @@ export interface Activity { time: string; action: string; agent?: string; decisi
 export interface Logs { admin: boolean; since?: string; app: LogEntry[]; activity: Activity[] }
 export interface Usage {
   conversations: number; archived_chats: number; messages: number; output_tokens: number; projects: number; space_files: number;
-  attachment_files: number; uploads: number; storage_bytes: number; enabled_plugins: number;
+  attachment_files: number; uploads: number; storage_bytes: number; enabled_plugins: number; agent_tokens_read?: number; agent_tokens_written?: number;
 }
 export interface Health { storage?: string; status: string; ollama: string; model_service: string; postgres: string; redis: string; default_model: string }
 
@@ -148,6 +148,7 @@ export interface SharedChat { id: string; title: string; created_at: string }
 export interface Report {
   days: number; per_day: { day: string; messages: number }[]; per_hour: { hour: number; messages: number }[];
   models: { model: string; replies: number; tokens: number }[]; efforts: { effort: string; replies: number }[]; runs: number;
+  agents?: { model: string; runs: number; read: number; written: number }[];
 }
 export interface Desktop { shortcut: string; pilot_shortcut: string; tray: boolean; login: boolean; awake: boolean; ask_downloads: boolean; can_stay_awake: boolean; updates: boolean }
 /** install: `yes` when the desktop app can replace itself, `fixed` when it lies where it cannot, `no` for an engine without it. */

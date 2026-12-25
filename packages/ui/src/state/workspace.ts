@@ -34,6 +34,6 @@ export function removeFolder(folder: Folder): void {
   ask({
     title: 'Remove folder?', ok: 'Remove', danger: true,
     text: `Agents can no longer open “${folder.name}”, and a run in it stops reading at once. The files stay on your Mac.`,
-    run: async () => { await api(`/api/workspace/folders/${folder.id}`, 'DELETE'); await refreshWorkspace(); toast('Folder removed'); },
+    run: async () => { const { copies_kept: kept } = await api<{ copies_kept?: number }>(`/api/workspace/folders/${folder.id}`, 'DELETE'); await refreshWorkspace(); toast(kept ? `Folder removed. ${kept === 1 ? 'One copy with work that you did not take stays' : `${kept} copies with work that you did not take stay`}, under Agents` : 'Folder removed'); },
   });
 }

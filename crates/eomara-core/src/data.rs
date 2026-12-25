@@ -665,7 +665,8 @@ pub async fn usage(State(app): State<S>, u: User) -> J {
         (SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.user_id=?1) AS messages,(SELECT COALESCE(SUM(output_tokens),0) FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.user_id=?1) AS output_tokens,
         (SELECT COUNT(*) FROM projects WHERE user_id=?1) AS projects,(SELECT COUNT(*) FROM files WHERE user_id=?1 AND kind='space') AS space_files,(SELECT COUNT(*) FROM files WHERE user_id=?1 AND kind='attachment') AS attachment_files,
         (SELECT COUNT(*) FROM uploads WHERE user_id=?1) AS uploads,(SELECT COALESCE(SUM(bytes),0) FROM files WHERE user_id=?1)+(SELECT COALESCE(SUM(bytes),0) FROM uploads WHERE user_id=?1) AS storage_bytes,
-        (SELECT COUNT(*) FROM plugins WHERE user_id=?1 AND enabled) AS enabled_plugins,(SELECT COUNT(*) FROM notifications WHERE user_id=?1 AND read_at IS NULL) AS unread_notifications", [&u.id])?.pop();
+        (SELECT COUNT(*) FROM plugins WHERE user_id=?1 AND enabled) AS enabled_plugins,(SELECT COUNT(*) FROM notifications WHERE user_id=?1 AND read_at IS NULL) AS unread_notifications,
+        (SELECT COALESCE(SUM(input_tokens),0) FROM runs WHERE user_id=?1) AS agent_tokens_read,(SELECT COALESCE(SUM(output_tokens),0) FROM runs WHERE user_id=?1) AS agent_tokens_written", [&u.id])?.pop();
     Ok(Json(json!({ "usage": r })))
 }
 /// Everything of one account as one file, without passwords, keys and the bytes of pictures.
@@ -731,6 +732,9 @@ pub async fn export(State(app): State<S>, u: User) -> R<Response> {
 /// Removes the account and all that belongs to it.
 pub async fn account_delete(State(app): State<S>, u: User) -> J {
     u.recent(&app)?;
+    // First what is on the disk, because afterwards nothing knows whose it was.
+    app.runs.stop_all_of(&u.id).await;
+    crate::work::remove_all(&app, &u.id, None).await?;
     app.db.exec("DELETE FROM users WHERE id=?1", [&u.id])?;
     // The next owner is a new profile at this computer, and not whoever made an account first.
     crate::auth::ensure_local_profile(&app.db)?;

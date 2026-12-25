@@ -142,6 +142,7 @@ function UsageSettings() {
         <div><dt>Agent tasks</dt><dd>{r.runs.toLocaleString()}</dd></div>{u && <div><dt>Files take</dt><dd>{fileSize(u.usage.storage_bytes)}</dd></div>}</dl>
       {r.models.length > 0 ? <section aria-label="Models"><h2>By model</h2><div className="card"><Bars label="Replies by model" items={r.models.map((m) => ({ name: m.model, value: m.replies, says: `${times(m.replies, 'reply', 'replies')}, ${times(m.tokens, 'token')}` }))} /></div></section>
         : <div className="card"><p className="muted">No replies in this time.</p></div>}
+      {!!r.agents?.length && <section aria-label="Agents"><h2>By agents</h2><div className="card"><Bars label="Tokens of agents by model" items={r.agents.map((a) => ({ name: a.model || 'Pilot', value: a.read + a.written, says: `${times(a.runs, 'task')}, ${a.read.toLocaleString()} tokens read, ${a.written.toLocaleString()} written` }))} /></div></section>}
       {r.efforts.length > 0 && <section aria-label="Effort"><h2>By effort</h2><div className="card"><Bars label="Replies by effort" items={r.efforts.map((e) => ({ name: effortName(e.effort) || 'Not set', value: e.replies, says: times(e.replies, 'reply', 'replies') }))} /></div></section>}
     </>}
     <div className="group"><Go to="/app/data" icon="archive" label="Your data" hint="Chats, files and what they take" /></div>

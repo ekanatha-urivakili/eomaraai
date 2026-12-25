@@ -18,11 +18,18 @@ use std::{
     time::Duration,
 };
 
+#[path = "api/runs.rs"]
+mod runs;
+
+/// Answers a request by what is in it, for agents that work side by side.
+type Script = Box<dyn Fn(&Value) -> Option<Value> + Send>;
 /// Replies that the fake Ollama gives, and what it was asked.
 #[derive(Default)]
 struct Fake {
     embedded: std::sync::atomic::AtomicUsize,
     replies: Mutex<VecDeque<Value>>,
+    /// Asked before the replies.
+    script: Mutex<Option<Script>>,
     asked: Mutex<Vec<Value>>,
     headers: Mutex<Vec<HeaderMap>>,
     delay: Mutex<u64>,
@@ -38,17 +45,15 @@ async fn fake() -> (F, String, So) {
     let f: F = Default::default();
     async fn chat(State(f): State<F>, Json(b): Json<Value>) -> axum::response::Response {
         use axum::response::IntoResponse;
+        let scripted = f.script.lock().unwrap().as_ref().and_then(|s| s(&b));
         f.asked.lock().unwrap().push(b);
-        let r = f
-            .replies
-            .lock()
-            .unwrap()
-            .pop_front()
+        let r = scripted
+            .or_else(|| f.replies.lock().unwrap().pop_front())
             .unwrap_or(json!({ "content": "Hello there." }));
         let wait = *f.delay.lock().unwrap();
         let s = async_stream::stream! {
             if let Some(t) = r["content"].as_str() { for w in t.split_inclusive(' ') { yield Ok::<_, std::io::Error>(Bytes::from(lines(vec![json!({ "message": { "content": w }, "done": false })]))); if wait > 0 { tokio::time::sleep(Duration::from_millis(wait)).await; } } }
-            yield Ok(Bytes::from(lines(vec![json!({ "message": { "content": "", "tool_calls": r["tool_calls"] }, "done": true, "done_reason": "stop", "eval_count": 5 })])));
+            yield Ok(Bytes::from(lines(vec![json!({ "message": { "content": "", "tool_calls": r["tool_calls"] }, "done": true, "done_reason": "stop", "eval_count": 5, "prompt_eval_count": 7 })])));
         };
         axum::body::Body::from_stream(s).into_response()
     }

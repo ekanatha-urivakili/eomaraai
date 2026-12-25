@@ -160,6 +160,7 @@ pub struct Llm {
     seal: Arc<SealBox>,
     /// This machine has memory for one local model job at a time: chat, agent, picture or recording.
     lane: Arc<Semaphore>,
+    turn: Arc<Semaphore>,
     lists: Mutex<HashMap<&'static str, Cached>>,
     shown: Mutex<HashMap<String, Installed>>,
     /// The first installed model for embeddings.
@@ -223,6 +224,7 @@ impl Llm {
             db,
             seal,
             lane: Arc::new(Semaphore::new(1)),
+            turn: Arc::new(Semaphore::new(1)),
             lists: Default::default(),
             shown: Default::default(),
             embedder: Default::default(),
@@ -768,6 +770,18 @@ impl Llm {
     }
     pub fn try_take_lane(&self) -> Option<OwnedSemaphorePermit> {
         self.lane.clone().try_acquire_owned().ok()
+    }
+    /// The turn at the local model, which a task of an agent has from its start to its end, or until it waits for the
+    /// person. The lane is for one answer, and is always taken after the turn.
+    pub async fn take_turn(&self) -> OwnedSemaphorePermit {
+        self.turn
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("the turn is never closed")
+    }
+    pub fn try_take_turn(&self) -> Option<OwnedSemaphorePermit> {
+        self.turn.clone().try_acquire_owned().ok()
     }
     pub fn lane_busy(&self) -> bool {
         self.lane.available_permits() == 0
