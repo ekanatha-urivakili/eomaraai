@@ -150,21 +150,24 @@ Say “Open Notes”, and it opens. Speech is turned into text on your computer,
    ./start.sh
    ```
 
-2. On the same computer, open **[localhost:5310/app/pilot](http://localhost:5310/app/pilot)** (**More → Pilot**) and press **Practise first**. Its apps are pretend, so nothing real happens.
+2. On the same computer, open **[localhost:5310/app/pilot](http://localhost:5310/app/pilot)** (**More → Pilot**) and press **Practise first**. Its apps are pretend, so nothing real happens, and it cannot open VS Code, Chrome or a real website.
 3. Press the round **microphone** button and say “Open Notes”. Answer its question with “yes”. Switch on **Keep listening** to go on talking without pressing again.
-4. For your real apps, switch **Practice computer** off. On a Mac, allow the app that runs Eomara AI under **System Settings → Privacy & Security → Accessibility**, and start Eomara AI again.
+4. For your real apps, switch **Practice computer** off. Opening apps and websites works at once. For pressing and writing in them, a Mac has to allow the app that runs Eomara AI under **System Settings → Privacy & Security → Accessibility**. Then start Eomara AI again.
 
 | You say | What happens |
 |---|---|
 | “Open Notes”, “Press Save”, “Scroll down” | Done at once, without a model |
+| “Open VS Code”, “Open settings” | Opens it for you, and does nothing in it |
+| “Open example.org in Chrome” | Opens the website at once. Without a browser it takes your usual one |
+| “Search Google for red kettles” | Opens the results in your browser |
 | “Type buy milk” | Writes where the cursor is |
 | “Open Notes, write a shopping list and save it” | A model works it out step by step. A larger one, such as `gemma4:12b`, does this better |
 | “What does this window say?” | A model reads the window and answers aloud |
 | “Yes”, “No”, “Stop” | Answers its question, or ends the task |
 
-Sending, deleting, buying and accepting always need a press of the button, because anybody in the room can say “yes”. Terminals, code editors, password managers, system settings and password fields stay closed. A phone that is signed in can answer the questions and stop Pilot.
+Sending, deleting, buying and accepting always need a press of the button, because anybody in the room can say “yes”. Pilot can open terminals, code editors, password managers and settings when you say so, but never looks into them or works in them. A phone that is signed in can answer the questions and stop Pilot.
 
-The demo is a recording of the practice computer in Chrome. The voices are made by the system, the real Whisper heard the requests, and the steps of the model were prepared. Pilot was tried with real apps on Linux, and **not yet with real apps on macOS or Windows**. The [guide](docs/KNOWLEDGE_AND_PILOT_GUIDE.md#control-your-computer-by-voice) has all steps, and what to do when something does not work.
+The demo is a recording of the practice computer in Chrome. The voices are made by the system, the real Whisper heard the requests, and the steps of the model were prepared. On a Mac, opening real apps and websites was tried. Working **inside** real apps was tried on Linux, and **not yet on macOS or Windows**. The [guide](docs/KNOWLEDGE_AND_PILOT_GUIDE.md#control-your-computer-by-voice) has all steps, and what to do when something does not work.
 
 <p align="center">
   <img src="docs/assets/web-pilot.gif" alt="Eomara AI Pilot operating apps step by step with approvals and safety rules in Light and Dark themes" width="820" />

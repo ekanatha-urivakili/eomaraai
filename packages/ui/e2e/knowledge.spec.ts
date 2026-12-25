@@ -90,6 +90,15 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   await page.getByText(/^Steps \(/).click();
   await expect(page.getByRole('listitem').filter({ hasText: 'Presses “Save” in Notes' })).toContainText('allowed');
 
+  // A website opens without a model. Here it is a pretend one, and the page says so and offers the real apps.
+  await goal.fill('Open argos.co.uk in browser on Chrome.');
+  await page.getByRole('button', { name: 'Do it' }).click();
+  await expect(page.getByText('argos.co.uk is open in Browser. This is the practice computer, so nothing real was opened.')).toBeVisible();
+  await page.getByRole('button', { name: 'Try it on my real apps' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Let Pilot use this computer?'); // a test never says yes to that
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByText('Practice computer: nothing real happens')).toBeVisible();
+
   await page.getByRole('button', { name: 'Start fresh' }).click();
   await goal.fill('Send a mail to Ann');
   await page.getByRole('button', { name: 'Do it' }).click();
@@ -147,6 +156,7 @@ test('the page of Pilot says how to use it by voice', async ({ page }, info) => 
   await expect(how).toBeVisible();
   if (!(await page.getByRole('cell', { name: '“Stop”' }).isVisible())) await how.click(); // closed while Pilot is on
   await expect(page.getByRole('cell', { name: '“Open Notes”' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: '“Open VS Code”' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   // The guide has it under the words that somebody would look for.
   await page.goto('/app/guide');

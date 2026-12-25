@@ -285,7 +285,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
       { label: 'In the terminal', text: 'eomara pilot on --practice\neomara pilot do "Open Notes and write Buy milk"', kind: 'shell' },
       { label: 'Voice input on a Mac, about 0.2 GB', text: 'bash scripts/engines.sh voice', kind: 'shell' },
     ],
-    note: 'Terminals, code editors, password managers, system settings and password fields stay closed for it. For requests with several steps choose a larger model, such as gemma4:12b. It was tried with real apps on Linux, and not yet on a Mac or on Windows.',
+    note: 'It can open terminals, code editors, password managers and settings when you say just that, but never works in them. Password fields stay closed. For requests with several steps choose a larger model, such as gemma4:12b. On a Mac, opening real apps and websites was tried. Working in them was tried only on Linux.',
   },
   {
     id: 'recall',
@@ -731,8 +731,14 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'pilot-safety',
     q: 'What can Pilot do on my computer, and who can give it requests?',
-    a: 'Only the owner, only at the computer itself, and only after switching it on. It uses an app after you allowed it, and always asks before it sends, deletes, buys, accepts, installs or presses Enter. Terminals, code editors, password managers, system settings, this app and password fields stay closed. It takes no pictures of the screen. What it reads there goes to a cloud model only when you allow that on its page. It cannot take back what an app has done.',
+    a: 'Only the owner, only at the computer itself, and only after switching it on. It uses an app after you allowed it, and always asks before it sends, deletes, buys, accepts, installs or presses Enter. It opens terminals, code editors, password managers and system settings when you say just that, and never works in them. This app and password fields stay closed. A website opens at once when you say its address. It takes no pictures of the screen. What it reads there goes to a cloud model only when you allow that on its page. It cannot take back what an app has done.',
     tags: ['pilot', 'computer', 'safety', 'voice', 'permission', 'cloud'],
+  },
+  {
+    id: 'pilot-open',
+    q: 'Pilot says that VS Code or Chrome is not there. How do I open my real apps and websites?',
+    a: 'The practice computer has only pretend apps. Press “Use my real apps” on the page of Pilot, or switch Practice computer off. Then say “Open VS Code”, “Open example.org in Chrome” or “Search Google for red kettles”. This needs no model, no permission of macOS, and neither the command line nor the desktop app.',
+    tags: ['pilot', 'voice', 'vs code', 'chrome', 'website', 'browser', 'open', 'app', 'practice'],
   },
   {
     id: 'pilot-app',

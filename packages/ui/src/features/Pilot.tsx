@@ -10,7 +10,10 @@ import { cancelDictation, dictate, say, stopSpeaking, voice } from '../state/voi
 import { Failure, OnlyHere, SubPage, Switch, useElsewhere } from './parts';
 
 const isActive = (r?: AgentRun) => !!r && r.state !== 'done' && r.state !== 'halted';
-const EXAMPLES = ['Open Notes', 'Write “Buy milk” into my note and save it', 'What does this window say?', 'Scroll down'];
+const PRACTICE = ['Open Notes', 'Write “Buy milk” into my note and save it', 'What does this window say?', 'Scroll down'];
+const REAL = ['Open VS Code', 'Open example.org in Chrome', 'Search Google for red kettles', 'Open Notes'];
+/** Real apps are switched on only with a clear yes, wherever the button stands. */
+const useReal = (run: () => Promise<void>) => ask({ title: 'Let Pilot use this computer?', text: 'It can then see the text in the windows of your apps and use them when you ask it to. It asks before new apps and risky steps. You can switch it off at any time, from every device.', ok: 'Switch on', run });
 
 /** Says what to do, and Pilot does it in the apps of this computer. */
 export function PilotPage() {
@@ -26,7 +29,7 @@ export function PilotPage() {
       action={pilot?.on ? <button className="btn sm danger" type="button" onClick={() => void off()}>Switch off</button> : undefined}>
       {error && <Failure text={error} retry={() => void load()} />}
       {pilot && !pilot.on && <Begin here={here} start={(practice) => void save({ on: true, practice })} />}
-      {pilot?.on && !pilot.ready && <div className="callout warn" role="status"><Icon name="shield" /><div className="stack-sm"><b>The system does not allow it yet</b><p className="small">{pilot.why}</p>
+      {pilot?.on && !pilot.ready && <div className="callout warn" role="status"><Icon name="shield" /><div className="stack-sm"><b>The system does not allow it yet</b><p className="small">{pilot.why}</p><p className="small">Opening apps and websites works without it.</p>
         <div className="row wrap"><button className="btn sm" type="button" onClick={() => void load()}>Check again</button><button className="btn sm" type="button" onClick={() => void save({ practice: true })}>Practise meanwhile</button></div></div></div>}
       {pilot?.on && <Talk pilot={pilot} here={here} save={save} />}
       {pilot && here && <ByVoice key={String(pilot.on)} open={!pilot.on} />}
@@ -38,6 +41,9 @@ export function PilotPage() {
 /** What to say, and what happens then. The same words are in docs/KNOWLEDGE_AND_PILOT_GUIDE.md. */
 const SAY = [
   ['“Open Notes”', 'Done at once, after it asked whether it may use Notes'],
+  ['“Open VS Code”', 'Opens it for you. Pilot never works in editors, terminals, password managers and settings'],
+  ['“Open example.org in Chrome”', 'Opens the website at once. Without a browser it takes your usual one'],
+  ['“Search Google for red kettles”', 'Opens the results in your browser'],
   ['“Yes” or “No”', 'Answers its question. Sending, deleting and paying need a press of the button'],
   ['“Type buy milk”', 'Writes where the cursor is'],
   ['“Press Save”, “Scroll down”', 'Done at once, without a model'],
@@ -52,7 +58,7 @@ function ByVoice({ open }: { open: boolean }) {
       <summary><b>How to control this computer by voice</b></summary>
       <ol className="faq-steps">
         <li>{ready ? 'Voice input is ready on this computer.' : <>Get voice input once, about 0.2 GB: run <code>bash scripts/engines.sh voice</code> in the folder of Eomara AI, and start it again.</>}</li>
-        <li>Press <b>Practise first</b> and try it on pretend apps. Later, switch <b>Practice computer</b> off for your real ones. A Mac then asks for the permission under Privacy &amp; Security → Accessibility.</li>
+        <li>Press <b>Practise first</b> and try it on pretend apps. Then press <b>Use my real apps</b>. Opening apps and websites works at once. For pressing and writing in them, a Mac needs the permission under Privacy &amp; Security → Accessibility.</li>
         <li>Press the round microphone button, speak, and pause. It stops by itself when you are done. The browser asks for the microphone the first time.</li>
         <li>Switch on <b>Keep listening</b> to go on without pressing again. It ends when you say “stop” or nothing for a while.</li>
       </ol>
@@ -69,14 +75,14 @@ function Begin({ here, start }: { here: boolean; start(practice: boolean): void 
       <ul className="plain ticks">
         <li><Icon name="check" size="sm" /><span>It asks before it uses an app for the first time, and before everything that sends, deletes, buys, accepts or confirms.</span></li>
         <li><Icon name="check" size="sm" /><span>A spoken yes is not enough for those steps, because anybody in the room can say it. You press a button.</span></li>
-        <li><Icon name="check" size="sm" /><span>Terminals, code editors, password managers, system settings and this app itself stay closed. Password fields too.</span></li>
+        <li><Icon name="check" size="sm" /><span>Terminals, code editors, password managers and system settings are only opened when you say so, and never used. This app itself and password fields stay closed.</span></li>
         <li><Icon name="check" size="sm" /><span>“Stop” ends it at once, by voice or with the button.</span></li>
       </ul>
       {here ? <div className="row wrap"><button className="btn primary" type="button" onClick={() => start(true)}>Practise first</button>
-        <button className="btn" type="button" onClick={() => ask({ title: 'Let Pilot use this computer?', text: 'It can then see the text in the windows of your apps and use them when you ask it to. It asks before new apps and risky steps. You can switch it off at any time, from every device.', ok: 'Switch on', run: async () => start(false) })}>Switch on for this computer</button></div>
+        <button className="btn" type="button" onClick={() => useReal(async () => start(false))}>Switch on for this computer</button></div>
         : elsewhere ? <OnlyHere what="Pilot can be switched on only at the computer itself, because it uses the apps there." path="/app/pilot" />
           : <p className="muted small">It can be switched on only at the computer where Eomara AI runs, at its address with localhost.</p>}
-      <p className="muted small">The practice computer has pretend apps: Notes, Mail and News. Nothing real happens there.</p>
+      <p className="muted small">The practice computer has only pretend apps: Notes, Mail, News and a browser. Nothing real happens there, so it cannot open VS Code, Chrome or a real website. Switch it on for this computer for that.</p>
     </div>
   );
 }
@@ -165,7 +171,7 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
   const chosen = model && models?.models.includes(model) ? model : '';
   return (
     <section className="card stack pilot" aria-label="Pilot">
-      {pilot.practice && <p className="chip warn">Practice computer: nothing real happens</p>}
+      {pilot.practice && <div className="row wrap"><span className="chip warn">Practice computer: nothing real happens</span>{here && <button className="text-btn" type="button" onClick={() => useReal(async () => { await save({ practice: false }); })}>Use my real apps</button>}</div>}
       {here ? <>
         <div className="talk">
           <button className={'talk-btn ' + mic} type="button" aria-label={mic === 'recording' ? 'I am done' : 'Talk to Pilot'} aria-pressed={mic === 'recording'} disabled={mic === 'waiting' || mic === 'busy' || (active && !p)} onClick={() => { stopSpeaking(); if (!active) now.current.spoken = true; if (mic === 'recording') void dictate(hear); else listen(); }}>
@@ -174,10 +180,10 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
           {(active || hands || mic === 'recording') && <button className="btn sm danger" type="button" onClick={() => void stop()}><Icon name="stop" size="sm" />Stop</button>}
         </div>
         <form className="row" onSubmit={(e: FormEvent) => { e.preventDefault(); void start(goal); }}>
-          <input className="input grow" aria-label="What to do" placeholder={`For example: ${pilot.practice ? 'Open Notes and write “Buy milk”' : 'Open Notes'}`} maxLength={2000} value={goal} onChange={(e) => setGoal(e.target.value)} />
+          <input className="input grow" aria-label="What to do" placeholder={`For example: ${pilot.practice ? 'Open Notes and write “Buy milk”' : 'Open VS Code'}`} maxLength={2000} value={goal} onChange={(e) => setGoal(e.target.value)} />
           <button className="btn primary" type="submit" disabled={busy || active || !goal.trim()}>Do it</button>
         </form>
-        {!run && <div className="chips">{EXAMPLES.map((x) => <button key={x} className="chip" type="button" onClick={() => setGoal(x)}>{x}</button>)}</div>}
+        {!run && <div className="chips">{(pilot.practice ? PRACTICE : REAL).map((x) => <button key={x} className="chip" type="button" onClick={() => setGoal(x)}>{x}</button>)}</div>}
       </> : <div className="row wrap space-between"><p className="muted small">Requests are given at the computer itself{elsewhere && <>, at <a href={elsewhere + '/app/pilot'} target="_blank" rel="noopener noreferrer">{elsewhere.replace('http://', '')}/app/pilot</a></>}. Here you can answer its questions and stop it.</p>
         {active && <button className="btn sm danger" type="button" onClick={() => void stop()}><Icon name="stop" size="sm" />Stop</button>}</div>}
 
@@ -191,6 +197,7 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
             <button className="btn sm danger" type="button" disabled={busy} onClick={() => void decide(false)}>No</button></div></div></div>}
         {run.state === 'done' && <p className="answer" role="status">{run.final_answer}</p>}
         {run.state === 'halted' && <p className="callout danger small" role="alert">{run.halt_reason}</p>}
+        {!active && here && pilot.practice && /practice computer/i.test(run.final_answer || run.halt_reason || '') && <div><button className="btn sm" type="button" onClick={() => useReal(async () => { if (await save({ practice: false })) void start(run.goal); })}>Try it on my real apps</button></div>}
         {run.steps.length > 0 && <details className="steps-box" open={active}><summary>Steps ({run.steps.length})</summary><ol className="step-list">{run.steps.map((s) => (
           <li key={s.id}><span className="step-says"><b>{s.seq}. {s.says}</b></span> <span className={'chip' + (['denied', 'rejected', 'expired'].includes(s.decision) ? ' danger' : '')}>{{ auto: 'allowed', approved: 'you agreed', denied: 'refused by a rule', rejected: 'you said no', expired: 'no answer', pending: 'waiting' }[s.decision] ?? s.decision}</span>
             {s.result && <p className="small muted step-out">{s.result}</p>}</li>))}</ol></details>}

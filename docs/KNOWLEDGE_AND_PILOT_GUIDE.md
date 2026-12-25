@@ -73,8 +73,10 @@ Pilot is **off** until you switch it on, and only the owner of the app can do th
 | “The microphone is blocked” | Allow it for `localhost` in the browser, and for the browser under System Settings → Privacy & Security → Microphone |
 | “Speech recognition is not installed on this computer” | Do step 1 |
 | It stops listening although you speak | Come closer to the microphone, or choose another one in the settings of the system |
+| “… is on this computer, but not on the practice computer” | The practice computer has only pretend apps. Press **Try it on my real apps** |
+| It opened the browser, but cannot work in it | The page of Pilot is in the same browser, and Pilot never uses that. Give your requests in the desktop app or in another browser |
 | It understands a word wrongly | Say a whole sentence, or type this request. The words that it understood are shown above the answer |
-| “The system does not allow it yet” | Give the permission for accessibility, as in [First steps](#first-steps), and start Eomara AI again |
+| “The system does not allow it yet” | Opening apps and websites works all the same. For the rest, give the permission for accessibility, as in [First steps](#first-steps), and start Eomara AI again |
 | It cannot stop by voice while it works | It listens only when it waits for you. Press **Stop**, on the page or on your phone |
 
 There is no word that wakes it up: it listens after you press the button, and never in the background.
@@ -93,6 +95,9 @@ Type it, or press the microphone and say it. Speech is turned into text on this 
 | You say | What happens |
 | --- | --- |
 | “Open Notes” | Done at once, without a model |
+| “Open VS Code”, “Open settings” | Opens it for you, and does nothing in it |
+| “Open example.org in Chrome” | Opens the website at once. Without a browser it takes your usual one |
+| “Search Google for red kettles” | Opens the results in your browser |
 | “Type buy milk” | Goes where the cursor is, or nowhere |
 | “Press Save”, “Scroll down” | Done at once, without a model |
 | “Open Notes, write a shopping list and save it” | A model works it out, one step at a time |
@@ -107,7 +112,8 @@ With **Keep listening** you can go on talking, and answer its questions with “
 | --- | --- |
 | Asks once for each task or app | Before it uses an app that you have not allowed |
 | Always asks, and needs a press of the button | Send, delete, buy, pay, accept, install, sign in, OK and similar buttons, answers to questions of an app, the Enter key, paste, and replacing a text |
-| Never | Terminals, code editors, password managers, system settings, this app itself, password fields, and texts that look like a password, a key or a card number |
+| Only opens, when you ask for just that | Terminals, code editors, password managers and system settings |
+| Never | Working in those apps, this app itself, password fields, addresses of your own network, and texts that look like a password, a key or a card number |
 
 **How much it asks** has two levels. **Ask each step** is the safe one to begin with. **Ask for risky steps** goes on by itself with the rest.
 
@@ -167,4 +173,6 @@ In `eomara chat`, write `/pilot Open Notes`. A phone or another computer can ans
 
 **Can I take back what it did?** Not through Eomara AI. Use undo in the app itself. That is why it asks before steps that cannot be taken back.
 
-**Which systems does it work on?** It was tried with real apps on Linux (X11). The macOS and Windows parts are built on the same library, but nobody has tried them with real apps yet. See [STATUS.md](STATUS.md).
+**Do I need the command line or the desktop app?** No. The page in the browser, `eomara pilot do` and the desktop app give the same requests to the same engine. The desktop app is the better place when Pilot should work in your browser.
+
+**Which systems does it work on?** It was tried with real apps on Linux (X11). On macOS, opening real apps and websites was tried, but not yet pressing and writing in them. Windows has not been tried with real apps. See [STATUS.md](STATUS.md).

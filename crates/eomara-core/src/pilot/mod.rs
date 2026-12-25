@@ -5,6 +5,7 @@
 pub mod desk;
 pub mod practice;
 pub mod rules;
+pub mod said;
 
 use crate::{
     agents::{self, Halt, Question},
@@ -46,7 +47,7 @@ const FRESH: Duration = Duration::from_secs(120);
 const MOST_SHOWN: usize = 140;
 
 pub struct Pilot {
-    real: Arc<dyn Desk>,
+    real: Mutex<Arc<dyn Desk>>,
     practice: Mutex<Arc<practice::Practice>>,
     /// The task that goes on now.
     running: Mutex<Option<String>>,
@@ -58,7 +59,7 @@ pub struct Pilot {
 impl Default for Pilot {
     fn default() -> Self {
         Self {
-            real: Arc::new(desk::Real::default()),
+            real: Mutex::new(Arc::new(desk::Real::default())),
             practice: Default::default(),
             running: Default::default(),
             busy: Default::default(),
@@ -69,6 +70,13 @@ impl Default for Pilot {
 impl Pilot {
     pub fn practice(&self) -> Arc<practice::Practice> {
         self.practice.lock().unwrap().clone()
+    }
+    fn real(&self) -> Arc<dyn Desk> {
+        self.real.lock().unwrap().clone()
+    }
+    /// Puts something else in place of this computer, for the tests.
+    pub fn use_as_real(&self, d: Arc<dyn Desk>) {
+        *self.real.lock().unwrap() = d;
     }
 }
 
@@ -114,7 +122,7 @@ fn keep(app: &S, user: &str, change: impl FnOnce(&mut Value)) -> R<()> {
 }
 async fn view(app: &S, user: &str) -> R<Value> {
     let c = choice(app, user);
-    let real = app.pilot.real.clone();
+    let real = app.pilot.real();
     // Asking the system is of no use, and can take a moment, while Pilot is off.
     let ready = if !c.on || c.practice {
         Ok(())
@@ -136,6 +144,21 @@ pub async fn settings(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Va
         _ => return Err(bad("The mode must be ask or auto.")),
     };
     let mut apps = b.0["apps"].is_array().then(|| b.list("apps"));
+    let was = choice(&app, &u.id);
+    if let Some(l) = apps.take() {
+        // “Chrome” would never be the name of the app in front, so the list keeps the full name.
+        let (real, pretend) = (app.pilot.real(), app.pilot.practice() as Arc<dyn Desk>);
+        let desks = if b.0["practice"].as_bool().unwrap_or(was.practice) {
+            [pretend, real]
+        } else {
+            [real, pretend]
+        };
+        let full = move |a: String| desks.iter().find_map(|d| d.find(&a)).unwrap_or(a);
+        apps = Some(
+            tokio::task::spawn_blocking(move || l.into_iter().map(full).collect::<Vec<_>>())
+                .await?,
+        );
+    }
     if let Some(l) = &mut apps {
         if l.len() > 100
             || l.iter()
@@ -149,7 +172,6 @@ pub async fn settings(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Va
         l.sort_by_key(|a| plain(a));
         l.dedup_by_key(|a| plain(a));
     }
-    let was = choice(&app, &u.id);
     keep(&app, &u.id, |p| {
         for k in ["on", "practice", "cloud"] {
             if let Some(x) = b.0[k].as_bool() {
@@ -343,6 +365,12 @@ fn defs() -> Vec<ToolDef> {
             &["name"],
         ),
         def(
+            "open_site",
+            "Open a website in a browser, by its address. Use this for every website, in place of the address field of a browser.",
+            json!({ "address": { "type": "string", "description": "Such as example.org" }, "browser": { "type": "string", "description": "Only when the person named one" } }),
+            &["address"],
+        ),
+        def(
             "press",
             "Press an element with a number, such as a button, a link, a tab or a list item.",
             json!({ "element": element }),
@@ -387,6 +415,11 @@ pub fn says(tool: &str, a: &Value) -> Option<String> {
             "Looks at {}",
             if app.is_empty() { "the window" } else { &app }
         ),
+        "open_site" | "launch" if !s(&t["site"]).is_empty() => {
+            format!("Opens {} in {app}", s(&t["site"]))
+        }
+        "open_site" => format!("Opens {}", clip(&s(&a["address"]), 80)),
+        "launch" => format!("Opens {app}"),
         "open_app" if app.is_empty() => format!("Opens {}", clip(&s(&a["name"]), 80)),
         "open_app" => format!("Opens {app}"),
         "press" => format!("Presses {what}{on}"),
@@ -524,12 +557,14 @@ fn list(v: &Seen) -> String {
 #[derive(Debug, PartialEq)]
 enum Wish {
     Open(String),
+    /// A website, and the browser if one was named.
+    Site(String, Option<String>),
     Press(String),
     Type(String),
     Keys(String),
     Scroll(&'static str),
 }
-/// Understands “open Notes”, “press Save”, “type hello”, “press enter” and “scroll down”. Everything else is for a model.
+/// Understands “open Notes”, “open example.org in Chrome”, “search Google for tea”, “press Save”, “type hello”, “press enter” and “scroll down”. Everything else is for a model.
 fn simple(goal: &str, spoken: bool) -> Option<Wish> {
     static MORE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)[,;\n]|\b(and|then|after|before|if|until|when|unless)\b").expect("pattern")
@@ -537,6 +572,9 @@ fn simple(goal: &str, spoken: bool) -> Option<Wish> {
     static FORM: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?is)^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)*(open|launch|start|switch\s+to|press|click|tap|type|write|scroll)(?:\s+on)?\s+(.+?)\s*$").expect("pattern")
     });
+    if let Some((url, browser)) = said::site(goal) {
+        return Some(Wish::Site(url, browser));
+    }
     let c = FORM.captures(goal)?;
     let verb = c[1].to_lowercase();
     let mut rest = c[2].to_string();
@@ -622,6 +660,9 @@ struct Session<'a> {
     before: Option<Seen>,
     /// What was really done, in words of the engine.
     done: Vec<String>,
+    /// The words of the person were “open this” and nothing more. Only then an app can be started that is closed to Pilot,
+    /// because it is not used: nothing in it is looked at.
+    only_opens: bool,
 }
 /// A refusal is told to the model. A halt ends the task.
 enum No {
@@ -647,6 +688,10 @@ impl From<Halt> for No {
 enum Act {
     Look,
     Open(String),
+    /// Starts an app or a website, and leaves it to the person.
+    Launch(String, Option<String>),
+    /// The browser and the address.
+    Site(String, String),
     Press(usize),
     Write(usize, String, bool),
     Key(Combo),
@@ -767,6 +812,33 @@ impl Session<'_> {
             }
             let args = json!({ "name": name, "target": { "app": real } });
             return Ok((Act::Open(real), Verdict::Go, args));
+        }
+        if tool == "open_site" {
+            let url = said::address(&s(&a["address"]), true).ok_or_else(|| {
+                No::Told("This is not the address of a public website, such as example.org.".into())
+            })?;
+            let named = Some(s(&a["browser"])).filter(|b| !b.trim().is_empty());
+            let want = named.clone();
+            let app = self
+                .on(move |d| Ok(d.browser(want.as_deref())))
+                .await?
+                .ok_or_else(|| No::Told(no_browser(named.as_deref())))?;
+            let verdict = rules::site(&url, &self.task.goal);
+            let args =
+                json!({ "address": url, "target": { "app": app, "site": said::short(&url) } });
+            return Ok((Act::Site(app, url), verdict, args));
+        }
+        if tool == "launch" && self.only_opens {
+            let (app, url) = (s(&a["name"]), a["address"].as_str().map(str::to_string));
+            if rules::own(&app) {
+                return Err(No::Told(rules::closed(&app, "").unwrap_or_default()));
+            }
+            let mut args = json!({ "name": app, "target": { "app": app } });
+            if let Some(u) = &url {
+                args["address"] = json!(u);
+                args["target"]["site"] = json!(said::short(u));
+            }
+            return Ok((Act::Launch(app, url), Verdict::Go, args));
         }
         let seen = match (&self.view, tool) {
             (Some(v), t) if t != "look" => v.seen.clone(),
@@ -898,15 +970,17 @@ impl Session<'_> {
         };
         let digest = sha(format!("{tool}\n{args}"));
         let name = s(&args["target"]["app"]);
-        let new_app = !self.is_allowed(&c, &name);
+        // What is only opened is not used, so there is nothing to allow.
+        let new_app = !self.only_opens && !self.is_allowed(&c, &name);
         let harmless = matches!(act, Act::Look | Act::Scroll(..));
         let question = match verdict {
             Verdict::No(why) => return refused(&args, No::Told(why)),
             Verdict::Ask(why) => Some((why, true)),
-            Verdict::Go if self.wary && !harmless => Some((
+            Verdict::Go | Verdict::Say(_) if self.wary && !harmless => Some((
                 "The window holds text that reads like orders to an AI, so every step asks from now on.".into(),
                 true,
             )),
+            Verdict::Say(why) => Some((why, false)),
             Verdict::Go if new_app => Some((format!("Pilot has not used {name} before."), false)),
             Verdict::Go if !harmless && !c.auto && !plainly => {
                 Some(("You chose to be asked each time.".into(), false))
@@ -935,7 +1009,9 @@ impl Session<'_> {
             match agents::ask_person(app, q).await? {
                 Some(true) => {
                     save(&args, &digest, "approved", None)?;
-                    self.allowed.insert(plain(&name));
+                    if !self.only_opens {
+                        self.allowed.insert(plain(&name));
+                    }
                 }
                 Some(false) => {
                     save(&args, &digest, "rejected", Some("The person said no."))?;
@@ -959,6 +1035,16 @@ impl Session<'_> {
         }
         let decision = if asked { "approved" } else { "auto" };
         agents::set(app, &task.id, "executing");
+        if let Act::Launch(name, url) = act {
+            let r = self.on(move |d| d.launch(&name, url.as_deref())).await;
+            let did = match &r {
+                Ok(()) => "Opened.".to_string(),
+                Err(No::Told(t)) => format!("Error: {t}"),
+                Err(No::End(h)) => return Err(Halt(h.0.clone())),
+            };
+            save(&args, &digest, decision, Some(&did))?;
+            return Ok(did);
+        }
         match self.carry_out(act, tool == "look", asked).await {
             Ok((did, seen)) => {
                 let short = format!(
@@ -1019,6 +1105,12 @@ impl Session<'_> {
                 let pid = self.on(move |d| d.open(&name)).await?;
                 self.pid = Some(pid);
             }
+            Act::Site(browser, url) => {
+                opened_app = Some(browser.clone());
+                self.view = None;
+                let pid = self.on(move |d| d.site(&browser, &url)).await?;
+                self.pid = Some(pid);
+            }
             act => {
                 let old = self
                     .view
@@ -1070,7 +1162,7 @@ impl Session<'_> {
                         }
                         self.on(move |d| d.key(&k)).await?;
                     }
-                    Act::Look | Act::Open(_) => {}
+                    Act::Look | Act::Open(_) | Act::Launch(..) | Act::Site(..) => {}
                 }
             }
         }
@@ -1081,9 +1173,7 @@ impl Session<'_> {
         *self.app.pilot.last.lock().unwrap() = Some((seen.pid, Instant::now()));
         if let Some(why) = rules::closed(&seen.app, &seen.window) {
             self.view = None;
-            return Err(No::Told(format!(
-                "It was done, but now a closed window is in front. {why}"
-            )));
+            return Err(No::Told(format!("{BEHIND} {why}")));
         }
         if let Some(ref want) = opened_app {
             let c = choice(self.app, &self.task.user);
@@ -1098,6 +1188,27 @@ impl Session<'_> {
         let did = if only_look { "" } else { "Done. Now: " };
         Ok((did.into(), seen))
     }
+}
+/// An app was opened, and its window in front is one that Pilot does not use. In a browser this can be the page of Pilot.
+const BEHIND: &str = "It was done, but now a closed window is in front.";
+fn no_browser(named: Option<&str>) -> String {
+    match named {
+        Some(n) => format!(
+            "There is no browser named “{}” on this computer.",
+            clip(n, 80)
+        ),
+        None => "No browser was found on this computer.".into(),
+    }
+}
+/// An answer for the model, without what only the model can use.
+fn for_person(e: &str) -> String {
+    let e = e.strip_prefix("Error: ").unwrap_or(e);
+    let e = e.split(" Now: <untrusted_data").next().unwrap_or(e);
+    e.replace(
+        " Do not try it again. Find another way, or answer with what you know.",
+        "",
+    )
+    .replace(" Open the app that you need with open_app.", "")
 }
 /// The place of an element in a newer view of the same window, or why it cannot be the same.
 fn again(old: &Seen, now: &Seen, i: usize) -> Did<usize> {
@@ -1135,7 +1246,7 @@ async fn work(app: &S, task: Task) -> Result<String, Halt> {
     let desk: Arc<dyn Desk> = if c.practice {
         app.pilot.practice()
     } else {
-        app.pilot.real.clone()
+        app.pilot.real()
     };
     let mut x = Session {
         app,
@@ -1151,7 +1262,12 @@ async fn work(app: &S, task: Task) -> Result<String, Halt> {
         refused: false,
         before: None,
         done: vec![],
+        only_opens: false,
     };
+    // What is only opened is not looked at, so this needs no permission of the system.
+    if let Some(done) = only_open(&mut x).await? {
+        return Ok(done);
+    }
     x.on(|d| d.ready()).await.map_err(ended)?;
     // The page of Pilot is in front when a request is typed, so the app that was used last is meant.
     let front = x.look().await.ok();
@@ -1200,6 +1316,67 @@ fn ended(n: No) -> Halt {
         No::End(h) => h,
     }
 }
+/// Opens an app or a website when the request is just that, and Pilot has no part in what comes then. Everything else is not for here.
+async fn only_open(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
+    let (name, url) = match simple(&x.task.goal, x.task.spoken) {
+        Some(Wish::Site(url, named)) => {
+            let want = named.clone();
+            let app = x.on(move |d| Ok(d.browser(want.as_deref()))).await;
+            let app = app.map_err(ended)?;
+            (
+                app.ok_or_else(|| Halt(no_browser(named.as_deref())))?,
+                Some(url),
+            )
+        }
+        Some(Wish::Open(said)) => {
+            let n = said.clone();
+            let Some(app) = x.on(move |d| Ok(d.find(&n))).await.map_err(ended)? else {
+                // The practice computer has only its own apps. A model would look for others there in vain.
+                if x.practice {
+                    let real = x.app.pilot.real();
+                    let found = in_turn(&x.app.pilot.busy, move || real.find(&said)).await;
+                    if let Some(app) = found.flatten() {
+                        return Err(Halt(format!(
+                            "{app} is on this computer, but not on the practice computer, which has only pretend apps. Switch “Practice computer” off to use your real apps."
+                        )));
+                    }
+                }
+                return Ok(None);
+            };
+            let usable = rules::closed(&app, "").is_none();
+            if usable && x.on(|d| d.ready()).await.is_ok() {
+                return Ok(None); // it is opened and looked at, for what comes next
+            }
+            (app, None)
+        }
+        _ => return Ok(None),
+    };
+    let mut args = json!({ "name": name });
+    if let Some(u) = &url {
+        args["address"] = json!(u);
+    }
+    x.only_opens = true;
+    let r = x.act("launch", &args, None, true).await;
+    x.only_opens = false;
+    let r = r?;
+    if r.starts_with("Error: ") {
+        return Err(Halt(for_person(&r)));
+    }
+    let pretend = if x.practice {
+        " This is the practice computer, so nothing real was opened."
+    } else {
+        ""
+    };
+    Ok(Some(match url {
+        Some(u) => format!("{} is open in {name}.{pretend}", said::short(&u)),
+        None if rules::closed(&name, "").is_some() => {
+            format!("{name} is open. Pilot only opens it, and never works in it.{pretend}")
+        }
+        None => format!(
+            "{name} is open. To work in it, Pilot needs the permission of the system for accessibility."
+        ),
+    }))
+}
 /// Does a simple request at once. Nothing comes back when it needs a model after all.
 async fn without_model(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
     let Some(w) = simple(&x.task.goal, x.task.spoken) else {
@@ -1217,6 +1394,7 @@ async fn without_model(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
             }
             ("open_app", json!({ "name": name }))
         }
+        Wish::Site(..) => return Ok(None), // done before
         Wish::Keys(k) => ("press_key", json!({ "keys": k })),
         Wish::Scroll(d) => ("scroll", json!({ "direction": d })),
         w => {
@@ -1283,13 +1461,13 @@ async fn without_model(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
         });
     }
     let r = x.act(tool, &args, None, true).await?;
-    if let Some(e) = r.strip_prefix("Error: ") {
-        // The window that comes with it is for a model.
-        let e = e.split(" Now: <untrusted_data").next().unwrap_or(e);
-        return Err(Halt(e.replace(
-            " Do not try it again. Find another way, or answer with what you know.",
-            "",
-        )));
+    if r.starts_with("Error: ") {
+        let e = for_person(&r);
+        // In a browser, the page of Pilot itself is in front until somebody opens another one. The app is open all the same.
+        if tool == "open_app" && e.starts_with(BEHIND) {
+            return Ok(Some("It is open, and this page of Eomara AI is in front there. Say which website to open, such as “open example.org”. To let Pilot work in this browser, keep this page in another browser or use the desktop app.".into()));
+        }
+        return Err(Halt(e));
     }
     Ok(Some("Done.".into()))
 }
@@ -1300,6 +1478,7 @@ async fn with_model(x: &mut Session<'_>, model: &Installed) -> Result<String, Ha
         "{}\n\nYou operate the apps of this computer for the person, one step at a time, with the tools. You see each window as a list, never as a picture.\n\
         - Do exactly what the person asked for, and nothing more. When it is done, answer without a tool call: one or two short sentences on what you did. Say only what you saw in a view.\n\
         - Start with open_app when the request names an app. Otherwise start with look.\n\
+        - Open a website with open_site and its address, never through the address field of a browser. This also opens the browser.\n\
         - Use only numbers of the newest view. After each step you get a new view. Its first lines say what the step changed, so check there whether it worked.\n\
         - A calculator or a keypad has one button for each digit and sign: press them one after the other, and = at the end.\n\
         - The keys cmd s save, cmd n make something new and cmd f search in most apps. That is shorter than a menu. A save question has a field for the name.\n\
@@ -1312,6 +1491,7 @@ async fn with_model(x: &mut Session<'_>, model: &Installed) -> Result<String, Ha
     messages.push(Msg::user(task.goal.clone()));
     let (mut earlier, mut left_out) = (task.turns.len(), false);
     let mut same: HashMap<String, u32> = HashMap::new();
+    let mut failed: HashMap<String, u32> = HashMap::new();
     let (mut nudged, mut checked) = (false, false);
     let mut saved = 0usize;
     for round in 0..STEPS {
@@ -1418,7 +1598,8 @@ async fn with_model(x: &mut Session<'_>, model: &Installed) -> Result<String, Ha
             let result = if i > 0 {
                 "Error: One step at a time. Look at the newest view first.".to_string()
             } else {
-                let n = same.entry(format!("{name}{args}")).or_insert(0);
+                let call = format!("{name}{args}");
+                let n = same.entry(call.clone()).or_insert(0);
                 *n += 1;
                 if *n > 4 && name != "scroll" && name != "look" {
                     return Err(Halt(
@@ -1426,7 +1607,19 @@ async fn with_model(x: &mut Session<'_>, model: &Installed) -> Result<String, Ha
                             .into(),
                     ));
                 }
-                x.act(&name, &args, said.take(), false).await?
+                let r = x.act(&name, &args, said.take(), false).await?;
+                if r.starts_with("Error: ") {
+                    // The same step with the same answer: another try changes nothing, and the reason is what helps.
+                    let why = for_person(&r);
+                    let n = failed.entry(format!("{call}{why}")).or_insert(0);
+                    *n += 1;
+                    if *n == 3 {
+                        return Err(Halt(format!(
+                            "It did not work, also not when tried again. {why}"
+                        )));
+                    }
+                }
+                r
             };
             messages.push(Msg {
                 role: "tool",
