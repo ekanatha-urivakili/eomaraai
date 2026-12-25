@@ -174,3 +174,13 @@ Branch `feat/knowledge-and-computer-control`. The design is in `docs/KNOWLEDGE_A
 - [ ] A new `eomara.vsix`
 - [x] Diagrams (`docs/architecture`, `scripts/architecture.mjs`): the high-level design on one page with the explanation on the right, and 95 numbered sequence diagrams, one for each use case of every app. They are draw.io files in HTML, made from short texts in `docs/architecture/source`. Every one was drawn in a browser and searched for text that overlaps, and the import code of draw.io reads each page
 - [x] Second review of the whole branch. Each of these has a test that fails without its fix, but for the two that are named: orders that appear just before a step stop it, a stopped call to the system keeps its turn, secrets in kept arguments, earlier requests that do not fit the context, no way between runs of Pilot and of agents, a guess beside “the documents do not say it”, old text of a file that cannot be read any more, a collection keeps its folders (`schema_9.sql`), numbers below an answer. Without a test: a folder that is taken away while another one is read, and Ctrl-C at a question of `eomara pilot do`, which was tried by hand
+
+## Thirteenth part: the way to the local address, and voice control that can be found
+
+Branch `feat/voice-guide-local-address`.
+
+- [x] GitHub and “Editor and command line” said “This works only on the computer where Eomara AI runs” to the owner at that very computer, because the app was open at the address for the phone. The rule stays. The engine now names the local address (`local_url` in `/api/auth/me`, after signing in, and in the refusal), and only to the owner. The pages show it as a link in place of buttons that cannot work (`OnlyHere` in `parts.tsx`)
+- [x] Voice control: how to use it is on the page of Pilot, in the in-app guide, in the README and in `docs/KNOWLEDGE_AND_PILOT_GUIDE.md`
+- [x] `web-voice.gif` and `voice-control.mp4`, a film with sound (`scripts/record-gifs.mjs web-voice`, `scripts/frames-to-mp4.swift`). The real Whisper hears voices of the system. The first take had 15 sound tracks, of which a browser plays one, and Whisper wrote “by milk” for “buy milk”
+- [x] The GIF of the phone shows a question of Pilot, and runs at another name than localhost, as a real phone does
+- [ ] Pilot with real apps on macOS, still open from the twelfth part

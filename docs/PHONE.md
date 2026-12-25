@@ -78,6 +78,7 @@ To stop, run `bash scripts/tunnel.sh off` and delete the tunnel in the dashboard
 
 | What you see | What to do |
 | --- | --- |
+| "This works only on the computer where Eomara AI runs", or "Open this page at its local address" | Connecting GitHub, the editor extension, the command line, the terminal and requests to Pilot work only at `http://localhost:5310/app/`. The address decides, so this also shows up on the Mac itself when you use the address for the phone there. No model or key is missing. Follow the link, and sign in there once. |
 | "This connection is not private" | Do step 4 of the certificate setup. |
 | Safari cannot open the page, or the connection was lost | Type the whole address, with `https://` and with the name of the Mac, not its IP address. |
 | It still does not open | Look under More, Logs on the Mac. `lan_refused` means that the phone reached the Mac but did not accept the certificate: do steps 3 and 4 again. No such line means that the phone does not reach the Mac: check the Wi-Fi, a VPN and the firewall, as below. |

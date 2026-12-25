@@ -55,6 +55,30 @@ This offers one tool, `search_knowledge`, over MCP. A complete LangGraph agent i
 
 Pilot is **off** until you switch it on, and only the owner of the app can do that, at the computer itself.
 
+### Control your computer by voice
+
+[Watch the demo with sound](assets/voice-control.mp4). It was recorded on the practice computer.
+
+1. **Get voice input once.** See [Voice](#voice) below. On a Mac: `bash scripts/engines.sh voice`, then `./start.sh`.
+2. **Open Pilot at the computer itself:** <http://localhost:5310/app/pilot>. At the address for your phone, or at a tunnel, it takes no requests, also when you are at the same computer.
+3. Press **Practise first**.
+4. Press the round **microphone** button. The browser asks for the microphone the first time: allow it. Wait for “Listening…”, say “Open Notes”, and pause. It notices by itself that you are done.
+5. It asks “Opens Notes? Yes or no?”, and listens again. Say “yes”.
+6. Switch on **Keep listening** to go on without pressing again. Say “stop” to end, or say nothing for about nine seconds.
+7. When you like it, continue with step 3 of [First steps](#first-steps) for your real apps.
+
+| Problem | What to do |
+| --- | --- |
+| No microphone button, only “Requests are given at the computer itself” | You are at another address. Open the link that is shown there |
+| “The microphone is blocked” | Allow it for `localhost` in the browser, and for the browser under System Settings → Privacy & Security → Microphone |
+| “Speech recognition is not installed on this computer” | Do step 1 |
+| It stops listening although you speak | Come closer to the microphone, or choose another one in the settings of the system |
+| It understands a word wrongly | Say a whole sentence, or type this request. The words that it understood are shown above the answer |
+| “The system does not allow it yet” | Give the permission for accessibility, as in [First steps](#first-steps), and start Eomara AI again |
+| It cannot stop by voice while it works | It listens only when it waits for you. Press **Stop**, on the page or on your phone |
+
+There is no word that wakes it up: it listens after you press the button, and never in the background.
+
 ### First steps
 
 1. Open **More → Pilot** at `http://localhost:5310/app/`, or in the desktop app.

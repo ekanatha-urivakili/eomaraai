@@ -15,7 +15,7 @@
 [![PWA Ready](https://img.shields.io/badge/PWA-iOS%20%26%20Desktop-2563eb.svg)](docs/PHONE.md)
 [![MCP](https://img.shields.io/badge/MCP-Client%20%26%20Server-7c3aed.svg)](docs/STATUS.md)
 
-[Download](#-download) · [Features](#-feature-showcase) · [Mobile PWA](#-mobile-pwa--ios-floating-bottom-nav-bar) · [Quickstart](#-quickstart) · [Architecture](#-architecture) · [Security](#-security-by-design) · [Development](#-development--testing)
+[Download](#-download) · [Features](#-feature-showcase) · [Voice Control](#%EF%B8%8F-voice-control-operate-your-computer-by-voice-or-text-with-pilot) · [Mobile PWA](#-mobile-pwa--ios-floating-bottom-nav-bar) · [Quickstart](#-quickstart) · [Architecture](#-architecture) · [Security](#-security-by-design) · [Development](#-development--testing)
 
 </div>
 
@@ -71,7 +71,7 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 - **Architecture Documents** — Ask for the architecture of a system and get HLD, LLD with numbered sequence diagrams, data model, APIs and detailed phases, in a live preview beside the chat. Save it as **Markdown** or **PDF**, and change any diagram with the drawing surface of **draw.io**.
 - **Memory You Control** — Facts you tell it (`/remember`) and matching parts of earlier chats help in new ones. Everything is listed, editable and local, and cloud models get none of it unless you say so.
 - **Knowledge: Answers from Your Documents** — Put PDFs, Word files, texts and folders into a collection, and get answers with numbered sources. Each sentence is compared with the passage it names, and the app says so when nothing fits, instead of guessing. Only matching passages are sent, which saves most of the tokens. LangGraph and other agents can search a collection over MCP.
-- **Pilot: Say It, and It Is Done** — Type or say “Open Notes, write a shopping list and save it”, and Pilot operates the apps of your computer through the accessibility interface. Off by default, with a practice computer, permission for each app, and a press of a button before anything that sends, deletes, buys or accepts.
+- **Voice Control with Pilot: Say It, and It Is Done** — Say or type “Open Notes, write a shopping list and save it”, and Pilot operates the apps of your computer through the accessibility interface. Off by default, with a practice computer, permission for each app, and a press of a button before anything that sends, deletes, buys or accepts.
 - **Models for Each Kind of Work** — Download Ollama models in the app, and choose one each for coding, code review, thinking and architecture.
 - **Line-Pinned AI Code Review** — Reviews git diffs against real changed lines, applies verified fixes with undo checkpoints, and exports SARIF.
 - **Create Studio** — Local image generation, style transfer, remixing, looping GIFs, short videos, readable text cards, and **Carousel Studio** for Instagram slides (with optional Buffer publishing).
@@ -129,8 +129,42 @@ Group PDFs, Office files, folders, and notes into a collection under **More → 
   <img src="docs/assets/web-knowledge.gif" alt="Eomara AI Knowledge: grounded answers with numbered sources and abstention in Light and Dark themes" width="820" />
 </p>
 
-### 🎙️ Pilot: Operate Your Computer by Text or Voice (Web, Desktop, PWA & CLI)
-Open **More → Pilot** (or run `eomara pilot on --practice` to try it on pretend apps first). Pilot reads the OS accessibility tree without taking screenshots, acts step by step under Rust-enforced safety rules (terminals, editors, password managers, system settings, and password fields stay closed), and requires a real button press — never a spoken "yes" — for risky steps like sending, deleting, or paying. A paired phone can answer approval prompts and stop Pilot remotely.
+### 🎙️ Voice Control: Operate Your Computer by Voice or Text with Pilot
+Say “Open Notes”, and it opens. Speech is turned into text on your computer, and simple requests need no model. Pilot reads what apps tell a screen reader, takes no pictures of the screen, and works one step at a time under rules that the Rust engine enforces.
+
+<p align="center">
+  <img src="docs/assets/web-voice.gif" alt="A spoken conversation with Eomara AI Pilot: open Notes, write a note and save it, and a mail that is not sent without a press of the button" width="820" />
+</p>
+
+<p align="center"><b><a href="docs/assets/voice-control.mp4">▶ Watch the demo with sound</a></b></p>
+
+**Start in four steps**
+
+1. Get voice input once, about 0.2 GB, then start the app:
+
+   ```bash
+   bash scripts/engines.sh voice
+   ```
+
+   ```bash
+   ./start.sh
+   ```
+
+2. On the same computer, open **[localhost:5310/app/pilot](http://localhost:5310/app/pilot)** (**More → Pilot**) and press **Practise first**. Its apps are pretend, so nothing real happens.
+3. Press the round **microphone** button and say “Open Notes”. Answer its question with “yes”. Switch on **Keep listening** to go on talking without pressing again.
+4. For your real apps, switch **Practice computer** off. On a Mac, allow the app that runs Eomara AI under **System Settings → Privacy & Security → Accessibility**, and start Eomara AI again.
+
+| You say | What happens |
+|---|---|
+| “Open Notes”, “Press Save”, “Scroll down” | Done at once, without a model |
+| “Type buy milk” | Writes where the cursor is |
+| “Open Notes, write a shopping list and save it” | A model works it out step by step. A larger one, such as `gemma4:12b`, does this better |
+| “What does this window say?” | A model reads the window and answers aloud |
+| “Yes”, “No”, “Stop” | Answers its question, or ends the task |
+
+Sending, deleting, buying and accepting always need a press of the button, because anybody in the room can say “yes”. Terminals, code editors, password managers, system settings and password fields stay closed. A phone that is signed in can answer the questions and stop Pilot.
+
+The demo is a recording of the practice computer in Chrome. The voices are made by the system, the real Whisper heard the requests, and the steps of the model were prepared. Pilot was tried with real apps on Linux, and **not yet with real apps on macOS or Windows**. The [guide](docs/KNOWLEDGE_AND_PILOT_GUIDE.md#control-your-computer-by-voice) has all steps, and what to do when something does not work.
 
 <p align="center">
   <img src="docs/assets/web-pilot.gif" alt="Eomara AI Pilot operating apps step by step with approvals and safety rules in Light and Dark themes" width="820" />
@@ -222,8 +256,11 @@ Everything the VS Code extension does — autonomous coding (`--mode auto` / `--
 Eomara AI ships as a full Progressive Web App designed for iPhone and iPad. On mobile viewports (`<= 860px`), navigation switches to an **iOS floating Liquid Glass bottom navigation bar** (`Chats`, `Create`, `Agents`, `Space`, `More`) with translucent `backdrop-filter` blur, safe-area insets down to the real edge of the screen, scroll-aware compact scaling (while maintaining >= 44pt tap targets), and automatic hiding when the iOS keyboard opens.
 
 <p align="center">
-  <img src="docs/assets/pwa-ios-nav.gif" alt="Eomara AI Mobile PWA with iOS Floating Bottom Navigation Bar" width="340" />
+  <img src="docs/assets/pwa-ios-nav.gif" alt="Eomara AI Mobile PWA with iOS Floating Bottom Navigation Bar: chats, effort, agents, and a question of Pilot that is answered on the phone" width="340" />
 </p>
+
+- **Your phone as the safety switch**: when Pilot works at the Mac, its questions show up on the phone too. Answer them there, or switch Pilot off.
+- **What stays at the computer**: connecting GitHub, the VS Code extension and command line, the terminal, and requests to Pilot work only at `http://localhost:5310/app/` on the computer itself. At any other address, those pages show a link that leads there.
 
 - **Install on Mac**: Open `http://localhost:5310/app/` in Safari (`File → Add to Dock`) or Chrome (address-bar install icon).
 - **Install on iPhone (Home Wi-Fi)**: Run `bash scripts/https.sh` to create a local, host-constrained CA certificate, AirDrop `ca.crt` to your iPhone, and add to Home Screen.
