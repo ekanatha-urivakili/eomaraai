@@ -86,6 +86,7 @@ Provider keys come from the environment, from `~/.local/share/eomara/keys.env`, 
 - Pilot works with your rights in the apps that you allow, and cannot take back what an app has done. Its list of risky words is English, and an app can give a button a harmless name. The choice “Ask each step” is the safe one.
 - Text in a picture of a window that gives orders is not noticed at all. That is one more reason why each step from a picture asks.
 - Text in a window that gives orders is noticed only in known forms. Do not let Pilot work by itself where strangers can write, such as an inbox or a website.
+- From macOS 26 on, reading the names in windows also needs the permission to record the screen. With it, macOS would let the engine take pictures at any time, so only the setting of Pilot keeps it from that. It is off at first.
 - On a Mac, the permission for accessibility belongs to the program that runs the engine. When that is a terminal, every program in that terminal has it too. The desktop app is the narrower choice.
 - A tool server says itself whether a tool only reads. The app cannot check that, so allow only tools of servers that you trust. The digest covers what a server says about a tool, not what the server does.
 - The descriptions of single arguments reach the model without the mark for untrusted text, because they are part of the format for tools. A change in them makes the tool ask again.

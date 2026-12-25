@@ -260,12 +260,43 @@ pub struct Real {
 const NONE: &str = "No window of an app is in front. Open the app that you need with open_app.";
 const WAIT: Duration = Duration::from_secs(2);
 
+const RECORDING: &str = "Screen & System Audio Recording";
+/// Which of its two permissions a Mac still wants for this reason of `ready`: `accessibility` or `pictures`.
+pub fn missing(why: &str) -> &'static str {
+    if why.contains(RECORDING) {
+        "pictures"
+    } else {
+        "accessibility"
+    }
+}
+/// What to do about a permission of a Mac. From macOS 26 on, the names in a window are hidden without the permission to record the
+/// screen, and macOS 27 has another name for the list of accessibility. `theirs` says which one is meant.
+fn denied(theirs: &str) -> String {
+    let rest = "switch on the app that runs Eomara AI: the desktop app, or the terminal where you started it. If it is not in the list, add it with the plus sign. Then start Eomara AI again. If it is switched on already, the app was updated: take it out of the list with the minus sign, and add it again.";
+    if theirs.contains(RECORDING) {
+        return format!(
+            "macOS wants a second permission before Pilot can read the names in a window. Open System Settings, Privacy & Security, {RECORDING}, and {rest} Pilot still takes no pictures, unless you switch that on."
+        );
+    }
+    let list = if theirs.contains("Device Control and Data Access") {
+        "Device Control and Data Access"
+    } else {
+        "Accessibility"
+    };
+    format!(
+        "macOS does not allow it yet. Open System Settings, Privacy & Security, {list}, and {rest}"
+    )
+}
 fn told(e: Error) -> String {
     match e {
         Error::SelectorNotMatched { .. } => NONE.into(),
-        Error::PermissionDenied { .. } if cfg!(target_os = "macos") => "macOS does not allow it yet. Open System Settings, Privacy & Security, Accessibility, and switch on the app that runs Eomara AI: the desktop app, or the terminal where you started it. Then start Eomara AI again. If it is switched on already, the app was updated: take it out of the list with the minus sign, and add it again.".into(),
+        Error::PermissionDenied { instructions } if cfg!(target_os = "macos") => {
+            denied(&instructions)
+        }
         Error::PermissionDenied { instructions } => instructions,
-        Error::AccessibilityNotEnabled { app, .. } => format!("{app} shows nothing to assistive technology, so it cannot be used this way."),
+        Error::AccessibilityNotEnabled { app, .. } => {
+            format!("{app} shows nothing to assistive technology, so it cannot be used this way.")
+        }
         Error::ElementStale { .. } => "It is not there any more.".into(),
         Error::ActionNotSupported { .. } => "This element cannot do that.".into(),
         Error::Timeout { .. } => "The app did not answer in time.".into(),
@@ -1087,6 +1118,32 @@ fn run(c: &mut Command) -> Did<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_permission_that_is_missing_is_the_one_that_is_named() {
+        let old =
+            denied("Enable Accessibility in System Settings → Privacy & Security → Accessibility");
+        assert!(old.contains("Security, Accessibility, and"), "{old}");
+        let new = denied(
+            "Enable Accessibility in System Settings → Privacy & Security → Device Control and Data Access",
+        );
+        assert!(
+            new.contains("Security, Device Control and Data Access, and"),
+            "{new}"
+        );
+        assert_eq!(
+            (missing(&old), missing(&new)),
+            ("accessibility", "accessibility")
+        );
+        // macOS 26 and later: accessibility is allowed, and the names in windows are still hidden.
+        let second = denied(
+            "Enable Screen Recording in System Settings → Privacy & Security → Screen & System Audio Recording, then restart this process",
+        );
+        assert!(
+            second.contains("second permission") && !second.contains("Accessibility"),
+            "{second}"
+        );
+        assert_eq!(missing(&second), "pictures");
+    }
     #[test]
     fn a_start_entry_is_read_without_a_shell() {
         let w = |l: &str| command_words(l);

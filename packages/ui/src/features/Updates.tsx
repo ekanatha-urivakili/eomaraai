@@ -65,6 +65,6 @@ function Here() {
     </div></section>
     {u.newer && u.install === 'fixed' && <p className="muted">The app cannot replace itself where it is. Move Eomara AI to the Applications folder and start it from there, or download the new version.</p>}
     {u.newer && u.install === 'no' && <p className="muted">This engine was not started by the desktop app, or there is no installer for this computer. From source, run <code>git pull</code> and <code>./start.sh</code>.</p>}
-    <p className="muted small">The download is compared with the checksum that GitHub publishes for it. Your chats and settings stay. On a Mac, Pilot needs its permission again after an update: under Privacy &amp; Security → Accessibility, take Eomara AI out of the list and add it again.</p>
+    <p className="muted small">The download is compared with the checksum that GitHub publishes for it. Your chats and settings stay. On a Mac, Pilot needs its permissions again after an update. Its page says which, and opens the right list.</p>
   </>;
 }

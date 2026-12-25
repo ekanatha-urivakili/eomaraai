@@ -75,6 +75,7 @@ Each phase is one pull request with tests, and is useful without the next one. S
 You allow the terminal or the desktop app under **Privacy & Security → Accessibility**. Then: write a note, move between tabs, search on a website. What fails there is repaired first, because everything below builds on it.
 
 - Prepared: the page of Pilot has **Open the settings of the Mac**, which leads to the right list. The text says what to do when the switch is on and it still does not work: macOS knows the app by its exact version, so an update needs the permission again
+- Found on the first day, on macOS 27: with accessibility allowed, Pilot still could not look, and blamed accessibility. From macOS 26 on the names in windows also need the permission to record the screen. The text and the button now name the one that is missing
 - Use the desktop app for it, not the terminal. A permission for the terminal holds for every program in it
 - To try, in this order: “Open TextEdit and write buy milk”, a menu (“Save it”), another tab in the browser, a search on a website. Then a real mouse during a task, Esc twice, and a picture of a window
 

@@ -186,7 +186,7 @@ async fn view(app: &S, user: &str) -> R<Value> {
         "pause": c.pause, "show": c.show, "instructions": c.instructions, "memory": c.memory,
         "pace": match c.pace { Pace::Slow => "slow", Pace::Normal => "normal", Pace::Fast => "fast" },
         "pictures": match c.pictures { Pictures::Off => "off", Pictures::Local => "local", Pictures::Cloud => "cloud" },
-        "ready": ready.is_ok(), "why": ready.err(), "running": app.pilot.now.id(), "steps": STEPS,
+        "ready": ready.is_ok(), "needs": ready.as_ref().err().map(|e| desk::missing(e)), "why": ready.err(), "running": app.pilot.now.id(), "steps": STEPS,
     }))
 }
 /// With `?brief=1` it says only whether Pilot is on and what it does now. Every page asks for that again and again. With `marks=1`

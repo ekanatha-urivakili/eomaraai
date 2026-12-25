@@ -235,4 +235,5 @@ Branch `feat/desktop-updates`, from `main`. The owner asked for the newest insta
 - [x] Tried with the real app in the Applications folder and a made-up release: it replaced itself and opened again. Found there: `open` without `-n` only shows another copy that runs, so the new one did not start
 - [x] Pilot: a button to the permission of macOS, and what to do after an update
 - [ ] After the merge and a passing build of `main`: push the tag 1.1.0 (`docs/STATUS.md`, “A new release”). Only then do the links in the README give the new version
-- [ ] Phase 0, as `docs/PILOT_PLAN.md` describes, after the owner has given the permission
+- [x] Phase 0, first find: on macOS 26 and later Pilot needs a second permission, to record the screen, and blamed accessibility for it (`pilot/desk.rs`, `denied`)
+- [ ] Phase 0, the trial itself, after the owner has given the second permission. A new build of the app loses both, so try with the installed one before replacing it
