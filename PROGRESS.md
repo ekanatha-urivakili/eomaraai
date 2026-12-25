@@ -156,3 +156,18 @@ Branch `feat/effort-and-settings`, on top of the tenth part. Version 1.1.0, exte
 - [ ] The desktop window by hand: start at login, icon, keys, question where to save
 - [ ] Effort with a real cloud model. There is no key on this Mac
 - [ ] A release 1.1.0. Only the owner decides that
+
+## Twelfth part: Knowledge and Pilot
+
+Branch `feat/knowledge-and-computer-control`. The design is in `docs/KNOWLEDGE_AND_PILOT.md`, the guide in `docs/KNOWLEDGE_AND_PILOT_GUIDE.md`.
+
+- [x] Knowledge (`knowledge.rs`, `grounded.rs`, `schema_8.sql`): collections, search by words and meaning, one rewrite, “nothing found” without a model, comparison of each sentence with its passage
+- [x] Fewer tokens: passages in place of documents, shorter command output (`compact.rs`), only the newest view of a window
+- [x] Pilot (`pilot/`): rules, views, approvals, practice computer, the real one through `xa11y`, simple requests without a model
+- [x] Voice: works without the picture engine, a hint with typical requests, a spoken yes is refused for risky steps
+- [x] Pages, sources below answers, command line, terminal app, VS Code, MCP server for one collection, LangGraph example
+- [x] Tried with real `qwen3.5:4b` and `gemma4:12b`, with real apps on a Linux desktop in a container, and with recorded speech
+- [ ] Pilot with real apps on macOS. It needs the permission for accessibility, which only the owner can give
+- [ ] Pilot with real apps on Windows
+- [ ] Search by meaning with a real embedding model, and both features with a real cloud model
+- [ ] A new `eomara.vsix` and GIFs with the new pages

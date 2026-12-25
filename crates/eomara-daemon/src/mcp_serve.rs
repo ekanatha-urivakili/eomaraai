@@ -153,3 +153,19 @@ async fn review(api: &Api, id: &str, a: &Value) -> Res<String> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_collection_offers_only_its_search() {
+        let l = list(&Offer::Knowledge(json!({ "id": "1", "name": "Handbook" })));
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0]["name"], "search_knowledge");
+        let all = list(&Offer::Folder {
+            path: &PathBuf::from("."),
+            id: "1".into(),
+        });
+        assert!(all.len() > 3 && all.iter().all(|x| x["name"] != "search_knowledge"));
+    }
+}

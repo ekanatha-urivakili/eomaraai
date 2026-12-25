@@ -17,6 +17,8 @@ Never test against the data in `~/.local/share/eomara`. Set `EOMARA_DATA` to a t
 ## Layout
 
 - `crates/eomara-core`: storage, models, prompts, agents, tools, reviews, MCP, HTTP API
+- In it, `knowledge.rs` and `grounded.rs` answer from documents, and `pilot/` operates apps. `docs/KNOWLEDGE_AND_PILOT.md` is their design
+- `examples/langgraph`: an agent outside the engine that searches a collection over MCP
 - `crates/eomara-daemon`: the binaries `eomarad` (server) and `eomara` (command line, with the terminal app in `tui.rs`)
 - `packages/ui`: React app and service worker, served at `/app/`
 - `apps/vscode`: extension for VS Code. `npm test` runs it in a real VS Code with its own profile
@@ -40,6 +42,7 @@ Never test against the data in `~/.local/share/eomara`. Set `EOMARA_DATA` to a t
 - A key alone never moves a local chat to a cloud. Only a model named `provider/model` leaves the machine.
 - Never send `num_ctx` to Ollama: it reloads the model. Keep the system preamble free of dates and names, so its cache is reused.
 - Chats, agents, reviews and pictures share one lane on this Mac: `Llm::take_lane`.
+- Pilot decides from what the engine saw (`pilot/rules.rs`), never from what a model says. Try changes to it with the practice computer, not with the apps of the owner.
 - When something does not fit the context, report it with the `context` event. Never cut silently.
 
 ## Tests

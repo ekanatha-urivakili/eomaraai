@@ -1405,6 +1405,35 @@ mod tests {
         );
     }
     #[test]
+    fn knowledge_and_pilot_are_understood() {
+        let read = |a: &[&str]| {
+            Cli::try_parse_from([&["eomara"], a].concat())
+                .map(|c| c.cmd)
+                .map_err(|_| ())
+        };
+        assert!(
+            matches!(read(&["knowledge", "add", "K", "a.md", "b.md"]), Ok(Cmd::Knowledge(knowledge::KnowledgeCmd::Add { paths, .. })) if paths.len() == 2)
+        );
+        assert!(
+            read(&["knowledge", "add", "K"]).is_err(),
+            "nothing to add is a mistake"
+        );
+        assert!(matches!(
+            read(&["pilot", "on", "--practice"]),
+            Ok(Cmd::Pilot(pilot::PilotCmd::On {
+                practice: true,
+                auto: false
+            }))
+        ));
+        // Words without “do” must not start anything on the computer.
+        assert!(read(&["pilot", "open Notes"]).is_err());
+        // A collection is offered alone, never together with a folder.
+        assert!(
+            matches!(read(&["mcp-serve", "--knowledge", "K"]), Ok(Cmd::McpServe { knowledge: Some(k), .. }) if k == "K")
+        );
+        assert!(read(&["mcp-serve", "--knowledge", "K", "--folder", "."]).is_err());
+    }
+    #[test]
     fn every_level_of_the_command_is_one_of_the_engine() {
         for l in Level::value_variants() {
             assert_eq!(

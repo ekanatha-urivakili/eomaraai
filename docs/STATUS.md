@@ -1,4 +1,4 @@
-# Status, 24 December 2026
+# Status, 25 December 2026
 
 ## Start
 
@@ -184,6 +184,13 @@ bash scripts/engines.sh
 | Diagrams (Mermaid, draw.io), and changing them in the chat | Automated, browser |
 | Architecture documents with preview, .md and PDF | Automated, browser, real `qwen3.5:4b`: about five minutes for one document |
 | Memory: facts, earlier chats, switches | Automated, browser, real `qwen3.5:4b` |
+| Knowledge: collections, search by words, numbered sources, comparison with the sources, one rewrite, “nothing found” without a model | Automated, browser, VS Code, by command, real `qwen3.5:4b`: seven questions in 1 to 8 seconds each |
+| Knowledge: search by meaning | Automated with a stand-in. No model for it is on this Mac |
+| Knowledge for other AI apps over MCP | By command, and with the real LangGraph 1.3 and `qwen3.5:4b` in a container |
+| Pilot on the practice computer, by typing and by voice, on the page and in the terminal | Automated, browser, real `qwen3.5:4b`. Recorded speech went through the real Whisper |
+| Pilot with real apps on Linux (X11) | By hand in a container. `qwen3.5:4b` calculated in Galculator and wrote in Mousepad. `gemma4:12b` also saved the text under a name, in 80 seconds |
+| Pilot with real apps on macOS and Windows | **Not tried.** On this Mac the permission for accessibility was not given. The engine for Windows is only compiled and tested by GitHub |
+| Shorter output of commands for agents | Automated |
 | Effort for chats, agents, reviews, planned tasks and each kind of work, in every app | Automated, browser, VS Code, real `qwen3.5:4b` at Low (7 seconds) and High (117 seconds). Claude, OpenAI and Gemini only against stand-in servers |
 | Plan, work, check | Automated, browser, VS Code, real `qwen3.5:4b`: one task went through all stages in 37 seconds and was right. In another, at Low, the model repeated itself and was stopped before the check |
 | Settings in parts, usage, signed-in devices, shared chats, quiet hours, breaks, code themes, single keys | Automated, browser at the width of a desktop and of a phone |
@@ -220,10 +227,12 @@ bash scripts/engines.sh
 - **Updates of the desktop app by itself, and signed installers:** both need paid accounts for signing. For a newer version, download the installer again.
 - **Set aside until there is an API key:** OpenRouter and other cloud services, cost limits for cloud models, and running on a server without Ollama.
 - **An installer for Linux, for Macs with Intel, and for Windows on ARM.**
-- **From the Claude and Codex apps:** plans and payments, a choice about training (there is no vendor account), tasks that run in a cloud or on another computer, control of the screen and other programs, and suggestions while you type in the editor.
+- **From the Claude and Codex apps:** plans and payments, a choice about training (there is no vendor account), tasks that run in a cloud or on another computer, and suggestions while you type in the editor.
 - **The rest of MCP:** a tool server cannot ask the person a question or use the model of this app. Services that accept only apps that they have approved, such as Vercel, Square and the web server of Figma, cannot be connected and are not in the list. Canva, Zapier and PayPal are not in it either, because their documentation did not give an address that could be confirmed.
 
 - **For GitHub:** GitHub Enterprise, other services such as GitLab, a sign-in in the browser (it needs an app that is registered at GitHub), files of Git LFS, submodules, and issues.
+
+- **For Pilot:** pictures of the screen, clicks at free positions, a word that wakes it up, and requests from another device. **For Knowledge:** reading scanned pages, websites as a source, and collections that several people share.
 
 ## Different from the documents
 
@@ -233,6 +242,8 @@ bash scripts/engines.sh
 
 ## Known limits
 
+- Pilot with a 4B model handles one or two steps. Use a larger model for more. An app that tells screen readers nothing cannot be used. Under Wayland, apps that do not answer the accessibility interface cannot be pressed.
+- Voice input understands best what it expects. For Pilot it gets typical English requests as a hint.
 - High effort with a small local model can take minutes. In one test `qwen3.5:4b` thought for 117 seconds about a question that it also answered right in 7.
 - A task that stops early, for example because the model repeats itself, has no check. Look at its changes yourself, or undo them.
 - The 4B model on this Mac handles small changes. In one test it explained code wrongly, and in one it claimed a change that had been refused. Read the change and the result, or use a larger model for real work.
