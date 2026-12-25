@@ -207,7 +207,8 @@ bash scripts/engines.sh voice  # voice dictation only
 | A whole spoken conversation with Pilot, with spoken answers, and “Keep listening” | Recorded in Chrome with voices of the system, the real Whisper and the practice computer. The steps of the model were prepared |
 | At another address than localhost, a link leads to the pages that work only at the computer | Automated, browser |
 | Pilot with real apps on Linux (X11) | By hand in a container. `qwen3.5:4b` calculated in Galculator and wrote in Mousepad. `gemma4:12b` also saved the text under a name, in one and a half to two minutes |
-| Pilot with real apps on macOS and Windows | **Not tried.** On this Mac the permission for accessibility was not given. The engine for Windows is only compiled and tested by GitHub |
+| Pilot opens real apps and websites on macOS | By hand: “Open VS Code” and “Open argos.co.uk in browser on Chrome”, on the page in Chrome. Needs no permission |
+| Pilot works inside real apps on macOS, and all of it on Windows | **Not tried.** On this Mac the permission for accessibility was not given. The engine for Windows is only compiled and tested by GitHub |
 | Shorter output of commands for agents | Automated |
 | Effort for chats, agents, reviews, planned tasks and each kind of work, in every app | Automated, browser, VS Code, real `qwen3.5:4b` at Low (7 seconds) and High (117 seconds). Claude, OpenAI and Gemini only against stand-in servers |
 | Plan, work, check | Automated, browser, VS Code, real `qwen3.5:4b`: one task went through all stages in 37 seconds and was right. In another, at Low, the model repeated itself and was stopped before the check |

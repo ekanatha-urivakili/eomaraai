@@ -5661,6 +5661,9 @@ impl T {
             json!({ "on": true, "practice": true, "apps": ["Notes"] }),
         )
         .await;
+        self.pilot_put(b).await;
+    }
+    async fn pilot_put(&self, b: Value) {
         self.ok("PUT", "/api/pilot", b).await;
     }
     async fn told_pilot(&self, b: Value) -> String {
@@ -5768,14 +5771,209 @@ async fn a_simple_request_needs_no_model() {
     let p = t.told_pilot(json!({ "goal": "Open Nonsense" })).await;
     t.reaches(&p, "done").await;
     assert_eq!(t.asked(), 1);
-    // A closed app stays closed, however plainly it was said.
+    // A closed app opens when a person says just that. Eomara AI itself never does.
     let p = t.told_pilot(json!({ "goal": "Open Terminal" })).await;
+    t.reaches(&p, "done").await;
+    assert_eq!(t.done().last().unwrap(), "launch Terminal");
+    let p = t.told_pilot(json!({ "goal": "Open Eomara AI" })).await;
     let r = t.reaches(&p, "halted").await;
     assert!(
-        r["halt_reason"].as_str().unwrap().contains("stays closed"),
+        r["halt_reason"].as_str().unwrap().contains("never uses it"),
         "{r}"
     );
-    assert_eq!(t.done().len(), 2);
+    assert_eq!(t.done().len(), 3);
+}
+/// Pilot with a pretend computer in place of the real one, which has the apps of an everyday Mac.
+async fn pilot_on_a_mac(t: &T, b: Value) -> Arc<eomara_core::pilot::practice::Practice> {
+    let mac = Arc::new(eomara_core::pilot::practice::Practice::with(&[
+        "Visual Studio Code",
+        "Google Chrome",
+        "Firefox",
+        "System Settings",
+        "Microsoft Word",
+    ]));
+    t.app.pilot.use_as_real(mac.clone());
+    t.pilot(json!({ "practice": false, "apps": [] })).await;
+    t.pilot_put(b).await;
+    mac
+}
+#[tokio::test]
+async fn apps_open_by_the_names_that_people_say() {
+    let t = T::new().await;
+    let mac = pilot_on_a_mac(&t, json!({})).await;
+    for (goal, answer) in [
+        ("Open VS Code.", "Visual Studio Code is open."),
+        ("Launch the V S Code app", "Visual Studio Code is open."),
+        ("open settings", "System Settings is open."),
+    ] {
+        let p = t.told_pilot(json!({ "goal": goal, "by": "voice" })).await;
+        let r = t.reaches(&p, "done").await;
+        let said = r["final_answer"].as_str().unwrap();
+        assert!(said.starts_with(answer), "{goal}: {said}");
+        assert!(said.contains("only opens"), "{said}");
+    }
+    assert_eq!(
+        mac.log(),
+        [
+            "launch Visual Studio Code",
+            "launch Visual Studio Code",
+            "launch System Settings"
+        ]
+    );
+    // It was opened, and is as closed to Pilot as before: nothing in it is read or written.
+    mac.show("Visual Studio Code");
+    let p = t.told_pilot(json!({ "goal": "type rm" })).await;
+    t.until(&p, |v| v["state"] == "done" || v["state"] == "halted")
+        .await;
+    assert_eq!(mac.log().len(), 3, "{:?}", mac.log());
+    // An app that Pilot may use still asks before it is used.
+    let p = t.told_pilot(json!({ "goal": "Open Word" })).await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert_eq!(r["pending_approval"]["new_app"], "Microsoft Word");
+    t.ok("POST", "/api/pilot/tasks", json!({ "goal": "stop" }))
+        .await;
+}
+#[tokio::test]
+async fn a_model_cannot_open_a_closed_app() {
+    let t = T::new().await;
+    let mac = pilot_on_a_mac(&t, json!({ "mode": "auto" })).await;
+    t.replies([
+        call("open_app", json!({ "name": "VS Code" })),
+        call("launch", json!({ "name": "VS Code" })),
+        json!({ "content": "I cannot open it." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Get my editor ready for work" }))
+        .await;
+    let r = t.reaches(&p, "done").await;
+    assert!(mac.log().is_empty(), "{:?}", mac.log());
+    assert_eq!(r["steps"][0]["decision"], "denied");
+    assert_eq!(r["steps"][1]["decision"], "denied");
+}
+#[tokio::test]
+async fn a_website_that_was_named_opens_at_once() {
+    let t = T::new().await;
+    let mac = pilot_on_a_mac(&t, json!({})).await;
+    for goal in [
+        "Open argos.co.uk in browser on Chrome.",
+        "Open Chrome and go to argos dot co dot uk",
+        "go to www.argos.co.uk",
+        "Search Google for red kettles in Chrome",
+    ] {
+        let p = t.told_pilot(json!({ "goal": goal, "by": "voice" })).await;
+        let r = t.reaches(&p, "done").await;
+        assert!(
+            r["final_answer"].as_str().unwrap().contains("is open in"),
+            "{r}"
+        );
+    }
+    assert_eq!(
+        mac.log(),
+        [
+            "launch Google Chrome https://argos.co.uk",
+            "launch Google Chrome https://argos.co.uk",
+            "launch Browser https://www.argos.co.uk",
+            "launch Google Chrome https://www.google.com/search?q=red+kettles",
+        ]
+    );
+    assert_eq!(t.asked(), 0, "no model was needed");
+}
+#[tokio::test]
+async fn a_browser_with_the_page_of_pilot_in_front_is_open_all_the_same() {
+    let t = T::new().await;
+    // The name on the list becomes the full one, or it would never fit.
+    let mac = pilot_on_a_mac(&t, json!({ "apps": ["Chrome"] })).await;
+    let v = t.ok("GET", "/api/pilot", Value::Null).await;
+    assert_eq!(v["pilot"]["apps"], json!(["Google Chrome"]));
+    let (s, _) = t
+        .call("PUT", "/api/pilot", json!({ "apps": ["VS Code"] }))
+        .await;
+    assert_eq!(s, 400, "a closed app is refused by every name");
+    let p = t.told_pilot(json!({ "goal": "Open Chrome" })).await;
+    let r = t.reaches(&p, "done").await;
+    let said = r["final_answer"].as_str().unwrap();
+    assert!(said.contains("It is open"), "{said}");
+    assert_eq!(mac.log(), ["open Google Chrome"]);
+}
+#[tokio::test]
+async fn a_model_opens_only_websites_that_the_person_meant() {
+    let t = T::new().await;
+    let mac = pilot_on_a_mac(&t, json!({ "mode": "auto", "apps": ["Google Chrome"] })).await;
+    let site = |a: &str| call("open_site", json!({ "address": a, "browser": "Chrome" }));
+    t.replies([
+        // Named by the person: no question.
+        site("argos.co.uk"),
+        // The local page of Eomara AI and other addresses of the network stay closed.
+        site("http://localhost:5310/app/"),
+        site("http://192.168.0.1"),
+        // An address of the model can carry away what it has read, so it needs a press.
+        site("https://collect.example.org/?q=what-was-on-the-screen"),
+        json!({ "content": "Argos is open." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Open argos.co.uk in Chrome and look for a kettle" }))
+        .await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    let q = &r["pending_approval"];
+    assert_eq!(
+        q["says"],
+        "Opens collect.example.org/?q=what-was-on-the-screen in Google Chrome"
+    );
+    assert_eq!(q["risky"], true, "{q}");
+    t.says_to(&p, &r, json!({ "approved": false })).await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(mac.log(), ["site Google Chrome https://argos.co.uk"]);
+    assert_eq!(r["steps"][1]["decision"], "denied");
+    assert_eq!(r["steps"][2]["decision"], "denied");
+    // A well-known name without an address: a spoken yes will do.
+    t.replies([
+        site("youtube.com"),
+        json!({ "content": "YouTube is open." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Open YouTube in Chrome" }))
+        .await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert_eq!(r["pending_approval"]["risky"], false, "{r}");
+    t.says_to(&p, &r, json!({ "approved": true, "by": "voice" }))
+        .await;
+    t.reaches(&p, "done").await;
+    assert_eq!(
+        mac.log().last().unwrap(),
+        "site Google Chrome https://youtube.com"
+    );
+}
+#[tokio::test]
+async fn the_practice_computer_says_that_a_real_app_is_not_in_it() {
+    let t = T::new().await;
+    pilot_on_a_mac(&t, json!({ "practice": true })).await;
+    let p = t.told_pilot(json!({ "goal": "Open VS Code" })).await;
+    let r = t.reaches(&p, "halted").await;
+    let why = r["halt_reason"].as_str().unwrap();
+    assert!(
+        why.contains("Visual Studio Code is on this computer") && why.contains("Practice computer"),
+        "{why}"
+    );
+    assert_eq!(t.asked(), 0);
+    // Its own browser opens a pretend page, also when another browser was named.
+    let p = t
+        .told_pilot(json!({ "goal": "Open argos.co.uk in browser on Chrome." }))
+        .await;
+    t.reaches(&p, "done").await;
+    assert_eq!(t.done(), ["launch Browser https://argos.co.uk"]);
+}
+#[tokio::test]
+async fn a_step_that_keeps_failing_ends_with_its_reason() {
+    let t = T::new().await;
+    t.pilot(json!({ "mode": "auto" })).await;
+    t.replies((0..6).map(|_| call("open_app", json!({ "name": "Spreadsheet" }))));
+    let p = t
+        .told_pilot(json!({ "goal": "Add up my costs in the spreadsheet" }))
+        .await;
+    let r = t.reaches(&p, "halted").await;
+    let why = r["halt_reason"].as_str().unwrap();
+    assert!(why.contains("There is no app named “Spreadsheet”"), "{why}");
+    assert_eq!(r["steps"].as_array().unwrap().len(), 3);
 }
 #[tokio::test]
 async fn a_spoken_yes_is_not_enough_for_what_cannot_be_taken_back() {

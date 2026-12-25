@@ -882,7 +882,7 @@ impl Running {
 }
 
 /// What requests sound like, for the speech model.
-const REQUESTS: &str = "Open Notes. Type hello and good morning. Press Save. Scroll down. Stop.";
+const REQUESTS: &str = "Open Notes. Open VS Code. Open example.org in Chrome. Type hello and good morning. Press Save. Scroll down. Stop.";
 /// Turns a recording into text on this computer. The recording is deleted right after.
 /// With `for=pilot` the words are expected to be a request. Then “type” is not heard as “typed by”, and a noise is heard as nothing.
 pub async fn transcribe(

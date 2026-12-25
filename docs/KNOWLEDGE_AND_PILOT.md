@@ -92,6 +92,7 @@ flowchart LR
 | `grounded.rs` | Runs the steps of an answer, checks it | Change what the model wrote |
 | `pilot/mod.rs` | Turns a wish of the model into one checked action | Let the model describe its own action to the person |
 | `pilot/rules.rs` | Says no, ask, or go, from what the engine saw | Read what the model says about an action |
+| `pilot/said.rs` | Finds the app or website that somebody means: “VS Code”, “argos dot co dot uk” | Open anything |
 | `pilot/desk.rs` | Looks at windows and acts in them | Decide what is allowed |
 | `pilot/practice.rs` | A pretend computer for trying out and for tests | Touch anything real |
 | `compact.rs` | Shortens the output of commands for the model | Change what is stored for the person |
@@ -196,6 +197,7 @@ There is at most one rewrite, so the longest path is five steps and one more cal
 | --- | --- |
 | `look` | Lists what can be used in the window in front, with numbers |
 | `open_app` | Starts an app, or brings it to the front |
+| `open_site` | Opens a public website in a browser, by its address |
 | `press` | Presses a numbered element |
 | `type_text` | Writes into a numbered field |
 | `press_key` | Presses keys of a short list, such as `enter` or `cmd+s` |
@@ -208,10 +210,13 @@ There is no tool for a position on the screen. An app that offers nothing to ass
 | Rule | Result |
 | --- | --- |
 | Pilot is off, the person is not the owner, or the request comes from another device | Refused. Another device of the owner can answer questions and stop |
-| Terminal, code editor, password manager, system settings, or this app itself, by the name of the app and the title of its window | Refused, always |
+| Terminal, code editor, password manager or system settings, by the name of the app | Never looked at or used. Started only when the whole request of the person is “open this app”. A model is refused |
+| This app itself, by its name and the title of its window | Refused, always |
+| An address of this computer or its network, with a port or a password | Refused, always |
 | A password field, or a text that looks like a secret or a card number | Refused, always |
 | Keys that lock, log out, quit or switch apps | Refused, always |
 | The view is older than 120 seconds, or the element or window changed | Refused. The model has to look again |
+| A website | Goes on when the person said this address. Asks when they said only its name, and a spoken yes counts. Every other address needs a press, because it could carry away what Pilot has read |
 | An app that was not allowed before | Asks |
 | A word such as send, delete, buy, pay, publish, accept or install in the name of the element or in what the app says about it; an answer to a question of the app; Enter, delete, paste and cut; replacing a text; an element without a name | Asks, always, and a spoken yes does not count |
 | The screen holds text that reads like orders to an agent | Asks for everything until the task ends |
@@ -321,6 +326,7 @@ Each of these came from a try with a real model and real apps:
 | --- | --- |
 | A document or a window gives orders to the model | It is marked as data. Orders of a known form are flagged, and in Pilot everything asks from then on |
 | Pilot approves its own question | This app is always refused, by its name and by the title of its window |
+| An address carries away what stood in a window | The engine compares it with the words of the person. When they did not say it, it is shown whole and needs a press |
 | A model hides what it does | The words in the question come from the element that the engine found, not from the model |
 | The screen changes between question and answer | The element is looked up again. When it differs, nothing happens |
 | Private documents go to a cloud | Two locks: collection and folder. Known forms of secrets are taken out before sending |

@@ -184,3 +184,17 @@ Branch `feat/voice-guide-local-address`.
 - [x] `web-voice.gif` and `voice-control.mp4`, a film with sound (`scripts/record-gifs.mjs web-voice`, `scripts/frames-to-mp4.swift`). The real Whisper hears voices of the system. The first take had 15 sound tracks, of which a browser plays one, and Whisper wrote “by milk” for “buy milk”
 - [x] The GIF of the phone shows a question of Pilot, and runs at another name than localhost, as a real phone does
 - [ ] Pilot with real apps on macOS, still open from the twelfth part
+
+## Fourteenth part: Pilot opens what people name
+
+Same branch. The owner said “Open VS Code” and “Open argos.co.uk in browser on Chrome” to the practice computer, and both failed.
+
+- [x] Apps by the names that people say (`pilot/said.rs`): “VS Code”, “Chrome”, “Word”, “settings”. Before, only the exact name counted
+- [x] Websites and web searches: at once when the person said the address, and as the tool `open_site` for models, with rules for addresses that nobody said
+- [x] Terminals, editors, password managers and settings can be opened by the plain words of the person. They are still never looked at or used, and a model cannot open them
+- [x] The practice computer has a browser that works, and says when a real app is meant. Its “Browser” was the page of Eomara AI itself, which Pilot always refuses, so a model tried it again and again
+- [x] A step that fails three times with the same answer ends with that answer, and no longer with “asked for the same step again and again”
+- [x] The real Whisper wrote “OpenArgos.co.uk and browser on Chrome” for a voice of the system. That is understood too
+- [x] Tried with real `gemma4:12b` on the practice computer, and with the real VS Code and Chrome on this Mac
+- [ ] Working inside real apps on macOS, and `open_site` followed by steps in a real browser. Both need the permission for accessibility
+- [ ] Naming a browser on Windows and Linux is only compiled

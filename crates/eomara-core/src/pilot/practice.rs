@@ -1,5 +1,8 @@
 //! A pretend computer with a few pretend apps. A person can try Pilot on it before it touches anything real, and the tests use it.
-use super::desk::{Combo, Desk, Did, Node, Seen, near_names, plain};
+use super::{
+    desk::{Combo, Desk, Did, Node, Seen, near_names},
+    said,
+};
 use std::sync::Mutex;
 
 #[derive(Default)]
@@ -10,6 +13,9 @@ struct State {
     message: String,
     secret: String,
     said: String,
+    /// The website that is open in the pretend browser, and what was written into its search field.
+    site: String,
+    search: String,
     /// The place in `nodes` that has the keyboard.
     focus: Option<usize>,
     /// Everything that was done, for the tests.
@@ -17,9 +23,17 @@ struct State {
     /// A note that somebody else writes, and how many looks at the window come before it.
     soon: Option<(u32, String)>,
 }
-const APPS: [&str; 5] = ["Browser", "Notes", "Mail", "News", "Terminal"];
-#[derive(Default)]
-pub struct Practice(Mutex<State>);
+/// The first one is in front at the beginning. It is the page where a person gives the request.
+const APPS: [&str; 6] = ["Eomara AI", "Notes", "Mail", "News", "Terminal", "Browser"];
+pub struct Practice {
+    state: Mutex<State>,
+    apps: Vec<String>,
+}
+impl Default for Practice {
+    fn default() -> Self {
+        Self::with(&[])
+    }
+}
 
 fn node(role: &str, name: &str, value: &str) -> Node {
     Node {
@@ -31,8 +45,8 @@ fn node(role: &str, name: &str, value: &str) -> Node {
     }
 }
 impl State {
-    fn nodes(&self) -> Vec<Node> {
-        let mut l = match APPS[self.front] {
+    fn nodes(&self, app: &str) -> Vec<Node> {
+        let mut l = match app {
             "Notes" => vec![
                 node("heading", "My notes", ""),
                 node("button", "New note", ""),
@@ -59,6 +73,16 @@ impl State {
                 ),
                 node("button", "Next page", ""),
             ],
+            _ if !self.site.is_empty() && said::is_browser(app) => vec![
+                node("heading", &self.site, ""),
+                node(
+                    "text",
+                    "A pretend page. Nothing came from the internet.",
+                    "",
+                ),
+                node("text field", "Search", &self.search),
+                node("button", "Find", ""),
+            ],
             _ => vec![node("button", "Reload", "")],
         };
         if !self.said.is_empty() {
@@ -71,22 +95,38 @@ impl State {
     }
 }
 impl Practice {
+    /// With more apps than usual, to stand for a real computer in the tests.
+    pub fn with(more: &[&str]) -> Self {
+        Self {
+            state: Default::default(),
+            apps: APPS.iter().chain(more).map(|a| a.to_string()).collect(),
+        }
+    }
+    fn at(&self, name: &str) -> Did<usize> {
+        self.apps
+            .iter()
+            .position(|a| a == name)
+            .ok_or_else(|| "There is no app with this name.".into())
+    }
+    fn seen(&self, s: &State) -> Vec<Node> {
+        s.nodes(&self.apps[s.front])
+    }
     pub fn log(&self) -> Vec<String> {
-        self.0.lock().unwrap().log.clone()
+        self.state.lock().unwrap().log.clone()
     }
     /// The app that a person puts in front, for the tests.
     pub fn show(&self, name: &str) {
-        let mut s = self.0.lock().unwrap();
-        s.front = APPS.iter().position(|a| *a == name).unwrap_or(0);
+        let mut s = self.state.lock().unwrap();
+        s.front = self.at(name).unwrap_or(0);
         s.focus = None;
     }
     /// Lets the note change by itself at a later look, for the tests.
     pub fn soon(&self, looks: u32, note: &str) {
-        self.0.lock().unwrap().soon = Some((looks, note.into()));
+        self.state.lock().unwrap().soon = Some((looks, note.into()));
     }
     /// The place where a person clicks, for the tests.
     pub fn cursor(&self, at: usize) {
-        self.0.lock().unwrap().focus = Some(at);
+        self.state.lock().unwrap().focus = Some(at);
     }
 }
 impl Desk for Practice {
@@ -94,8 +134,8 @@ impl Desk for Practice {
         Ok(())
     }
     fn look(&self, pid: Option<u32>) -> Did<Seen> {
-        let mut s = self.0.lock().unwrap();
-        if let Some(p) = pid.filter(|p| (1..=APPS.len() as u32).contains(p)) {
+        let mut s = self.state.lock().unwrap();
+        if let Some(p) = pid.filter(|p| (1..=self.apps.len() as u32).contains(p)) {
             s.front = p as usize - 1;
         }
         if let Some((n, note)) = s.soon.take() {
@@ -105,33 +145,55 @@ impl Desk for Practice {
                 s.note = note;
             }
         }
-        let app = APPS[s.front];
+        let app = &self.apps[s.front];
         Ok(Seen {
-            app: app.into(),
+            app: app.clone(),
             pid: s.front as u32 + 1,
-            window: if s.front == 0 {
-                "Eomara AI".into()
-            } else {
-                format!("{app} (practice)")
+            window: match said::is_browser(app) {
+                true if !s.site.is_empty() => format!("{} - {app}", s.site),
+                // A real browser has the page of Pilot in front when a request is given there.
+                true if app != "Browser" => format!("Eomara AI - {app}"),
+                _ => format!("{app} (practice)"),
             },
-            nodes: s.nodes(),
+            nodes: self.seen(&s),
             cut: false,
         })
     }
     fn find(&self, name: &str) -> Option<String> {
-        APPS.iter()
-            .find(|a| plain(a) == plain(name))
-            .map(|a| a.to_string())
+        said::app(name, &self.apps)
+    }
+    fn browser(&self, name: Option<&str>) -> Option<String> {
+        name.and_then(|n| self.find(n))
+            .filter(|a| said::is_browser(a))
+            .or_else(|| Some("Browser".into()))
+    }
+    fn launch(&self, name: &str, url: Option<&str>) -> Did<()> {
+        let i = self.at(name)?;
+        let mut s = self.state.lock().unwrap();
+        s.front = i;
+        s.focus = None;
+        s.said.clear();
+        s.log
+            .push(format!("launch {name} {}", url.unwrap_or("")).trim().into());
+        if let Some(u) = url {
+            s.site = said::short(u).into();
+            s.search.clear();
+        }
+        Ok(())
+    }
+    fn site(&self, browser: &str, url: &str) -> Did<u32> {
+        self.launch(browser, Some(url))?;
+        let mut s = self.state.lock().unwrap();
+        s.log.pop();
+        s.log.push(format!("site {browser} {url}"));
+        Ok(s.front as u32 + 1)
     }
     fn like(&self, name: &str) -> Vec<String> {
-        near_names(name, APPS.iter().map(|a| a.to_string()))
+        near_names(name, self.apps.iter().cloned())
     }
     fn open(&self, name: &str) -> Did<u32> {
-        let mut s = self.0.lock().unwrap();
-        let i = APPS
-            .iter()
-            .position(|a| *a == name)
-            .ok_or("There is no app with this name.")?;
+        let mut s = self.state.lock().unwrap();
+        let i = self.at(name)?;
         s.front = i;
         s.focus = None;
         s.said.clear();
@@ -141,15 +203,15 @@ impl Desk for Practice {
     fn front(&self, pid: u32) -> Did<()> {
         let i = (pid as usize)
             .checked_sub(1)
-            .filter(|&i| i < APPS.len())
+            .filter(|&i| i < self.apps.len())
             .ok_or("There is no app with this number.")?;
-        self.0.lock().unwrap().front = i;
+        self.state.lock().unwrap().front = i;
         Ok(())
     }
     fn press(&self, at: usize) -> Did<()> {
-        let mut s = self.0.lock().unwrap();
-        let n = s
-            .nodes()
+        let mut s = self.state.lock().unwrap();
+        let n = self
+            .seen(&s)
             .get(at)
             .cloned()
             .ok_or("There is no such element.")?;
@@ -158,6 +220,7 @@ impl Desk for Practice {
             "New note" | "Delete note" => s.note.clear(),
             "Save" => s.said = "The note is saved.".into(),
             "Send" => s.said = "The mail is sent.".into(),
+            "Find" => s.said = format!("3 pretend results for “{}”.", s.search),
             _ => {}
         }
         if n.writes() {
@@ -166,9 +229,9 @@ impl Desk for Practice {
         Ok(())
     }
     fn write(&self, at: usize, text: &str, replace: bool) -> Did<()> {
-        let mut s = self.0.lock().unwrap();
-        let n = s
-            .nodes()
+        let mut s = self.state.lock().unwrap();
+        let n = self
+            .seen(&s)
             .get(at)
             .cloned()
             .ok_or("There is no such element.")?;
@@ -176,6 +239,7 @@ impl Desk for Practice {
         let field = match n.name.as_str() {
             "Note" => &mut s.note,
             "To" => &mut s.to,
+            "Search" => &mut s.search,
             "Message" => &mut s.message,
             _ => &mut s.secret,
         };
@@ -187,7 +251,7 @@ impl Desk for Practice {
         Ok(())
     }
     fn key(&self, k: &Combo) -> Did<()> {
-        let mut s = self.0.lock().unwrap();
+        let mut s = self.state.lock().unwrap();
         s.log.push(format!(
             "key {}{}{}",
             if k.cmd { "cmd+" } else { "" },
@@ -200,7 +264,7 @@ impl Desk for Practice {
         Ok(())
     }
     fn scroll(&self, _: Option<usize>, down: bool) -> Did<()> {
-        self.0
+        self.state
             .lock()
             .unwrap()
             .log

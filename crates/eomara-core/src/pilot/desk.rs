@@ -1,5 +1,6 @@
 //! The computer as Pilot sees it: windows as lists of named elements, never as a picture. This side only looks and acts.
 //! What is allowed is decided in `rules.rs`.
+use super::said;
 use std::{
     path::PathBuf,
     process::{Command, Stdio},
@@ -66,6 +67,12 @@ pub trait Desk: Send + Sync {
     /// Names that are near, for a person who said it a little differently. Without any, a part of what there is.
     fn like(&self, name: &str) -> Vec<String>;
     fn open(&self, name: &str) -> Did<u32>;
+    /// The full name of the browser that somebody named, or of the one that opens links here.
+    fn browser(&self, name: Option<&str>) -> Option<String>;
+    /// Only starts an app, or hands a website to a browser. Nothing is looked at, so this needs no permission of the system.
+    fn launch(&self, name: &str, url: Option<&str>) -> Did<()>;
+    /// Opens a website and waits until its window can be looked at.
+    fn site(&self, browser: &str, url: &str) -> Did<u32>;
     /// Brings an app to the front, and fails when another one stays there.
     fn front(&self, pid: u32) -> Did<()>;
     fn press(&self, at: usize) -> Did<()>;
@@ -278,21 +285,14 @@ impl Desk for Real {
         Ok(out)
     }
     fn find(&self, name: &str) -> Option<String> {
-        let want = plain(name);
-        let runs = || {
-            App::list()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|a| a.name.clone())
-        };
-        if want.is_empty() {
-            return None;
-        }
-        installed()
-            .into_iter()
-            .map(|a| a.0)
-            .find(|n| plain(n) == want)
-            .or_else(|| runs().find(|n| plain(n) == want))
+        let names: Vec<String> = installed().into_iter().map(|a| a.0).collect();
+        said::app(name, &names).or_else(|| {
+            let runs = App::list().unwrap_or_default();
+            said::app(
+                name,
+                &runs.iter().map(|a| a.name.clone()).collect::<Vec<_>>(),
+            )
+        })
     }
     fn like(&self, name: &str) -> Vec<String> {
         near_names(name, installed().into_iter().map(|a| a.0))
@@ -331,6 +331,53 @@ impl Desk for Real {
             }
         }
         Err("The app was started, but no window of it appeared.".into())
+    }
+    fn browser(&self, name: Option<&str>) -> Option<String> {
+        if let Some(n) = name {
+            return self.find(n).filter(|a| said::is_browser(a));
+        }
+        let all = installed();
+        default_browser(&all)
+            .filter(|a| said::is_browser(a))
+            .or_else(|| all.into_iter().map(|a| a.0).find(|a| said::is_browser(a)))
+    }
+    fn launch(&self, name: &str, url: Option<&str>) -> Did<()> {
+        let want = plain(name);
+        let (_, at) = installed()
+            .into_iter()
+            .find(|a| plain(&a.0) == want)
+            .ok_or("There is no app with this name.")?;
+        match url {
+            Some(u) => start_with(&at, name, u),
+            None => start(&at),
+        }
+    }
+    fn site(&self, browser: &str, url: &str) -> Did<u32> {
+        self.launch(browser, Some(url))?;
+        let want = plain(browser);
+        let begun = Instant::now();
+        while begun.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(300));
+            // The page of Eomara AI can be in the same window until the new tab is there.
+            let ready = |a: &App| {
+                windows(a).is_ok_and(|w| {
+                    w.first().and_then(|w| w.name.as_deref()).is_some_and(|n| {
+                        !n.is_empty() && super::rules::closed(&a.name, n).is_none()
+                    })
+                })
+            };
+            if let Ok(a) = App::foreground(Duration::ZERO)
+                && plain(&a.name) == want
+                && ready(&a)
+                && let Some(pid) = a.pid
+            {
+                std::thread::sleep(Duration::from_secs(1)); // the page needs a moment to say what is on it
+                return Ok(pid);
+            }
+        }
+        Err(format!(
+            "{browser} got the address, but its window did not come to the front."
+        ))
     }
     fn front(&self, pid: u32) -> Did<()> {
         let is = || App::foreground(Duration::ZERO).is_ok_and(|a| a.pid == Some(pid));
@@ -506,6 +553,23 @@ fn installed() -> Vec<(String, PathBuf)> {
 fn start(at: &std::path::Path) -> Did<()> {
     run(Command::new("/usr/bin/open").arg(at))
 }
+#[cfg(target_os = "macos")]
+fn start_with(at: &std::path::Path, _: &str, url: &str) -> Did<()> {
+    run(Command::new("/usr/bin/open").arg("-a").arg(at).arg(url))
+}
+/// The app that opens links, by its name.
+#[cfg(target_os = "macos")]
+fn default_browser(_: &[(String, PathBuf)]) -> Option<String> {
+    const ASK: &str = "ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString('https://example.org')).path.js";
+    let o = Command::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript", "-e", ASK])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let path = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+    Some(path.file_stem()?.to_string_lossy().into_owned())
+}
 #[cfg(windows)]
 fn installed() -> Vec<(String, PathBuf)> {
     ["ProgramData", "APPDATA"]
@@ -531,6 +595,58 @@ fn start(at: &std::path::Path) -> Did<()> {
         .spawn()
         .map(|_| ())
         .map_err(|_| "The app could not be started.".into())
+}
+/// Links of the start menu take no address, so the program itself is started. No shell reads the address.
+#[cfg(windows)]
+fn start_with(_: &std::path::Path, name: &str, url: &str) -> Did<()> {
+    let file = match plain(name).as_str() {
+        "google chrome" => r"Google\Chrome\Application\chrome.exe",
+        "microsoft edge" => r"Microsoft\Edge\Application\msedge.exe",
+        "firefox" | "mozilla firefox" => r"Mozilla Firefox\firefox.exe",
+        "brave" => r"BraveSoftware\Brave-Browser\Application\brave.exe",
+        "vivaldi" => r"Vivaldi\Application\vivaldi.exe",
+        _ => {
+            return Err(format!(
+                "Pilot cannot give an address to {name} on this system."
+            ));
+        }
+    };
+    let program = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"]
+        .iter()
+        .filter_map(std::env::var_os)
+        .map(|d| PathBuf::from(d).join(file))
+        .find(|p| p.is_file())
+        .ok_or_else(|| format!("The program of {name} was not found."))?;
+    Command::new(program)
+        .arg(url)
+        .stdin(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|_| "The browser could not be started.".into())
+}
+#[cfg(windows)]
+fn default_browser(_: &[(String, PathBuf)]) -> Option<String> {
+    let o = Command::new("reg")
+        .args([
+            "query",
+            r"HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
+            "/v",
+            "ProgId",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let t = String::from_utf8_lossy(&o.stdout).to_lowercase();
+    [
+        ("chromehtml", "Google Chrome"),
+        ("msedge", "Microsoft Edge"),
+        ("firefox", "Firefox"),
+        ("brave", "Brave"),
+        ("vivaldi", "Vivaldi"),
+    ]
+    .iter()
+    .find(|(id, _)| t.contains(id))
+    .map(|(_, n)| n.to_string())
 }
 #[cfg(not(any(target_os = "macos", windows)))]
 fn installed() -> Vec<(String, PathBuf)> {
@@ -570,6 +686,27 @@ fn installed() -> Vec<(String, PathBuf)> {
 }
 #[cfg(not(any(target_os = "macos", windows)))]
 fn start(at: &std::path::Path) -> Did<()> {
+    begin(at, None)
+}
+#[cfg(not(any(target_os = "macos", windows)))]
+fn start_with(at: &std::path::Path, _: &str, url: &str) -> Did<()> {
+    begin(at, Some(url))
+}
+#[cfg(not(any(target_os = "macos", windows)))]
+fn default_browser(all: &[(String, PathBuf)]) -> Option<String> {
+    let o = Command::new("xdg-settings")
+        .args(["get", "default-web-browser"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let file = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    all.iter()
+        .find(|a| a.1.file_name().is_some_and(|f| f.to_string_lossy() == file))
+        .map(|a| a.0.clone())
+}
+#[cfg(not(any(target_os = "macos", windows)))]
+fn begin(at: &std::path::Path, url: Option<&str>) -> Did<()> {
     let text = std::fs::read_to_string(at).unwrap_or_default();
     let line = text
         .split("\n[")
@@ -582,6 +719,7 @@ fn start(at: &std::path::Path) -> Did<()> {
         .ok_or("The app says no way to start it.")?;
     let mut child = Command::new(program)
         .args(args)
+        .args(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

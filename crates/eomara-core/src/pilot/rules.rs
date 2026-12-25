@@ -1,6 +1,9 @@
 //! What Pilot may do. Everything here is decided from what the engine itself saw, never from what a model says about it.
 //! The words are English. An app in another language has other names on its buttons, so there “ask each time” is the safe choice.
-use super::desk::{Combo, Node, plain};
+use super::{
+    desk::{Combo, Node, plain},
+    said::{Meant, meant},
+};
 use crate::guard;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -10,6 +13,8 @@ pub enum Verdict {
     No(String),
     /// The person decides, with a press: a spoken yes can come from anybody in the room.
     Ask(String),
+    /// The person decides, and may say it.
+    Say(String),
     Go,
 }
 
@@ -113,8 +118,27 @@ pub fn closed(app: &str, window: &str) -> Option<String> {
         );
     }
     (CLOSED.contains(&a.as_str()) || CLOSED_PART.iter().any(|p| a.contains(p))).then(|| {
-        format!("{app} stays closed for Pilot: it could change the computer, or shows passwords.")
+        format!("{app} stays closed for Pilot: it could change the computer, or shows passwords. Pilot opens it when the person asks for just that, and never works in it.")
     })
+}
+/// Whether this is Eomara AI itself. It is not even opened, because its page is where the person answers.
+pub fn own(app: &str) -> bool {
+    plain(app).contains("eomara")
+}
+/// An address that a model wishes for. It leaves the computer, and could carry away what stood in a window.
+pub fn site(url: &str, goal: &str) -> Verdict {
+    if !guard::redact(url).1.is_empty() {
+        return Verdict::No("The address looks like it holds something private.".into());
+    }
+    match meant(url, goal) {
+        Meant::Named => Verdict::Go,
+        Meant::Known => {
+            Verdict::Say("You said the name of this website, but not its address.".into())
+        }
+        Meant::No => {
+            ask("You did not say this address. It could send something that Pilot has read.")
+        }
+    }
 }
 
 static RISKY: LazyLock<Regex> = LazyLock::new(|| {
