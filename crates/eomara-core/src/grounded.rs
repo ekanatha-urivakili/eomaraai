@@ -171,16 +171,16 @@ pub async fn prepare(app: &S, a: &Asked<'_>) -> R<(Found, Value)> {
     let mut again = None;
     // A question such as “and how much is that?” needs what was said before it.
     let follows = a.turns.len() > 1 && roots(a.question).len() < 3;
-    if (best < GOOD && !near(&list)) || follows {
-        if let Some(q) = rewrite(app, a).await {
-            let more = knowledge::search(app, c, &q, MOST).await?;
-            let g = grade(&q, &more);
-            if g.1 > all || follows {
-                (best, all) = g;
-                list = more;
-            }
-            again = Some(q);
+    if ((best < GOOD && !near(&list)) || follows)
+        && let Some(q) = rewrite(app, a).await
+    {
+        let more = knowledge::search(app, c, &q, MOST).await?;
+        let g = grade(&q, &more);
+        if g.1 > all || follows {
+            (best, all) = g;
+            list = more;
         }
+        again = Some(q);
     }
     let nothing = list.is_empty() || (all < ENOUGH && !near(&list));
     let mut left = a.room.min(MOST_CHARS);

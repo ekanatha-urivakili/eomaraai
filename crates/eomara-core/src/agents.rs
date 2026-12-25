@@ -97,9 +97,18 @@ pub fn view(app: &S, user: &str, id: &str) -> R<Value> {
     }
     let mut steps = app.db.rows("SELECT id,seq,tool,args AS \"args!j\",action_digest,decision,result AS \"result!o\",note AS \"note!o\" FROM run_steps WHERE run_id=?1 ORDER BY seq", [id])?;
     for x in &mut steps {
-        x["says"] = json!(says(&s(&x["tool"]), &x["args"]));
+        let tool = s(&x["tool"]);
+        x["says"] = json!(
+            crate::pilot::says(&tool, &x["args"])
+                .filter(|_| r["agent"] == crate::pilot::ID)
+                .unwrap_or_else(|| says(&tool, &x["args"]))
+        );
     }
     r["steps"] = json!(steps);
+    if r["agent"] == crate::pilot::ID {
+        r["step_budget"] = json!(crate::pilot::STEPS);
+        return Ok(r);
+    }
     r["step_budget"] = json!(ROLES.iter().find(|x| r["agent"] == x.id.as_str()).map(|x| {
         Effort::read(&s(&r["effort"])).map_or(x.step_budget, |e| e.steps(x.step_budget))
     }));
@@ -175,7 +184,7 @@ pub async fn start(State(app): State<S>, u: User, b: Body) -> R<Response> {
     Ok((StatusCode::ACCEPTED, Json(view(&app, &u.id, &id)?)).into_response())
 }
 /// What a run goes on from: the goals and answers before it, oldest first, and whether text from outside was in them.
-fn before(app: &S, user: &str, parent: &str) -> R<(Vec<Msg>, bool, Value)> {
+pub(crate) fn before(app: &S, user: &str, parent: &str) -> R<(Vec<Msg>, bool, Value)> {
     let (mut turns, mut tainted, mut at, mut first) =
         (vec![], false, parent.to_string(), Value::Null);
     for _ in 0..6 {

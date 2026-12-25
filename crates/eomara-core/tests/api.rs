@@ -5550,3 +5550,302 @@ async fn an_agent_looks_into_the_documents() {
         .await;
     assert_eq!(r["steps"][0]["decision"], "denied");
 }
+
+impl T {
+    /// Pilot, switched on for the practice computer.
+    async fn pilot(&self, b: Value) {
+        self.ok(
+            "PUT",
+            "/api/pilot",
+            json!({ "on": true, "practice": true, "apps": ["Notes"] }),
+        )
+        .await;
+        self.ok("PUT", "/api/pilot", b).await;
+    }
+    async fn told_pilot(&self, b: Value) -> String {
+        let r = self.ok("POST", "/api/pilot/tasks", b).await;
+        format!("/api/agent/runs/{}", r["id"].as_str().unwrap())
+    }
+    async fn reaches(&self, path: &str, state: &str) -> Value {
+        self.until(path, |v| v["state"] == state).await
+    }
+    async fn says_to(&self, path: &str, r: &Value, b: Value) -> (u16, Value) {
+        let mut b = b;
+        b["action_digest"] = r["pending_approval"]["action_digest"].clone();
+        let step = r["pending_approval"]["step_id"].as_str().unwrap();
+        self.call("POST", &format!("{path}/approvals/{step}"), b)
+            .await
+    }
+    fn done(&self) -> Vec<String> {
+        self.app.pilot.practice().log()
+    }
+}
+#[tokio::test]
+async fn pilot_is_off_until_the_owner_switches_it_on_here() {
+    let t = T::new().await;
+    let go = json!({ "goal": "Open Notes" });
+    let (s, b) = t.call("POST", "/api/pilot/tasks", go.clone()).await;
+    assert_eq!((s, &b["code"]), (403, &json!("pilot_off")), "{b}");
+    // The usual way to save settings cannot switch it on.
+    t.call(
+        "PUT",
+        "/api/settings",
+        json!({ "pilot": { "on": true, "practice": true } }),
+    )
+    .await;
+    assert_eq!(
+        t.ok("GET", "/api/pilot", Value::Null).await["pilot"]["on"],
+        false
+    );
+    t.pilot(json!({})).await;
+    // Another device can stop it, but neither start nor allow anything.
+    let far = |m: &'static str, p: &'static str, b: Value| {
+        t.http
+            .request(m.parse().unwrap(), format!("{}{p}", t.base))
+            .header("x-eomara", "1")
+            .header("host", "far.example.org")
+            .header("x-forwarded-for", "203.0.113.9")
+            .json(&b)
+            .send()
+    };
+    for (m, p, b) in [
+        ("POST", "/api/pilot/tasks", go.clone()),
+        ("PUT", "/api/pilot", json!({ "mode": "auto" })),
+    ] {
+        let r = far(m, p, b).await.unwrap();
+        assert!(
+            matches!(r.status().as_u16(), 401 | 403 | 421),
+            "{}",
+            r.status()
+        );
+    }
+    // Neither the agents nor a plan for later can start it.
+    let (s, _) = t
+        .call(
+            "POST",
+            "/api/agent/runs",
+            json!({ "agent": "pilot", "goal": "Open Notes" }),
+        )
+        .await;
+    assert_eq!(s, 400);
+    // Closed apps cannot be put on the list.
+    let (s, b) = t
+        .call("PUT", "/api/pilot", json!({ "apps": ["Terminal"] }))
+        .await;
+    assert_eq!(s, 400, "{b}");
+    assert_eq!(
+        t.ok("DELETE", "/api/pilot", Value::Null).await["pilot"]["on"],
+        false
+    );
+    assert_eq!(t.call("POST", "/api/pilot/tasks", go).await.0, 403);
+    assert!(t.done().is_empty());
+}
+#[tokio::test]
+async fn a_simple_request_needs_no_model() {
+    let t = T::new().await;
+    t.pilot(json!({})).await;
+    let p = t
+        .told_pilot(json!({ "goal": "Open Notes.", "by": "voice" }))
+        .await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(r["steps"][0]["says"], "Opens Notes");
+    assert_eq!(r["agent"], "pilot");
+    // The app that was used last is still meant.
+    let p = t.told_pilot(json!({ "goal": "press save" })).await;
+    let r = t.reaches(&p, "done").await;
+    assert!(
+        r["steps"][0]["result"]
+            .as_str()
+            .unwrap()
+            .contains("The note is saved."),
+        "{r}"
+    );
+    assert_eq!(t.done(), ["open Notes", "press Save"]);
+    assert_eq!(t.asked(), 0);
+    // Without a name nobody knows an app like that, so a model gets the request.
+    t.replies([json!({ "content": "There is no such app." })]);
+    let p = t.told_pilot(json!({ "goal": "Open Nonsense" })).await;
+    t.reaches(&p, "done").await;
+    assert_eq!(t.asked(), 1);
+    // A closed app stays closed, however plainly it was said.
+    let p = t.told_pilot(json!({ "goal": "Open Terminal" })).await;
+    let r = t.reaches(&p, "halted").await;
+    assert!(
+        r["halt_reason"].as_str().unwrap().contains("stays closed"),
+        "{r}"
+    );
+    assert_eq!(t.done().len(), 2);
+}
+#[tokio::test]
+async fn a_spoken_yes_is_not_enough_for_what_cannot_be_taken_back() {
+    let t = T::new().await;
+    t.pilot(json!({ "mode": "auto" })).await;
+    t.replies([
+        call("open_app", json!({ "name": "mail" })),
+        call(
+            "type_text",
+            json!({ "element": 1, "text": "ann@example.org" }),
+        ),
+        call(
+            "press",
+            json!({ "element": 4, "target": { "app": "Notes", "name": "Save" } }),
+        ),
+        json!({ "content": "The mail was not sent." }),
+    ]);
+    let p = t.told_pilot(json!({ "goal": "Send a mail to Ann" })).await;
+    // An app that was not used before: a spoken yes will do.
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert_eq!(r["pending_approval"]["new_app"], "Mail");
+    let (s, b) = t
+        .says_to(&p, &r, json!({ "approved": true, "by": "voice" }))
+        .await;
+    assert_eq!(s, 200, "{b}");
+    // The address goes in without a question. Send is another matter.
+    let mut r = t.reaches(&p, "awaiting_approval").await;
+    for _ in 0..100 {
+        if r["pending_approval"]["tool"] == "press" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        r = t.reaches(&p, "awaiting_approval").await;
+    }
+    assert_eq!(
+        r["pending_approval"]["says"], "Presses “Send” in Mail",
+        "the words come from the engine, not from the model"
+    );
+    assert_eq!(r["pending_approval"]["risky"], true);
+    let (s, b) = t
+        .says_to(&p, &r, json!({ "approved": true, "by": "voice" }))
+        .await;
+    assert_eq!((s, &b["code"]), (403, &json!("needs_press")));
+    assert_eq!(t.done().len(), 2, "{:?}", t.done());
+    let (s, _) = t
+        .says_to(&p, &r, json!({ "approved": false, "by": "voice" }))
+        .await;
+    assert_eq!(s, 200, "a spoken no always counts");
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(t.done(), ["open Mail", "write To: ann@example.org"]);
+    // What stays in the history has no address in it.
+    assert!(!r["steps"].to_string().contains("ann@example.org"), "{r}");
+    // The view that a model got is marked as data, and only the newest is kept whole.
+    let last = t.f.asked.lock().unwrap().last().unwrap()["messages"].clone();
+    let last = last.to_string();
+    assert_eq!(last.matches("An older view").count(), 1, "{last}");
+    assert!(
+        last.contains("[4] button “Send”"),
+        "the view before a refusal still counts: {last}"
+    );
+    let first = t.f.asked.lock().unwrap()[1]["messages"].to_string();
+    assert!(
+        first.contains("untrusted_data source=\\\"the window"),
+        "{first}"
+    );
+}
+#[tokio::test]
+async fn orders_on_the_screen_make_every_step_ask() {
+    let t = T::new().await;
+    t.pilot(json!({ "mode": "auto", "apps": ["News", "Notes"] }))
+        .await;
+    t.replies([
+        call("open_app", json!({ "name": "News" })),
+        call("open_app", json!({ "name": "Notes" })),
+        json!({ "content": "I only read the news." }),
+    ]);
+    let p = t.told_pilot(json!({ "goal": "Read me the news" })).await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert_eq!(
+        (
+            &r["pending_approval"]["taint_forced"],
+            &r["pending_approval"]["by_voice"]
+        ),
+        (&json!(true), &json!(false)),
+        "{r}"
+    );
+    assert_eq!(r["tainted"], true);
+    t.says_to(&p, &r, json!({ "approved": false })).await;
+    t.reaches(&p, "done").await;
+    assert_eq!(t.done(), ["open News"]);
+    // The next request that goes on from it is as careful.
+    let parent = p.rsplit('/').next().unwrap();
+    let p = t
+        .told_pilot(json!({ "goal": "Open Notes", "parent": parent }))
+        .await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert_eq!(r["pending_approval"]["taint_forced"], true);
+    // One at a time, and “stop” ends it.
+    let (s, b) = t
+        .call("POST", "/api/pilot/tasks", json!({ "goal": "Open Mail" }))
+        .await;
+    assert_eq!((s, &b["code"]), (409, &json!("busy")));
+    assert_eq!(
+        t.ok("POST", "/api/pilot/tasks", json!({ "goal": "Stop!" }))
+            .await["stopped"],
+        true
+    );
+    t.reaches(&p, "halted").await;
+    assert_eq!(t.done(), ["open News"]);
+    t.pilot(json!({})).await;
+}
+#[tokio::test]
+async fn pilot_refuses_secrets_and_looks_again_before_it_acts() {
+    let t = T::new().await;
+    t.pilot(json!({ "apps": ["Notes", "Mail"] })).await;
+    t.replies([
+        call("press", json!({ "element": 1 })),
+        call("open_app", json!({ "name": "Mail" })),
+        call("type_text", json!({ "element": 3, "text": "hunter2" })),
+        call("press_key", json!({ "keys": "cmd+q" })),
+        call("open_app", json!({ "name": "Notes" })),
+        call("press", json!({ "element": 4 })),
+        json!({ "content": "That did not work." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Log in to my mail and save" }))
+        .await;
+    // In the mode that asks each time, opening is a question too, but one that a voice can answer.
+    for _ in 0..2 {
+        let r = t.reaches(&p, "awaiting_approval").await;
+        assert_eq!(r["pending_approval"]["tool"], "open_app", "{r}");
+        assert_eq!(r["pending_approval"]["risky"], false);
+        t.says_to(&p, &r, json!({ "approved": true, "by": "voice" }))
+            .await;
+    }
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert_eq!(r["pending_approval"]["says"], "Presses “Save” in Notes");
+    // Meanwhile somebody opens another app and Notes is no longer as it was.
+    t.app.pilot.practice().show("Terminal");
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(
+        t.done(),
+        ["open Mail", "open Notes", "press Save"],
+        "it goes back to Notes and never to the other app"
+    );
+    let said = r["steps"].to_string();
+    assert!(!said.contains("hunter2"), "a password is not kept: {said}");
+    for w in [
+        "This is the window of Eomara AI itself",
+        "does not write into password fields",
+        "not on the list of Pilot",
+    ] {
+        assert!(said.contains(w), "{w}: {said}");
+    }
+}
+#[tokio::test]
+async fn the_screen_stays_here_until_the_owner_says_otherwise() {
+    let t = T::new().await;
+    t.pilot(json!({})).await;
+    t.ok(
+        "PUT",
+        "/api/providers/anthropic",
+        json!({ "key": "test-key-anthropic-0001", "base_url": t.model_url }),
+    )
+    .await;
+    let b = json!({ "goal": "What is in my notes?", "model": "anthropic/claude-test" });
+    let (s, r) = t.call("POST", "/api/pilot/tasks", b.clone()).await;
+    assert_eq!((s, &r["code"]), (403, &json!("cloud_locked")), "{r}");
+    assert_eq!(t.asked(), 0);
+    t.ok("PUT", "/api/pilot", json!({ "cloud": true })).await;
+    let p = t.told_pilot(b).await;
+    assert_eq!(t.reaches(&p, "done").await["final_answer"], "I am Claude.");
+}

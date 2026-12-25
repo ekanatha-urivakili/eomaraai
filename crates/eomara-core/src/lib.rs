@@ -43,6 +43,7 @@ pub mod memory;
 pub mod models;
 pub mod passkeys;
 pub mod pdf;
+pub mod pilot;
 pub mod prefs;
 pub mod prompt;
 pub mod repo;
