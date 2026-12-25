@@ -58,7 +58,7 @@ interface AppState extends Docs {
   path: string; updateReady: boolean;
   toast: string; ask: Ask | null; picture: Picture | null; shareId: string;
   posting: Picture | null; moving: Conversation | null; projectForm: ProjectForm | null;
-  agentPreset: AgentPreset | null; reviewPreset: ReviewPreset | null;
+  agentPreset: AgentPreset | null; agentRun: string; reviewPreset: ReviewPreset | null;
   signInAs: string; // the locked profile that somebody wants to open
   pilotGoal: string; // a request for Pilot that was written in a chat
   jobs: number; // pictures and videos being made, in any chat; a reload would end them
@@ -68,7 +68,7 @@ export const app = createStore<AppState>({
   phase: 'starting', user: null, name: '', work: '', prefs: { ...DEFAULT_PREFS, ...readStored<Partial<Prefs>>('eai.prefs', {}) },
   settings: 'loading', ...DEFAULT_DOCS, models: null, skills: [], convs: null, unread: 0, projects: null, canPost: false,
   path: location.pathname, updateReady: false, toast: '', ask: null, picture: null, shareId: '', posting: null, moving: null, projectForm: null,
-  agentPreset: null, reviewPreset: null, pilotGoal: '', signInAs: '', jobs: 0,
+  agentPreset: null, agentRun: '', reviewPreset: null, pilotGoal: '', signInAs: '', jobs: 0,
 });
 
 // ---- Messages to the person ----
@@ -90,13 +90,14 @@ export type Tab = (typeof TABS)[number];
 export const tabRoot = (tab: Tab) => (tab === 'chats' ? '/app/' : `/app/${tab}`);
 
 const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code', 'models', 'work', 'planned', 'computer', 'github', 'memory', 'knowledge', 'pilot'] as const; // pages behind More
-export type Route = { tab: Tab; chat?: string; project?: string; page?: 'archive' | (typeof MORE)[number]; section?: string }; // section: of the settings. chat: an id, 'new' or 'temporary'
+export type Route = { tab: Tab; chat?: string; project?: string; page?: 'archive' | (typeof MORE)[number]; section?: string; team?: string; card?: number }; // section: of the settings. chat: an id, 'new' or 'temporary'. team: empty for the page that starts one
 const ID = /^[0-9A-Za-z-]{1,64}$/;
 export function routeOf(path: string): Route {
-  const [first = '', second = '', third = ''] = path.replace(/^\/app\/?/, '').split('/');
+  const [first = '', second = '', third = '', fourth = ''] = path.replace(/^\/app\/?/, '').split('/');
   if (first === 'new' || first === 'temporary') return { tab: 'chats', chat: first };
   if (first === 'c' && ID.test(second)) return { tab: 'chats', chat: second };
   if (first === 'p' && ID.test(second)) return third === 'new' ? { tab: 'chats', chat: 'new', project: second } : { tab: 'chats', project: second };
+  if (first === 'agents' && second === 'team') return { tab: 'agents', team: ID.test(third) ? third : '', card: Number(fourth) || 0 };
   if (first === 'archive') return { tab: 'chats', page: first };
   if (first === 'connect') return { tab: 'more', page: 'plugins' }; // Buffer sends the browser back here
   const page = MORE.find((name) => name === first);

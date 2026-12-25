@@ -1601,3 +1601,46 @@ async fn the_goal_is_checked_at_the_end_and_a_review_can_be_stopped() {
         "{r:#}"
     );
 }
+
+#[tokio::test]
+async fn the_page_sees_what_an_agent_writes() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    *t.f.script.lock().unwrap() = Some(Box::new(|_| {
+        Some(json!({ "content": "one two three four five six seven eight nine ten" }))
+    }));
+    *t.f.delay.lock().unwrap() = 80;
+    let (p, _) = t
+        .team(&f, json!(["Task A"]), json!({ "second": false }))
+        .await;
+    let b = t
+        .until(&format!("{p}?live=1"), |v| {
+            v["live"]["1"]["text"]
+                .as_str()
+                .is_some_and(|x| x.contains("three"))
+        })
+        .await;
+    assert_eq!(b["live"]["1"]["what"], "Writes");
+    // The board is the same, and only the words are new. They are there for the open task only.
+    let v = t
+        .ok(
+            "GET",
+            &format!("{p}?live=0&since={}", b["mark"].as_str().unwrap()),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(
+        (
+            v["same"].as_bool(),
+            v["cards"].is_null(),
+            v["live"]["1"]["text"].is_null()
+        ),
+        (Some(true), true, true),
+        "{v:#}"
+    );
+    let v = t.ends(&p, "finished").await;
+    assert!(v["live"].is_null());
+    let v = t.ok("GET", &format!("{p}?live=1"), Value::Null).await;
+    assert_eq!(v["live"], json!({}));
+}

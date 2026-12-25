@@ -2369,6 +2369,9 @@ flowchart LR
 | Findings that name a wrong line are marked | The words of the line count and the number does not. A finding without the exact words of a new line is dropped, and the report counts it | Models count lines badly but copy text well |
 | Free ports and a folder for temporary files for each copy, a search for tests left over after a crash, a check of the space on the disk | Not built | Shared things are locked in memory, and commands without network cannot open a port. The rest waits until somebody needs it |
 | A copy of the team until the result is taken | It goes when the round has ended | Git keeps the state under `refs/eomara/`, so the result can be taken without it |
+| A stream of events for the board | The page asks about once a second while a team works, every 5 seconds when it rests, and every 10 when nobody looks. The mark makes the answer short when nothing changed. What a model writes is in memory (`live.rs`) | A lost connection needs no code of its own, a phone that wakes up is right at once, and one request replaces a stream for each open page |
+| "Needs you" shows tasks and questions | It also shows a paused team with a cause, such as a missing key | Otherwise a team stands still and nobody knows |
+| The hint "This looks like several tasks" on the page of one agent | Not built. The switch One agent and Team is above the form | A guess from the words was wrong too often to help |
 
 ## 14. Risks and open questions
 

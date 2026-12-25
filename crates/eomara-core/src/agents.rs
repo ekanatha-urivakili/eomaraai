@@ -854,6 +854,7 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
         }
         stage(app, id, "working");
     }
+    let _beats = task.card.as_ref().map(|_| app.teams.pulses.begin(id));
     let (mut nudged, mut asked) = (false, false);
     let mut checked = !task.workflow;
     for round in 0..role.step_budget {
@@ -892,7 +893,13 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
                 effort: task.effort,
                 ..Default::default()
             };
-            app.llm.run(&req, &mut |_| {}).await?
+            if task.card.is_some() {
+                app.teams.pulses.reads(id);
+            }
+            // Only the board of a team listens.
+            app.llm
+                .run(&req, &mut |d| app.teams.pulses.hears(id, &d))
+                .await?
         };
         spent(app, id, &reply);
         if last && !reply.calls.is_empty() {
@@ -993,6 +1000,9 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
                 ));
             }
             let note = said.take().filter(|t| !t.is_empty());
+            if task.card.is_some() {
+                app.teams.pulses.does(id, says(&call.name, &call.args));
+            }
             let result = act(app, task, hub, &call, seq, &digest, note, &mut tainted).await?;
             // After a change, the same file or the same test says something new. The same change again does not.
             if change && result.contains("Saved ") && !result.starts_with("Error:") {

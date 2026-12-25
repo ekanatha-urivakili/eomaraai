@@ -13,6 +13,7 @@ import { Changes } from './Changes';
 import { GoalBox } from './Mention';
 import { EffortField } from './ModelMenu';
 import { AGENT_EXAMPLES } from './guideData';
+import { NeedsYou, Who } from './team/bits';
 
 const STATE_LABEL: Record<AgentRun['state'], string> = {
   waiting: 'Waits for its turn',
@@ -92,6 +93,13 @@ export function Agents() {
     if (preset.workflow) setWorkflow(true);
     app.set({ agentPreset: null });
   }, [preset]);
+
+  const wanted = useStore(app, (s) => s.agentRun);
+  useEffect(() => {
+    if (!wanted) return;
+    app.set({ agentRun: '' });
+    void api<AgentRun>('/api/agent/runs/' + wanted).then((r) => { setActive(r); requestAnimationFrame(() => document.querySelector('[aria-label="Active agent run"]')?.scrollIntoView({ block: 'start' })); }, (err) => toast(messageOf(err)));
+  }, [wanted]);
 
   const activeId = active?.id ?? '';
   const activeRunning = isActive(active);
@@ -228,6 +236,8 @@ export function Agents() {
           <button className="btn sm" type="button" onClick={() => navigate('/app/guide')}><Icon name="book" size="sm" />Guide</button></div>
       </div>
 
+      <Who team={false} />
+      <NeedsYou />
       <WorkspaceNotice />
       {adding && <AddFolder onClose={() => setAdding(false)} onAdded={(f) => setFolderId(f.id)} />}
 
@@ -442,7 +452,7 @@ export function Diff({ text }: { text: string }) {
 }
 
 /** Shows the exact action. Text keeps its lines, because nobody can review a file as one line of JSON. */
-function ApprovalArgs({ args }: { args: Record<string, unknown> }) {
+export function ApprovalArgs({ args }: { args: Record<string, unknown> }) {
   return <>{Object.entries(args).map(([name, value]) => (
     <div key={name} className="stack-sm"><span className="small muted">{name}</span><pre className="code-mini tall"><code>{typeof value === 'string' ? value : JSON.stringify(value, null, 2)}</code></pre></div>
   ))}</>;
