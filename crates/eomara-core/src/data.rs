@@ -714,6 +714,7 @@ pub async fn account_delete(State(app): State<S>, u: User) -> J {
     {
         app.db.exec("UPDATE users SET is_admin=1 WHERE id=(SELECT id FROM users ORDER BY created_at LIMIT 1)", [])?;
     }
+    crate::auth::ensure_local_profile(&app.db)?;
     Ok(ok())
 }
 pub async fn health(State(app): State<S>) -> Json<Value> {

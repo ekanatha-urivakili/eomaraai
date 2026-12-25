@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ApiError, api, messageOf } from '../api/client';
-import type { Mfa, SignIn } from '../api/types';
+import type { Mfa, ProfileSummary, SignIn, User } from '../api/types';
 import { createPasskey, passkeysHere, type NewPasskey } from '../lib/passkeys';
 import { copyText, saveFile, shortDate } from '../lib/util';
 import { Modal } from '../shell/Dialogs';
 import { Icon } from '../shell/Icon';
 import { SecretField } from '../shell/SecretField';
-import { app, ask, toast } from '../state/app';
+import { app, ask, enter, toast } from '../state/app';
+import { useStore } from '../state/store';
+import { askForEmail } from './AccountMenu';
 import { Failure, SubPage } from './parts';
 
 /** Runs a change. When the gateway wants the password again, it asks for it and then tries once more. */
@@ -53,13 +55,21 @@ function Password({ onDone }: { onDone(ok: boolean): void }) {
 interface Setup { key: string; uri: string; qr: string[] | null }
 
 export function Security() {
+  const user = useStore(app, (s) => s.user);
+  const locked = user?.has_password !== false;
   const { secured, prompt } = useSecured();
   const [mfa, setMfa] = useState<Mfa | null>(null);
   const [error, setError] = useState('');
   const [setup, setSetup] = useState<Setup | null>(null);
   const [codes, setCodes] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = useCallback(() => api<Mfa>('/api/auth/mfa').then((m) => { setMfa(m); setError(''); }, (err) => setError(messageOf(err))), []);
+  const [lockOpen, setLockOpen] = useState(false);
+  const [pairCode, setPairCode] = useState<string | null>(null);
+  const [profiles, setProfiles] = useState<ProfileSummary[] | null>(null);
+  const load = useCallback(() => {
+    void api<{ profiles: ProfileSummary[] }>('/api/profiles').then((r) => setProfiles(r.profiles), () => setProfiles(null));
+    return api<Mfa>('/api/auth/mfa').then((m) => { setMfa(m); setError(''); }, (err) => setError(messageOf(err)));
+  }, []);
   useEffect(() => { void load(); }, [load]);
   const run = async (fn: () => Promise<unknown>) => {
     if (busy) return;
@@ -77,13 +87,88 @@ export function Security() {
   });
   // The question closes first, because the password is asked in another window.
   const later = (fn: () => Promise<unknown>) => () => { setTimeout(() => void run(fn), 0); };
+  const makePairCode = () => run(async () => {
+    const res = await api<{ code: string }>('/api/auth/pair', 'POST', {});
+    setPairCode(res.code);
+  });
+  const addProfile = () => ask({
+    title: 'New email profile',
+    text: 'Create an isolated local profile for another email address (separate chats, memory, settings, folders and GitHub).',
+    ok: 'Create profile',
+    input: '',
+    run: async (email) => {
+      await api('/api/profiles', 'POST', { email: email.trim() });
+      toast('Profile created');
+      await load();
+    },
+  });
+  const switchProfile = (p: ProfileSummary) => run(async () => {
+    const next = await api<User>(`/api/profiles/${p.id}/switch`, 'POST', {});
+    await enter(next);
+    toast(`Switched to ${next.email}`);
+  });
   return (
-    <SubPage title="Security" note="How you sign in, and which devices are signed in.">
+    <SubPage title="Security" note="How you sign in, local email profiles, and which devices are signed in.">
       {prompt}
+      {lockOpen && <LockModal onClose={() => setLockOpen(false)} onLocked={(u) => { setLockOpen(false); void enter(u); void load(); toast('Password lock enabled'); }} />}
       {setup && <TotpSetup setup={setup} secured={secured} onClose={() => setSetup(null)} onDone={(list) => { setSetup(null); show(list); toast('The authenticator app is on'); void load(); }} />}
       {codes && <Codes codes={codes} onClose={() => setCodes(null)} />}
       {error && <Failure text={error} retry={() => void load()} />}
-      {mfa && <section aria-label="Two-step verification">
+      <section aria-label="Local access and lock">
+        <h2>Local access &amp; sign-in lock</h2>
+        <div className="group">
+          <div className="cell">
+            <Icon name="shield" />
+            <span className="cell-main">
+              <b>{locked ? 'Password lock is on' : 'Unlocked on this computer'}</b>
+              <small>{locked ? 'Signing in requires your password on this computer and on other devices.' : 'No sign-in is required on localhost. Remote phone or tunnel access still requires pairing or a password.'}</small>
+            </span>
+            {locked ? (
+              <button className="btn sm" type="button" disabled={busy} onClick={() => ask({ title: 'Turn off localhost password lock?', text: 'Anyone using this browser on localhost will open this profile without signing in. Remote devices still need a pairing code or password.', ok: 'Turn off lock', danger: true, run: later(async () => { const u = await secured<User>('/api/auth/unlock', 'POST', {}); await enter(u); toast('Localhost lock turned off'); }) })}>Turn off lock</button>
+            ) : (
+              <button className="btn sm primary" type="button" disabled={busy} onClick={() => setLockOpen(true)}>Add password lock</button>
+            )}
+          </div>
+          <div className="cell">
+            <span className="cell-main">
+              <b>Profile email</b>
+              <small>{user?.email_set === false ? 'No email set yet — add one to organize your local data.' : user?.email}</small>
+            </span>
+            <button className="btn sm" type="button" disabled={busy} onClick={askForEmail}>{user?.email_set === false ? 'Set email' : 'Change'}</button>
+          </div>
+          <div className="cell">
+            <span className="cell-main">
+              <b>Pair a phone or tablet</b>
+              <small>{pairCode ? `Code: ${pairCode} (expires in 5 minutes)` : 'Generate a one-time 8-character code to sign in from another device over Wi-Fi or a tunnel.'}</small>
+            </span>
+            {pairCode ? (
+              <button className="btn sm" type="button" onClick={() => void copyText(pairCode).then(() => toast('Pairing code copied'))}>Copy code</button>
+            ) : (
+              <button className="btn sm" type="button" disabled={busy} onClick={makePairCode}>Get code</button>
+            )}
+          </div>
+        </div>
+      </section>
+      {profiles && (
+        <section aria-label="Email profiles">
+          <div className="row" style={{ alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
+            <h2>Email profiles on this computer</h2>
+            <button className="btn sm" type="button" onClick={addProfile}>New profile</button>
+          </div>
+          <div className="group">
+            {profiles.map((p) => (
+              <div key={p.id} className="cell">
+                <span className="cell-main">
+                  <b>{p.email_set === false ? 'Local profile (no email)' : p.email}</b>
+                  <small>{p.has_password ? 'Password locked' : 'Passwordless on localhost'}{p.is_admin ? ' · Admin' : ''}</small>
+                </span>
+                {p.active ? <span className="pill done">Active</span> : p.has_password ? <span className="pill">Locked</span> : <button className="btn sm" type="button" disabled={busy} onClick={() => switchProfile(p)}>Switch</button>}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {locked && mfa && <section aria-label="Two-step verification">
         <h2>Two-step verification</h2>
         <div className="group">
           <div className="cell"><Icon name="shield" /><span className="cell-main"><b>{on ? 'On' : 'Off'}</b><small>{on ? 'Your password alone no longer signs you in.' : 'Add one of these, so that a stolen password is not enough.'}</small></span></div>
@@ -100,9 +185,51 @@ export function Security() {
             <button className="btn sm" type="button" disabled={busy} aria-label="Create new recovery codes" onClick={() => ask({ title: 'Create new recovery codes?', text: 'The old ones stop working.', ok: 'Create', run: later(async () => show((await secured<{ recovery_codes: string[] }>('/api/auth/mfa/recovery-codes', 'POST', {})).recovery_codes)) })}>New codes</button></div>}
         </div>
       </section>}
-      <ChangePassword />
+      {locked && <ChangePassword />}
       <Devices />
     </SubPage>
+  );
+}
+
+function LockModal({ onClose, onLocked }: { onClose(): void; onLocked(u: User): void }) {
+  const user = useStore(app, (s) => s.user);
+  const [email, setEmail] = useState(user?.email_set ? user.email : '');
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    if (password.length < 8) { setError('Use at least 8 characters for the password.'); return; }
+    if (password !== again) { setError('The passwords do not match.'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      const u = await api<User>('/api/auth/lock', 'POST', { email: email.trim(), password });
+      onLocked(u);
+    } catch (err) {
+      setError(messageOf(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="Add password lock" onClose={onClose}>
+      <form className="dlg" onSubmit={submit}>
+        <h2>Add password lock</h2>
+        <p className="muted">Protect this profile with a password. All your existing chats, memory, files and settings stay intact.</p>
+        {user?.email_set === false && (
+          <label className="field">Email<input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
+        )}
+        <SecretField label="Password" autoComplete="new-password" autoFocus value={password} onValue={setPassword} />
+        <SecretField label="Repeat the password" autoComplete="new-password" value={again} onValue={setAgain} />
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="dlg-foot">
+          <button className="btn" type="button" onClick={onClose}>Cancel</button>
+          <button className="btn primary" type="submit" disabled={busy}>Enable lock</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

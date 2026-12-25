@@ -7191,3 +7191,227 @@ async fn studio_carousels_and_brand_kits_are_scoped_per_user() {
         404
     );
 }
+
+#[tokio::test]
+async fn optional_auth_works_on_localhost_isolates_email_profiles_and_guards_remote() {
+    let (_f, model_url, _so) = fake().await;
+    let cfg = Config {
+        port: 0,
+        data: temp().join("eomara-opt-auth"),
+        ollama: model_url,
+        model: "test:1b".into(),
+        hosts: vec!["remote.example.test".into()],
+        web: None,
+        setup_token: None,
+        engine: None,
+        whisper: PathBuf::new(),
+        speech: PathBuf::new(),
+        engine_port: 1,
+        images_url: None,
+        lan: None,
+        tunnel: None,
+        buffer: None,
+        github: None,
+        gh: PathBuf::from("/nowhere/gh"),
+        repos: PathBuf::new(),
+        smtp: None,
+        mail_from: "Eomara AI <app@example.test>".into(),
+        mailbox: None,
+        otlp: None,
+    };
+    let app = App::in_memory(cfg).unwrap();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", l.local_addr().unwrap());
+    let r = server::router(app.clone());
+    tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
+    let c = client();
+
+    // 1. Fresh DB works immediately on localhost without signup or login!
+    let me: Value = c
+        .get(format!("{base}/api/auth/me"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(me["auth_mode"], "local_anon");
+    assert_eq!(me["email_set"], false);
+    assert_eq!(me["has_password"], false);
+    assert_eq!(me["is_admin"], true);
+
+    // 2. Remote request (non-local Host or X-Forwarded-For) MUST still get 401 even when localhost is unlocked!
+    let remote = c
+        .get(format!("{base}/api/auth/me"))
+        .header("host", "remote.example.test")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(remote.status().as_u16(), 401);
+    let proxied = c
+        .get(format!("{base}/api/auth/me"))
+        .header("x-forwarded-for", "203.0.113.5")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(proxied.status().as_u16(), 401);
+
+    // 3. Create a chat and memory anonymously, then claim an email in-place -> zero data lost!
+    let conv: Value = c
+        .post(format!("{base}/api/conversations"))
+        .json(&json!({ "title": "Before Email" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let conv_id = conv["conversation"]["id"].as_str().unwrap().to_string();
+
+    let claimed: Value = c
+        .put(format!("{base}/api/profile/email"))
+        .json(&json!({ "email": "alice@example.test" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(claimed["email"], "alice@example.test");
+    assert_eq!(claimed["auth_mode"], "email_local");
+    assert_eq!(claimed["email_set"], true);
+
+    let convs: Value = c
+        .get(format!("{base}/api/conversations"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(convs["conversations"].as_array().unwrap().len(), 1);
+
+    // 4. Create a second email profile and switch to it -> full per-email data isolation!
+    let work: Value = c
+        .post(format!("{base}/api/profiles"))
+        .json(&json!({ "email": "work@example.test" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let work_id = work["profile"]["id"].as_str().unwrap().to_string();
+
+    let sw = c
+        .post(format!("{base}/api/profiles/{work_id}/switch"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sw.status().as_u16(), 200);
+    let work_convs: Value = c
+        .get(format!("{base}/api/conversations"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(work_convs["conversations"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        c.get(format!("{base}/api/conversations/{conv_id}"))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16(),
+        404
+    );
+
+    // 5. CLI bearer token with X-Eomara-Email targets Alice's profile directly!
+    let alice_via_cli: Value = c
+        .get(format!("{base}/api/conversations"))
+        .bearer_auth(&app.cli_token)
+        .header("x-eomara-email", "alice@example.test")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(alice_via_cli["conversations"].as_array().unwrap().len(), 1);
+
+    // 6. Pairing code lets a remote client sign in once and is then invalidated
+    let pair: Value = c
+        .post(format!("{base}/api/auth/pair"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let code = pair["code"].as_str().unwrap().to_string();
+    let phone = client();
+    let redeemed = phone
+        .post(format!("{base}/api/auth/pair/redeem"))
+        .header("host", "remote.example.test")
+        .json(&json!({ "code": code }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(redeemed.status().as_u16(), 200);
+    // Phone now reaches /api/auth/me over remote host via its session cookie
+    let phone_me = phone
+        .get(format!("{base}/api/auth/me"))
+        .header("host", "remote.example.test")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(phone_me.status().as_u16(), 200);
+    // Reusing the same code fails
+    let reuse = client()
+        .post(format!("{base}/api/auth/pair/redeem"))
+        .header("host", "remote.example.test")
+        .json(&json!({ "code": code }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(reuse.status().as_u16(), 401);
+
+    // 7. Optional lock enables password protection on localhost, and unlock removes it
+    let locked = c
+        .post(format!("{base}/api/auth/lock"))
+        .json(&json!({ "password": "strong-password-1" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(locked.status().as_u16(), 200);
+    // Fresh unauthenticated localhost client is now rejected with 401
+    assert_eq!(
+        client()
+            .get(format!("{base}/api/auth/me"))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16(),
+        401
+    );
+    // Authenticated client can unlock back to passwordless localhost
+    let unlocked = c
+        .post(format!("{base}/api/auth/unlock"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unlocked.status().as_u16(), 200);
+    assert_eq!(
+        client()
+            .get(format!("{base}/api/auth/me"))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16(),
+        200
+    );
+}

@@ -1,15 +1,16 @@
 //! Accounts on this machine: Argon2id passwords, sessions in a strict cookie, and authenticator codes as a second step.
 use crate::{
     app::S,
-    db::{after, new_id, now},
-    err::{ApiError, R, bad},
+    db::{Db, after, new_id, now},
+    err::{ApiError, R, bad, gone},
+    host::Here,
     http::Body,
     keys::{random, same, sha, token},
 };
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
 use axum::{
     Json,
-    extract::{FromRequestParts, Path, State},
+    extract::{ConnectInfo, FromRequestParts, Path, State},
     http::{HeaderMap, StatusCode, header, request::Parts},
     response::{AppendHeaders, IntoResponse, Response},
 };
@@ -45,16 +46,91 @@ fn verify(p: &str, hash: &str) -> bool {
 /// Checked when the address is unknown, so that the time of the answer does not tell which addresses exist.
 static DECOY: LazyLock<String> = LazyLock::new(|| hash_password("decoy").unwrap_or_default());
 
+const ACTIVE_USER_KEY: &str = "active_local_user_id";
+const USER_COLS: &str =
+    "id,email,is_admin AS \"is_admin!b\",auth_mode,email_set AS \"email_set!b\",created_at";
+const USER_JOIN_COLS: &str = "u.id,u.email,u.is_admin AS \"is_admin!b\",u.auth_mode,u.email_set AS \"email_set!b\",u.created_at";
+
+pub fn ensure_local_profile(db: &Db) -> R<()> {
+    if db.int("SELECT COUNT(*) FROM users", [])? > 0 {
+        return Ok(());
+    }
+    let id = new_id();
+    let ts = now();
+    db.tx(|t| {
+        t.execute(
+            "INSERT INTO users(id,email,password_hash,is_admin,auth_mode,email_set,created_at) VALUES(?1,'local@localhost','',1,'local_anon',0,?2)",
+            (&id, &ts),
+        )?;
+        t.execute(
+            "INSERT OR REPLACE INTO machine_state(key,value,updated_at) VALUES(?1,?2,?3)",
+            (ACTIVE_USER_KEY, &id, &ts),
+        )?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn set_active_local_user(db: &Db, id: &str) -> R<()> {
+    db.exec(
+        "INSERT OR REPLACE INTO machine_state(key,value,updated_at) VALUES(?1,?2,?3)",
+        (ACTIVE_USER_KEY, id, now()),
+    )?;
+    Ok(())
+}
+
+fn active_local_user(db: &Db) -> R<Option<Value>> {
+    if let Some(id) = db.text(
+        "SELECT value FROM machine_state WHERE key=?1",
+        [ACTIVE_USER_KEY],
+    )? && let Some(u) = db.row(&format!("SELECT {USER_COLS} FROM users WHERE id=?1"), [&id])?
+    {
+        return Ok(Some(u));
+    }
+    if let Some(u) = db.row(
+        &format!("SELECT {USER_COLS} FROM users WHERE is_admin=1 ORDER BY created_at LIMIT 1"),
+        [],
+    )? {
+        return Ok(Some(u));
+    }
+    db.row(
+        &format!("SELECT {USER_COLS} FROM users ORDER BY created_at LIMIT 1"),
+        [],
+    )
+}
+
+fn valid_email(raw: &str) -> R<String> {
+    let email = raw.trim().to_lowercase();
+    if email.len() > 254
+        || !email.split_once('@').is_some_and(|(a, d)| {
+            !a.is_empty() && d.len() > 2 && d.contains('.') && !email.contains(char::is_whitespace)
+        })
+    {
+        return Err(bad("Enter a valid email address."));
+    }
+    Ok(email)
+}
+
 pub struct User {
     pub id: String,
     pub email: String,
     pub is_admin: bool,
+    pub auth_mode: String,
+    pub email_set: bool,
     pub created_at: String,
     session: Option<String>,
 }
 impl User {
     pub fn json(&self) -> Value {
-        json!({ "id": self.id, "email": self.email, "is_admin": self.is_admin, "created_at": self.created_at })
+        json!({
+            "id": self.id,
+            "email": self.email,
+            "is_admin": self.is_admin,
+            "auth_mode": self.auth_mode,
+            "email_set": self.email_set,
+            "has_password": self.auth_mode == "protected",
+            "created_at": self.created_at,
+        })
     }
     /// What the page knows about the person. The owner at another address also learns where the rest of the app works.
     /// This is only a hint for the page. `host::Here` decides.
@@ -85,7 +161,7 @@ impl FromRequestParts<S> for User {
     type Rejection = ApiError;
     async fn from_request_parts(parts: &mut Parts, app: &S) -> R<Self> {
         let out = || ApiError::new(401, "Sign in first.");
-        // The command line proves with a file that only the owner of this machine can read that it may act for the first account.
+        // The command line proves with a file that only the owner of this machine can read that it may act for a local profile.
         if let Some(t) = parts
             .headers
             .get(header::AUTHORIZATION)
@@ -95,14 +171,53 @@ impl FromRequestParts<S> for User {
             if !same(t, &app.cli_token) {
                 return Err(out());
             }
-            let u = app.db.row("SELECT id,email,is_admin AS \"is_admin!b\",created_at FROM users WHERE is_admin=1 ORDER BY created_at LIMIT 1", [])?.ok_or_else(|| bad("Open the app in the browser and create the first account."))?;
+            if let Some(email) = parts
+                .headers
+                .get("x-eomara-email")
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty())
+            {
+                let u = app
+                    .db
+                    .row(
+                        &format!("SELECT {USER_COLS} FROM users WHERE email=?1"),
+                        [&email],
+                    )?
+                    .ok_or_else(|| bad(format!("No local profile found for {email}.")))?;
+                return Ok(Self::of(&u, None));
+            }
+            let u =
+                active_local_user(&app.db)?.ok_or_else(|| bad("No local profile exists yet."))?;
             return Ok(Self::of(&u, None));
         }
-        let hash = sha(cookie(&parts.headers).ok_or_else(out)?);
-        let u = app.db.row("SELECT u.id,u.email,u.is_admin AS \"is_admin!b\",u.created_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?1 AND s.expires_at>?2", (&hash, now()))?.ok_or_else(out)?;
-        // Not at every request, so that reading a page does not write each time.
-        app.db.exec("UPDATE sessions SET seen_at=?2 WHERE token_hash=?1 AND (seen_at IS NULL OR seen_at<?3)", (&hash, now(), after(-300)))?;
-        Ok(Self::of(&u, Some(hash)))
+        if let Some(raw_cookie) = cookie(&parts.headers) {
+            let hash = sha(raw_cookie);
+            if let Some(u) = app.db.row(
+                &format!("SELECT {USER_JOIN_COLS} FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?1 AND s.expires_at>?2"),
+                (&hash, now()),
+            )? {
+                // Not at every request, so that reading a page does not write each time.
+                app.db.exec(
+                    "UPDATE sessions SET seen_at=?2 WHERE token_hash=?1 AND (seen_at IS NULL OR seen_at<?3)",
+                    (&hash, now(), after(-300)),
+                )?;
+                return Ok(Self::of(&u, Some(hash)));
+            }
+        }
+        // Passwordless auto-access is strictly restricted to loopback requests on this machine.
+        let local_req = parts
+            .extensions
+            .get::<ConnectInfo<crate::lan::Peer>>()
+            .is_none()
+            && crate::server::from_here(&parts.headers);
+        if local_req
+            && let Some(u) = active_local_user(&app.db)?
+            && u["auth_mode"] != "protected"
+        {
+            return Ok(Self::of(&u, None));
+        }
+        Err(out())
     }
 }
 impl User {
@@ -111,12 +226,17 @@ impl User {
             id: crate::llm::s(&u["id"]),
             email: crate::llm::s(&u["email"]),
             is_admin: u["is_admin"] == true,
+            auth_mode: u["auth_mode"].as_str().unwrap_or("protected").to_string(),
+            email_set: u["email_set"] != false,
             created_at: crate::llm::s(&u["created_at"]),
             session,
         }
     }
-    /// Sensitive changes need the password within the last ten minutes.
+    /// Sensitive changes need the password within the last ten minutes when a password lock is enabled.
     pub fn recent(&self, app: &S) -> R<()> {
+        if self.auth_mode != "protected" {
+            return Ok(());
+        }
         let Some(h) = &self.session else {
             return Ok(());
         };
@@ -254,10 +374,7 @@ fn session(app: &S, user: &str, h: &HeaderMap) -> R<String> {
 pub fn signed_in(app: &S, id: &str, how: &str, h: &HeaderMap) -> R<Response> {
     let u = app
         .db
-        .row(
-            "SELECT id,email,is_admin AS \"is_admin!b\",created_at FROM users WHERE id=?1",
-            [id],
-        )?
+        .row(&format!("SELECT {USER_COLS} FROM users WHERE id=?1"), [id])?
         .ok_or_else(|| ApiError::new(401, "Sign in first."))?;
     app.audit(id, how, None, None, None);
     Ok((
@@ -319,21 +436,298 @@ pub async fn register(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response
         ));
     }
     let hash = slow(move || hash_password(&password)).await??;
-    let id = new_id();
-    let made = app.db.tx(|t| {
-        if t.query_row("SELECT COUNT(*) FROM users WHERE email=?1", [&email], |r| r.get::<_, i64>(0))? > 0 { return Ok(false); }
-        t.execute("INSERT INTO users(id,email,password_hash,is_admin,created_at) VALUES(?1,?2,?3,(SELECT COUNT(*)=0 FROM users),?4)", (&id, &email, &hash, now()))?;
-        Ok(true)
+    let fresh_id = new_id();
+    let ts = now();
+    let id = app.db.tx(|t| {
+        if t.query_row("SELECT COUNT(*) FROM users WHERE email=?1", [&email], |r| r.get::<_, i64>(0))? > 0 {
+            return Ok(None);
+        }
+        // If only the initial anonymous local profile exists, upgrade it in-place so zero data is lost.
+        let non_anon: i64 = t.query_row(
+            "SELECT COUNT(*) FROM users WHERE auth_mode<>'local_anon'",
+            [],
+            |r| r.get(0),
+        )?;
+        let anon_id: Option<String> = if non_anon == 0 {
+            t.query_row(
+                "SELECT id FROM users WHERE auth_mode='local_anon' ORDER BY created_at LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .ok()
+        } else {
+            None
+        };
+        if let Some(existing) = anon_id {
+            t.execute(
+                "UPDATE users SET email=?2, password_hash=?3, is_admin=1, auth_mode='protected', email_set=1 WHERE id=?1",
+                (&existing, &email, &hash),
+            )?;
+            t.execute(
+                "INSERT OR REPLACE INTO machine_state(key,value,updated_at) VALUES(?1,?2,?3)",
+                (ACTIVE_USER_KEY, &existing, &ts),
+            )?;
+            Ok(Some(existing))
+        } else {
+            t.execute(
+                "INSERT INTO users(id,email,password_hash,is_admin,auth_mode,email_set,created_at) VALUES(?1,?2,?3,(SELECT COUNT(*)=0 FROM users),'protected',1,?4)",
+                (&fresh_id, &email, &hash, &ts),
+            )?;
+            Ok(Some(fresh_id.clone()))
+        }
     })?;
-    if !made {
+    let Some(id) = id else {
         return Err(ApiError::new(
             409,
             "There is already an account with this address.",
         ));
-    }
+    };
     let mut r = signed_in(&app, &id, "auth.register", &h)?;
     *r.status_mut() = StatusCode::CREATED;
     Ok(r)
+}
+
+pub async fn status(
+    State(app): State<S>,
+    h: HeaderMap,
+    ext: axum::http::Extensions,
+) -> R<Json<Value>> {
+    let is_local =
+        ext.get::<ConnectInfo<crate::lan::Peer>>().is_none() && crate::server::from_here(&h);
+    let active = active_local_user(&app.db)?;
+    let local_open = is_local
+        && active
+            .as_ref()
+            .is_some_and(|u| u["auth_mode"] != "protected");
+    let has_protected = app
+        .db
+        .int("SELECT COUNT(*) FROM users WHERE auth_mode='protected'", [])?
+        > 0;
+    let remote_access = app.cfg.lan.is_some() || app.cfg.tunnel.is_some();
+    Ok(Json(json!({
+        "is_local": is_local,
+        "local_open": local_open,
+        "has_protected": has_protected,
+        "remote_access": remote_access,
+    })))
+}
+
+pub async fn profile_set_email(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
+    let email = valid_email(&b.str("email"))?;
+    let conflict = app.db.int(
+        "SELECT COUNT(*) FROM users WHERE email=?1 AND id<>?2",
+        (&email, &u.id),
+    )? > 0;
+    if conflict {
+        return Err(
+            ApiError::new(409, "There is already a profile with this email address.")
+                .code("email_exists"),
+        );
+    }
+    app.db.exec(
+        "UPDATE users SET email=?2, email_set=1, auth_mode=CASE WHEN auth_mode='local_anon' THEN 'email_local' ELSE auth_mode END WHERE id=?1",
+        (&u.id, &email),
+    )?;
+    app.audit(&u.id, "profile.set_email", None, None, Some(&email));
+    let updated = app
+        .db
+        .row(
+            &format!("SELECT {USER_COLS} FROM users WHERE id=?1"),
+            [&u.id],
+        )?
+        .ok_or_else(|| gone("profile"))?;
+    Ok(Json(User::of(&updated, None).json()))
+}
+
+pub async fn profiles_list(State(app): State<S>, Here(_): Here) -> R<Json<Value>> {
+    let active_id = active_local_user(&app.db)?
+        .map(|u| crate::llm::s(&u["id"]))
+        .unwrap_or_default();
+    let mut rows = app.db.rows(
+        &format!("SELECT {USER_COLS} FROM users ORDER BY created_at ASC"),
+        [],
+    )?;
+    for r in &mut rows {
+        r["active"] = json!(r["id"] == active_id);
+        r["has_password"] = json!(r["auth_mode"] == "protected");
+    }
+    Ok(Json(json!({ "profiles": rows })))
+}
+
+pub async fn profile_create(State(app): State<S>, Here(_): Here, b: Body) -> R<Response> {
+    let email = valid_email(&b.str("email"))?;
+    let is_admin = b.0["is_admin"].as_bool().unwrap_or(true);
+    let id = new_id();
+    let ts = now();
+    let created = app.db.tx(|t| {
+        if t.query_row("SELECT COUNT(*) FROM users WHERE email=?1", [&email], |r| r.get::<_, i64>(0))? > 0 {
+            return Ok(false);
+        }
+        t.execute(
+            "INSERT INTO users(id,email,password_hash,is_admin,auth_mode,email_set,created_at) VALUES(?1,?2,'',?3,'email_local',1,?4)",
+            (&id, &email, is_admin, &ts),
+        )?;
+        Ok(true)
+    })?;
+    if !created {
+        return Err(ApiError::new(
+            409,
+            "There is already a profile with this email address.",
+        ));
+    }
+    let row = app
+        .db
+        .row(&format!("SELECT {USER_COLS} FROM users WHERE id=?1"), [&id])?
+        .ok_or_else(|| gone("profile"))?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "profile": User::of(&row, None).json() })),
+    )
+        .into_response())
+}
+
+pub async fn profile_switch(
+    State(app): State<S>,
+    Here(_): Here,
+    Path(id): Path<String>,
+) -> R<Response> {
+    let row = app
+        .db
+        .row(&format!("SELECT {USER_COLS} FROM users WHERE id=?1"), [&id])?
+        .ok_or_else(|| gone("profile"))?;
+    if row["auth_mode"] == "protected" {
+        return Err(
+            ApiError::new(403, "This profile is locked. Sign in with its password.")
+                .code("password_required"),
+        );
+    }
+    set_active_local_user(&app.db, &id)?;
+    Ok((
+        AppendHeaders([
+            (header::SET_COOKIE, ended(COOKIE)),
+            (header::SET_COOKIE, ended(OLD_COOKIE)),
+        ]),
+        Json(User::of(&row, None).json()),
+    )
+        .into_response())
+}
+
+pub async fn lock(State(app): State<S>, Here(u): Here, h: HeaderMap, b: Body) -> R<Response> {
+    let password = b.str("password");
+    check_new(&password)?;
+    let email = if b.has("email") && !b.str("email").trim().is_empty() {
+        let e = valid_email(&b.str("email"))?;
+        if app.db.int(
+            "SELECT COUNT(*) FROM users WHERE email=?1 AND id<>?2",
+            (&e, &u.id),
+        )? > 0
+        {
+            return Err(ApiError::new(
+                409,
+                "There is already a profile with this email address.",
+            ));
+        }
+        Some(e)
+    } else if !u.email_set {
+        return Err(bad(
+            "Enter your email address before adding a password lock.",
+        ));
+    } else {
+        None
+    };
+    let hash = slow(move || hash_password(&password)).await??;
+    app.db.exec(
+        "UPDATE users SET email=COALESCE(?2,email), password_hash=?3, auth_mode='protected', email_set=1 WHERE id=?1",
+        (&u.id, email, &hash),
+    )?;
+    set_active_local_user(&app.db, &u.id)?;
+    signed_in(&app, &u.id, "auth.lock", &h)
+}
+
+pub async fn unlock(State(app): State<S>, Here(u): Here) -> R<Response> {
+    u.recent(&app)?;
+    app.db.tx(|t| {
+        t.execute(
+            "UPDATE users SET password_hash='', auth_mode='email_local' WHERE id=?1",
+            [&u.id],
+        )?;
+        t.execute("DELETE FROM sessions WHERE user_id=?1", [&u.id])?;
+        Ok(())
+    })?;
+    set_active_local_user(&app.db, &u.id)?;
+    app.audit(&u.id, "auth.unlock", None, None, None);
+    let row = app
+        .db
+        .row(
+            &format!("SELECT {USER_COLS} FROM users WHERE id=?1"),
+            [&u.id],
+        )?
+        .ok_or_else(|| gone("profile"))?;
+    Ok((
+        AppendHeaders([
+            (header::SET_COOKIE, ended(COOKIE)),
+            (header::SET_COOKIE, ended(OLD_COOKIE)),
+        ]),
+        Json(User::of(&row, None).json()),
+    )
+        .into_response())
+}
+
+const PAIR_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+pub async fn pair_create(State(app): State<S>, Here(u): Here) -> R<Json<Value>> {
+    let raw = random::<8>();
+    let code: String = raw
+        .iter()
+        .map(|b| PAIR_ALPHABET[(*b as usize) % PAIR_ALPHABET.len()] as char)
+        .collect();
+    let pretty = format!("{}-{}", &code[..4], &code[4..]);
+    let ts = now();
+    app.db
+        .exec("DELETE FROM pairing_codes WHERE expires_at<=?1", [&ts])?;
+    app.db.exec(
+        "INSERT INTO pairing_codes(code_hash,user_id,created_at,expires_at) VALUES(?1,?2,?3,?4)",
+        (sha(&code), &u.id, &ts, after(300)),
+    )?;
+    app.audit(&u.id, "auth.pair_created", None, None, None);
+    Ok(Json(json!({ "code": pretty, "expires_in": 300 })))
+}
+
+pub async fn pair_redeem(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {
+    app.limits.check("pair")?;
+    let code: String = b
+        .str("code")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_uppercase();
+    if code.len() != 8 {
+        app.limits.failed("pair");
+        return Err(ApiError::new(401, "That pairing code is not valid."));
+    }
+    let hash = sha(&code);
+    let user_id = app.db.tx(|t| {
+        let uid: Option<String> = t
+            .query_row(
+                "SELECT user_id FROM pairing_codes WHERE code_hash=?1 AND expires_at>?2",
+                (&hash, now()),
+                |r| r.get(0),
+            )
+            .ok();
+        if uid.is_some() {
+            t.execute("DELETE FROM pairing_codes WHERE code_hash=?1", [&hash])?;
+        }
+        Ok(uid)
+    })?;
+    let Some(user_id) = user_id else {
+        app.limits.failed("pair");
+        return Err(ApiError::new(
+            401,
+            "That pairing code is expired or invalid.",
+        ));
+    };
+    app.limits.good("pair");
+    signed_in(&app, &user_id, "auth.pair_redeemed", &h)
 }
 
 pub async fn login(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {
@@ -341,7 +735,7 @@ pub async fn login(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {
     let password = b.str("password");
     app.limits.check(&email)?;
     let row = app.db.row(
-        "SELECT id,password_hash,totp_on AS \"totp_on!b\" FROM users WHERE email=?1",
+        "SELECT id,password_hash,totp_on AS \"totp_on!b\" FROM users WHERE email=?1 AND auth_mode='protected'",
         [&email],
     )?;
     let hash = row

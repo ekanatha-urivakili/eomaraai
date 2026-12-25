@@ -13,13 +13,14 @@ const explain = (err: unknown) => {
   return err instanceof ApiError && err.status === 401 && !err.code ? 'That email and password do not match.' : messageOf(err);
 };
 
-type Pane = 'reset' | 'signin' | 'step' | 'signup' | 'forgot';
+type Pane = 'reset' | 'signin' | 'step' | 'signup' | 'forgot' | 'pair';
 const TITLES: Record<Pane, [string, string]> = {
   signin: ['Welcome back', 'Sign in to continue.'],
   step: ['Two-step verification', 'Confirm that it is you.'],
   signup: ['Create your account', 'Chats are stored on the Mac that runs this app.'],
   reset: ['Choose a new password', 'You sign in with it afterwards.'],
   forgot: ['Reset your password', 'This is done on the Mac that runs the app.'],
+  pair: ['Pair with your computer', 'Enter the 8-character code shown under Security on your Mac.'],
 };
 
 export function Auth() {
@@ -55,11 +56,13 @@ export function Auth() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const address = email.trim().toLowerCase();
-    if (pane !== 'step' && pane !== 'reset' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) { fail('Enter a valid email address.'); return; }
+    if (pane !== 'step' && pane !== 'reset' && pane !== 'pair' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) { fail('Enter a valid email address.'); return; }
     if ((pane === 'signup' || pane === 'reset') && password.length < 8) { fail('Use at least 8 characters for the password.'); return; }
     if ((pane === 'signup' || pane === 'reset') && password !== again) { fail('The passwords do not match.'); return; }
     void run(async () => {
-      if (pane === 'signin') {
+      if (pane === 'pair') {
+        await enter(await api<User>('/api/auth/pair/redeem', 'POST', { code: code.trim() }));
+      } else if (pane === 'signin') {
         const answer = await api<User & { mfa?: SecondStep }>('/api/auth/login', 'POST', { email: address, password });
         if (!answer.mfa) { await enter(answer); return; }
         setStep(answer.mfa);
@@ -109,13 +112,14 @@ export function Auth() {
             {needsToken && field('Setup token', token, setToken, { autoComplete: 'off', autoCapitalize: 'none', spellCheck: false })}
           </>}
           {pane === 'step' && byCode && field(step.totp ? '6-digit or recovery code' : 'Recovery code', code, setCode, { autoComplete: 'one-time-code', autoCapitalize: 'none', spellCheck: false, autoFocus: true })}
+          {pane === 'pair' && field('Pairing code (e.g. ABCD-1234)', code, setCode, { autoComplete: 'one-time-code', autoCapitalize: 'characters', spellCheck: false, autoFocus: true })}
           {pane === 'step' && step?.passkey && !byPasskey && <p className="muted small">Your passkey belongs to another address of this app.</p>}
           <p className={note.bad ? 'error' : 'muted'} role="alert">{note.text}</p>
-          {(pane !== 'forgot' || canMail) && (pane !== 'step' || byCode) && <button className="btn primary wide" type="submit" disabled={busy}>{{ signin: 'Sign in', step: 'Verify', signup: 'Create account', reset: 'Save the password', forgot: 'Send the link' }[pane]}</button>}
+          {(pane !== 'forgot' || canMail) && (pane !== 'step' || byCode) && <button className="btn primary wide" type="submit" disabled={busy}>{{ signin: 'Sign in', step: 'Verify', signup: 'Create account', reset: 'Save the password', forgot: 'Send the link', pair: 'Connect device' }[pane]}</button>}
         </form>
         {byPasskey && <button className="btn wide" type="button" disabled={busy} onClick={passkey}><Icon name="finger" />{isPhone() ? 'Use Face ID or a passkey' : 'Use Touch ID or a passkey'}</button>}
         <div className="auth-links">
-          {pane === 'signin' ? <><button type="button" onClick={() => go('signup')}>Create an account</button><button type="button" onClick={() => { go('forgot'); api<{ mail: boolean; mailbox?: string | null }>('/api/auth/forgot-password').then((r) => { setCanMail(r.mail); setMailbox(r.mailbox ?? null); }, () => {}); }}>Forgot password?</button></>
+          {pane === 'signin' ? <><button type="button" onClick={() => go('signup')}>Create an account</button><button type="button" onClick={() => go('pair')}>Use pairing code</button><button type="button" onClick={() => { go('forgot'); api<{ mail: boolean; mailbox?: string | null }>('/api/auth/forgot-password').then((r) => { setCanMail(r.mail); setMailbox(r.mailbox ?? null); }, () => {}); }}>Forgot password?</button></>
             : <button type="button" onClick={() => { setStep(null); go('signin'); }}>Back to sign in</button>}
         </div>
       </div>

@@ -235,6 +235,8 @@ impl App {
         db.exec("UPDATE runs SET state='halted', halt_reason='The engine was restarted.', pending=NULL WHERE state NOT IN ('done','halted')", [])?;
         db.exec("UPDATE reviews SET status='failed', error='The engine was restarted.', finished_at=?1 WHERE status='running'", [now()])?;
         db.exec("DELETE FROM sessions WHERE expires_at < ?1", [now()])?;
+        db.exec("DELETE FROM pairing_codes WHERE expires_at < ?1", [now()])?;
+        crate::auth::ensure_local_profile(&db)?;
         db.exec(
             "DELETE FROM idempotency WHERE created_at < ?1",
             [crate::db::after(-86400)],
