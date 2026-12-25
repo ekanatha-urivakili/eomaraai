@@ -72,7 +72,7 @@ pub(crate) async fn remove(app: &S, repo: &Path, tree: &Path, branch: &str) -> R
 /// stays, because this work is in no other place. Returns how many stay.
 pub(crate) async fn remove_all(app: &S, user: &str, folder: Option<&str>) -> R<usize> {
     let l = app.db.rows(
-        "SELECT worktree,MAX(folder) AS folder,MAX(branch) AS branch,MAX(base) AS base,MAX(brought_at) AS brought_at,SUM(state NOT IN ('done','halted')) AS open FROM runs WHERE user_id=?1 AND worktree IS NOT NULL AND (?2 IS NULL OR folder=?2) GROUP BY worktree",
+        "SELECT worktree,MAX(folder) AS folder,MAX(branch) AS branch,MAX(base) AS base,MAX(brought_at) AS brought_at,SUM(state NOT IN ('done','halted')) AS open FROM runs WHERE user_id=?1 AND worktree IS NOT NULL AND card_id IS NULL AND (?2 IS NULL OR folder=?2) GROUP BY worktree",
         (user, folder),
     )?;
     let mut kept = 0;
@@ -135,7 +135,10 @@ pub fn left_over(data: &Path) -> Vec<Left> {
         let known = used
             .iter()
             .any(|u| Path::new(u).file_name().is_some_and(|n| n == e.file_name()));
-        if known || age.as_secs() < 3600 || !(m.is_dir() || name.ends_with(".patch")) {
+        if known
+            || age.as_secs() < 3600
+            || !(m.is_dir() || name.ends_with(".patch") || name.ends_with(".index"))
+        {
             continue;
         }
         out.push(Left {
@@ -197,6 +200,7 @@ fn at(app: &S, user: &str, folder: &str, run: &str) -> R<(Folder, Value)> {
     if run.is_empty() {
         return Ok((tools::folder(app, user, folder)?, Value::Null));
     }
+    crate::agents::not_of_a_team(app, run)?;
     let r = app
         .db
         .row(
@@ -422,6 +426,7 @@ pub async fn bring(State(app): State<S>, u: User, Part(id): Part<String>) -> R<J
 }
 pub async fn discard(State(app): State<S>, u: User, Part(id): Part<String>) -> R<Json<Value>> {
     let r = crate::agents::view(&app, &u.id, &id)?;
+    crate::agents::not_of_a_team(&app, &id)?;
     let Some(tree) = r["worktree"].as_str() else {
         return Err(bad("This task has no copy of its own."));
     };

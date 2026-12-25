@@ -188,6 +188,9 @@ bash scripts/engines.sh voice  # voice dictation only
 | Planned tasks | Automated, browser. The clock was tested with set times, not by waiting for a day |
 | Ollama models: download, stop, delete, suggestions for the memory of this computer, one model each for coding, reviews, thinking and design | Automated, browser, with a stand-in for Ollama. No large model was downloaded |
 | Agents that ask other agents, which only read | Automated |
+| Tasks of agents with a local model take turns, and say so. Chats and cloud models go on beside them | Automated |
+| A team of agents on a list of tasks, with `eomara team`: each task in a copy, put together by git, taken by you as one result | Automated, and with `qwen3.5:4b` |
+| Tokens of agents under Usage. Copies of a project go with the account | Automated |
 | Symbols (Rust, TypeScript, JavaScript, Python, Go): outline, definitions and uses, warning after an edit that breaks the syntax, context for reviews | Automated |
 | Commands of agents: approval each time, macOS sandbox, no network by default | Automated |
 | Code review: findings on real lines only, apply, SARIF, command line | Automated, browser, real model |

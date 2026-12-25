@@ -2357,6 +2357,16 @@ flowchart LR
 - Retain additive migrations. Verify the supported rollback binary against a migrated copy before release. A feature toggle is the first rollback path.
 - Switching teams off leaves boards and copies in place, and the results can still be taken with git.
 
+### What was built differently
+
+| Planned | Built | Why |
+|---|---|---|
+| Tables for attempts, operations and request keys | None of them. `runs.card_id` names the task of each try, and the state of a task says what was cut off | Every step of the coordinator can be done again: a copy that is half made is made again, and a join begins by putting the team copy back. The journal would hold the same facts twice |
+| The next version of a board by `since=REV` | By `since=MARK`, a digest of the whole board | Steps of agents change the board without a new revision, so none can be missed. `rev` still guards changes of the plan |
+| `EOMARA_TEAMS=1` until phase 3 | No switch | All phases come out in one release |
+| Going on through `parent` | The same copy, with a list of what was changed and the last answer | The parent chain repeats the first task with each round, and small models lose their way in it |
+| A copy of the team until the result is taken | It goes when the round has ended | Git keeps the state under `refs/eomara/`, so the result can be taken without it |
+
 ## 14. Risks and open questions
 
 | Risk | How likely | What limits it |

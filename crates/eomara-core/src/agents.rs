@@ -36,13 +36,16 @@ struct Waiting {
 }
 struct Ctl {
     user: String,
+    /// It is a task of a team, which counts its places itself.
+    card: bool,
     cancel: CancellationToken,
     waiting: Mutex<Option<Waiting>>,
 }
 impl Ctl {
-    fn new(user: &str, cancel: &CancellationToken) -> std::sync::Arc<Self> {
+    fn new(user: &str, card: bool, cancel: &CancellationToken) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
             user: user.into(),
+            card,
             cancel: cancel.clone(),
             waiting: Mutex::new(None),
         })
@@ -57,7 +60,7 @@ impl Runs {
         self.0
             .lock()
             .unwrap()
-            .insert(id.into(), Ctl::new(user, &cancel));
+            .insert(id.into(), Ctl::new(user, false, &cancel));
         cancel
     }
     pub fn end(&self, id: &str) {
@@ -96,16 +99,16 @@ impl Runs {
     }
     /// Counts the runs of a person and takes a place in one step, so that two starts at the same moment cannot both get
     /// the last one. The place is free again when the start fails.
-    fn take(&self, id: &str, user: &str) -> R<Place<'_>> {
+    fn take(&self, id: &str, user: &str, card: bool) -> R<Place<'_>> {
         let mut all = self.0.lock().unwrap();
-        if all.values().filter(|c| c.user == user).count() >= MOST {
+        if !card && all.values().filter(|c| c.user == user && !c.card).count() >= MOST {
             return Err(ApiError::new(
                 429,
                 "Four runs are going on already. Wait for one to end.",
             ));
         }
         let cancel = CancellationToken::new();
-        all.insert(id.into(), Ctl::new(user, &cancel));
+        all.insert(id.into(), Ctl::new(user, card, &cancel));
         Ok(Place {
             runs: self,
             id: id.into(),
@@ -114,7 +117,7 @@ impl Runs {
         })
     }
 }
-/// How many runs one person can have at the same time.
+/// How many runs one person can have at the same time, beside those of teams.
 const MOST: usize = 4;
 /// A place that was counted, until the run has started.
 struct Place<'a> {
@@ -172,7 +175,7 @@ pub fn view(app: &S, user: &str, id: &str) -> R<Value> {
     Ok(r)
 }
 /// What a step does, in words for the person. It comes from the call itself, so a model cannot dress it up.
-fn says(tool: &str, a: &Value) -> String {
+pub(crate) fn says(tool: &str, a: &Value) -> String {
     let t = |k: &str| clip_line(a[k].as_str().unwrap_or(""));
     let at = |k: &str| match t(k) {
         p if p.is_empty() || p == "." => "the folder".into(),
@@ -227,7 +230,7 @@ pub async fn list(
 ) -> R<Json<Value>> {
     let pilot = q.get("agent").is_some_and(|a| a == crate::pilot::ID);
     let ids = app.db.rows(
-        "SELECT id FROM runs WHERE user_id=?1 AND (agent=?2)=?3 ORDER BY created_at DESC LIMIT 50",
+        "SELECT id FROM runs WHERE user_id=?1 AND (agent=?2)=?3 AND card_id IS NULL ORDER BY created_at DESC LIMIT 50",
         (&u.id, crate::pilot::ID, pilot),
     )?;
     Ok(Json(
@@ -274,8 +277,40 @@ pub(crate) fn before(app: &S, user: &str, parent: &str) -> R<(Vec<Msg>, bool, Va
     turns.reverse();
     Ok((turns, tainted, first))
 }
+/// What a team gives a run of one of its tasks. It has its own argument, so that no request can fill it in.
+pub(crate) struct Managed {
+    pub team: String,
+    pub card: String,
+    /// The copy of the project that it works in.
+    pub copy: std::path::PathBuf,
+    /// What it hears beside its task.
+    pub more: String,
+    pub tainted: bool,
+}
+/// How long a question waits: a team also works while nobody is there.
+const PATIENCE: i64 = 1800;
+const PATIENCE_OF_TEAMS: i64 = 86_400;
+/// Work of a team is changed only through the team.
+pub(crate) fn not_of_a_team(app: &S, run: &str) -> R<()> {
+    let n = app.db.int(
+        "SELECT COUNT(*) FROM runs WHERE id=?1 AND card_id IS NOT NULL",
+        [run],
+    )?;
+    if n == 0 {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        409,
+        "This task belongs to a team. Open the team to change it.",
+    )
+    .code("of_a_team"))
+}
 /// Starts a run and returns its id.
 pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
+    not_of_a_team(app, &b.str("parent"))?;
+    launch_for(app, user, b, None).await
+}
+pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Managed>) -> R<String> {
     let mut role = ROLES
         .iter()
         .find(|r| r.id == b.str("agent"))
@@ -290,7 +325,7 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
         _ => return Err(bad("The mode must be ask, edits, plan, auto or turbo.")),
     };
     let id = new_id();
-    let place = app.runs.take(&id, user)?;
+    let place = app.runs.take(&id, user, card.is_some())?;
     let chosen = b.0["model"]
         .as_str()
         .filter(|m| !m.is_empty())
@@ -305,7 +340,7 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
         )));
     }
     let parent = b.str("parent");
-    let (turns, tainted, last) = if parent.is_empty() {
+    let (turns, mut tainted, last) = if parent.is_empty() {
         (vec![], false, Value::Null)
     } else {
         before(app, user, &parent)?
@@ -376,7 +411,11 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
         .map_or(String::new(), |f| f.root.display().to_string());
     let (mut branch, mut base) = (last["branch"].as_str().map(str::to_string), None);
     if let Some(f) = &mut f {
-        if let Some(t) = last["worktree"].as_str() {
+        if let Some(c) = &card {
+            tainted |= c.tainted;
+            f.tree = Some(c.copy.clone());
+            *f = tools::again(app, user, f)?;
+        } else if let Some(t) = last["worktree"].as_str() {
             f.tree = Some(t.into());
             *f = tools::again(app, user, f)?;
             base = app
@@ -393,8 +432,8 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
         .as_ref()
         .and_then(|f| f.tree.as_ref())
         .map(|t| t.display().to_string());
-    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted,web,effort,workflow,knowledge_id) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
-        rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted, web, model.at(effort).map(Effort::name), workflow, known.as_ref().map(|k| &k.id)])?;
+    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted,web,effort,workflow,knowledge_id,card_id) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
+        rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted, web, model.at(effort).map(Effort::name), workflow, known.as_ref().map(|k| &k.id), card.as_ref().map(|c| &c.card)])?;
     app.audit(user, "agent.start", Some(&role.id), Some(&mode), None);
     let cancel = place.started();
     tokio::spawn(drive(
@@ -416,6 +455,7 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
             planned: b.0["planned"] == true,
             known,
             turn: Mutex::new(None),
+            card,
         },
         cancel,
     ));
@@ -444,6 +484,8 @@ struct Task {
     known: Option<Collection>,
     /// The turn at the local model, while the task has it.
     turn: Mutex<Option<OwnedSemaphorePermit>>,
+    /// The task of a team that this run works on.
+    card: Option<Managed>,
 }
 impl Task {
     /// Waits until no other task works with the local model. Two of them that take turns make Ollama read both prompts
@@ -564,10 +606,16 @@ pub(crate) fn spent(app: &S, id: &str, r: &Reply) {
         (id, r.input_tokens, r.output_tokens),
     );
 }
-pub(crate) struct Halt(pub String);
+/// Why a run ended without an answer: the words for the person, and a code for a team that has to go on from there.
+pub(crate) struct Halt(pub String, pub Option<&'static str>);
+impl Halt {
+    pub fn new(why: impl Into<String>) -> Self {
+        Halt(why.into(), None)
+    }
+}
 impl From<ApiError> for Halt {
     fn from(e: ApiError) -> Self {
-        Halt(e.msg)
+        Halt(e.msg, e.code)
     }
 }
 
@@ -585,7 +633,7 @@ async fn drive(app: S, task: Task, cancel: CancellationToken) {
         );
         let r = tokio::select! {
             biased;
-            _ = cancel.cancelled() => Err(Halt("Stopped.".into())),
+            _ = cancel.cancelled() => Err(Halt("Stopped.".into(), Some("stopped"))),
             r = span.inside(async { hub = Hub::open(&app, user).await; steps(&app, &task, &hub).await }) => r,
         };
         span.end(r.is_ok());
@@ -598,8 +646,8 @@ async fn drive(app: S, task: Task, cancel: CancellationToken) {
             let _ = app.db.exec("UPDATE runs SET state='done', final_answer=?2, pending=NULL, updated_at=?3 WHERE id=?1", (id, answer, now()));
             (format!("{} is done", role.name), clip(answer, 300))
         }
-        Err(Halt(why)) => {
-            let _ = app.db.exec("UPDATE runs SET state='halted', halt_reason=?2, pending=NULL, updated_at=?3 WHERE id=?1", (id, why, now()));
+        Err(Halt(why, code)) => {
+            let _ = app.db.exec("UPDATE runs SET state='halted', halt_reason=?2, halt_code=?4, pending=NULL, updated_at=?3 WHERE id=?1", (id, why, now(), code));
             (format!("{} stopped", role.name), why.clone())
         }
     };
@@ -608,7 +656,8 @@ async fn drive(app: S, task: Task, cancel: CancellationToken) {
     } else {
         "agent_done"
     };
-    if !cancel.is_cancelled() && crate::prefs::wants(&app, user, about) {
+    // A team tells about its tasks itself, once and not for each of them.
+    if !cancel.is_cancelled() && task.card.is_none() && crate::prefs::wants(&app, user, about) {
         app.notify(user, "agent", &title, &body, Some(("agent_run", id)));
     }
     app.audit(
@@ -625,6 +674,10 @@ async fn drive(app: S, task: Task, cancel: CancellationToken) {
         "agent run ended"
     );
     app.runs.end(id);
+    if let Some(c) = &task.card {
+        crate::teams::drive::wake(&app, &c.team);
+    }
+    app.teams.ring(); // a place may be free now
 }
 
 fn rules_of(f: &Folder) -> String {
@@ -747,11 +800,14 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
         files.push_str(&crate::guard::wrap_untrusted(name, text));
         files.push('\n');
     }
-    messages.push(Msg::user(if files.is_empty() {
-        goal.clone()
-    } else {
-        format!("{goal}\n\nAttached or referenced files:\n{files}")
-    }));
+    let mut first = goal.clone();
+    if let Some(c) = &task.card {
+        first.push_str(&format!("\n\n{}", c.more));
+    }
+    if !files.is_empty() {
+        first.push_str(&format!("\n\nAttached or referenced files:\n{files}"));
+    }
+    messages.push(Msg::user(first));
     let (mut seq, mut tainted, mut same): (i64, bool, HashMap<String, u32>) =
         (0, task.tainted, HashMap::new());
     let told = info.told(task.effort);
@@ -813,15 +869,18 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
         };
         spent(app, id, &reply);
         if last && !reply.calls.is_empty() {
-            return Err(Halt(format!(
-                "The agent used all of its {} steps without an answer.",
-                role.step_budget
-            )));
+            return Err(Halt(
+                format!(
+                    "The agent used all of its {} steps without an answer.",
+                    role.step_budget
+                ),
+                Some("steps"),
+            ));
         }
         if reply.calls.is_empty() {
             if reply.text.trim().is_empty() {
                 if nudged {
-                    return Err(Halt("The model gave no answer.".into()));
+                    return Err(Halt::new("The model gave no answer."));
                 }
                 nudged = true;
                 messages.push(Msg::user(
@@ -890,6 +949,7 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
             if *n >= 3 && !call.name.starts_with("git_") {
                 return Err(Halt(
                     "The agent asked for the same thing three times, so it was stopped.".into(),
+                    Some("loop"),
                 ));
             }
             let note = said.take().filter(|t| !t.is_empty());
@@ -903,10 +963,10 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
             });
         }
     }
-    Err(Halt(format!(
-        "The agent used all of its {} steps.",
-        role.step_budget
-    )))
+    Err(Halt(
+        format!("The agent used all of its {} steps.", role.step_budget),
+        Some("steps"),
+    ))
 }
 
 /// The last command that ran, when it failed: `npm test` ended with exit code 1.
@@ -1179,8 +1239,10 @@ pub(crate) struct Question<'a> {
     pub body: String,
     /// What the page shows, made by the engine.
     pub shown: Value,
+    /// The team that this is for. It has more time, and tells the person itself.
+    pub team: Option<&'a str>,
 }
-/// Shows an action and waits for the answer to exactly that one. Nothing comes back when nobody answered in 30 minutes.
+/// Shows an action and waits for the answer to exactly that one. Nothing comes back when nobody answered in 30 minutes, or a day for a team.
 pub(crate) async fn ask_person(app: &S, q: Question<'_>) -> R<Option<bool>> {
     let (tx, rx) = oneshot::channel();
     if let Some(c) = app.runs.0.lock().unwrap().get(q.run) {
@@ -1195,7 +1257,9 @@ pub(crate) async fn ask_person(app: &S, q: Question<'_>) -> R<Option<bool>> {
         "UPDATE runs SET state='awaiting_approval', pending=?2, updated_at=?3 WHERE id=?1",
         (q.run, q.shown.to_string(), now()),
     )?;
-    if app.settings(q.user)["notifications"]["agent_approvals"] != false {
+    if let Some(team) = q.team {
+        crate::teams::drive::wake(app, team);
+    } else if app.settings(q.user)["notifications"]["agent_approvals"] != false {
         app.notify(
             q.user,
             "agent",
@@ -1204,7 +1268,12 @@ pub(crate) async fn ask_person(app: &S, q: Question<'_>) -> R<Option<bool>> {
             Some(("agent_run", q.run)),
         );
     }
-    let answer = match tokio::time::timeout(Duration::from_secs(1800), rx).await {
+    let answer = match tokio::time::timeout(
+        Duration::from_secs(patience(q.team.is_some()) as u64),
+        rx,
+    )
+    .await
+    {
         Ok(Ok(y)) => Some(y),
         _ => None,
     };
@@ -1223,6 +1292,9 @@ pub(crate) async fn ask_person(app: &S, q: Question<'_>) -> R<Option<bool>> {
     Ok(answer)
 }
 
+fn patience(team: bool) -> i64 {
+    if team { PATIENCE_OF_TEAMS } else { PATIENCE }
+}
 fn blocked(server: &str) -> String {
     format!("The owner does not allow this tool of the server {server}.")
 }
@@ -1230,7 +1302,7 @@ fn blocked(server: &str) -> String {
 /// and the person can allow it again and go on from here.
 pub(crate) fn told(e: ApiError) -> Result<String, Halt> {
     if matches!(e.code, Some("expired" | "github_off")) {
-        return Err(Halt(e.msg));
+        return Err(e.into());
     }
     Ok(e.msg)
 }
@@ -1390,7 +1462,7 @@ async fn act(
     let asked = why.is_some();
     if let Some(reason) = why {
         save("pending", None)?;
-        let mut p = json!({ "step_id": step, "tool": call.name, "args": call.args, "action_digest": digest, "reason": reason, "taint_forced": forced || *tainted, "expires_at": after(1800) });
+        let mut p = json!({ "step_id": step, "tool": call.name, "args": call.args, "action_digest": digest, "reason": reason, "taint_forced": forced || *tainted, "expires_at": after(patience(task.card.is_some())) });
         if let Some((_, before, new)) = &plan {
             p["diff"] = json!(clip(
                 &tools::diff(
@@ -1414,11 +1486,20 @@ async fn act(
             tool: &call.name,
             body: format!("It wants to use {}. {reason}", call.name),
             shown: p,
+            team: task.card.as_ref().map(|c| c.team.as_str()),
         };
         task.give_turn_back();
         let Some(yes) = ask_person(app, q).await? else {
             let _ = save("expired", None);
-            return Err(Halt("Nobody answered the approval in 30 minutes.".into()));
+            let long = if task.card.is_some() {
+                "a day"
+            } else {
+                "30 minutes"
+            };
+            return Err(Halt(
+                format!("Nobody answered the approval in {long}."),
+                Some("unanswered"),
+            ));
         };
         if !yes {
             let _ = save("rejected", Some("The person said no."));
@@ -1742,10 +1823,15 @@ pub async fn checkpoints(
 ) -> R<Json<Value>> {
     let f = q.get("folder_id").filter(|f| !f.is_empty());
     Ok(Json(
-        json!({ "checkpoints": app.db.rows("SELECT c.id,c.run_id AS \"run_id!o\",c.folder_id,f.name AS folder,c.path,c.note,c.before IS NULL AS \"created!b\",c.undone_at,c.created_at FROM checkpoints c JOIN folders f ON f.id=c.folder_id WHERE c.user_id=?1 AND (?2 IS NULL OR c.folder_id=?2) ORDER BY c.created_at DESC LIMIT 100", (&u.id, f))? }),
+        json!({ "checkpoints": app.db.rows("SELECT c.id,c.run_id AS \"run_id!o\",c.folder_id,f.name AS folder,c.path,c.note,c.before IS NULL AS \"created!b\",c.undone_at,c.created_at FROM checkpoints c JOIN folders f ON f.id=c.folder_id WHERE c.user_id=?1 AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.id=c.run_id AND r.card_id IS NOT NULL) AND (?2 IS NULL OR c.folder_id=?2) ORDER BY c.created_at DESC LIMIT 100", (&u.id, f))? }),
     ))
 }
 pub async fn undo(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
+    let run = app.db.text(
+        "SELECT run_id FROM checkpoints WHERE id=?1 AND user_id=?2",
+        (&id, &u.id),
+    )?;
+    not_of_a_team(&app, &run.unwrap_or_default())?;
     Ok(Json(json!({ "path": tools::undo(&app, &u.id, &id)? })))
 }
 

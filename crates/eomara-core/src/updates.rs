@@ -329,7 +329,7 @@ pub async fn install(State(app): State<S>, Here(u): Here) -> R<Json<Value>> {
 }
 /// Something that a restart would cut off.
 fn busy(app: &S) -> bool {
-    app.gens.running() > 0 || app.runs.any() || app.pilot.now.id().is_some()
+    app.gens.running() > 0 || app.runs.any() || app.teams.any() || app.pilot.now.id().is_some()
 }
 async fn fetch(app: &S, found: &Found, a: &Asset) -> R<()> {
     use tokio::io::AsyncWriteExt;

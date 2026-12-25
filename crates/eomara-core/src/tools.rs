@@ -581,6 +581,16 @@ pub async fn git_with(
     settings: &[(String, String)],
     limit: Duration,
 ) -> R<String> {
+    git_env(root, args, settings, &[], limit).await
+}
+/// The same with variables of git's own, such as another index.
+pub async fn git_env(
+    root: &Path,
+    args: &[&str],
+    settings: &[(String, String)],
+    env: &[(&str, &Path)],
+    limit: Duration,
+) -> R<String> {
     let mut c = tokio::process::Command::new("git");
     c.args([
         "-c",
@@ -604,6 +614,9 @@ pub async fn git_with(
     .env("LC_ALL", "C")
     .stdin(Stdio::null())
     .kill_on_drop(true);
+    for (k, v) in env {
+        c.env(k, v);
+    }
     #[allow(unused_mut)]
     let mut all = settings.to_vec();
     #[cfg(windows)]

@@ -189,7 +189,7 @@ fn data(r: &mut Report, cfg: &Config) {
             Is::Off,
             "Copies",
             &format!(
-                "{n} {are} left over from tasks of agents, up to {mb} MB in {}",
+                "{n} {are} left over from tasks of agents, up to {mb} MB in {}. Look at them with: eomara team clean --left",
                 eomara_core::work::copies(&cfg.data).display()
             ),
         );

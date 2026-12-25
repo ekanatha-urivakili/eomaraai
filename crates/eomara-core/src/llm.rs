@@ -1010,6 +1010,7 @@ fn explain_text(p: &str, status: u16, text: &str) -> ApiError {
         .code("provider_busy"),
         s if s >= 500 && p != "ollama" => {
             ApiError::new(502, format!("{who} has a problem right now (status {s})."))
+                .code("provider_busy")
         }
         _ if said.is_empty() => ApiError::new(502, format!("{who} answered with status {status}.")),
         _ => ApiError::new(502, format!("{who}: {said}")),

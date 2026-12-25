@@ -56,6 +56,7 @@ pub mod schedules;
 pub mod server;
 pub mod style;
 pub mod symbols;
+pub mod teams;
 pub mod tools;
 pub mod trace;
 pub mod updates;
