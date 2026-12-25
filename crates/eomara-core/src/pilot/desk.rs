@@ -193,6 +193,7 @@ pub trait Desk: Send + Sync {
     fn site(&self, browser: &str, url: &str) -> Did<u32>;
     /// Brings an app to the front, and fails when another one stays there.
     fn front(&self, pid: u32) -> Did<()>;
+    fn in_front(&self, pid: u32) -> bool;
     fn press(&self, at: usize) -> Did<()>;
     /// Puts the cursor into a field, and nothing more.
     fn focus(&self, at: usize) -> Did<()>;
@@ -220,6 +221,29 @@ pub trait Desk: Send + Sync {
     }
 }
 
+/// A picture of this window. The system gives a part of the screen, so another app that lies on the window would be in it. The window
+/// comes to the front first, and when another app is there afterwards, the picture is thrown away.
+pub fn shot(d: &dyn Desk, pid: u32, pause: Duration) -> Did<Picture> {
+    let there = d.in_front(pid);
+    d.front(pid)?;
+    let mut p = d.picture(pid)?;
+    if !there {
+        // It may still be on its way, for example from another desktop.
+        for _ in 0..8 {
+            std::thread::sleep(pause);
+            let next = d.picture(pid)?;
+            let still = !next.changed(&p);
+            p = next;
+            if still {
+                break;
+            }
+        }
+    }
+    if !d.in_front(pid) {
+        return Err("Another app came in front of the window, so its picture was not used.".into());
+    }
+    Ok(p)
+}
 /// The name without case, ending and signs, to compare what somebody said with what is installed.
 pub fn plain(name: &str) -> String {
     let n = name.trim().to_lowercase();
@@ -634,8 +658,11 @@ impl Desk for Real {
             "{browser} got the address, but its window did not come to the front."
         ))
     }
+    fn in_front(&self, pid: u32) -> bool {
+        App::foreground(Duration::ZERO).is_ok_and(|a| a.pid == Some(pid))
+    }
     fn front(&self, pid: u32) -> Did<()> {
-        let is = || App::foreground(Duration::ZERO).is_ok_and(|a| a.pid == Some(pid));
+        let is = || self.in_front(pid);
         if is() {
             return Ok(());
         }

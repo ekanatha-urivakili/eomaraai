@@ -6351,6 +6351,50 @@ async fn what_the_trial_in_real_apps_found_stays_repaired() {
     assert!(!practice.log().join(" ").contains("made-up"));
 }
 #[tokio::test]
+async fn a_picture_shows_the_window_and_no_other_app() {
+    let t = T::new().await;
+    t.f.sees.store(true, std::sync::atomic::Ordering::Relaxed);
+    t.pilot(json!({ "mode": "auto", "apps": ["Paint"], "pictures": "local" }))
+        .await;
+    let steps = || {
+        [
+            call("open_app", json!({ "name": "Paint" })),
+            call(
+                "press_at",
+                json!({ "x": 500, "y": 500, "what": "the red button" }),
+            ),
+            json!({ "content": "Pressed." }),
+            json!({ "content": "Pressed." }),
+        ]
+    };
+    // Another app lies on the window. The window comes to the front before the picture, so the place is right.
+    t.app.pilot.practice().cover(false);
+    t.replies(steps());
+    let goal = json!({ "goal": "Press the red button in Paint" });
+    let p = t.told_pilot(goal.clone()).await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(t.done(), ["open Paint", "click at 500,380"], "{r}");
+    // The other app comes back each time. Its picture reaches no model, and nothing is pressed.
+    t.app.pilot.practice().cover(true);
+    t.f.asked.lock().unwrap().clear();
+    t.replies(steps());
+    let p = t.told_pilot(goal).await;
+    let r = t.reaches(&p, "done").await;
+    let sent = json!(*t.f.asked.lock().unwrap()).to_string();
+    assert!(!sent.contains("\"images\":[\""), "{r}");
+    assert!(
+        r["steps"].to_string().contains("Another app came in front"),
+        "{r}"
+    );
+    assert_eq!(
+        t.done(),
+        ["open Paint", "click at 500,380", "open Paint"],
+        "{r}"
+    );
+}
+#[tokio::test]
 async fn the_frame_of_pilot_does_not_stop_its_own_click() {
     let t = T::new().await;
     t.f.sees.store(true, std::sync::atomic::Ordering::Relaxed);

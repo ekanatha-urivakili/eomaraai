@@ -239,4 +239,5 @@ Branch `feat/desktop-updates`, from `main`. The owner asked for the newest insta
 - [x] Phase 0, the trial in TextEdit and Firefox, and the repairs: tabs are clicked, refused steps are named by the engine, a key asks once, no invented address for “this website” (`what_the_trial_in_real_apps_found_stays_repaired`)
 - [x] Second round in Safari: “Go to the tab …” works. Repaired: the cursor goes into a field before writing, a page is waited for, and the frame of Pilot does not stop its own click
 - [x] “Stop listening” right after other words left the microphone on, and stopped the task instead (`joined` in `lib/pilot.ts`)
-- [ ] With the build after that: “Search this website for …” on Wikipedia, and a picture of a window with the frame. It needs both permissions of macOS again
+- [x] Third round: “Search this website for …” on Wikipedia works by one request. A picture could show another app that lay on the window; repaired in `desk::shot`
+- [ ] With the build after that: a picture of a real window again. It needs both permissions of macOS again

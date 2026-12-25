@@ -25,6 +25,9 @@ struct State {
     loads: Option<(u32, String)>,
     /// In how many pictures the frame of Pilot is still seen, for the tests.
     framed: u32,
+    /// Another app lies on the window, and whether it comes back each time, for the tests.
+    covered: bool,
+    stubborn: bool,
     /// The place in `nodes` that has the keyboard.
     focus: Option<usize>,
     /// Everything that was done, for the tests.
@@ -182,6 +185,10 @@ impl Practice {
     pub fn tabs(&self, names: &[&str]) {
         self.state.lock().unwrap().tabs = names.iter().map(|n| n.to_string()).collect();
     }
+    pub fn cover(&self, stubborn: bool) {
+        let mut s = self.state.lock().unwrap();
+        (s.covered, s.stubborn) = (true, stubborn);
+    }
     pub fn framed(&self, pictures: u32) {
         self.state.lock().unwrap().framed = pictures;
     }
@@ -278,8 +285,14 @@ impl Desk for Practice {
             .checked_sub(1)
             .filter(|&i| i < self.apps.len())
             .ok_or("There is no app with this number.")?;
-        self.state.lock().unwrap().front = i;
+        let mut s = self.state.lock().unwrap();
+        s.front = i;
+        s.covered = false;
         Ok(())
+    }
+    fn in_front(&self, pid: u32) -> bool {
+        let s = self.state.lock().unwrap();
+        !s.covered && s.front + 1 == pid as usize
     }
     fn press(&self, at: usize) -> Did<()> {
         let mut s = self.state.lock().unwrap();
@@ -408,11 +421,12 @@ impl Desk for Practice {
         Ok(())
     }
     fn picture(&self, _: u32) -> Did<Picture> {
-        let (shade, framed) = {
+        let (shade, framed, covered) = {
             let mut s = self.state.lock().unwrap();
             let f = s.framed > 0;
             s.framed = s.framed.saturating_sub(1);
-            (if f { !s.shade } else { s.shade }, f)
+            s.covered |= s.stubborn;
+            (if f { !s.shade } else { s.shade }, f, s.covered)
         };
         let (w, h) = (400u32, 300u32);
         let mut rgba = Vec::with_capacity((w * h * 4) as usize);
@@ -420,7 +434,9 @@ impl Desk for Practice {
             for x in 0..w {
                 // A red button in the middle of a light window.
                 let button = (150..250).contains(&x) && (130..170).contains(&y);
-                rgba.extend(if button && framed {
+                rgba.extend(if covered {
+                    [30, 60, 160, 255] // the other app
+                } else if button && framed {
                     [20, shade, 220, 255]
                 } else if button {
                     [200, shade, 40, 255]

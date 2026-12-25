@@ -1155,7 +1155,8 @@ impl Session<'_> {
         out
     }
     /// Takes a picture of a window that says nothing about itself, if the owner allowed that.
-    async fn see(&mut self, seen: &Seen) {
+    /// Tells why there is none, if it could have been.
+    async fn see(&mut self, seen: &Seen) -> Result<Option<String>, Halt> {
         let before = self.picture.take();
         (self.fresh, self.same_picture) = (None, false);
         let allowed = match choice(self.app, &self.task.user).pictures {
@@ -1164,18 +1165,25 @@ impl Session<'_> {
             Pictures::Cloud => true,
         };
         if !self.sees || !allowed || !silent(seen) {
-            return;
+            return Ok(None);
         }
         let pid = seen.pid;
-        let Ok((p, png)) = self
+        // The window has to come to the front for it, and not while the person types somewhere else.
+        if !self.on(move |d| Ok(d.in_front(pid))).await.unwrap_or(false) {
+            self.hands_off().await?;
+        }
+        let pause = self.pause();
+        let got = self
             .on(move |d| {
-                let p = d.picture(pid)?;
+                let p = desk::shot(d, pid, pause)?;
                 let png = p.png()?;
                 Ok((p, png))
             })
-            .await
-        else {
-            return;
+            .await;
+        let (p, png) = match got {
+            Ok(got) => got,
+            Err(No::Told(why)) => return Ok(Some(why)),
+            Err(No::End(h)) => return Err(h),
         };
         use base64::{Engine, engine::general_purpose::STANDARD};
         self.fresh = Some(Image {
@@ -1185,6 +1193,7 @@ impl Session<'_> {
         self.seen_before = before.is_some();
         self.same_picture = before.is_some_and(|b| !b.changed(&p));
         self.picture = Some(p);
+        Ok(None)
     }
     /// Takes up what the person said meanwhile.
     fn heard(&mut self, new: &[String]) -> Result<(), Halt> {
@@ -1760,7 +1769,8 @@ impl Session<'_> {
         self.ours = Instant::now();
         match r {
             Ok((did, seen)) => {
-                self.see(&seen).await;
+                let blind = self.see(&seen).await?;
+                self.ours = Instant::now();
                 let short = format!(
                     "{did}{}, “{}”: {} elements.",
                     seen.app,
@@ -1777,13 +1787,17 @@ impl Session<'_> {
                     Some(t) => format!("{short} It says: {t}"),
                     None => short,
                 };
+                let blind = blind.map_or_else(String::new, |why| {
+                    format!(" There is no picture of it: {why}")
+                });
+                let short = format!("{short}{blind}");
                 let short = guard::redact(&short).0;
                 save(&args, &digest, decision, Some(&short))?;
                 if !harmless {
                     self.done.push(says(tool, &args).unwrap_or_default());
                 }
                 let shown = self.shown(seen);
-                Ok(format!("{did}{shown}"))
+                Ok(format!("{did}{shown}{blind}"))
             }
             Err(No::Told(t)) => {
                 save(&args, &digest, decision, Some(&format!("Error: {t}")))?;
@@ -1803,6 +1817,9 @@ impl Session<'_> {
         }
     }
     /// The practice computer needs no time.
+    fn pause(&self) -> Duration {
+        Duration::from_millis(if self.practice { 5 } else { 300 })
+    }
     async fn moment(&self, ms: u64) {
         tokio::time::sleep(Duration::from_millis(if self.practice { 5 } else { ms })).await;
     }
@@ -1907,8 +1924,9 @@ impl Session<'_> {
                     Act::At(x, y, was) => {
                         // The frame that Pilot drew for the question takes a moment to go away.
                         let mut same = false;
+                        let pause = self.pause();
                         for _ in 0..6 {
-                            let is = self.on(move |d| d.picture(pid)).await?;
+                            let is = self.on(move |d| desk::shot(d, pid, pause)).await?;
                             same = was.differs(&is, x, y) <= 12;
                             if same {
                                 break;
