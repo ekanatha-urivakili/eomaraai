@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, messageOf } from '../api/client';
 import type { Collection, FileRef, Passage } from '../api/types';
+import { DOCUMENTS, mostMB } from '../lib/files';
 import { readAsDataURL } from '../lib/util';
 import { Icon } from '../shell/Icon';
 import { ask, navigate, toast } from '../state/app';
@@ -73,7 +74,7 @@ function Details({ id, changed, embedder }: { id: string; changed(): Promise<voi
   const upload = async (files: File[]) => {
     setBusy(true);
     for (const f of files) {
-      if (f.size > (/\.(pdf|docx?)$/i.test(f.name) ? 10 : 1) * 1024 * 1024) { toast(`${f.name} is too large. Put it into a folder and add the folder, which takes larger files.`); continue; }
+      if (f.size > mostMB(f.name) * 1024 * 1024) { toast(`${f.name} is too large. Put it into a folder and add the folder, which takes larger files.`); continue; }
       try {
         const data = await readAsDataURL(f);
         const saved = await api<FileRef>('/api/files', 'POST', { name: f.name, data: data.slice(data.indexOf(',') + 1) });
@@ -93,7 +94,7 @@ function Details({ id, changed, embedder }: { id: string; changed(): Promise<voi
         <div className="row wrap"><button className="btn sm primary" type="button" disabled={!k.documents} onClick={() => void openChat('', { knowledge: k.id }).then(() => navigate('/app/new'))}>Ask about it</button>
           <button className="btn sm danger" type="button" onClick={() => ask({ title: `Delete “${k.name}”?`, text: 'The collection goes. Your files, folders and chats stay.', ok: 'Delete', danger: true, run: async () => { await api(path, 'DELETE'); await changed(); } })}>Delete</button></div></div>
       <div className="row wrap">
-        <input ref={picker} type="file" hidden multiple accept=".pdf,.doc,.docx,.txt,.md,.csv,.json,.yaml,.yml,.xml,.log,text/*" onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
+        <input ref={picker} type="file" hidden multiple accept={DOCUMENTS} onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
         <button className="btn sm" type="button" disabled={busy} onClick={() => picker.current?.click()}><Icon name="plus" size="sm" />Add files</button>
         <button className="btn sm" type="button" disabled={busy} onClick={() => setText(text ? null : { name: '', text: '' })}><Icon name="pencil" size="sm" />Write a text</button>
         {free.length > 0 && <select className="input access" aria-label="Add a folder" value="" disabled={busy || working} onChange={(e) => void act(() => api(path + '/sources', 'POST', { folder_id: e.target.value }))}>

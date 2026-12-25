@@ -145,6 +145,9 @@ pub struct Fit {
     pub excerpts: Vec<Excerpt>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unread_files: Vec<String>,
+    /// Files with pages that are pictures and that no model has read.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread_pages: Vec<String>,
     pub dropped_messages: usize,
     pub recalled_messages: usize,
     pub shortened_messages: usize,

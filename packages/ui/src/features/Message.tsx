@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useState } from 'react';
 import type { Message } from '../api/types';
+import { hasLook } from '../lib/files';
 import { isMediaRequest } from '../lib/media';
 import { withoutMarks } from '../lib/speech';
 import { copyText, withoutPictures } from '../lib/util';
@@ -11,6 +12,7 @@ import { effortName } from '../lib/effort';
 import { app, currentModel, labelOf, toast, transcriptOf } from '../state/app';
 import { answerAgain, chat, deleteMessage, editMessage, live, panel, rate, saveDiagram, showVersion, type JobState } from '../state/chat';
 import { useStore } from '../state/store';
+import { takeStyle } from '../state/studio';
 import { speak, voice } from '../state/voice';
 import { Cited, SourcesView } from './Sources';
 import { canBeDocument, DocumentCard, isDocument } from './Document';
@@ -28,7 +30,7 @@ export const MessageView = memo(function MessageView({ m, question }: { m: Messa
   const note = user ? '' : [stopped, notice].filter(Boolean).join(' ');
   return (
     <article className={'msg ' + (user ? 'user' : 'assistant')} aria-label={user ? 'You' : 'Eomara AI'}>
-      {!!m.files?.length && <div className="files">{m.files.map((f, i) => (f.id ? <a key={f.id} className="file" href={'/api/files/' + f.id} target="_blank" rel="noopener"><Icon name="file" /><span>{f.name}</span></a>
+      {!!m.files?.length && <div className="files">{m.files.map((f, i) => (f.id ? <div key={f.id} className="file-row"><a className="file" href={'/api/files/' + f.id} target="_blank" rel="noopener"><Icon name="file" /><span>{f.name}</span></a>{hasLook(f.name) && <button className="icon-btn" type="button" aria-label={`Use the style of ${f.name} in Carousel Studio`} title="Use its style in Carousel Studio" onClick={() => takeStyle(f)}><Icon name="grid" size="sm" /></button>}</div>
         : <div key={i} className="file"><Icon name="file" /><span>{f.name}</span></div>))}</div>}
       {!user && m.thinking && view !== 'focus' && <details className="thinking" open={expand}><summary>Thinking</summary><div>{m.thinking}</div></details>}
       {m.content && <SaveDiagram value={save}>{user ? <div className="bubble"><Markdown text={m.content} /></div> : isDocument(m) ? <DocumentCard id={m.id} text={m.content} question={question} /> : <Cited sources={m.sources}><Markdown text={m.content} /></Cited>}</SaveDiagram>}

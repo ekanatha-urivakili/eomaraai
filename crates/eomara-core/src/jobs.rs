@@ -945,6 +945,23 @@ pub async fn import(State(app): State<S>, u: User, body: axum::body::Bytes) -> R
 pub async fn cv(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     let (name, d) = data::file_of(&b)?;
     let (f, _) = data::store_file(&app, &u.id, &name, "cv", None, d).await?;
+    let id = s(&f["id"]);
+    // The search compares words, so a photographed CV is read at once.
+    let read = crate::reader::stored(&app, &u.id, &id, None, &mut |_| {}).await;
+    let some = |r: crate::reader::Stored| {
+        let (text, unread) = (r.text, r.unread);
+        crate::docs::Doc {
+            text,
+            unread,
+            ..Default::default()
+        }
+        .only_text()
+    };
+    if let Err(e) = read.and_then(some) {
+        app.db
+            .exec("DELETE FROM files WHERE id=?1 AND user_id=?2", (&id, &u.id))?;
+        return Err(e);
+    }
     ensure(&app, &u.id)?;
     if let Some(old) = load(&app, &u.id)?.cv {
         app.db.exec(

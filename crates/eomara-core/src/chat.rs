@@ -6,16 +6,19 @@ use crate::{
     catalog,
     db::{new_id, now, rows},
     design::{self, Out, Part, Tidy},
-    diagrams,
+    diagrams, docs,
     effort::{self, Effort},
     err::{ApiError, R, bad, gone},
     grounded::{self, Found, Ground},
+    guard::clip,
     http::Body,
     keys::sha,
     knowledge::{self, Collection},
     llm::{Delta, Image, Installed, Msg, Req, s},
+    look,
     memory::{self, Recall},
     prompt::{self, Fit, Turn},
+    reader,
 };
 use axum::{
     Json,
@@ -531,6 +534,10 @@ struct Asked {
     /// Whether it may look at what is remembered. A temporary chat may not, unless the app that asks says so.
     recalls: bool,
     turns: Vec<Turn>,
+    /// Which files of the turns are stored: the turn, the place in it, and the id.
+    stored: Vec<(usize, usize, String)>,
+    /// How the files of a temporary chat look: the turn, the name, and the description.
+    looks: Vec<(usize, String, String)>,
     images: Vec<Image>,
     system: String,
     guidance: Option<String>,
@@ -639,6 +646,7 @@ fn gather(
     });
     let sees = model.capabilities.iter().any(|c| c == "vision");
     let (mut turns, mut images) = (vec![], vec![]);
+    let (mut stored, mut looks) = (vec![], vec![]);
     for (i, m) in list.iter().enumerate() {
         let raw = s(&m["content"]);
         let send = sees && Some(i) == last_images;
@@ -666,6 +674,9 @@ fn gather(
             }
         }
         for f in m["documents"].as_array().into_iter().flatten().take(5) {
+            if let Some(l) = f["look"].as_str().filter(|l| !l.is_empty()) {
+                looks.push((turns.len(), s(&f["name"]), clip(l, 8000)));
+            }
             files.push((s(&f["name"]), s(&f["text"])));
         } // of a temporary chat
         for f in m["files"].as_array().into_iter().flatten() {
@@ -675,6 +686,7 @@ fn gather(
                 "SELECT text FROM files WHERE id=?1 AND user_id=?2",
                 (s(&f["id"]), user),
             )? {
+                stored.push((turns.len(), files.len(), s(&f["id"])));
                 files.push((s(&f["name"]), t));
             }
         }
@@ -710,6 +722,8 @@ fn gather(
         conv: String::new(),
         recalls: false,
         turns,
+        stored,
+        looks,
         images,
         system: system_for(app, user, project),
         guidance,
@@ -1067,9 +1081,221 @@ impl<'a> Sender<'a> {
         self.last = Instant::now();
     }
 }
+/// Lets a model read the pages of attached files that are pictures. Returns what is still unread, for the note below the answer.
+async fn read_pictures(app: &S, g: &Arc<Gen>, a: &mut Asked) -> R<Vec<String>> {
+    let mut left = vec![];
+    let newest = a.turns.len().saturating_sub(1);
+    for (turn, i, id) in a.stored.iter().rev() {
+        let mut on = |v| g.emit("progress", v);
+        let f = match reader::stored(app, &a.user, id, Some(&a.model), &mut on).await {
+            Ok(f) => f,
+            Err(e) if *turn == newest => return Err(e),
+            Err(_) => continue, // an old file must not stop the answer to a new question
+        };
+        if !f.unread.is_empty() {
+            let all = docs::Doc {
+                text: f.text.clone(),
+                unread: f.unread.clone(),
+                ..Default::default()
+            };
+            if *turn == newest && all.only_text().is_err() {
+                return Err(bad(reader::NO_EYES));
+            }
+            left.push(reader::unread_note(&f.name, &f.unread));
+        }
+        if let Some(file) = a.turns.get_mut(*turn).and_then(|t| t.files.get_mut(*i)) {
+            file.1 = f.text;
+        }
+    }
+    Ok(left)
+}
+/// How the files of one turn look, and the pictures of the question.
+async fn looks(app: &S, g: &Arc<Gen>, a: &Asked, turn: usize) -> R<Vec<(String, String)>> {
+    g.emit("progress", json!({ "stage": "looking" }));
+    let mut out: Vec<(String, String)> = a
+        .looks
+        .iter()
+        .filter(|l| l.0 == turn)
+        .map(|l| (l.1.clone(), l.2.clone()))
+        .collect();
+    for (_, i, id) in a.stored.iter().filter(|f| f.0 == turn) {
+        if let Some(l) = look::of_stored(app, &a.user, id, Some(&a.model)).await? {
+            out.push((a.turns[turn].files[*i].0.clone(), l.markdown()));
+        }
+    }
+    if turn + 1 == a.turns.len() {
+        for (i, img) in a.images.iter().enumerate() {
+            use base64::Engine;
+            let Ok(data) = base64::engine::general_purpose::STANDARD.decode(&img.data) else {
+                continue;
+            };
+            let l = look::of(app, data, Some(&a.model)).await?;
+            out.push((format!("picture {}", i + 1), l.markdown()));
+        }
+    }
+    Ok(out)
+}
+/// The most text of a file that is written into a chat.
+const MOST_SHOWN: usize = 120_000;
+/// Writes out files as they are. No model is asked, so nothing is changed, left out or made up.
+fn as_it_is(files: &[(String, String)], looks: &[(String, String)], want: reader::Plain) -> String {
+    let mut out = String::new();
+    let many = files.len() > 1;
+    for (name, text) in files {
+        if many {
+            out.push_str(&format!("## {}\n\n", name.replace('\n', " ")));
+        }
+        if want.text {
+            let text = reader::for_person(text);
+            let end = text.floor_char_boundary(MOST_SHOWN / files.len());
+            out.push_str(&text[..end]);
+            if end < text.len() {
+                out.push_str(&format!(
+                    "\n\n*{} more characters of {name} are not shown here. The whole file is in Space.*",
+                    text[end..].chars().count()
+                ));
+            }
+            out.push_str("\n\n");
+        }
+        for (_, l) in looks.iter().filter(|l| want.look && l.0 == *name) {
+            if want.text {
+                out.push_str("---\n\n**Style**\n\n");
+            }
+            out.push_str(l);
+            out.push_str("\n\n");
+        }
+    }
+    out.trim_end().to_string()
+}
+/// Gives a file that is longer than the context to the model part by part, for example to translate all of it.
+async fn by_parts(
+    app: &S,
+    g: &Arc<Gen>,
+    a: &Asked,
+    files: &[(String, String)],
+    context: usize,
+    out: &mut Sender<'_>,
+) -> R<(i64, Option<Effort>)> {
+    const MOST_PARTS: usize = 60;
+    // A part and what is written about it both have to fit.
+    let used = prompt::tokens(&a.system) + prompt::tokens(&a.words) + 250;
+    let size = (context.saturating_sub(used) * 3 * 4 / 10).clamp(900, 24_000);
+    let mut parts: Vec<(&str, String)> = files
+        .iter()
+        .flat_map(|(n, t)| {
+            prompt::pieces(t, size)
+                .into_iter()
+                .map(move |p| (n.as_str(), p))
+        })
+        .collect();
+    let left = parts.len().saturating_sub(MOST_PARTS);
+    parts.truncate(MOST_PARTS);
+    let (mut tokens, mut effort) = (0, None);
+    for (i, (name, part)) in parts.iter().enumerate() {
+        out.flush();
+        g.emit(
+            "progress",
+            json!({ "stage": "writing", "label": name, "at": i + 1, "of": parts.len() }),
+        );
+        let _lane = if crate::llm::is_cloud(&a.model.name) {
+            None
+        } else {
+            Some(app.llm.take_lane().await)
+        };
+        let ask = format!(
+            "{}\n\nThis is part {} of {} of the file. Do it for all of this part, and write only the result, without an introduction or a remark.\n\n{}",
+            a.words.trim(),
+            i + 1,
+            parts.len(),
+            crate::guard::wrap_untrusted(name, part)
+        );
+        let req = Req {
+            model: a.model.name.clone(),
+            system: a.system.clone(),
+            messages: vec![Msg::user(ask)],
+            effort: a.effort,
+            ..Default::default()
+        };
+        if i > 0 {
+            out.push(false, "\n\n");
+        }
+        let r = app
+            .llm
+            .run(&req, &mut |d| match d {
+                Delta::Think(t) => out.push(true, t),
+                Delta::Text(t) => out.push(false, t),
+            })
+            .await?;
+        if matches!(r.stop.as_str(), "length" | "max_tokens") {
+            out.push(
+                false,
+                &format!(
+                    "\n\n*The end of part {} is missing, because it became too long.*",
+                    i + 1
+                ),
+            );
+        }
+        tokens += r.output_tokens;
+        effort = r.effort;
+    }
+    if left > 0 {
+        out.push(
+            false,
+            &format!(
+                "\n\n*{left} more parts of the text were left out. Ask for them in a smaller file.*"
+            ),
+        );
+    }
+    out.flush();
+    Ok((tokens, effort))
+}
 async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)> {
     let cloud = crate::llm::is_cloud(&a.model.name);
     let local = !cloud;
+    // Reading takes the lane for each page, so it comes before the lane of the answer.
+    let unread_pages = read_pictures(app, g, &mut a).await?;
+    let free = a.document.is_none() && a.knowledge.is_none();
+    // The files that a question is about are the last ones, also when they came with an earlier message.
+    let about = a.turns.iter().rposition(|t| !t.files.is_empty());
+    let shown = a.turns.len().saturating_sub(1);
+    if free && let Some(turn) = about.filter(|_| a.images.is_empty()) {
+        let files = a.turns[turn].files.clone();
+        let want = reader::plain(&a.words)
+            .filter(|w| !w.text || files.iter().all(|f| reader::is_document(&f.0)));
+        if let Some(want) = want {
+            let looks = if want.look {
+                looks(app, g, &a, turn).await?
+            } else {
+                vec![]
+            };
+            let text = as_it_is(&files, &looks, want);
+            if !text.is_empty() {
+                let fit = Fit {
+                    unread_pages: if want.text { unread_pages } else { vec![] },
+                    ..Default::default()
+                };
+                g.emit("context", json!(fit));
+                g.emit("token", json!({ "delta": text }));
+                return Ok((0, None));
+            }
+        }
+    }
+    if free && reader::about_look(&a.words) {
+        let turn = if a.images.is_empty() {
+            about
+        } else {
+            Some(shown)
+        };
+        if let Some(turn) = turn {
+            let mut more: Vec<(String, String)> = looks(app, g, &a, turn)
+                .await?
+                .into_iter()
+                .map(|(n, l)| (format!("Measured look of {n}"), l))
+                .collect();
+            more.append(&mut a.turns[turn].files);
+            a.turns[turn].files = more;
+        }
+    }
     if a.document.is_some() {
         g.emit("document", json!({}));
     }
@@ -1085,6 +1311,28 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
     let context = app.llm.context_of(&a.model).await;
     let reserve = (context / 4).clamp(256, 8192) + a.images.len() * 1000;
     let budget = context.saturating_sub(reserve);
+    if free
+        && a.images.is_empty()
+        && reader::whole(&a.words)
+        && let Some(turn) = about
+    {
+        let files = a.turns[turn].files.clone();
+        // What `prompt::fit` would leave of the budget for files.
+        let used = prompt::tokens(&a.system) + prompt::tokens(&a.words);
+        let room = budget.saturating_sub(used) * 2 / 3;
+        if files.iter().map(|f| prompt::tokens(&f.1)).sum::<usize>() > room {
+            drop(lane); // it is taken again for each part
+            g.emit(
+                "context",
+                json!(Fit {
+                    unread_pages,
+                    ..Default::default()
+                }),
+            );
+            let mut out = Sender::new(g);
+            return by_parts(app, g, &a, &files, context, &mut out).await;
+        }
+    }
     let mut ground = None;
     let mut sources = Value::Null;
     if let Some(c) = a.knowledge.take() {
@@ -1138,6 +1386,7 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
         let mut fit = fit.clone();
         fit.memories = known.facts;
         fit.past_chats = known.chats.clone();
+        fit.unread_pages = unread_pages.clone();
         g.emit("context", json!(fit));
     };
     let mut out = Sender::new(g);

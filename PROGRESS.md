@@ -263,3 +263,17 @@ Branch `feat/optional-auth-profiles`, pull request 25. The owner asked for a ful
 - [x] Web tests in `e2e/profiles.spec.ts`, with a new installation for each browser
 - [ ] A real Touch ID, Face ID and Windows Hello. Only a virtual device was used
 - [ ] Merging two profiles, provider keys for each person, and a QR code for pairing
+
+## Nineteenth part: files that looked empty, and slides in the style of a file
+
+Every model called a PDF of 11 scanned pages empty. Only the text layer was read, and this file has none, so the models got 11 page numbers without text.
+
+- [x] Pages that are pictures are drawn (`pages.rs`, with `hayro`, in Rust) and read by a model that sees (`reader.rs`). Each page is kept in `files.text`, and `files.unread` names the rest (`schema_12.sql`)
+- [x] PowerPoint, Excel, OpenDocument, EPUB, RTF, HTML, CSS and SVG (`docs.rs`)
+- [x] The style of a file as tables and CSS (`look.rs`). `serde_json` sorts the fields of a schema, and a small model then wrote the text before the title and mixed them up. The letters in front of the names keep the order
+- [x] A request for the whole text is answered with the text itself, because it does not fit into 4096 tokens. Other requests for the whole file run part by part
+- [x] Template from file in the Carousel Studio (`TemplateBox.tsx`, `engine/reference.ts`), also from a file in a chat
+- [x] Found in the browser: a code fence that the model never closed made code of all pages after it (`without_fence`)
+- [x] AI Restructure takes a long text in parts, each with its share of the slides. Before, a text of more than 4096 tokens was cut without a word (`write` in `carousel.rs`)
+- [ ] Scanned files in a folder of a collection. They are named in the list of what was left out
+- [ ] A cloud model that sees was not tried

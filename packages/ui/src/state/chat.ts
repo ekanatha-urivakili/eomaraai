@@ -6,13 +6,14 @@ import {
   type Job, type Line, type Pic, type Plan,
 } from '../lib/media';
 import { usedEffort } from '../lib/effort';
+import { mostMB } from '../lib/files';
 import { withDiagram } from '../lib/document';
 import { forModel } from '../lib/temporary';
 import { picturesIn, preparePicture, readAsDataURL, readPicture } from '../lib/util';
 import { afterChange, afterDelete, app, ask, beforeLeaving, currentModel, installed, modelCan, navigate, patchConv, refreshConvs, refreshModels, refreshPlugins, refreshProjects, toast } from './app';
 import { createStore } from './store';
 
-export interface Attachment { key: string; kind: 'image' | 'file'; name: string; src: string; ref: string; text?: string; ready: boolean }
+export interface Attachment { key: string; kind: 'image' | 'file'; name: string; src: string; ref: string; text?: string; look?: string; ready: boolean }
 
 interface ChatState {
   id: string; // of the open chat; empty for a new one
@@ -115,7 +116,7 @@ function watch(started: { id: string; events_url: string }, ended: (outcome: Out
   const wait = (reply?: Reply) => {
     clearTimeout(hintTimer);
     if (reply?.text || reply?.thinking) return;
-    hintTimer = window.setTimeout(() => live.set({ hint: reply?.searching ? 'Looking into your documents…' : running ? 'Preparing the model…' : 'Waiting for another reply to finish…' }), reply?.searching ? 0 : running ? 5000 : 800);
+    hintTimer = window.setTimeout(() => live.set({ hint: reply?.files ? reply.files : reply?.searching ? 'Looking into your documents…' : running ? 'Preparing the model…' : 'Waiting for another reply to finish…' }), reply?.searching || reply?.files ? 0 : running ? 5000 : 800);
   };
   wait();
   const paint = (reply: Reply) => {
@@ -125,7 +126,7 @@ function watch(started: { id: string; events_url: string }, ended: (outcome: Out
   };
   const stop = followStream(started.events_url, {
     change(reply) {
-      if (reply.searching || reply.running !== running || reply.text || reply.thinking) { running = reply.running; wait(reply); }
+      if (reply.searching || reply.files || reply.running !== running || reply.text || reply.thinking) { running = reply.running; wait(reply); }
       if (!frame) frame = requestAnimationFrame(() => paint(reply)); // once per frame, however fast the tokens come
     },
     end(outcome, reply) {
@@ -268,7 +269,7 @@ export async function send(): Promise<void> {
     return;
   }
   const refs = pictures.map((a) => `![${a.name.replace(/[[\]\n()]/g, '')}](${a.ref})`).join('\n');
-  const files = attachments.filter((a) => a.kind === 'file').map((a) => ({ id: a.ref, name: a.name, text: a.text }));
+  const files = attachments.filter((a) => a.kind === 'file').map((a) => ({ id: a.ref, name: a.name, text: a.text, look: a.look }));
   chat.set({ draft: '', attachments: [] });
   // Nothing was sent, so the text goes back into the box, before anything typed since.
   if (!await deliver([text, refs].filter(Boolean).join('\n\n'), files)) {
@@ -573,7 +574,7 @@ export async function attach(files: File[]): Promise<void> {
     const image = file.type.startsWith('image/') && file.type !== 'image/svg+xml';
     const kind = image ? 'image' : 'file';
     const most = image ? 4 : 5;
-    const maxMB = image ? 20 : /\.(pdf|docx?)$/i.test(file.name) ? 10 : 1;
+    const maxMB = image ? 20 : mostMB(file.name);
     if (chat.get().attachments.filter((a) => a.kind === kind).length >= most) { toast(`Up to ${most} ${image ? 'images' : 'documents'} per message.`); continue; }
     if (file.size > maxMB * 1024 * 1024) { toast(`${file.name} exceeds ${maxMB} MB.`); continue; }
     const key = newKey();
@@ -586,8 +587,8 @@ export async function attach(files: File[]): Promise<void> {
         change(chat.get().temporary ? { ref: src, ready: true } : { ref: (await api<{ url: string }>('/api/uploads', 'POST', { data: src })).url, ready: true });
       } else {
         const data = await readAsDataURL(file);
-        const saved = await api<FileRef>('/api/files', 'POST', { name: file.name, data: data.slice(data.indexOf(',') + 1), temporary: chat.get().temporary });
-        change({ ref: saved.id ?? '', name: saved.name, text: saved.text, ready: true });
+        const saved = await api<FileRef>('/api/files', 'POST', { name: file.name, data: data.slice(data.indexOf(',') + 1), temporary: chat.get().temporary, model: currentModel() || undefined });
+        change({ ref: saved.id ?? '', name: saved.name, text: saved.text, look: saved.look, ready: true });
       }
     } catch (err) { toast(`${file.name}: ${messageOf(err)}`); detach(key); }
   }

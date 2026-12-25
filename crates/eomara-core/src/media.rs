@@ -509,7 +509,8 @@ fn make(app: S, u: User, work: Work) -> Response {
     };
     lines(stream)
 }
-fn lines(
+/// A reply of one JSON object for each line, sent while the work goes on.
+pub fn lines(
     stream: impl futures::Stream<Item = Result<Bytes, std::convert::Infallible>> + Send + 'static,
 ) -> Response {
     (

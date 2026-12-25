@@ -228,6 +228,7 @@ bash scripts/engines.sh voice  # voice dictation only
 | Passkeys: sign in, the second step, a new account without a password, the lock, and to confirm a change | Automated, Chrome with a virtual passkey device. The keys of Windows Hello (RS256) are checked with a made-up key. Not with a real Touch ID, Face ID or Windows Hello |
 | No sign-in at the own computer, profiles by email address, the lock, pairing a phone | Automated, browser at the width of a desktop and of a phone. Not with a real phone |
 | Carousel Studio | Browser with a fake model, real `qwen3.5:4b` for a brief. Google Trends and X were not called |
+| Scanned pages, more kinds of files, the style of a file, and a file as a template for slides | Automated with stand-ins, browser, real `qwen3.5:4b` with a PDF of 11 pages that are pictures: about 3.5 minutes the first time, 11 seconds after that. No cloud model was tried |
 | Hints for the form of an answer to code, design and photo questions | Automated, real `qwen3.5:4b` |
 | Web addresses with a key, a card number, a phone number or an email address are refused before an agent asks for them | Automated |
 | List of 44 apps and servers to connect | Automated, browser, with a stand-in. The addresses and sign-in methods come from the documentation of each vendor, read on 24 Dec 2026. Nobody signed in to a real one, so the first connection is the real test |
@@ -262,7 +263,7 @@ bash scripts/engines.sh voice  # voice dictation only
 
 - **For GitHub:** GitHub Enterprise, other services such as GitLab, a sign-in in the browser (it needs an app that is registered at GitHub), files of Git LFS, submodules, and issues.
 
-- **For Pilot:** live video of the screen, a word that wakes it up, waiting for the person and Esc on Windows and Linux, and requests from another device. **For Knowledge:** reading scanned pages, websites as a source, and collections that several people share.
+- **For Pilot:** live video of the screen, a word that wakes it up, waiting for the person and Esc on Windows and Linux, and requests from another device. **For Knowledge:** reading scanned pages in a folder (single files work), websites as a source, and collections that several people share.
 
 ## Different from the documents
 
@@ -279,7 +280,9 @@ bash scripts/engines.sh voice  # voice dictation only
 - The 4B model on this Mac handles small changes. In one test it explained code wrongly, and in one it claimed a change that had been refused. Read the change and the result, or use a larger model for real work.
 - With 16 GB, `gemma4:12b` makes macOS move other apps out of memory while it works. `gemma4:26b` (16 GB) and `medgemma2:26b` (18 GB) are switched off for that reason and were not tried.
 - An architecture document by a small local model is a draft. In a test it gave a date that did not match its own schedule, and other databases for the tables than in the plan. Read it before you build on it.
-- A PDF has only the letters of western Europe. The app says so when others are missing, and Markdown keeps all of them. A PDF from the terminal or from VS Code has the diagrams as text.
+- Text from a scanned page comes from a model. A small one can misread a word, and it describes drawings in its own words. The fonts and sizes of a picture are estimates. A font that is not on this computer is replaced by a similar one in the slides.
+- The old Word format `.doc` is not read. Save it as `.docx`.
+- A PDF that the app writes has only the letters of western Europe. The app says so when others are missing, and Markdown keeps all of them. A PDF from the terminal or from VS Code has the diagrams as text.
 - Pictures, chats and agents take turns, because they do not fit into 16 GB together. In tests a picture took about 22 seconds, a GIF about one minute, and a video about seven minutes. The rest of the app waits during that time.
 - On an iPhone, only that the app loads was tried, not each feature. Safari on a Mac was not tested. Windows was tested only by GitHub, on a server without a person in front of it: the tests, the installer, and that the installed app answers.
 - Windows has no sandbox for commands. An approved command there can do all that you can do, and the app says so before you approve it.

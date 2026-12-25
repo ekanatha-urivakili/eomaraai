@@ -503,6 +503,7 @@ export class Chat implements vscode.WebviewViewProvider {
         if (e.name === 'token') answer.content += String(e.data.delta ?? '');
         if (e.name === 'sources') answer.sources = e.data as unknown as Sources; // shown below the answer when it ends
         if (e.name === 'progress' && e.data.stage === 'writing') step = `Writing part ${e.data.at} of ${e.data.of}: ${e.data.label}`;
+        if (e.name === 'progress' && e.data.stage === 'reading') step = `Reading page ${e.data.at} of ${e.data.of}: ${e.data.name}`;
         if (e.name === 'error') throw new Error(String(e.data.error ?? 'The model gave no answer.'));
         this.post({ type: 'part', content: answer.content, thinking: answer.thinking, step });
         if (['done', 'cancelled'].includes(e.name)) break;

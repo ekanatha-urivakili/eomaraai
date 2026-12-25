@@ -9,6 +9,7 @@ use crate::{
     guard::{clip, wrap_untrusted},
     http::Body,
     llm::{Msg, Req, is_cloud},
+    look, media, prompt, reader,
 };
 use axum::{
     Json,
@@ -87,34 +88,72 @@ pub async fn draft(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     Ok(Json(json!({ "slides": slides, "label": label })))
 }
 
+/// Writes `n` slides. Notes that do not fit into the context of the model go to it in parts, and each part gets its share of the slides.
 async fn write(app: &S, model: &str, brief: &str, n: usize, tone: Option<&str>) -> R<Vec<Value>> {
-    let model = app
-        .llm
-        .pick(Some(model).filter(|m| !m.is_empty()))
-        .await?
-        .name;
-    let text = json!({ "type": "string" });
-    let schema = json!({ "type": "object", "additionalProperties": false, "required": ["pages"], "properties": { "pages": { "type": "array", "items":
-        { "type": "object", "additionalProperties": false, "required": ["title", "lines"], "properties": { "title": text, "lines": { "type": "array", "items": text } } } } } });
+    let model = app.llm.pick(Some(model).filter(|m| !m.is_empty())).await?;
     let tone_hint = tone
         .map(|t| format!("\nRequested tone: {t}."))
         .unwrap_or_default();
-    let wrapped = wrap_untrusted("carousel_brief", brief);
-    let mut messages = vec![Msg::user(format!(
-        "{}{tone_hint}\n\nThe brief:\n{wrapped}",
-        ASK.replace("{n}", &n.to_string())
-    ))];
-    let _lane = if is_cloud(&model) {
+    // The instructions, and about 150 tokens for each slide, twice in case it has to send them again.
+    let room = app
+        .llm
+        .context_of(&model)
+        .await
+        .saturating_sub(500 + n * 300)
+        .max(700);
+    let parts = if prompt::tokens(brief) <= room {
+        vec![brief.to_string()]
+    } else {
+        // The same number of parts for the same text, and none of them much smaller than the others.
+        let count = prompt::tokens(brief).div_ceil(room);
+        prompt::pieces(brief, brief.chars().count().div_ceil(count) + 200)
+    };
+    if parts.len() > n {
+        return Err(bad(format!(
+            "This text is too long for {n} slides with {}. Choose at least {} slides, a shorter text, or a model with a larger context.",
+            model.name,
+            parts.len()
+        )));
+    }
+    let mut out = vec![];
+    for (i, part) in parts.iter().enumerate() {
+        // The first parts take what cannot be divided.
+        let share = n / parts.len() + usize::from(i < n % parts.len());
+        let mut ask = ASK.replace("{n}", &share.to_string());
+        if parts.len() > 1 {
+            ask = ask.replace(
+                "The first slide has a concise hook, the last one a useful takeaway or call to action.",
+                if i == 0 {
+                    "The first slide has a concise hook. More slides about the rest of the notes follow later, so do not write an ending."
+                } else if i + 1 == parts.len() {
+                    "These are the last slides of a longer carousel, so do not introduce the subject again. The last one has a useful takeaway or call to action."
+                } else {
+                    "These slides are from the middle of a longer carousel, so write no introduction and no ending."
+                },
+            );
+        }
+        let wrapped = wrap_untrusted("carousel_brief", part);
+        let first = format!("{ask}{tone_hint}\n\nThe brief:\n{wrapped}");
+        out.extend(write_part(app, &model.name, first, share).await?);
+    }
+    Ok(out)
+}
+async fn write_part(app: &S, model: &str, ask: String, n: usize) -> R<Vec<Value>> {
+    let text = json!({ "type": "string" });
+    let schema = json!({ "type": "object", "additionalProperties": false, "required": ["pages"], "properties": { "pages": { "type": "array", "items":
+        { "type": "object", "additionalProperties": false, "required": ["title", "lines"], "properties": { "title": text, "lines": { "type": "array", "items": text } } } } } });
+    let mut messages = vec![Msg::user(ask)];
+    let _lane = if is_cloud(model) {
         None
     } else {
         Some(app.llm.take_lane().await)
     };
     for _ in 0..2 {
         let req = Req {
-            model: model.clone(),
+            model: model.to_string(),
             messages: messages.clone(),
             schema: Some(schema.clone()),
-            max_tokens: Some(if is_cloud(&model) { 8000 } else { 3200 }),
+            max_tokens: Some(if is_cloud(model) { 8000 } else { 3200 }),
             ..Default::default()
         };
         let a = tokio::time::timeout(Duration::from_secs(300), app.llm.run(&req, &mut |_| {}))
@@ -143,17 +182,120 @@ fn pages(t: &str, n: usize) -> Option<Vec<Value>> {
         .iter()
         .take(n)
         .filter_map(|p| {
+            let title = line(&p["title"], 100)?;
             let lines: Vec<String> = p["lines"]
                 .as_array()?
                 .iter()
                 .filter_map(|l| line(l, 220))
                 .take(8)
                 .collect();
-            (!lines.is_empty())
-                .then_some(json!({ "title": line(&p["title"], 100)?, "lines": lines }))
+            (!lines.is_empty()).then_some(
+                json!({ "title": title.trim_start_matches('#').trim_start(), "lines": lines }),
+            )
         })
         .collect();
     (list.len() == n).then_some(list)
+}
+
+// ---- a file as the template ----
+
+/// Reads how a file looks, and with `with_text` also what is written in it. Nothing is stored here.
+/// Each line of the reply is `progress`, then `template` or `error`.
+pub async fn template(State(app): State<S>, u: User, b: Body) -> R<Response> {
+    let with_text = b.0["with_text"] == true;
+    let source = if b.has("file_id") {
+        let id = b.str("file_id");
+        let f = app
+            .db
+            .row(
+                "SELECT name FROM files WHERE id=?1 AND user_id=?2",
+                (&id, &u.id),
+            )?
+            .ok_or_else(|| gone("file"))?;
+        Err((id, crate::llm::s(&f["name"])))
+    } else {
+        Ok(crate::data::file_of(&b)?)
+    };
+    let model = match b.str("model") {
+        m if m.is_empty() => None,
+        m => app.llm.info(&m).await.ok(),
+    };
+    let stream = async_stream::stream! {
+        let (tell, mut told) = tokio::sync::mpsc::unbounded_channel::<Value>();
+        let job = make_template(&app, &u.id, source, model.as_ref(), with_text, tell);
+        tokio::pin!(job);
+        let line = |v: Value| Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(format!("{v}\n")));
+        let end = loop {
+            tokio::select! {
+                biased;
+                Some(p) = told.recv() => yield line(json!({ "progress": p })),
+                r = &mut job => break r,
+            }
+        };
+        yield line(match end {
+            Ok(t) => json!({ "template": t }),
+            Err(e) => json!({ "error": e.msg }),
+        });
+    };
+    Ok(media::lines(stream))
+}
+async fn make_template(
+    app: &S,
+    user: &str,
+    source: Result<(String, Vec<u8>), (String, String)>,
+    model: Option<&crate::llm::Installed>,
+    with_text: bool,
+    tell: tokio::sync::mpsc::UnboundedSender<Value>,
+) -> R<Value> {
+    let _ = tell.send(json!({ "stage": "looking" }));
+    let eyes = reader::eyes(app, model).await;
+    let (name, look, text, unread) = match source {
+        Err((id, name)) => {
+            let look = look::of_stored(app, user, &id, model)
+                .await?
+                .ok_or_else(|| bad("This file has no content to look at."))?;
+            let (mut text, mut unread) = (String::new(), vec![]);
+            if with_text {
+                let mut on = |v| drop(tell.send(v));
+                let f = reader::stored(app, user, &id, model, &mut on).await?;
+                (text, unread) = (f.text, f.unread);
+            }
+            (name, look, text, unread)
+        }
+        Ok((name, data)) => {
+            // This also says when the kind of file is unknown.
+            let mut d = crate::docs::read(&name, data.clone()).await?;
+            let look = look::of(app, data.clone(), eyes.as_ref()).await?;
+            if with_text && let Some(eyes) = eyes.as_ref().filter(|_| !d.unread.is_empty()) {
+                let mut on = |s: reader::Step| {
+                    if let reader::Step::At { at, of } = s {
+                        let _ = tell
+                            .send(json!({ "stage": "reading", "name": name, "at": at, "of": of }));
+                    }
+                    Ok(())
+                };
+                let data = std::sync::Arc::new(data);
+                reader::complete(app, eyes, data, &mut d.text, &mut d.unread, &mut on).await?;
+            }
+            let text = if with_text { d.text } else { String::new() };
+            (name, look, text, if with_text { d.unread } else { vec![] })
+        }
+    };
+    if look.colors.is_empty() && look.fonts.is_empty() {
+        return Err(bad("There are no colours or fonts to take from this file."));
+    }
+    let text = words_of(&name, text);
+    Ok(json!({ "name": name, "look": look, "text": text, "unread": unread }))
+}
+/// What a person reads in a file. A chat gets the source of a web page, but a slide needs its words, and a style sheet has none.
+fn words_of(name: &str, text: String) -> String {
+    static HEAD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)<h[1-6](?:\s[^>]*)?>").expect("pattern"));
+    match crate::docs::ext_of(name).as_str() {
+        "html" | "htm" => crate::fetch::html_text(&HEAD.replace_all(&text, "$0# ")),
+        "css" | "svg" => String::new(),
+        _ => text,
+    }
 }
 
 // ---- saved carousel projects ----

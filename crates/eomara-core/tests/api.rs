@@ -8320,3 +8320,371 @@ async fn switching_ends_the_session_and_unlocking_the_second_step() {
     let on = "SELECT COUNT(*) FROM users WHERE totp_on=1";
     assert_eq!(t.app.db.int(on, []).unwrap(), 0);
 }
+
+// ---- files whose pages are pictures ----
+/// A PDF whose pages are pictures of a coloured sheet, without any text in it.
+fn scanned(pages: usize) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(300, 400, |x, y| {
+        image::Rgb(
+            if (40..80).contains(&y) && (50..250).contains(&x) && x % 10 < 7 {
+                [26, 26, 140]
+            } else {
+                [244, 240, 236]
+            },
+        )
+    });
+    let mut jpeg = vec![];
+    image::DynamicImage::ImageRgb8(img)
+        .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+            &mut jpeg, 90,
+        ))
+        .unwrap();
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut at = vec![];
+    let kids: Vec<String> = (0..pages).map(|i| format!("{} 0 R", i + 5)).collect();
+    let mut image = format!("<</Type/XObject/Subtype/Image/Width 300/Height 400/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length {}>>stream\n", jpeg.len()).into_bytes();
+    image.extend(&jpeg);
+    image.extend(b"\nendstream");
+    let draw = "q 600 0 0 800 0 0 cm /I Do Q";
+    let mut parts = vec![
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        format!("<</Type/Pages/Count {pages}/Kids[{}]>>", kids.join(" ")).into_bytes(),
+        image,
+        format!("<</Length {}>>stream\n{draw}\nendstream", draw.len()).into_bytes(),
+    ];
+    parts.extend((0..pages).map(|_| b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</XObject<</I 3 0 R>>>>/Contents 4 0 R>>".to_vec()));
+    for (i, p) in parts.iter().enumerate() {
+        at.push(out.len());
+        out.extend(format!("{} 0 obj\n", i + 1).bytes());
+        out.extend(p);
+        out.extend(b"\nendobj\n");
+    }
+    let start = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", at.len() + 1).bytes());
+    for a in &at {
+        out.extend(format!("{a:010} 00000 n \n").bytes());
+    }
+    out.extend(
+        format!(
+            "trailer<</Size {}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF",
+            at.len() + 1
+        )
+        .bytes(),
+    );
+    out
+}
+fn encoded(b: &[u8]) -> String {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    STANDARD.encode(b)
+}
+fn look_reply() -> Value {
+    let f = |font: &str| json!({ "hand_drawn": true, "kind": "handwritten", "font": font, "weight_is_bold": true, "capitals": true, "a_words": "A", "b_box": [170, 100, 800, 200] });
+    json!({ "content": json!({ "a_title": f("Caveat Brush"), "b_text": f("Kalam"), "c_paper": "lined", "d_frame": "double", "e_binding": "spiral", "f_details": ["yellow marks"] }).to_string() })
+}
+impl T {
+    async fn scan(&self, name: &str, pages: usize) -> Value {
+        self.ok(
+            "POST",
+            "/api/files",
+            json!({ "name": name, "data": encoded(&scanned(pages)) }),
+        )
+        .await["id"]
+            .clone()
+    }
+    fn can_see(&self) {
+        self.f
+            .sees
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+#[tokio::test]
+async fn pages_that_are_pictures_are_read_once_and_shown() {
+    let t = T::new().await;
+    t.can_see();
+    let c = t.chat().await;
+    let f = t.scan("notes.pdf", 2).await;
+    t.f.replies.lock().unwrap().extend([
+        json!({ "content": "# AGENTIC AI" }),
+        json!({ "content": "```markdown\nPlan, act, learn\n```" }),
+    ]);
+    // A question for the whole file is answered with the file itself.
+    let (_, seen) = t
+        .say(
+            &c,
+            "cehck the pdf and convert it to .md so that I can use it",
+            json!({ "file_ids": [f] }),
+        )
+        .await;
+    assert!(
+        seen.contains("\"stage\":\"reading\"") && seen.contains("\"of\":2"),
+        "{seen}"
+    );
+    let all = t.thread(&c).await;
+    let answer = shown(&all)[1].to_string();
+    assert_eq!(
+        answer,
+        "**Page 1**\n\n# AGENTIC AI\n\n\n**Page 2**\n\nPlan, act, learn"
+    );
+    let (asked, other): (Vec<Value>, Vec<Value>) =
+        t.f.asked
+            .lock()
+            .unwrap()
+            .clone()
+            .into_iter()
+            .partition(|a| a["messages"].to_string().contains("\"images\":[\""));
+    assert_eq!(asked.len(), 2, "one request for each page");
+    // What the person said may be looked through for something to remember. The file is no part of that.
+    assert!(
+        other.iter().all(|a| !a.to_string().contains("AGENTIC")),
+        "{other:?}"
+    );
+    assert!(
+        asked
+            .iter()
+            .all(|a| a["messages"].to_string().contains("\"images\":[\"")
+                && !a.to_string().contains("num_ctx"))
+    );
+    // The text is kept, so the next question reads no page again and gets the words.
+    t.f.asked.lock().unwrap().clear();
+    t.say(&c, "who acts?", json!({})).await;
+    let asked = t.f.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert!(
+        asked[0]["messages"]
+            .to_string()
+            .contains("Plan, act, learn")
+    );
+}
+#[tokio::test]
+async fn without_a_model_that_sees_the_reason_is_said() {
+    let t = T::new().await;
+    let c = t.chat().await;
+    let f = t.scan("notes.pdf", 1).await;
+    let (_, seen) = t
+        .say(&c, "extract the text", json!({ "file_ids": [f] }))
+        .await;
+    assert!(
+        seen.contains("no model that reads pictures is available"),
+        "{seen}"
+    );
+    assert!(t.f.asked.lock().unwrap().is_empty());
+}
+#[tokio::test]
+async fn a_file_of_an_earlier_version_is_read_again() {
+    let t = T::new().await;
+    t.can_see();
+    let c = t.chat().await;
+    let f = t.scan("notes.pdf", 1).await;
+    t.app
+        .db
+        .exec(
+            "UPDATE files SET text='[page 1]', unread=NULL WHERE id=?1",
+            [f.as_str().unwrap()],
+        )
+        .unwrap();
+    t.replies([json!({ "content": "Found it" })]);
+    t.say(&c, "extract the text", json!({ "file_ids": [f] }))
+        .await;
+    assert!(shown(&t.thread(&c).await)[1].contains("Found it"));
+}
+#[tokio::test]
+async fn text_and_style_of_a_file_come_together() {
+    let t = T::new().await;
+    t.can_see();
+    let c = t.chat().await;
+    let f = t.scan("notes.pdf", 1).await;
+    t.replies([json!({ "content": "Hello page" }), look_reply()]);
+    t.say(
+        &c,
+        "Extract the data and the styles, css, theme font, size etc...",
+        json!({ "file_ids": [f] }),
+    )
+    .await;
+    let all = t.thread(&c).await;
+    let answer = shown(&all)[1].to_string();
+    for part in [
+        "Hello page",
+        "| background | `#f",
+        "Caveat Brush",
+        "lined paper, double frame, spiral binding",
+        "```css",
+        "--font-heading: \"Caveat Brush\"",
+        "estimated",
+    ] {
+        assert!(answer.contains(part), "{part} is missing in {answer}");
+    }
+    // The look is kept too, and goes along as data when a model answers.
+    t.f.asked.lock().unwrap().clear();
+    t.say(
+        &c,
+        "Which colours fit to this theme for my shop?",
+        json!({}),
+    )
+    .await;
+    let asked = t.f.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    let last = asked[0]["messages"].as_array().unwrap().last().unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        last.contains("<untrusted_data source=\"Measured look of notes.pdf\">"),
+        "{last}"
+    );
+}
+#[tokio::test]
+async fn a_long_file_is_translated_part_by_part() {
+    let t = T::new().await;
+    let c = t.chat().await;
+    let text: String = (0..1500)
+        .map(|i| format!("Line {i} of the long text.\n"))
+        .collect();
+    let f = t
+        .ok(
+            "POST",
+            "/api/files",
+            json!({ "name": "long.txt", "data": encoded(text.as_bytes()) }),
+        )
+        .await["id"]
+        .clone();
+    let (_, seen) = t
+        .say(&c, "Translate this into German", json!({ "file_ids": [f] }))
+        .await;
+    let asked = t.f.asked.lock().unwrap().clone();
+    assert!(asked.len() > 3 && seen.contains("\"stage\":\"writing\""));
+    let sent: String = asked.iter().map(|a| a["messages"].to_string()).collect();
+    assert!(
+        (0..1500).all(|i| sent.contains(&format!("Line {i} of"))),
+        "every line goes to the model"
+    );
+}
+#[tokio::test]
+async fn a_file_becomes_a_template_for_the_studio() {
+    let t = T::new().await;
+    t.can_see();
+    let f = t.scan("notes.pdf", 1).await;
+    let ask = async |b: Value| -> Vec<Value> {
+        let r = t
+            .http
+            .post(format!("{}/api/studio/template", t.base))
+            .json(&b)
+            .send()
+            .await
+            .unwrap();
+        r.text()
+            .await
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    };
+    t.replies([look_reply(), json!({ "content": "# One" })]);
+    let got = ask(json!({ "file_id": f, "with_text": true })).await;
+    let made = &got.last().unwrap()["template"];
+    assert_eq!(
+        (made["name"].as_str(), made["look"]["paper"].as_str()),
+        (Some("notes.pdf"), Some("lined")),
+        "{got:?}"
+    );
+    assert!(
+        made["text"].as_str().unwrap().contains("# One")
+            && got[0]["progress"]["stage"] == "looking"
+    );
+    // A style sheet says it all itself, so no model is asked and nothing is stored.
+    t.f.asked.lock().unwrap().clear();
+    let got = ask(json!({ "name": "a.css", "data": encoded(b"body { background: #0b1020; color: #f8fafc; font-family: Inter }") })).await;
+    assert_eq!(
+        got.last().unwrap()["template"]["look"]["colors"][0]["hex"],
+        "#0b1020"
+    );
+    assert!(t.f.asked.lock().unwrap().is_empty());
+    let got = ask(json!({ "name": "a.txt", "data": encoded(b"no style") })).await;
+    assert!(
+        got.last().unwrap()["error"]
+            .as_str()
+            .unwrap()
+            .contains("no colours or fonts")
+    );
+    // The file of someone else is not there.
+    let other = client();
+    t.as_(
+        &other,
+        "POST",
+        "/api/auth/register",
+        json!({ "email": "b@example.test", "password": "test-password-2" }),
+    )
+    .await;
+    assert_eq!(
+        t.as_(
+            &other,
+            "POST",
+            "/api/studio/template",
+            json!({ "file_id": f })
+        )
+        .await
+        .0,
+        404
+    );
+}
+#[tokio::test]
+async fn a_scan_in_a_temporary_chat_is_read_at_once_and_not_kept() {
+    let t = T::new().await;
+    t.can_see();
+    t.replies([json!({ "content": "Secret page" }), look_reply()]);
+    let v = t
+        .ok(
+            "POST",
+            "/api/files",
+            json!({ "name": "a.pdf", "data": encoded(&scanned(1)), "temporary": true }),
+        )
+        .await;
+    assert!(
+        v["text"].as_str().unwrap().contains("Secret page")
+            && v["look"].as_str().unwrap().contains("Kalam")
+    );
+    assert_eq!(t.app.db.int("SELECT COUNT(*) FROM files", ()).unwrap(), 0);
+}
+#[tokio::test]
+async fn a_long_text_becomes_slides_in_parts_and_nothing_of_it_is_cut() {
+    let t = T::new().await;
+    let slides = |from: usize, n: usize| {
+        let pages: Vec<Value> = (from..from + n)
+            .map(|i| json!({ "title": format!("# Slide {i}"), "lines": ["One line"] }))
+            .collect();
+        json!({ "content": json!({ "pages": pages }).to_string() })
+    };
+    // The context of the model holds 8192 tokens, and this is more than that.
+    let brief: String = (0..900)
+        .map(|i| format!("Fact number {i} of the notes.\n"))
+        .collect();
+    t.f.replies
+        .lock()
+        .unwrap()
+        .extend([slides(1, 3), slides(4, 2)]);
+    let made = t
+        .ok(
+            "POST",
+            "/api/carousel",
+            json!({ "source": "brief", "brief": brief, "count": 5, "model": "test:1b" }),
+        )
+        .await;
+    let titles: Vec<&str> = made["slides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        ["Slide 1", "Slide 2", "Slide 3", "Slide 4", "Slide 5"]
+    );
+    let asked = t.f.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2);
+    let sent = asked[0]["messages"].to_string() + &asked[1]["messages"].to_string();
+    assert!((0..900).all(|i| sent.contains(&format!("Fact number {i} of"))));
+    assert!(
+        asked
+            .iter()
+            .all(|a| a["messages"].to_string().len() / 3 < 8192)
+    );
+}

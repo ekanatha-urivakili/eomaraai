@@ -216,7 +216,7 @@ In `eomara chat`, write `/pilot Open Notes`, `/pilot tell in blue, please`, or `
 
 **Can it still make something up?** Yes. No system can rule that out. When nothing fits, the engine answers itself, so the model cannot guess. When something fits, each sentence is compared with the passage that it names. That comparison looks at words and numbers and does not understand meaning, so open the source when it matters.
 
-**Why does it say “I found nothing”, although it is in my document?** Use words of the document, or get a model for finding by meaning. A scanned PDF has no text in it. **Look into the documents** on the page of the collection shows what a question finds.
+**Why does it say “I found nothing”, although it is in my document?** Use words of the document, or get a model for finding by meaning. Scanned pages are read when a model that sees is installed, such as `qwen3.5:4b`, and the file is added by itself. A folder leaves them out and says so. **Look into the documents** on the page of the collection shows what a question finds.
 
 **Why is a correct sentence marked?** It uses other words than the passage. The mark means “look at the source”, not “wrong”.
 

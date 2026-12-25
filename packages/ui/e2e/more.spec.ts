@@ -38,6 +38,27 @@ test('a passkey signs in, alone and after the password', async ({ page }) => {
   await expect(page.getByText('not enough')).toBeVisible(); // the second step is off again
 });
 
+test('a file gives the Carousel Studio its style and its text, and a saved draft keeps them', async ({ page }) => {
+  await signUp(page);
+  await page.goto('/app/create');
+  await page.getByRole('button', { name: 'Template from file' }).click();
+  await page.getByLabel('Bring its text into the slides too').check();
+  const html = '<style>body{background:#fff8e7;color:#1b1b3a;font-family:Lora,serif;font-size:18px}h1{font-family:Poppins;font-size:44px;color:#0c0b8b}a{color:#b3261e}</style><h1>Paper kites</h1><p>They fly well in a light wind.</p>';
+  await page.getByLabel('Template file').setInputFiles({ name: 'kites.html', mimeType: 'text/html', buffer: Buffer.from(html) });
+  const theme = page.getByRole('radio', { name: /kites\.html/ });
+  await expect(theme).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByLabel('Carousel content')).toHaveValue(/Paper kites[^]*light wind/);
+  await expect(page.getByLabel('Carousel content')).not.toHaveValue(/font-family/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Save Draft' }).click();
+  await expect(page.getByText('Saved Drafts (1)')).toBeVisible();
+
+  await page.reload();
+  await expect(theme).toHaveCount(0);
+  await page.getByText('Saved Drafts (1)').click();
+  await page.locator('.studio-saved-item > button').first().click();
+  await expect(theme).toHaveAttribute('aria-checked', 'true');
+});
 test('Carousel Studio auto-fits pasted text, switches themes, drafts with AI, saves and exports', async ({ page }) => {
   await signUp(page);
   await page.goto('/app/create');
