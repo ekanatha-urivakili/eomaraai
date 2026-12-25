@@ -14,7 +14,7 @@ async function all() {
   const said = [];
   vscode.window.showInformationMessage = async (text, options) => { said.push(text); return options?.modal ? (/change/.test(text) ? 'Allow Changes' : 'Allow Reading') : undefined; };
   vscode.window.showErrorMessage = async (text) => { said.push('ERROR ' + text); };
-  const { reviews, chat } = await vscode.extensions.getExtension('eomara.eomara').activate();
+  const { reviews, chat, teams } = await vscode.extensions.getExtension('eomara.eomara').activate();
   const file = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, 'notes.txt');
 
   await vscode.commands.executeCommand('eomara.review');
@@ -156,6 +156,36 @@ async function all() {
   assert.equal(readFileSync(target.fsPath).subarray(0, 5).toString(), '%PDF-');
   await chat.openDocument(chat.messages.at(-1).id);
   assert.ok(vscode.workspace.textDocuments.some((d) => d.isUntitled && d.languageId === 'markdown' && d.getText() === doc), 'the document is open');
+
+  // A team: the plan waits for a yes, a question is answered in the editor, each file is seen before and after, and the result is taken.
+  const own = { info: vscode.window.showInformationMessage, warn: vscode.window.showWarningMessage, input: vscode.window.showInputBox, pick: vscode.window.showQuickPick };
+  const press = [], shown = [];
+  vscode.window.showInputBox = async () => 'write team.txt: by a team';
+  vscode.window.showQuickPick = async (l) => (await l)[0];
+  const answer_ = async (text, ...rest) => { shown.push(text + ' ' + (rest[0]?.detail ?? '')); const buttons = rest.filter((x) => typeof x === 'string'); return buttons.find((b) => press.includes(b)); };
+  vscode.window.showInformationMessage = answer_; vscode.window.showWarningMessage = answer_;
+  const teamFile = made.replace('made', 'team');
+  await vscode.commands.executeCommand('eomara.team');
+  assert.equal(teams.team?.state, 'ready', 'nothing starts without a yes: ' + shown.join(' | '));
+  assert.ok(shown.some((s) => /^Start \d tasks?\? /.test(s)), shown.join(' | '));
+  assert.ok(teams.getChildren().length, 'the tasks are in the list');
+  await api(`/api/teams/${teams.team.id}`, 'PATCH', { options: { mode: 'ask', second: false } });
+  await teams.refresh();
+  press.push('Start', 'Allow Once', 'Take It');
+  await vscode.commands.executeCommand('eomara.teamPause');
+  for (let i = 0; i < 150 && !teams.result; i++) {
+    const c = teams.team.cards.find((x) => x.column === 'needs');
+    if (c) { assert.match(teams.getTreeItem({ card: c }).label, /^\d /); await vscode.commands.executeCommand('eomara.teamCard', c.n); }
+    await new Promise((r) => setTimeout(r, 150));
+    await teams.refresh();
+  }
+  assert.equal(teams.team.state, 'finished', JSON.stringify(teams.team.cards.map((c) => [c.state, c.why])) + said.at(-1));
+  assert.ok(vscode.workspace.textDocuments.some((d) => d.uri.scheme === 'eomara-team' && d.languageId === 'diff' && /\+by a team/.test(d.getText())), 'the question was shown as a difference');
+  assert.equal(existsSync(teamFile), false, 'the folder stays as it is');
+  await vscode.commands.executeCommand('eomara.teamTake');
+  assert.match(readFileSync(teamFile, 'utf8'), /by a team/, said.at(-1));
+  assert.equal(teams.team.state, 'taken');
+  Object.assign(vscode.window, { showInformationMessage: own.info, showWarningMessage: own.warn, showInputBox: own.input, showQuickPick: own.pick });
 
   await vscode.commands.executeCommand('eomara.app');
   const tabs = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs).map((t) => t.label);

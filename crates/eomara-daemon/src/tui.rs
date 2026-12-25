@@ -1,5 +1,9 @@
 //! `eomara chat`: a chat and the agents in the terminal. It is a client of the engine, as the web app is.
-use crate::{Api, Res, safe, t};
+use crate::{
+    Api, Res,
+    board::{Act, Board, Page, fetch},
+    safe, t,
+};
 use futures::StreamExt;
 use ratatui::{
     Frame,
@@ -21,7 +25,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 use unicode_width::UnicodeWidthChar;
 
-const HELP: &str = "Write and press Return to chat. Esc stops an answer, Page Up/Down scroll, Ctrl-C ends.\n/auto GOAL        run the coding agent in Auto mode (edits + safe sandboxed commands)\n/turbo GOAL       run the coding agent in Turbo mode (fastest autonomous execution)\n/agent NAME GOAL  let a specific agent work in the folder\n/agents           list the agents\n/mode ask|edits|plan|auto|turbo  choose how agents work\n/attach PATH      attach a file to your next message or agent task\n/effort LEVEL     low, medium, high, extra, max, or auto as in the app (/think is high)\n/workflow GOAL    a large task: one agent plans, one works, one checks\n/review           review the git changes of the folder\n/knowledge NAME   answer from a collection of your documents, or off\n/pilot GOAL       operate the apps of this computer\n/pilot on|off|stop  switch it, or end what it does (/pilot shows its settings)\n/pilot set opening ask|free  ask before apps and websites open, or not\n/pilot tell WORDS  say something to what it does now\n/design GOAL      write an architecture document with diagrams and phases\n/save PATH        save the last answer, as Markdown or, with .pdf, as a PDF\n/remember TEXT    keep something about you for later chats (/memory lists it)\n/model NAME       use another model (/models lists them)\n/new              start a new chat\n/quit             end";
+const HELP: &str = "Write and press Return to chat. Esc stops an answer, Page Up/Down scroll, Ctrl-C ends.\n/auto GOAL        run the coding agent in Auto mode (edits + safe sandboxed commands)\n/turbo GOAL       run the coding agent in Turbo mode (fastest autonomous execution)\n/agent NAME GOAL  let a specific agent work in the folder\n/agents           list the agents\n/mode ask|edits|plan|auto|turbo  choose how agents work\n/attach PATH      attach a file to your next message or agent task\n/effort LEVEL     low, medium, high, extra, max, or auto as in the app (/think is high)\n/workflow GOAL    a large task: one agent plans, one works, one checks\n/review           review the git changes of the folder\n/team GOAL        several agents split the goal, on a board (/team opens it, Tab changes)\n/team back|tell N TEXT  send task N back, or write to its agent\n/knowledge NAME   answer from a collection of your documents, or off\n/pilot GOAL       operate the apps of this computer\n/pilot on|off|stop  switch it, or end what it does (/pilot shows its settings)\n/pilot set opening ask|free  ask before apps and websites open, or not\n/pilot tell WORDS  say something to what it does now\n/design GOAL      write an architecture document with diagrams and phases\n/save PATH        save the last answer, as Markdown or, with .pdf, as a PDF\n/remember TEXT    keep something about you for later chats (/memory lists it)\n/model NAME       use another model (/models lists them)\n/new              start a new chat\n/quit             end";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Who {
@@ -49,6 +53,9 @@ enum Ev {
     Knowledge(Option<(String, String)>),
     /// Which part of a document is being written.
     Step(String),
+    /// Opens the board of a team.
+    Open(String),
+    Board(Page),
     Done,
 }
 #[derive(Default)]
@@ -66,6 +73,9 @@ struct View {
     /// Lines above the end. 0 follows the newest text.
     up: usize,
     step: String,
+    team: Option<Board>,
+    /// The board is on the screen instead of the chat.
+    on_board: bool,
 }
 enum Do {
     Nothing,
@@ -73,6 +83,7 @@ enum Do {
     Stop,
     Send(String),
     Answer(Wait, bool),
+    Board(Act),
 }
 impl View {
     fn say(&mut self, who: Who, text: impl Into<String>) {
@@ -86,7 +97,11 @@ impl View {
         if ctrl && matches!(k.code, KeyCode::Char('c' | 'd')) {
             return Do::Quit;
         }
+        if let Some(b) = self.team.as_mut().filter(|_| self.on_board) {
+            return Do::Board(b.key(k));
+        }
         match k.code {
+            KeyCode::Tab if self.team.is_some() => self.on_board = true,
             KeyCode::PageUp => self.up += 10,
             KeyCode::PageDown => self.up = self.up.saturating_sub(10),
             // While an agent waits, only a clear y allows. Other letters do nothing, so that typing cannot allow by accident.
@@ -112,6 +127,9 @@ impl View {
         Do::Nothing
     }
     fn draw(&mut self, f: &mut Frame) {
+        if let Some(b) = self.team.as_mut().filter(|_| self.on_board) {
+            return b.draw(f);
+        }
         let width = f.area().width.max(4) as usize;
         let typed = wrap(&self.input, width - 3);
         let rows = typed.len().clamp(1, 6) as u16;
@@ -185,6 +203,10 @@ impl View {
             .block(Block::bordered()),
             foot,
         );
+        let waits = self.team.as_ref().map(|b| match b.needs() {
+            0 => "/help shows the commands   Tab shows the team".to_string(),
+            n => format!("The team needs you ({n}). Tab shows it"),
+        });
         let (says, style) = if self.wait.is_some() {
             (
                 "Allow this once?  y = yes   n = no",
@@ -201,7 +223,7 @@ impl View {
             )
         } else {
             (
-                "/help shows the commands",
+                waits.as_deref().unwrap_or("/help shows the commands"),
                 Style::new().add_modifier(Modifier::DIM),
             )
         };
@@ -211,11 +233,11 @@ impl View {
         }
     }
 }
-fn wide(l: &str) -> usize {
+pub fn wide(l: &str) -> usize {
     l.chars().filter_map(UnicodeWidthChar::width).sum()
 }
 /// Breaks text into lines of at most `width` columns, at spaces where that is possible.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut out = vec![];
     for l in text.replace('\t', "    ").split('\n') {
         let (mut line, mut used) = (String::new(), 0);
@@ -557,6 +579,94 @@ async fn review(
     Ok(())
 }
 
+/// Reads the board again and again, often only while somebody looks at it, until the app ends.
+async fn keep_up(
+    api: Arc<Api>,
+    mut seen: tokio::sync::watch::Receiver<(String, u64, bool)>,
+    to: UnboundedSender<Ev>,
+) {
+    let mut said = String::new();
+    loop {
+        let (id, n, looks) = seen.borrow_and_update().clone();
+        if !id.is_empty() {
+            let e = match fetch(&api, &id, n).await {
+                Ok(p) => {
+                    said.clear();
+                    Ev::Board(p)
+                }
+                // The same trouble is said once, not every second.
+                Err(e) if e != said => {
+                    said.clone_from(&e);
+                    Ev::Say(Who::Problem, e)
+                }
+                Err(_) => Ev::Step(String::new()),
+            };
+            if to.send(e).is_err() {
+                return;
+            }
+        }
+        let rest = Duration::from_millis(if looks { 1000 } else { 5000 });
+        tokio::select! {
+            r = seen.changed() => if r.is_err() { return },
+            () = tokio::time::sleep(rest) => {}
+        }
+    }
+}
+/// `/team`: opens the newest team of the folder, begins one, or writes to a task.
+async fn team(
+    api: &Api,
+    rest: &str,
+    open: Option<String>,
+    folder: &Value,
+    model: &str,
+    effort: &str,
+) -> Res<Ev> {
+    let newest = async || match open {
+        Some(id) => Ok(id),
+        None => {
+            let v = api.get("/api/workspace").await?;
+            let path = v["folders"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|f| f["id"] == *folder)
+                .map(|f| f["path"].clone());
+            let l = api.get("/api/teams").await?;
+            l["teams"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|x| Some(&x["folder"]) == path.as_ref())
+                .map(|x| t(&x["id"]).to_string())
+                .ok_or_else(|| "This folder has no team yet. Begin with /team GOAL".to_string())
+        }
+    };
+    if rest.is_empty() {
+        return Ok(Ev::Open(newest().await?));
+    }
+    let mut words = rest.splitn(3, ' ');
+    if let (Some(what @ ("back" | "tell")), Some(Ok(n)), Some(text)) = (
+        words.next(),
+        words.next().map(str::parse::<u64>),
+        words.next(),
+    ) {
+        let id = newest().await?;
+        api.post(
+            &format!("/api/teams/{id}/cards/{n}/{what}"),
+            json!({ "text": text.trim() }),
+        )
+        .await?;
+        return Ok(Ev::Open(id));
+    }
+    let v = api
+        .post(
+            "/api/teams",
+            json!({ "folder": folder, "goal": rest, "options": at(json!({ "model": model }), effort) }),
+        )
+        .await?;
+    Ok(Ev::Open(t(&v["id"]).into()))
+}
+
 pub async fn run(
     api: Api,
     folder: Option<Value>,
@@ -592,6 +702,9 @@ pub async fn run(
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
     let mut stop = CancellationToken::new();
     let mut here: Option<String> = None;
+    // Which team and which task the board shows, and whether somebody looks at it.
+    let (look, seen) = tokio::sync::watch::channel((String::new(), 0u64, false));
+    tokio::spawn(keep_up(api.clone(), seen, to.clone()));
     let r = loop {
         if let Err(e) = term.draw(|f| v.draw(f)) {
             break Err(e.to_string());
@@ -620,6 +733,26 @@ pub async fn run(
                         }
                     });
                 }
+                Do::Board(a) => match a {
+                    Act::Nothing => {}
+                    Act::Chat(text) => {
+                        v.on_board = false;
+                        if !text.is_empty() {
+                            v.input = text;
+                        }
+                    }
+                    Act::Look => {}
+                    Act::Send(path, body, says) => {
+                        let (api, to, look) = (api.clone(), to.clone(), look.clone());
+                        tokio::spawn(async move {
+                            let _ = to.send(match api.post(&path, body).await {
+                                Ok(_) => Ev::Say(Who::Note, says.into()),
+                                Err(e) => Ev::Say(Who::Problem, e),
+                            });
+                            look.send_modify(|_| {}); // the board is read again at once
+                        });
+                    }
+                },
                 Do::Send(text) => {
                     v.say(Who::Me, format!("> {text}"));
                     let (cmd, rest) = text.split_once(' ').unwrap_or((&text, ""));
@@ -857,13 +990,28 @@ pub async fn run(
                         "/design" | "/remember" if rest.is_empty() => {
                             v.say(Who::Problem, format!("Write what it is about after {cmd}."))
                         }
-                        "/agent" | "/auto" | "/turbo" | "/workflow" | "/review" if id.is_none() => {
+                        "/agent" | "/auto" | "/turbo" | "/workflow" | "/review" | "/team"
+                            if id.is_none() =>
+                        {
                             v.say(Who::Problem, need)
                         }
                         "/auto" | "/turbo" | "/workflow" if rest.is_empty() => v.say(
                             Who::Problem,
                             format!("Write it like this: {cmd} Add unit tests for auth.rs"),
                         ),
+                        "/team" => {
+                            let (api, to, rest) = (api.clone(), to.clone(), rest.to_string());
+                            let open = v.team.as_ref().map(|b| b.id.clone());
+                            let (model, effort) = (v.model.clone(), v.effort);
+                            let folder = id.expect("checked");
+                            tokio::spawn(async move {
+                                let e = match team(&api, &rest, open, &folder, &model, effort).await {
+                                    Ok(e) => e,
+                                    Err(e) => Ev::Say(Who::Problem, e),
+                                };
+                                let _ = to.send(e);
+                            });
+                        }
                         "/agent" if !rest.contains(' ') => v.say(
                             Who::Problem,
                             "Write it like this: /agent explorer Where are the settings read?",
@@ -982,6 +1130,17 @@ pub async fn run(
                 );
                 known = k;
             }
+            Ev::Open(id) => {
+                if v.team.as_ref().is_none_or(|b| b.id != id) {
+                    v.team = Some(Board::new(&id));
+                }
+                v.on_board = true;
+            }
+            Ev::Board(page) => {
+                if let Some(b) = &mut v.team {
+                    b.show(page);
+                }
+            }
             Ev::Chat(id) => here = Some(id),
             Ev::Step(s) => v.step = safe(&s),
             Ev::Done => {
@@ -989,6 +1148,14 @@ pub async fn run(
                 v.busy = false;
                 v.wait = None;
             }
+        }
+        if let Some(b) = &v.team {
+            let now = (b.id.clone(), b.chosen, v.on_board);
+            look.send_if_modified(|was| {
+                let new = *was != now;
+                *was = now;
+                new
+            });
         }
     };
     let _ = execute!(std::io::stdout(), DisableBracketedPaste);

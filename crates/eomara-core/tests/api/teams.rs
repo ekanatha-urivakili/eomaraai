@@ -1644,3 +1644,28 @@ async fn the_page_sees_what_an_agent_writes() {
     let v = t.ok("GET", &format!("{p}?live=1"), Value::Null).await;
     assert_eq!(v["live"], json!({}));
 }
+/// An editor shows a file of a change before and after. Another file, and one with secrets, is not given.
+#[tokio::test]
+async fn a_file_of_a_change_is_shown_before_and_after() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    plays(
+        &t,
+        vec![does("Task A", &[("made.txt", "by a team\n")], "Done")],
+    );
+    let (p, _) = t
+        .team(&f, json!(["Task A"]), json!({ "second": false }))
+        .await;
+    t.ends(&p, "finished").await;
+    let get = |path: &str| format!("{p}/changes?sides=1&path={path}");
+    let v = t.ok("GET", &get("made.txt"), Value::Null).await;
+    assert_eq!(v["before"], "");
+    assert!(v["after"].as_str().unwrap().contains("by a team"), "{v}");
+    let all = t.ok("GET", &format!("{p}/changes"), Value::Null).await;
+    assert_eq!(v["digest"], all["digest"]);
+    for other in ["a.txt", "../a.txt", ".env"] {
+        let (code, _) = t.call("GET", &get(other), Value::Null).await;
+        assert_eq!(code, 404, "{other}");
+    }
+}

@@ -59,6 +59,39 @@
         "category": "Eomara AI"
       },
       {
+        "command": "eomara.team",
+        "title": "Give a Team a Goal",
+        "category": "Eomara AI",
+        "icon": "$(organization)"
+      },
+      {
+        "command": "eomara.teamTake",
+        "title": "Take the Result of the Team",
+        "category": "Eomara AI",
+        "icon": "$(cloud-download)"
+      },
+      {
+        "command": "eomara.teamBoard",
+        "title": "Open the Board of the Team",
+        "category": "Eomara AI",
+        "icon": "$(project)"
+      },
+      {
+        "command": "eomara.teamNeeds",
+        "title": "Answer What Needs You",
+        "category": "Eomara AI"
+      },
+      {
+        "command": "eomara.teamPause",
+        "title": "Pause or Go On",
+        "category": "Eomara AI",
+        "icon": "$(debug-pause)"
+      },
+      {
+        "command": "eomara.teamCard",
+        "title": "Look at the Task"
+      },
+      {
         "command": "eomara.model",
         "title": "Choose the Model",
         "category": "Eomara AI"
@@ -129,6 +162,10 @@
     "menus": {
       "commandPalette": [
         {
+          "command": "eomara.teamCard",
+          "when": "false"
+        },
+        {
           "command": "eomara.apply",
           "when": "false"
         },
@@ -159,6 +196,26 @@
         }
       ],
       "view/title": [
+        {
+          "command": "eomara.team",
+          "group": "navigation@1",
+          "when": "view == eomara.team"
+        },
+        {
+          "command": "eomara.teamBoard",
+          "group": "navigation@2",
+          "when": "view == eomara.team && eomara.hasTeam"
+        },
+        {
+          "command": "eomara.teamPause",
+          "group": "navigation@3",
+          "when": "view == eomara.team && eomara.hasTeam"
+        },
+        {
+          "command": "eomara.teamTake",
+          "group": "navigation@4",
+          "when": "view == eomara.team && eomara.teamResult"
+        },
         {
           "command": "eomara.app",
           "group": "navigation",
@@ -195,9 +252,21 @@
           "type": "webview",
           "id": "eomara.chat",
           "name": "Chat"
+        },
+        {
+          "id": "eomara.team",
+          "name": "Team",
+          "icon": "media/icon.svg",
+          "contextualTitle": "Eomara AI"
         }
       ]
-    }
+    },
+    "viewsWelcome": [
+      {
+        "view": "eomara.team",
+        "contents": "Several agents split a goal, check each other, and show you one result. Your folder stays as it is until you take it.\n[Give a Team a Goal](command:eomara.team)"
+      }
+    ]
   },
   "scripts": {
     "build": "tsc -p .",

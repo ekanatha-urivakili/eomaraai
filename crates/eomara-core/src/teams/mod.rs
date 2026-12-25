@@ -622,6 +622,23 @@ pub async fn changes(
     };
     let files = join::changed(&root, &from, &to).await?;
     let path = q.get("path").filter(|p| !p.is_empty());
+    // An editor shows a file before and after beside each other. Only a file of this change is given.
+    if let Some(p) = path.filter(|_| q.contains_key("sides")) {
+        let f = files
+            .iter()
+            .find(|f| f.path == *p)
+            .ok_or_else(|| gone("file in the change"))?;
+        if tools::is_secret(std::path::Path::new(p)) {
+            return Err(bad("This file may hold secrets, so it is not shown."));
+        }
+        let (before, after) = tokio::try_join!(
+            join::text(&root, &from, p, f.state != "new"),
+            join::text(&root, &to, p, f.state != "deleted")
+        )?;
+        return Ok(Json(
+            json!({ "before": before, "after": after, "digest": digest }),
+        ));
+    }
     let text = join::diff(&root, &from, &to, path.map(String::as_str)).await?;
     Ok(Json(
         json!({ "files": files, "diff": clip(&text, 400_000), "cut": text.len() > 400_000, "digest": digest }),

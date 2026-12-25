@@ -255,6 +255,13 @@ pub async fn diff(root: &Path, from: &str, to: &str, path: Option<&str>) -> R<St
     }
     Ok(tools::filter_diff_secrets(&git(root, &a).await?))
 }
+/// One file in a state. A state that does not have it gives an empty text.
+pub async fn text(root: &Path, tree: &str, path: &str, there: bool) -> R<String> {
+    if !there {
+        return Ok(String::new());
+    }
+    git(root, &["cat-file", "blob", &format!("{tree}:{path}")]).await
+}
 /// The bytes go straight into a file: text of a project is not always UTF-8.
 async fn patch(app: &S, root: &Path, from: &str, to: &str) -> R<Scratch> {
     let file = scratch(app, "patch")?;

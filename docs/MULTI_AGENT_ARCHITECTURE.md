@@ -2371,6 +2371,8 @@ flowchart LR
 | A copy of the team until the result is taken | It goes when the round has ended | Git keeps the state under `refs/eomara/`, so the result can be taken without it |
 | A stream of events for the board | The page asks about once a second while a team works, every 5 seconds when it rests, and every 10 when nobody looks. The mark makes the answer short when nothing changed. What a model writes is in memory (`live.rs`) | A lost connection needs no code of its own, a phone that wakes up is right at once, and one request replaces a stream for each open page |
 | "Needs you" shows tasks and questions | It also shows a paused team with a cause, such as a missing key | Otherwise a team stands still and nobody knows |
+| A question in VS Code as two sides of a file | The question opens as one text with + and -, as the engine wrote it. A finished task and the result open with both sides of each file | The question is answered for exactly the text that was shown |
+| Sending a task back with a key in the terminal | `n` begins the command `/team back N` in the chat | It needs words, and the chat has the place for them |
 | The hint "This looks like several tasks" on the page of one agent | Not built. The switch One agent and Team is above the form | A guess from the words was wrong too often to help |
 
 ## 14. Risks and open questions
