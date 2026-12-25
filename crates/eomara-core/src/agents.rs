@@ -107,6 +107,7 @@ pub fn view(app: &S, user: &str, id: &str) -> R<Value> {
     r["steps"] = json!(steps);
     if r["agent"] == crate::pilot::ID {
         r["step_budget"] = json!(crate::pilot::STEPS);
+        r["paused"] = json!(app.pilot.now.paused(id));
         return Ok(r);
     }
     r["step_budget"] = json!(ROLES.iter().find(|x| r["agent"] == x.id.as_str()).map(|x| {

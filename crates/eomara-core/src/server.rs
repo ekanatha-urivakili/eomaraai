@@ -195,6 +195,8 @@ pub fn router(app: S) -> Router {
             get(pilot::state).put(pilot::settings).delete(pilot::off),
         )
         .route("/pilot/tasks", post(pilot::start))
+        .route("/pilot/tasks/{id}/words", post(pilot::words))
+        .route("/pilot/picture", get(pilot::picture))
         .route("/documents/pdf", post(pdf::make))
         .route("/messages/{id}/diagram", put(chat::redraw))
         .route("/models/local/{*name}", delete(models::delete))

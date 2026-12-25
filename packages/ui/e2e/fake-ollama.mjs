@@ -89,6 +89,13 @@ createServer(async (req, res) => {
     : /markup/.test(asked) ? 'Before <img src=x onerror="document.title=\'hacked\'"> and [link](javascript:alert`1`) after'
     : /long|slow/.test(asked) ? Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the reply.`).join('\n\n') : `Reply from **${body.model}** with \`code\`.`;
   if (body.tools?.some((t) => t.function.name === 'open_app')) { // Pilot on the practice computer: writes a note and sends a mail
+    const all = body.messages.map((m) => m.content).join('\n');
+    if (/Think about it/.test(all)) { // slow, so that somebody can say more meanwhile
+      const blue = /in blue/.test(all);
+      for (const word of (blue ? 'It is blue now.' : 'I am still thinking about what to do here.').split(/(?<= )/)) { line({ content: word }); await pause(blue ? 20 : 300); if (res.destroyed) return; }
+      line({}, { done: true, done_reason: 'stop', eval_count: 5 });
+      return res.end();
+    }
     const mail = /mail/i.test(body.messages.find((m) => /^(Write|Send)/.test(m.content))?.content ?? '');
     const steps = mail ? [['open_app', { name: 'Mail' }], ['type_text', { element: 1, text: 'ann@example.org' }], ['press', { element: 4 }]] : [['open_app', { name: 'Notes' }], ['type_text', { element: 3, text: 'Buy milk' }], ['press', { element: 4 }]];
     const next = steps[body.messages.filter((m) => m.role === 'tool').length];

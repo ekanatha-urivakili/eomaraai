@@ -57,6 +57,29 @@ fn request(method: &str, path: &str, token: &str, body: &str) -> String {
         body.len()
     )
 }
+/// Asks the engine, and gives its answer when it was a good one.
+fn ask_engine(
+    token_at: &std::path::Path,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> Option<serde_json::Value> {
+    let token = std::fs::read_to_string(token_at).ok()?;
+    let mut c =
+        TcpStream::connect_timeout(&([127, 0, 0, 1], port()).into(), Duration::from_secs(1))
+            .ok()?;
+    c.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    c.write_all(request(method, path, &token, body).as_bytes())
+        .ok()?;
+    let mut all = String::new();
+    c.take(1 << 20).read_to_string(&mut all).ok()?;
+    answer(&all)
+}
+fn answer(all: &str) -> Option<serde_json::Value> {
+    let (head, body) = all.split_once("\r\n\r\n")?;
+    head.starts_with("HTTP/1.1 200")
+        .then(|| serde_json::from_str(body).ok())?
+}
 /// Stops Pilot, or switches it off. The menu cannot switch it on: that is for the page, where the person is signed in.
 fn end_pilot(app: &AppHandle, off: bool) {
     let Ok(at) = data(app).map(|d| d.join("cli.token")) else {
@@ -98,6 +121,139 @@ fn open_pilot(app: &AppHandle) {
     {
         let _ = w.eval("if (location.pathname !== '/app/pilot') { history.pushState(null, '', '/app/pilot'); dispatchEvent(new PopStateEvent('popstate')); }");
     }
+}
+/// The small window that stays on top, to speak or write to Pilot while another app is in front. The same keys hide it.
+fn small(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("pilot") {
+        if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) {
+            let _ = w.hide();
+        } else {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+        return;
+    }
+    if !ready() {
+        show(app); // it says what is wrong
+        return;
+    }
+    let at = format!("http://localhost:{}/app/pilot/small", port());
+    let made = WebviewWindowBuilder::new(
+        app,
+        "pilot",
+        WebviewUrl::External(at.parse().expect("address")),
+    )
+    .title("Pilot – Eomara AI")
+    .inner_size(400.0, 340.0)
+    .min_inner_size(320.0, 200.0)
+    .always_on_top(true)
+    .on_navigation(|u| {
+        let inside = ours(u) || matches!(u.scheme(), "about" | "blob");
+        if !inside {
+            outside(u);
+        }
+        inside
+    })
+    .on_new_window(|u, _| {
+        outside(&u);
+        NewWindowResponse::Deny
+    })
+    .build();
+    if let Err(e) = made {
+        eprintln!("The small window did not open: {e}");
+    }
+}
+/// The room for a frame with a line of text above it, or below it at the upper edge of the screen.
+fn around(x: f64, y: f64, w: f64, h: f64) -> (f64, f64, f64, f64, bool) {
+    let below = y < 60.0;
+    let wide = (w + 10.0).max(260.0);
+    (
+        x - 5.0,
+        if below { y - 5.0 } else { y - 33.0 },
+        wide,
+        h + 38.0,
+        below,
+    )
+}
+/// Draws the frame, or takes it away. It lets every click through and never gets the keyboard.
+fn draw(app: &AppHandle, mark: &serde_json::Value) {
+    let old = app.get_webview_window("frame");
+    let n = |k: &str| mark[k].as_f64();
+    let (Some(x), Some(y), Some(w), Some(h)) = (n("x"), n("y"), n("w"), n("h")) else {
+        if let Some(f) = old {
+            let _ = f.hide();
+        }
+        return;
+    };
+    let Some(f) = old else { return };
+    let (left, top, wide, high, below) = around(x, y, w, h);
+    // macOS counts in points, Windows in the dots of the screen.
+    if cfg!(target_os = "macos") {
+        let _ = f.set_size(tauri::LogicalSize::new(wide, high));
+        let _ = f.set_position(tauri::LogicalPosition::new(left, top));
+    } else {
+        let _ = f.set_size(tauri::PhysicalSize::new(wide, high));
+        let _ = f.set_position(tauri::PhysicalPosition::new(left, top));
+    }
+    // The text goes in as text, never as markup.
+    let _ = f.eval(format!(
+        "document.body.className={};document.getElementById('says').textContent={};document.getElementById('box').style.right='auto';document.getElementById('box').style.width='{}px'",
+        serde_json::json!(if below { "below" } else { "" }),
+        mark["text"],
+        w
+    ));
+    let _ = f.show();
+}
+fn frame(app: &AppHandle) {
+    if app.get_webview_window("frame").is_some() {
+        return;
+    }
+    let made = WebviewWindowBuilder::new(app, "frame", WebviewUrl::App("frame.html".into()))
+        .title("Eomara AI, Pilot")
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .focusable(false)
+        .visible(false)
+        .build()
+        .and_then(|w| w.set_ignore_cursor_events(true));
+    if let Err(e) = made {
+        eprintln!("The frame for Pilot is not there: {e}");
+    }
+}
+/// Asks the engine again and again what Pilot uses now: often while it is on, and seldom while it is off.
+fn watch(app: AppHandle) {
+    let Ok(token) = data(&app).map(|d| d.join("cli.token")) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let mut last = serde_json::Value::Null;
+        loop {
+            let v = ask_engine(&token, "GET", "/api/pilot?brief=1&marks=1", "").unwrap_or_default();
+            let on = v["on"] == true;
+            let mark = v["mark"].clone();
+            if on || mark != last {
+                let (h, m, new) = (app.clone(), mark.clone(), mark != last);
+                let _ = app.run_on_main_thread(move || {
+                    frame(&h);
+                    if new {
+                        draw(&h, &m);
+                    }
+                });
+                last = mark;
+            }
+            std::thread::sleep(Duration::from_millis(match (on, v["task"].is_object()) {
+                (true, true) => 120,
+                (true, false) => 500,
+                _ => 3000,
+            }));
+        }
+    });
 }
 fn data(app: &AppHandle) -> tauri::Result<PathBuf> {
     Ok(match std::env::var_os("EOMARA_DATA") {
@@ -273,11 +429,11 @@ fn show(app: &AppHandle) {
     }
 }
 /// The keys that show and hide the window from anywhere: those that were chosen, such as `Cmd+Shift+E`, or the word `off`.
-fn shortcut(chosen: Option<&str>) -> Result<Option<Shortcut>, String> {
+fn shortcut(chosen: Option<&str>, usual: Code) -> Result<Option<Shortcut>, String> {
     match chosen.map(str::trim).filter(|s| !s.is_empty()) {
         None => Ok(Some(Shortcut::new(
             Some(Modifiers::CONTROL | Modifiers::ALT),
-            Code::KeyE,
+            usual,
         ))),
         Some(s) if s.eq_ignore_ascii_case("off") => Ok(None),
         // Keys without a modifier would be taken away from every other program.
@@ -292,6 +448,8 @@ fn shortcut(chosen: Option<&str>) -> Result<Option<Shortcut>, String> {
 struct Choices {
     /// None: the usual keys, or those of the older file `desktop.shortcut`.
     shortcut: Option<String>,
+    /// The keys for the small window of Pilot.
+    pilot: Option<String>,
     tray: bool,
     /// None: never chosen, so what the system has stays as it is.
     login: Option<bool>,
@@ -301,6 +459,7 @@ fn choices(json: &str, older: Option<String>) -> Choices {
     let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
     Choices {
         shortcut: v["shortcut"].as_str().map(String::from).or(older),
+        pilot: v["pilot_shortcut"].as_str().map(String::from),
         tray: v["tray"] != false,
         login: v["login"].as_bool(),
         ask_downloads: v["ask_downloads"] == true,
@@ -325,8 +484,8 @@ struct Downloads(Mutex<HashMap<String, VecDeque<PathBuf>>>);
 fn apply(app: &AppHandle) {
     let new = chosen(app);
     let old = app.state::<Now>().0.lock().unwrap().replace(new.clone());
-    if old.is_none_or(|o| o.shortcut != new.shortcut) {
-        listen(app, new.shortcut.as_deref());
+    if old.is_none_or(|o| (o.shortcut, o.pilot) != (new.shortcut.clone(), new.pilot.clone())) {
+        listen(app, new.shortcut.as_deref(), new.pilot.as_deref());
     }
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_visible(new.tray);
@@ -356,9 +515,9 @@ fn apply(app: &AppHandle) {
         }
     }
 }
-fn listen(app: &AppHandle, chosen: Option<&str>) {
+fn listen(app: &AppHandle, chosen: Option<&str>, pilot: Option<&str>) {
     let _ = app.global_shortcut().unregister_all();
-    let done = shortcut(chosen).and_then(|k| {
+    let done = shortcut(chosen, Code::KeyE).and_then(|k| {
         let Some(k) = k else { return Ok(()) };
         app.global_shortcut()
             .on_shortcut(k, |app, _, e| {
@@ -380,6 +539,19 @@ fn listen(app: &AppHandle, chosen: Option<&str>) {
     match done {
         Ok(()) => eprintln!("The shortcut is ready."),
         Err(e) => eprintln!("The shortcut was not set: {e}"), // another program may use these keys
+    }
+    let done = shortcut(pilot, Code::KeyP).and_then(|k| {
+        let Some(k) = k else { return Ok(()) };
+        app.global_shortcut()
+            .on_shortcut(k, |app, _, e| {
+                if e.state == ShortcutState::Pressed {
+                    small(app);
+                }
+            })
+            .map_err(|e| e.to_string())
+    });
+    if let Err(e) = done {
+        eprintln!("The shortcut for Pilot was not set: {e}");
     }
 }
 /// Asks where a finished download is to be, and moves it there. Without an answer the file is thrown away.
@@ -442,6 +614,8 @@ fn main() {
             window(h, works, !quiet)?;
             let open = MenuItem::with_id(h, "open", "Open Eomara AI", true, None::<&str>)?;
             let pilot = MenuItem::with_id(h, "pilot", "Open Pilot", true, None::<&str>)?;
+            let little =
+                MenuItem::with_id(h, "pilot-small", "Small Pilot window", true, None::<&str>)?;
             let stop = MenuItem::with_id(h, "pilot-stop", "Stop Pilot", true, None::<&str>)?;
             let off = MenuItem::with_id(h, "pilot-off", "Turn off Pilot", true, None::<&str>)?;
             let line = || PredefinedMenuItem::separator(h);
@@ -456,11 +630,21 @@ fn main() {
             icon.tooltip("Eomara AI")
                 .menu(&Menu::with_items(
                     h,
-                    &[&open, &line()?, &pilot, &stop, &off, &line()?, &quit],
+                    &[
+                        &open,
+                        &line()?,
+                        &pilot,
+                        &little,
+                        &stop,
+                        &off,
+                        &line()?,
+                        &quit,
+                    ],
                 )?)
                 .on_menu_event(|app, e| match e.id().as_ref() {
                     "open" => show(app),
                     "pilot" => open_pilot(app),
+                    "pilot-small" => small(app),
                     "pilot-stop" => end_pilot(app, false),
                     "pilot-off" => end_pilot(app, true),
                     "quit" => app.exit(0),
@@ -468,6 +652,7 @@ fn main() {
                 })
                 .build(app)?;
             apply(h);
+            watch(h.clone());
             // The page has no way to call this app, so it looks for a change of the file itself.
             let h = h.clone();
             std::thread::spawn(move || {
@@ -487,6 +672,9 @@ fn main() {
             // Closing the window keeps the engine for jobs, the browser and the editor. Quit ends it. Without the icon in the
             // menu bar nobody would see that it still runs, so then closing ends it, too.
             if let WindowEvent::CloseRequested { api, .. } = e {
+                if w.label() == "pilot" {
+                    return; // the next press of the keys makes a new one
+                }
                 if chosen(w.app_handle()).tray {
                     api.prevent_close();
                     let _ = w.hide();
@@ -527,6 +715,9 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn shortcut(chosen: Option<&str>) -> Result<Option<Shortcut>, String> {
+        super::shortcut(chosen, Code::KeyE)
+    }
     #[test]
     fn a_request_to_the_engine_is_whole() {
         let r = request("POST", "/api/pilot/tasks", "abc\n", r#"{"goal":"stop"}"#);
@@ -536,7 +727,29 @@ mod tests {
         assert!(r.ends_with("\r\n\r\n{\"goal\":\"stop\"}"));
     }
     #[test]
+    fn an_answer_counts_only_when_it_is_good() {
+        let ok = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{\"on\":true}";
+        assert_eq!(answer(ok).unwrap()["on"], true);
+        assert!(answer(&ok.replace("200 OK", "403 Forbidden")).is_none());
+        assert!(answer("HTTP/1.1 200 OK\r\n\r\nnot json").is_none() && answer("").is_none());
+    }
+    #[test]
+    fn the_frame_leaves_room_for_its_text() {
+        assert_eq!(
+            around(500.0, 300.0, 400.0, 30.0),
+            (495.0, 267.0, 410.0, 68.0, false)
+        );
+        let (_, top, wide, _, below) = around(10.0, 20.0, 40.0, 20.0);
+        assert!(
+            below && top == 15.0 && wide == 260.0,
+            "small things get a text that can be read"
+        );
+    }
+    #[test]
     fn the_shortcut_can_be_chosen() {
+        let usual = shortcut(None).unwrap().unwrap();
+        let pilot = super::shortcut(None, Code::KeyP).unwrap().unwrap();
+        assert_ne!(usual, pilot, "each window has its own keys");
         assert!(shortcut(None).unwrap().is_some());
         assert_eq!(shortcut(Some("off\n")), Ok(None));
         assert_ne!(shortcut(Some("Cmd+Shift+E")), shortcut(None));
@@ -562,10 +775,11 @@ mod tests {
             Some("off")
         );
         let c = choices(
-            r#"{"shortcut":"Ctrl+Alt+K","tray":false,"login":true,"ask_downloads":true}"#,
+            r#"{"shortcut":"Ctrl+Alt+K","pilot_shortcut":"off","tray":false,"login":true,"ask_downloads":true}"#,
             Some("off".into()),
         );
         assert_eq!(c.shortcut.as_deref(), Some("Ctrl+Alt+K"));
+        assert_eq!(c.pilot.as_deref(), Some("off"));
         assert_eq!(
             (c.tray, c.login, c.ask_downloads),
             (false, Some(true), true)

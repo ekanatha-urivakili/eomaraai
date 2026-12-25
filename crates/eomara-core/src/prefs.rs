@@ -186,7 +186,7 @@ fn shown(app: &S) -> Value {
     let d = desktop(app);
     let old = std::fs::read_to_string(app.cfg.data.join("desktop.shortcut")).unwrap_or_default();
     json!({
-        "shortcut": d["shortcut"].as_str().unwrap_or(old.trim()), "tray": d["tray"] != false, "login": d["login"] == true,
+        "shortcut": d["shortcut"].as_str().unwrap_or(old.trim()), "pilot_shortcut": d["pilot_shortcut"].as_str().unwrap_or(""), "tray": d["tray"] != false, "login": d["login"] == true,
         "awake": d["awake"] == true, "ask_downloads": d["ask_downloads"] == true, "can_stay_awake": crate::awake::possible(),
     })
 }
@@ -203,7 +203,7 @@ pub async fn desktop_put(State(app): State<S>, Here(u): Here, b: Body) -> R<Json
         let good = match k.as_str() {
             "tray" | "login" | "awake" | "ask_downloads" => v.is_boolean(),
             // The desktop app checks the keys themselves. Without a modifier they would be taken from every other program.
-            "shortcut" => v.as_str().is_some_and(|t| {
+            "shortcut" | "pilot_shortcut" => v.as_str().is_some_and(|t| {
                 t.is_empty()
                     || t == "off"
                     || (t.len() <= 60

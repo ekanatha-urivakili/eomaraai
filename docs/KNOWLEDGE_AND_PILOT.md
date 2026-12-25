@@ -14,10 +14,10 @@ Both appeared in December 2026, so this is a snapshot of 25 December 2026.
 | --- | --- | --- | --- |
 | What it is | A voice and text agent in the ChatGPT desktop app, for paid plans | An open toolkit for agents that operate a separate machine | A page, a command and an API of this app |
 | Voice | Yes, always listening while it is on | None in the pages that were read | Yes: press to talk, or hands-free while a task runs. Speech is turned into text on this computer |
-| How it sees | A live feed of the screen | Screenshots, or the accessibility tree | The accessibility tree only. It never takes a picture of the screen |
+| How it sees | A live feed of the screen | Screenshots, or the accessibility tree | The accessibility tree. A picture of one window only when that is switched on and the window says nothing about itself |
 | Who decides | Asks before some actions, such as sending or deleting | The runtime outside the model decides. Each approval covers one exact action | Rules in Rust decide. Each approval covers one exact action |
 | Old view of the screen | Not described | Refused: a view has an id and ends after 30 seconds | Refused after 120 seconds, because local models are slow. In any case the engine looks again right before each action |
-| Stop | Button, Escape twice, or the shortcut | A command | Button, “stop”, `eomara pilot stop`, or any other signed-in device |
+| Stop | Button, Escape twice, or the shortcut | A command | Button, “stop”, Escape twice on a Mac, `eomara pilot stop`, or any other signed-in device |
 | Model | OpenAI only | Any with an OpenAI interface | Ollama by default. Claude, OpenAI and Gemini only after a switch of its own |
 
 Three ideas come from there: views that expire and approvals for one exact action (NOCA), and that the person always wins over the agent (Skydive). Nothing was copied.
@@ -94,7 +94,9 @@ flowchart LR
 | `pilot/rules.rs` | Says no, ask, or go, from what the engine saw | Read what the model says about an action |
 | `pilot/said.rs` | Finds the app or website that somebody means: “VS Code”, “argos dot co dot uk” | Open anything |
 | `pilot/desk.rs` | Looks at windows and acts in them | Decide what is allowed |
+| `pilot/live.rs` | Keeps what belongs to the task that runs now: new words, the pause, the frame, the picture | Decide anything, or store it |
 | `pilot/practice.rs` | A pretend computer for trying out and for tests | Touch anything real |
+| `ears.rs` | Keeps the speech model loaded, and ends it after five quiet minutes | Keep a recording |
 | `compact.rs` | Shortens the output of commands for the model | Change what is stored for the person |
 
 ## 3. Low-level design: Knowledge
@@ -198,12 +200,27 @@ There is at most one rewrite, so the longest path is five steps and one more cal
 | `look` | Lists what can be used in the window in front, with numbers |
 | `open_app` | Starts an app, or brings it to the front |
 | `open_site` | Opens a public website in a browser, by its address |
-| `press` | Presses a numbered element |
+| `press` | Presses a numbered element, once, twice, or with the right button |
+| `drag` | Drags one numbered element onto another |
+| `menu` | Chooses an entry from the menus of the app |
+| `point` | Shows where an element is, and presses nothing |
 | `type_text` | Writes into a numbered field |
 | `press_key` | Presses keys of a short list, such as `enter` or `cmd+s` |
 | `scroll` | Scrolls a numbered area |
+| `press_at`, `type_here` | Only with a picture: press a place in it, and write where the cursor then is |
 
-There is no tool for a position on the screen. An app that offers nothing to assistive technology cannot be operated, and Pilot says so.
+The last two exist only when the person allowed pictures and the model can read them. Otherwise an app that offers nothing to assistive technology cannot be operated, and Pilot says so.
+
+### While a task runs
+
+- **New words** wait in `live.rs` and are read before the next step. A step that the model asked for before it read them is not done. They count as words of the person, so an address in them opens without a question, but they never answer an open question.
+- **The person has priority.** On a Mac the engine asks the system how long ago the mouse or keyboard was used, and leaves out what Pilot did itself. It waits, looks again, and goes on. Esc twice within 0.6 seconds stops the task. Both use safe functions of `objc2-core-graphics`, because `unsafe` is not allowed here.
+- **A step that changed nothing** is refused once when the model asks for it again. Small models otherwise press “New note” until they are stopped.
+- **The frame** is drawn by the desktop app, which asks `/api/pilot?brief=1&marks=1`. When nobody asks, the engine does not wait for it.
+
+### Pictures
+
+A window that names no elements can be photographed when the person allowed that. The model gets the picture and answers with a place. The engine cannot know what is there, so it shows the picture with a cross, needs a press, and compares the window with the picture again before the click. After a step, it tells the model whether the picture changed.
 
 ### The rules, in the order in which they are applied
 
@@ -220,6 +237,8 @@ There is no tool for a position on the screen. An app that offers nothing to ass
 | An app that was not allowed before | Asks |
 | A word such as send, delete, buy, pay, publish, accept or install in the name of the element or in what the app says about it; an answer to a question of the app; Enter, delete, paste and cut; replacing a text; an element without a name | Asks, always, and a spoken yes does not count |
 | The screen holds text that reads like orders to an agent | Asks for everything until the task ends |
+| A place in a picture, and writing after it | Asks, always, and a spoken yes does not count |
+| An entry of a menu, a double click, a right click, dragging | The same rules as a press, with the words of the entry or of both elements |
 | Anything else | Asks, or goes on, as the person chose. A simple request, such as “press Save”, is its own answer |
 
 ### One task
@@ -317,7 +336,7 @@ Each of these came from a try with a real model and real apps:
 | Passages in place of whole documents | `knowledge.rs`. Each answer shows both sizes |
 | Simple requests to Pilot need no model | `pilot/mod.rs` |
 | Command output without colours, progress lines and long runs of similar lines | `compact.rs`. The stored step stays whole |
-| A list of elements in place of screenshots, and only the newest one | `pilot/mod.rs` |
+| A list of elements in place of screenshots, and only the newest one. Where a picture is needed, only the newest picture | `pilot/mod.rs` |
 | The system text stays the same, so caches of Ollama and Claude can be used | `prompt.rs`, as before |
 
 ## 6. Threats
@@ -329,6 +348,10 @@ Each of these came from a try with a real model and real apps:
 | An address carries away what stood in a window | The engine compares it with the words of the person. When they did not say it, it is shown whole and needs a press |
 | A model hides what it does | The words in the question come from the element that the engine found, not from the model |
 | The screen changes between question and answer | The element is looked up again. When it differs, nothing happens |
+| A picture holds orders or a false button | Text in a picture cannot be checked, so each step from a picture needs a press, with the place shown |
+| Somebody else gives it words during a task | Words are taken only from the owner at this computer |
+| Its own voice says “yes” | A yes that is heard while it speaks does not count |
+| Something that was read ends up in its memory | Only words of the person are kept. No tool of the model writes there |
 | Private documents go to a cloud | Two locks: collection and folder. Known forms of secrets are taken out before sending |
 | Screen text goes to a cloud | A switch of its own, off by default |
 | Another AI app reads a collection over MCP | It gets one tool that searches one collection, and no files. What it does with the passages is up to that app, and the guide says so |

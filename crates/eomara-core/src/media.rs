@@ -696,7 +696,7 @@ struct Running {
     base: String,
     _dir: Option<Temp>,
 }
-struct Temp(std::path::PathBuf);
+pub(crate) struct Temp(pub(crate) std::path::PathBuf);
 impl Drop for Temp {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -897,7 +897,19 @@ pub async fn transcribe(
     if !data.starts_with(b"RIFF") || data.len() < 100 {
         return Err(bad("Send a WAV recording."));
     }
-    let _lane = app.llm.take_lane().await;
+    let pilot = q.get("for").map(String::as_str) == Some("pilot");
+    // Pilot hears “stop” also while a model works for it, so these few words do not wait for the lane. The speech model is small.
+    if pilot
+        && let Some(server) = crate::ears::server_beside(&program)
+        && let Some(t) = app.ears.hear(&server, &model, REQUESTS, &data).await
+    {
+        return Ok(Json(heard(&t, true)));
+    }
+    let _lane = if pilot {
+        None
+    } else {
+        Some(app.llm.take_lane().await)
+    };
     let dir = Temp(std::env::temp_dir().join(format!("eomara-{}", crate::db::new_id())));
     std::fs::create_dir_all(&dir.0)?;
     let wav = dir.0.join("a.wav");
@@ -907,7 +919,7 @@ pub async fn transcribe(
         .arg(model)
         .args(["-l", "auto", "-nt", "-np", "-sns"])
         .args(
-            (q.get("for").map(String::as_str) == Some("pilot"))
+            pilot
                 .then_some(["--prompt", REQUESTS])
                 .into_iter()
                 .flatten(),
@@ -924,12 +936,13 @@ pub async fn transcribe(
     if !o.status.success() {
         return Err(ApiError::new(502, "The recording could not be understood."));
     }
-    let text = String::from_utf8_lossy(&o.stdout)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-
-    Ok(Json(json!({ "text": text })))
+    Ok(Json(heard(&String::from_utf8_lossy(&o.stdout), pilot)))
+}
+/// `clear`: a whole request for Pilot that needs no model, so nobody has to wait whether more words come.
+fn heard(text: &str, pilot: bool) -> Value {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clear = pilot && crate::pilot::clear(&text);
+    json!({ "text": text, "clear": clear })
 }
 
 #[cfg(test)]

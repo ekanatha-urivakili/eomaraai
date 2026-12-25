@@ -23,7 +23,7 @@ pub enum PilotCmd {
     /// Change a setting, such as `set opening ask`
     Set {
         what: Setting,
-        /// opening: free or ask. steps: ask or risky. cloud and practice: on or off
+        /// opening: free or ask. steps: ask or risky. pace: slow, normal or fast. pictures: off, local or cloud. The others: on or off
         to: String,
     },
     /// Do not ask again before it uses this app. Steps that cannot be taken back still ask
@@ -31,6 +31,19 @@ pub enum PilotCmd {
     /// Do something, such as "Open Notes and write a shopping list"
     Do {
         goal: String,
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// Say something to what it is doing now, such as "in blue, please"
+    Tell { words: String },
+    /// Keep a note for later requests, such as "I like short notes". Without words, it lists the notes
+    Remember { words: Option<String> },
+    /// Delete a note by its number, or `all`
+    Forget { which: String },
+    /// Write how you like things done, for every request. "" takes it away. Without words, it shows them
+    Instructions { words: Option<String> },
+    /// Take requests from the microphone until Ctrl-C
+    Listen {
         #[arg(long)]
         model: Option<String>,
     },
@@ -47,6 +60,14 @@ pub enum Setting {
     Cloud,
     /// A pretend computer to try it out
     Practice,
+    /// Whether it waits while you use the mouse or the keyboard
+    Pause,
+    /// Whether the desktop app draws a frame around what it uses
+    Show,
+    /// How fast it works: `slow`, `normal` or `fast`
+    Pace,
+    /// Pictures of windows that say nothing about themselves: `off`, for `local` models, or also for `cloud` models
+    Pictures,
 }
 /// A switch or a setting. The command line and `/pilot` in the chat understand the same words.
 #[derive(Debug, PartialEq)]
@@ -55,6 +76,7 @@ pub enum Switch {
     Off,
     Stop,
     Put(Value),
+    Tell(String),
 }
 fn on(practice: bool, auto: bool) -> Switch {
     let mut b = json!({ "on": true, "practice": practice });
@@ -82,6 +104,12 @@ fn set(what: Setting, to: &str) -> Res<Switch> {
         }
         (Setting::Cloud, _) => json!({ "cloud": on_off()? }),
         (Setting::Practice, _) => json!({ "practice": on_off()? }),
+        (Setting::Pause, _) => json!({ "pause": on_off()? }),
+        (Setting::Show, _) => json!({ "show": on_off()? }),
+        (Setting::Pace, "slow" | "normal" | "fast") => json!({ "pace": to }),
+        (Setting::Pace, _) => return Err("Write slow, normal or fast.".into()),
+        (Setting::Pictures, "off" | "local" | "cloud") => json!({ "pictures": to }),
+        (Setting::Pictures, _) => return Err("Write off, local or cloud.".into()),
     }))
 }
 /// Reads what stands after `/pilot`. Nothing comes back when it is something to do, such as “open Notes”.
@@ -94,6 +122,9 @@ pub fn switch(words: &str) -> Option<Res<Switch>> {
         ["on", "practice"] | ["practice"] => Ok(on(true, false)),
         ["off"] => Ok(Switch::Off),
         ["stop"] => Ok(Switch::Stop),
+        // As it was written, not in small letters.
+        ["tell", _, ..] => Ok(Switch::Tell(words.trim()[4..].trim().into())),
+        ["tell"] => Err("Write it like this: /pilot tell in blue, please".into()),
         ["set", what, to] if Setting::from_str(what, true).is_ok() => {
             set(Setting::from_str(what, true).ok()?, to)
         }
@@ -112,8 +143,57 @@ pub async fn turn(api: &Api, s: Switch) -> Res<String> {
                 .await?;
             return Ok("Stopped.".into());
         }
+        Switch::Tell(words) => return tell(api, &words).await,
     };
     Ok(state(&v["pilot"]))
+}
+/// Says something to the task that goes on now, wherever it was started.
+async fn tell(api: &Api, words: &str) -> Res<String> {
+    let v = api.get("/api/pilot?brief=1").await?;
+    let Some(id) = v["task"]["id"].as_str() else {
+        return Err(
+            "Pilot does nothing at the moment. Give it a request with: eomara pilot do".into(),
+        );
+    };
+    let r = api
+        .post(
+            &format!("/api/pilot/tasks/{id}/words"),
+            json!({ "text": words }),
+        )
+        .await?;
+    Ok(if r["stopped"] == true {
+        "Stopped.".into()
+    } else {
+        safe(r["said"].as_str().unwrap_or("Pilot heard it."))
+    })
+}
+fn notes(p: &Value) -> String {
+    let l: Vec<String> = p["memory"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(i, n)| format!("{}. {}", i + 1, t(n)))
+        .collect();
+    if l.is_empty() {
+        "Pilot has no notes.".into()
+    } else {
+        safe(&l.join("\n"))
+    }
+}
+/// The notes without the one that is meant.
+fn without(p: &Value, which: &str) -> Res<Vec<Value>> {
+    let mut l = p["memory"].as_array().cloned().unwrap_or_default();
+    if which.eq_ignore_ascii_case("all") {
+        return Ok(vec![]);
+    }
+    match which.trim().parse::<usize>() {
+        Ok(n) if n >= 1 && n <= l.len() => {
+            l.remove(n - 1);
+            Ok(l)
+        }
+        _ => Err("There is no note with this number. List them with: eomara pilot remember".into()),
+    }
 }
 fn state(p: &Value) -> String {
     let mut l = vec![
@@ -143,6 +223,28 @@ fn state(p: &Value) -> String {
             }
         ),
     ];
+    if p["pause"] == false {
+        l.push("It goes on also while you use the mouse or the keyboard.".into());
+    }
+    match p["pace"].as_str() {
+        Some("slow") => l.push("It works slowly, so that you can follow.".into()),
+        Some("fast") => l.push("It works as fast as it can.".into()),
+        _ => {}
+    }
+    match p["pictures"].as_str() {
+        Some("local") => l.push("It takes a picture of a window that says nothing about itself, for models on this computer.".into()),
+        Some("cloud") => l.push("It takes a picture of a window that says nothing about itself, and cloud models get it too.".into()),
+        _ => {}
+    }
+    if p["instructions"].as_str().is_some_and(|i| !i.is_empty()) {
+        l.push("It follows your instructions. See them with: eomara pilot instructions".into());
+    }
+    if let Some(n) = p["memory"].as_array().map(Vec::len).filter(|n| *n > 0) {
+        l.push(format!(
+            "It keeps {n} {}. See them with: eomara pilot remember",
+            if n == 1 { "note" } else { "notes" }
+        ));
+    }
     if p["cloud"] == true {
         l.push("Cloud models may see what is in a window.".into());
     }
@@ -169,19 +271,67 @@ pub async fn run(api: &Api, cmd: PilotCmd) -> Res<()> {
             apps.push(json!(app));
             Switch::Put(json!({ "apps": apps }))
         }
-        PilotCmd::Do { goal, model } => {
-            let r = api
-                .post("/api/pilot/tasks", json!({ "goal": goal, "model": model }))
-                .await?;
-            if r["stopped"] == true {
-                println!("Stopped.");
-                return Ok(());
-            }
-            return follow(api, &format!("/api/agent/runs/{}", t(&r["id"]))).await;
+        PilotCmd::Tell { words } => Switch::Tell(words),
+        PilotCmd::Remember { words: None } => {
+            println!("{}", notes(&api.get("/api/pilot").await?["pilot"]));
+            return Ok(());
         }
+        PilotCmd::Remember { words: Some(w) } => {
+            let r = api
+                .post(
+                    "/api/pilot/tasks",
+                    json!({ "goal": format!("remember that {w}") }),
+                )
+                .await?;
+            println!("{}", safe(t(&r["said"])));
+            return Ok(());
+        }
+        PilotCmd::Forget { which } => {
+            let p = api.get("/api/pilot").await?;
+            let l = without(&p["pilot"], &which)?;
+            let v = api
+                .call(Method::PUT, "/api/pilot", Some(json!({ "memory": l })))
+                .await?;
+            println!("{}", notes(&v["pilot"]));
+            return Ok(());
+        }
+        PilotCmd::Instructions { words } => {
+            let v = match words {
+                None => api.get("/api/pilot").await?,
+                Some(w) => {
+                    let b = json!({ "instructions": w });
+                    api.call(Method::PUT, "/api/pilot", Some(b)).await?
+                }
+            };
+            let i = t(&v["pilot"]["instructions"]);
+            println!(
+                "{}",
+                if i.is_empty() {
+                    "Pilot has no instructions from you.".into()
+                } else {
+                    safe(i)
+                }
+            );
+            return Ok(());
+        }
+        PilotCmd::Listen { model } => return crate::listen::run(api, model).await,
+        PilotCmd::Do { goal, model } => return go(api, &goal, model.as_deref(), None).await,
     };
     println!("{}", turn(api, s).await?);
     Ok(())
+}
+async fn go(api: &Api, goal: &str, model: Option<&str>, parent: Option<&str>) -> Res<()> {
+    let b = json!({ "goal": goal, "model": model, "parent": parent });
+    let r = api.post("/api/pilot/tasks", b).await?;
+    if r["stopped"] == true {
+        println!("Stopped.");
+        return Ok(());
+    }
+    if let Some(said) = r["said"].as_str() {
+        println!("{}", safe(said));
+        return Ok(());
+    }
+    follow(api, &format!("/api/agent/runs/{}", t(&r["id"]))).await
 }
 async fn follow(api: &Api, path: &str) -> Res<()> {
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
@@ -190,7 +340,7 @@ async fn follow(api: &Api, path: &str) -> Res<()> {
             let _ = stop_tx.send(true);
         }
     });
-    let mut shown = 0;
+    let (mut shown, mut paused) = (0, false);
     loop {
         if *stop_rx.borrow() {
             let _ = api.post(&format!("{path}/cancel"), json!({})).await;
@@ -217,6 +367,17 @@ async fn follow(api: &Api, path: &str) -> Res<()> {
                 safe(&format!("· {} [{}]", t(&x["says"]), t(&x["decision"])))
             );
         }
+        if (r["paused"] == true) != paused {
+            paused = !paused;
+            eprintln!(
+                "{}",
+                if paused {
+                    "· It waits while you use the mouse or the keyboard."
+                } else {
+                    "· It goes on."
+                }
+            );
+        }
         match t(&r["state"]) {
             "done" => {
                 println!("{}", safe(t(&r["final_answer"])));
@@ -229,6 +390,9 @@ async fn follow(api: &Api, path: &str) -> Res<()> {
                     "\n{}",
                     safe(&format!("{}? {}", t(&p["says"]), t(&p["reason"])))
                 );
+                if p["picture"] == true {
+                    eprintln!("The picture with the place is on the page Pilot in the app.");
+                }
                 let yes = tokio::select! {
                     biased;
                     _ = stop_rx.changed() => {
@@ -277,7 +441,23 @@ mod tests {
         assert_eq!(put("set opening free"), json!({ "opening": "free" }));
         assert_eq!(put("set steps risky"), json!({ "mode": "auto" }));
         assert_eq!(put("set cloud off"), json!({ "cloud": false }));
-        for wrong in ["set opening maybe", "set cloud yes", "set", "set opening"] {
+        assert_eq!(put("set pace slow"), json!({ "pace": "slow" }));
+        assert_eq!(put("set pause off"), json!({ "pause": false }));
+        assert_eq!(put("set show on"), json!({ "show": true }));
+        assert_eq!(put("set pictures local"), json!({ "pictures": "local" }));
+        assert_eq!(
+            switch(" tell  Write Tea, please"),
+            Some(Ok(Switch::Tell("Write Tea, please".into())))
+        );
+        for wrong in [
+            "tell",
+            "set pace warp",
+            "set pictures on",
+            "set opening maybe",
+            "set cloud yes",
+            "set",
+            "set opening",
+        ] {
             assert!(matches!(switch(wrong), Some(Err(_))), "{wrong}");
         }
         // Everything else is a request, also when it begins with such a word.
@@ -289,6 +469,29 @@ mod tests {
             "set volume low",
         ] {
             assert_eq!(switch(goal), None, "{goal}");
+        }
+    }
+    #[test]
+    fn notes_are_listed_and_deleted_by_number() {
+        let p = json!({ "memory": ["short notes", "tea"] });
+        assert_eq!(notes(&p), "1. short notes\n2. tea");
+        assert_eq!(without(&p, "1").unwrap(), [json!("tea")]);
+        assert!(without(&p, "ALL").unwrap().is_empty());
+        for wrong in ["0", "3", "tea"] {
+            assert!(without(&p, wrong).is_err(), "{wrong}");
+        }
+        assert_eq!(notes(&json!({})), "Pilot has no notes.");
+        let s = state(
+            &json!({ "on": true, "ready": true, "pause": false, "pace": "slow", "pictures": "cloud", "memory": ["a"], "instructions": "b" }),
+        );
+        for part in [
+            "goes on also while",
+            "slowly",
+            "cloud models get it",
+            "1 note. ",
+            "your instructions",
+        ] {
+            assert!(s.contains(part), "{part}: {s}");
         }
     }
     #[test]

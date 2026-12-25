@@ -279,11 +279,13 @@ export const GUIDE_ITEMS: GuideItem[] = [
       'Type a request, or press the microphone and say it. “Open Notes” and “Press Save” need no model.',
       'Answer its questions. Sending, deleting, paying and accepting need a press of the button. A spoken yes is not enough for them.',
       'Under Settings → Pilot, choose whether apps and websites that you name open without asking, or ask first.',
-      'Say stop, or press Stop. A bar on every page has the button too, and so has a phone that is signed in.',
+      'While it works, say or type more, such as “no, make it about coffee”. The change counts before the next step.',
+      'Say stop, or press Stop. A bar on every page has the button too, and so has a phone that is signed in. On a Mac, Esc twice stops it, and it waits while you use the mouse or keyboard.',
+      'In the desktop app, Ctrl+Alt+P opens a small Pilot window on top of your apps, and a frame shows what it is about to use.',
     ],
     examples: [
       { label: 'Say or type on the Pilot page', text: 'Open Notes, write a shopping list with milk and bread, and save it', kind: 'config' },
-      { label: 'In the terminal', text: 'eomara pilot on --practice\neomara pilot do "Open Notes and write Buy milk"', kind: 'shell' },
+      { label: 'In the terminal', text: 'eomara pilot on --practice\neomara pilot do "Open Notes and write Buy milk"\neomara pilot listen', kind: 'shell' },
       { label: 'Voice input on a Mac, about 0.2 GB', text: 'bash scripts/engines.sh voice', kind: 'shell' },
     ],
     note: 'It can open terminals, code editors, password managers and settings when you say just that, but never works in them. Password fields stay closed. For requests with several steps choose a larger model, such as gemma4:12b. On a Mac, opening real apps and websites was tried. Working in them was tried only on Linux.',
@@ -558,7 +560,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
       'Voice and websites holds the websites that no agent may open.',
       'Privacy lists every chat that is shared. Account lists where you are signed in, and signs out one device.',
       'Wellbeing reminds you of breaks and quiet hours. It never locks anything.',
-      'Pilot, for the owner of the Mac: on or off, opening apps with or without asking, steps inside apps, and the practice computer.',
+      'Pilot, for the owner of the Mac: on or off, opening apps with or without asking, steps inside apps, pace, instructions, notes, pictures of windows, and the practice computer.',
       'Desktop app, for the owner of the Mac: start at login, icon in the menu bar, shortcut, downloads, and staying awake while an agent works.',
     ],
     examples: [
@@ -705,7 +707,7 @@ export const FAQ_ITEMS: FAQItem[] = [
       'Get voice input once with the command below, and start Eomara AI again.',
       'Open More → Pilot and press Practise first. Nothing real happens there.',
       'Press the round microphone button and say “Open Notes”. It opens at once. Then say “Press Save”: now it asks whether it may use Notes. Say “yes”.',
-      'Switch on Keep listening to go on talking without pressing again. Say “stop” to end.',
+      'Switch on Keep listening to go on talking without pressing again, also while it works. Say “stop” to end the task, and “stop listening” to end the listening.',
       'For your real apps, switch Practice computer off. On a Mac, allow the app that runs Eomara AI under System Settings → Privacy & Security → Accessibility, and start Eomara AI again.',
     ],
     code: 'bash scripts/engines.sh voice',
@@ -733,7 +735,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'pilot-safety',
     q: 'What can Pilot do on my computer, and who can give it requests?',
-    a: 'Only the owner, only at the computer itself, and only after switching it on. It uses an app after you allowed it, and always asks before it sends, deletes, buys, accepts, installs or presses Enter. It opens terminals, code editors, password managers and system settings when you say just that, and never works in them. This app and password fields stay closed. A website opens at once when you say its address. It takes no pictures of the screen. What it reads there goes to a cloud model only when you allow that on its page. It cannot take back what an app has done.',
+    a: 'Only the owner, only at the computer itself, and only after switching it on. It uses an app after you allowed it, and always asks before it sends, deletes, buys, accepts, installs or presses Enter. It opens terminals, code editors, password managers and system settings when you say just that, and never works in them. This app and password fields stay closed. A website opens at once when you say its address. It takes no pictures of your windows unless you switch that on, and then every step that it guesses from a picture asks you. What it reads there goes to a cloud model only when you allow that on its page. It cannot take back what an app has done.',
     tags: ['pilot', 'computer', 'safety', 'voice', 'permission', 'cloud'],
   },
   {
@@ -752,8 +754,15 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'pilot-app',
     q: 'Why can Pilot not use one of my apps?',
-    a: 'It reads what an app tells screen readers. Games and some older apps tell nothing, and Pilot does not guess positions. When it says that the window changed, something moved between your answer and the step, so it did nothing. Ask again, or use a larger model when it gets lost in several steps.',
-    tags: ['pilot', 'computer', 'app', 'accessibility', 'model'],
+    a: 'It reads what an app tells screen readers. Games and some older apps tell nothing. For them, allow Pictures of windows under Settings → Pilot, and use a model that reads pictures, such as gemma4:12b. Each step then shows you the place and asks. When it says that the window changed, something moved between your answer and the step, so it did nothing. Ask again, or use a larger model when it gets lost in several steps.',
+    tags: ['pilot', 'computer', 'app', 'accessibility', 'model', 'picture', 'screenshot'],
+  },
+  {
+    id: 'pilot-steer',
+    q: 'Can I change what Pilot does while it works, and can it learn how I like things?',
+    a: 'Yes. Say or type more while it works: it reads that before the next step. For every request, write Instructions under Settings → Pilot, or say “Remember that I like short notes”. Only your own words are kept, and they cannot switch off a question or a rule.',
+    code: 'eomara pilot tell "in blue, please"\neomara pilot instructions "Write in British English."\neomara pilot remember "I like short notes"\neomara pilot forget all',
+    tags: ['pilot', 'voice', 'change', 'steer', 'remember', 'memory', 'instructions', 'notes', 'pause'],
   },
   {
     id: 'langgraph',

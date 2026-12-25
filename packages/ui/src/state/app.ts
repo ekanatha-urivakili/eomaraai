@@ -99,6 +99,7 @@ export function routeOf(path: string): Route {
   if (first === 'archive') return { tab: 'chats', page: first };
   if (first === 'connect') return { tab: 'more', page: 'plugins' }; // Buffer sends the browser back here
   const page = MORE.find((name) => name === first);
+  if (page === 'pilot' && second === 'small') return { tab: 'more', page, section: second }; // the small window of the desktop app
   if (page === 'settings' && ID.test(second)) return { tab: 'more', page, section: second };
   if (page) return { tab: 'more', page };
   return { tab: (TABS as readonly string[]).includes(first) ? first as Tab : 'chats' };

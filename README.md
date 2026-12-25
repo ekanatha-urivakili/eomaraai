@@ -130,7 +130,7 @@ Group PDFs, Office files, folders, and notes into a collection under **More → 
 </p>
 
 ### 🎙️ Voice Control: Operate Your Computer by Voice or Text with Pilot
-Say “Open Notes”, and it opens. Speech is turned into text on your computer, and simple requests need no model. Pilot reads what apps tell a screen reader, takes no pictures of the screen, and works one step at a time under rules that the Rust engine enforces.
+Say “Open Notes”, and it opens. Speech is turned into text on your computer, and simple requests need no model. Pilot reads what apps tell a screen reader, and works one step at a time under rules that the Rust engine enforces. It takes no pictures of your windows unless you allow that.
 
 <p align="center">
   <img src="docs/assets/web-voice.gif" alt="A spoken conversation with Eomara AI Pilot: open Notes, write a note and save it, and a mail that is not sent without a press of the button" width="820" />
@@ -163,16 +163,21 @@ Say “Open Notes”, and it opens. Speech is turned into text on your computer,
 | “Type buy milk” | Writes where the cursor is |
 | “Open Notes, write a shopping list and save it” | A model works it out step by step. A larger one, such as `gemma4:12b`, does this better |
 | “What does this window say?” | A model reads the window and answers aloud |
-| “Yes”, “No”, “Stop” | Answers its question, or ends the task |
+| “No, make it about coffee” while it works | Changes the task before the next step. Typing works too |
+| “Show me where Save is” | Points at it, and presses nothing |
+| “Remember that I like short notes” | Keeps it for later requests |
+| “Yes”, “No”, “Stop” | Answers its question, or ends the task. With **Keep listening** it hears “stop” while it works |
 
 **Switch it on or off, and choose what it asks:**
 
 | | |
 |---|---|
 | Web and desktop app | The switch beside **Pilot** in the sidebar, or **Settings → Pilot**. While it works, a bar on every page has **Stop Pilot** |
-| Command line | `eomara pilot on`, `off`, `stop`, and in `eomara chat` the same after `/pilot` |
-| Desktop app | Also **Stop Pilot** and **Turn off Pilot** in the menu bar |
+| Command line | `eomara pilot on`, `off`, `stop`, `listen` (talk to it), `tell` (say more while it works), and in `eomara chat` `/pilot on`, `off`, `stop`, `tell` |
+| Desktop app | **Ctrl+Alt+P** opens a small Pilot window on top of your apps. A frame shows what it is about to use. **Stop Pilot** and **Turn off Pilot** are in the menu bar |
+| On a Mac | It waits while you use the mouse or keyboard. Esc twice stops it |
 | Apps and websites that you name | **Settings → Pilot → Opening apps and websites**: **Without asking** or **Ask first**. In the terminal: `eomara pilot set opening ask`, or `free` |
+| Your way of working | **Settings → Pilot**: instructions, notes that it remembers, pace, the frame, and pictures of windows (off at first) for apps that tell screen readers nothing |
 
 Sending, deleting, buying and accepting always need a press of the button, because anybody in the room can say “yes”. Pilot can open terminals, code editors, password managers and settings when you say so, but never looks into them or works in them. A phone that is signed in can answer the questions and stop Pilot.
 
@@ -360,6 +365,7 @@ eomara knowledge ask Handbook "When do refunds arrive?"
 eomara pilot on --practice          # a pretend computer, to try it out
 eomara pilot do "Open Notes and write Buy milk"
 eomara pilot set opening ask        # ask before apps and websites open. free: without asking
+eomara pilot listen                 # talk to it, until Ctrl-C
 
 # MCP tool servers and diagnostics
 eomara mcp list

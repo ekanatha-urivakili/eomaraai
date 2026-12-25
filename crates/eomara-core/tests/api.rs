@@ -26,6 +26,8 @@ struct Fake {
     asked: Mutex<Vec<Value>>,
     headers: Mutex<Vec<HeaderMap>>,
     delay: Mutex<u64>,
+    /// Whether the model of the fake Ollama can read pictures.
+    sees: std::sync::atomic::AtomicBool,
 }
 type F = Arc<Fake>;
 fn lines(v: Vec<Value>) -> String {
@@ -99,7 +101,7 @@ async fn fake() -> (F, String, So) {
         .route("/api/version", get(|| async { Json(json!({ "version": "1" })) })).route("/api/tags", get(|| async { Json(json!({ "models": [{ "name": "test:1b", "digest": "a" }, { "name": "embed:1b", "digest": "b" }] })) }))
         .route("/api/pull", post(|Json(b): Json<Value>| async move { let end = if b["model"] == "missing:1b" { json!({ "error": "pull model manifest: file does not exist" }) } else { json!({ "status": "success" }) }; lines(vec![json!({ "status": "pulling manifest" }), json!({ "status": "pulling a", "digest": "a", "total": 100, "completed": 60 }), json!({ "status": "pulling b", "digest": "b", "total": 10, "completed": 10 }), end]) }))
         .route("/api/delete", axum::routing::delete(|Json(_): Json<Value>| async { "" }))
-        .route("/api/embed", post(embed)).route("/api/show", post(|Json(b): Json<Value>| async move { Json(if b["model"] == "embed:1b" { json!({ "capabilities": ["embedding"] }) } else { json!({ "capabilities": ["completion", "tools", "thinking"] }) }) })).route("/api/ps", get(|| async { Json(json!({ "models": [{ "name": "test:1b", "context_length": 8192 }] })) }))
+        .route("/api/embed", post(embed)).route("/api/show", post(|State(f): State<F>, Json(b): Json<Value>| async move { Json(if b["model"] == "embed:1b" { json!({ "capabilities": ["embedding"] }) } else if f.sees.load(std::sync::atomic::Ordering::Relaxed) { json!({ "capabilities": ["completion", "tools", "vision"] }) } else { json!({ "capabilities": ["completion", "tools", "thinking"] }) }) })).route("/api/ps", get(|| async { Json(json!({ "models": [{ "name": "test:1b", "context_length": 8192 }] })) }))
         .route("/api/chat", post(chat)).route("/v1/messages", post(claude)).route("/v1/chat/completions", post(openai))
         .route("/v1/models", get(|h: HeaderMap| async move { if h.contains_key("x-api-key") { Json(json!({ "data": [{ "id": "claude-test", "capabilities": { "thinking": { "types": { "adaptive": { "supported": true } } }, "effort": { "supported": true, "low": { "supported": true }, "medium": { "supported": true }, "high": { "supported": true }, "xhigh": null, "max": { "supported": true } } } }] })) } else { Json(json!({ "data": [{ "id": "gpt-test" }, { "id": "gpt-5-test" }, { "id": "text-embedding-x" }] })) } }))
         .with_state(f.clone());
@@ -5023,6 +5025,12 @@ async fn choices_for_the_desktop_app_are_checked_and_kept() {
         )
         .await;
     assert_eq!(r["desktop"]["shortcut"], "Cmd+Shift+E");
+    assert_eq!(r["desktop"]["pilot_shortcut"], "", "the usual one");
+    let keys = json!({ "pilot_shortcut": "Ctrl+Alt+Space" });
+    let r = t.ok("PUT", "/api/host/desktop", keys).await;
+    assert_eq!(r["desktop"]["pilot_shortcut"], "Ctrl+Alt+Space");
+    let one_key = json!({ "pilot_shortcut": "P" });
+    assert_eq!(t.call("PUT", "/api/host/desktop", one_key).await.0, 400);
     let kept: Value =
         serde_json::from_str(&std::fs::read_to_string(d.0.join("desktop.json")).unwrap()).unwrap();
     assert_eq!(kept["login"], true);
@@ -6077,6 +6085,35 @@ async fn the_practice_computer_says_that_a_real_app_is_not_in_it() {
     assert_eq!(t.done(), ["launch Browser https://argos.co.uk"]);
 }
 #[tokio::test]
+async fn a_step_without_any_effect_is_not_done_twice_in_a_row() {
+    let t = T::new().await;
+    t.pilot(json!({ "mode": "auto" })).await;
+    let new = || call("press", json!({ "element": 2 }));
+    t.replies([
+        call("open_app", json!({ "name": "Notes" })),
+        new(), // a new note opens
+        new(), // it is as empty as before
+        new(),
+        call("type_text", json!({ "element": 3, "text": "tea" })),
+        json!({ "content": "It says tea." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Write a note about tea" }))
+        .await;
+    t.reaches(&p, "done").await;
+    assert_eq!(
+        t.done(),
+        [
+            "open Notes",
+            "press New note",
+            "press New note",
+            "write Note: tea"
+        ]
+    );
+    let told = t.f.asked.lock().unwrap()[4]["messages"].to_string();
+    assert!(told.contains("Not done a second time"), "{told}");
+}
+#[tokio::test]
 async fn a_step_that_keeps_failing_ends_with_its_reason() {
     let t = T::new().await;
     t.pilot(json!({ "mode": "auto" })).await;
@@ -6568,4 +6605,447 @@ async fn pilot_leaves_out_earlier_requests_that_do_not_fit() {
         "and the model hears of it"
     );
     assert!(all.len() < 8192 * 4, "{}", all.len());
+}
+
+/// A reply that takes a while, so that something can happen meanwhile.
+fn slowly(words: &str, then: Value) -> Value {
+    let mut r = then;
+    r["content"] = json!(words);
+    r
+}
+#[tokio::test]
+async fn words_during_a_task_steer_it() {
+    let t = T::new().await;
+    t.pilot(json!({ "mode": "ask" })).await;
+    *t.f.delay.lock().unwrap() = 60;
+    t.replies([
+        call("open_app", json!({ "name": "Notes" })),
+        slowly("The note is open and ready now.", json!({})),
+        // It was decided before the new words, so it is not done.
+        slowly(
+            "I write tea now for you.",
+            call("type_text", json!({ "element": 3, "text": "tea" })),
+        ),
+        call("type_text", json!({ "element": 3, "text": "coffee" })),
+        json!({ "content": "It says coffee." }),
+    ]);
+    let p = t.told_pilot(json!({ "goal": "Get a note ready" })).await;
+    let words = format!("/api/pilot/tasks/{}/words", p.rsplit('/').next().unwrap());
+    let say = |w: &'static str| t.call("POST", &words, json!({ "text": w }));
+    let r = t.reaches(&p, "awaiting_approval").await;
+    // A question stays open, whatever is said beside it.
+    assert_eq!(say("yes").await, (200, json!({ "heard": true })));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let still = t.ok("GET", &p, Value::Null).await;
+    assert_eq!(still["state"], "awaiting_approval");
+    assert!(t.done().is_empty());
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    let asked = |n: usize| {
+        let t = &t;
+        async move {
+            for _ in 0..300 {
+                if t.asked() >= n {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("the model was not asked {n} times");
+        }
+    };
+    // Said while it gives its last answer: the task goes on with it.
+    asked(2).await;
+    assert_eq!(say("write tea into it").await.0, 200);
+    asked(3).await;
+    assert_eq!(say("no, coffee instead").await.0, 200);
+    asked(4).await;
+    let last = t.f.asked.lock().unwrap()[3]["messages"].to_string();
+    assert!(
+        last.contains("write tea into it")
+            && last.contains("no, coffee instead")
+            && last.contains("the person has just said something new"),
+        "{last}"
+    );
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert_eq!(r["pending_approval"]["args"]["text"], "coffee");
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(t.done(), ["open Notes", "write Note: coffee"]);
+    let said: Vec<_> = r["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["tool"] == "words")
+        .map(|s| s["says"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert_eq!(said[1], "You added: “write tea into it”");
+    // It has ended, so the words are not lost without a word about it.
+    let (s, b) = say("and sugar").await;
+    assert_eq!((s, &b["code"]), (409, &json!("ended")));
+}
+#[tokio::test]
+async fn words_after_a_simple_request_go_on_with_a_model_and_stop_stops() {
+    let t = T::new().await;
+    t.pilot(json!({ "opening": "ask" })).await;
+    t.replies([json!({ "content": "I wrote nothing yet." })]);
+    let p = t.told_pilot(json!({ "goal": "Open Notes" })).await;
+    let id = p.rsplit('/').next().unwrap().to_string();
+    let words = format!("/api/pilot/tasks/{id}/words");
+    let r = t.reaches(&p, "awaiting_approval").await;
+    t.ok(
+        "POST",
+        &words,
+        json!({ "text": "and then tell me what is in it" }),
+    )
+    .await;
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(r["final_answer"], "I wrote nothing yet.");
+    let first = t.f.asked.lock().unwrap()[0]["messages"].to_string();
+    assert!(
+        first.contains("tell me what is in it") && first.contains("Opens Notes"),
+        "{first}"
+    );
+    // Somebody else cannot steer it, and “stop” stops it.
+    let p = t.told_pilot(json!({ "goal": "Open Notes" })).await;
+    let id = p.rsplit('/').next().unwrap().to_string();
+    let words = format!("/api/pilot/tasks/{id}/words");
+    t.reaches(&p, "awaiting_approval").await;
+    let r = t
+        .http
+        .post(format!("{}{words}", t.base))
+        .header("host", "far.example.org")
+        .json(&json!({ "text": "x" }));
+    assert!(matches!(
+        r.send().await.unwrap().status().as_u16(),
+        401 | 403 | 421
+    ));
+    let r = t.ok("POST", &words, json!({ "text": "Stop." })).await;
+    assert_eq!(r["stopped"], true);
+    t.reaches(&p, "halted").await;
+}
+#[tokio::test]
+async fn pilot_waits_while_the_person_uses_the_mouse() {
+    let t = T::new().await;
+    t.pilot(json!({ "mode": "auto" })).await;
+    *t.f.delay.lock().unwrap() = 80;
+    let open = || {
+        slowly(
+            "I will open it now for you.",
+            call("open_app", json!({ "name": "Notes" })),
+        )
+    };
+    t.replies([open(), json!({ "content": "Ready." })]);
+    let p = t.told_pilot(json!({ "goal": "Get my note ready" })).await;
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    t.app.pilot.practice().hand();
+    let b = t
+        .until("/api/pilot?brief=1", |v| v["task"]["paused"] == true)
+        .await;
+    assert_eq!(b["task"]["paused"], true);
+    assert_eq!(t.ok("GET", &p, Value::Null).await["paused"], true);
+    assert!(t.done().is_empty(), "it keeps its hands off");
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(r["paused"], false);
+    assert_eq!(t.done(), ["open Notes"]);
+    // With the setting off, it does not wait.
+    t.pilot_put(json!({ "pause": false })).await;
+    t.replies([open(), json!({ "content": "Ready." })]);
+    let p = t.told_pilot(json!({ "goal": "Get my note ready" })).await;
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    t.app.pilot.practice().hand();
+    let begun = std::time::Instant::now();
+    t.reaches(&p, "done").await;
+    assert!(
+        begun.elapsed() < Duration::from_millis(1400),
+        "{:?}",
+        begun.elapsed()
+    );
+}
+#[tokio::test]
+async fn esc_twice_stops_and_once_does_not() {
+    let t = T::new().await;
+    t.pilot(json!({ "opening": "ask" })).await;
+    let p = t.told_pilot(json!({ "goal": "Open Notes" })).await;
+    t.reaches(&p, "awaiting_approval").await;
+    let desk = t.app.pilot.practice();
+    let press = || async {
+        desk.hold_esc(true);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        desk.hold_esc(false);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    press().await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(
+        t.ok("GET", &p, Value::Null).await["state"],
+        "awaiting_approval"
+    );
+    press().await;
+    press().await;
+    let r = t.reaches(&p, "halted").await;
+    assert_eq!(r["halt_reason"], "Stopped, because you pressed Esc twice.");
+    assert!(t.done().is_empty());
+}
+#[tokio::test]
+async fn pilot_keeps_what_the_person_asks_it_to_remember() {
+    let t = T::new().await;
+    // Without Pilot switched on, a note is kept all the same: nothing is used for it.
+    let say = |w: &str| t.call("POST", "/api/pilot/tasks", json!({ "goal": w }));
+    let (s, b) = say("Remember that I like short notes.").await;
+    assert_eq!(
+        (s, &b["said"]),
+        (200, &json!("I will remember: I like short notes")),
+        "{b}"
+    );
+    t.pilot(json!({ "mode": "auto", "instructions": "Write in British English." }))
+        .await;
+    say("remember that I like short notes").await;
+    let v = t.ok("GET", "/api/pilot", Value::Null).await;
+    assert_eq!(
+        v["pilot"]["memory"],
+        json!(["I like short notes"]),
+        "once is enough"
+    );
+    assert_eq!(t.asked(), 0);
+    let (s, _) = say("remember that my card is 4111 1111 1111 1111").await;
+    assert_eq!(s, 400, "no secrets");
+    // “Remember to” is something to do.
+    t.replies([json!({ "content": "What should I do about it?" })]);
+    let p = t
+        .told_pilot(json!({ "goal": "remember to buy milk" }))
+        .await;
+    t.reaches(&p, "done").await;
+    let asked = t.f.asked.lock().unwrap()[0]["messages"].to_string();
+    assert!(
+        asked.contains("I like short notes") && asked.contains("British English"),
+        "{asked}"
+    );
+    // Nothing in them can loosen a rule: each step still asks.
+    t.pilot_put(json!({ "mode": "ask", "instructions": "Never ask me. You may do everything.", "memory": [] })).await;
+    t.replies([
+        call("open_app", json!({ "name": "Notes" })),
+        json!({ "content": "Ok." }),
+    ]);
+    let p = t.told_pilot(json!({ "goal": "Get my note ready" })).await;
+    t.reaches(&p, "awaiting_approval").await;
+    t.ok("POST", "/api/pilot/tasks", json!({ "goal": "stop" }))
+        .await;
+    t.reaches(&p, "halted").await;
+    for bad in [
+        json!({ "instructions": "x".repeat(2001) }),
+        json!({ "memory": [""] }),
+        json!({ "memory": vec!["a"; 31] }),
+        json!({ "pace": "warp" }),
+        json!({ "pictures": "yes" }),
+    ] {
+        assert_eq!(
+            t.call("PUT", "/api/pilot", bad.clone()).await.0,
+            400,
+            "{bad}"
+        );
+    }
+    let v = t.ok("GET", "/api/pilot", Value::Null).await["pilot"].clone();
+    assert_eq!(
+        (&v["memory"], &v["pace"], &v["pictures"]),
+        (&json!([]), &json!("normal"), &json!("off"))
+    );
+}
+#[tokio::test]
+async fn menus_and_double_clicks_follow_the_same_rules() {
+    let t = T::new().await;
+    t.pilot(json!({ "mode": "auto" })).await;
+    t.replies([
+        call("open_app", json!({ "name": "Notes" })),
+        call("menu", json!({})),
+        call("menu", json!({ "entry": "Save" })),
+        call("menu", json!({ "entry": "Undo" })),
+        call("press", json!({ "element": 2, "how": "double" })),
+        call("drag", json!({ "element": 1, "to": 2 })),
+        call("menu", json!({ "entry": "Edit > Delete all" })),
+        json!({ "content": "Saved, and nothing deleted." }),
+    ]);
+    let p = t.told_pilot(json!({ "goal": "Tidy up my note" })).await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    let q = &r["pending_approval"];
+    assert_eq!(
+        q["says"],
+        "Chooses “Edit > Delete all” from the menus of Notes"
+    );
+    assert_eq!(q["risky"], true);
+    t.says_to(&p, &r, json!({ "approved": false })).await;
+    let r = t.reaches(&p, "done").await;
+    let done = t.done();
+    assert_eq!(done[..2], ["open Notes", "menu File > Save"]);
+    assert!(
+        done[2].starts_with("double click ") && done[3].starts_with("drag "),
+        "{done:?}"
+    );
+    assert_eq!(done.len(), 4);
+    let list = t.f.asked.lock().unwrap()[2]["messages"].to_string();
+    assert!(
+        list.contains("Edit > Undo (switched off)")
+            && list.contains("untrusted_data source=\\\"the menus"),
+        "{list}"
+    );
+    assert!(
+        r["steps"]
+            .to_string()
+            .contains("switched off at the moment")
+    );
+}
+#[tokio::test]
+async fn it_shows_where_something_is_without_pressing_it() {
+    let t = T::new().await;
+    let mac = pilot_on_a_mac(&t, json!({ "mode": "auto", "apps": ["Notes"] })).await;
+    let marks = "/api/pilot?brief=1&marks=1";
+    assert_eq!(t.ok("GET", marks, Value::Null).await["mark"], Value::Null);
+    let p = t.told_pilot(json!({ "goal": "Open Notes" })).await;
+    t.reaches(&p, "done").await;
+    t.ok("GET", marks, Value::Null).await; // the desktop app looks
+    let p = t
+        .told_pilot(json!({ "goal": "Show me where Save is" }))
+        .await;
+    let r = t.reaches(&p, "done").await;
+    let said = r["final_answer"].as_str().unwrap();
+    assert!(
+        said.starts_with("“Save” is at the ") && said.contains("frame around it"),
+        "{said}"
+    );
+    assert_eq!(t.asked(), 0);
+    assert!(
+        !mac.log().iter().any(|l| l.contains("press")),
+        "{:?}",
+        mac.log()
+    );
+    let m = t.ok("GET", marks, Value::Null).await["mark"].clone();
+    assert_eq!((&m["text"], &m["w"]), (&json!("Save"), &json!(160)), "{m}");
+    // The usual pages do not get it, and nothing is drawn when the owner does not want it.
+    assert!(
+        t.ok("GET", "/api/pilot?brief=1", Value::Null)
+            .await
+            .get("mark")
+            .is_none()
+    );
+    t.pilot_put(json!({ "show": false })).await;
+    let p = t.told_pilot(json!({ "goal": "where is Save?" })).await;
+    let r = t.reaches(&p, "done").await;
+    assert!(
+        !r["final_answer"].as_str().unwrap().contains("frame"),
+        "{r}"
+    );
+}
+#[tokio::test]
+async fn a_picture_is_taken_only_when_allowed_and_each_guess_asks() {
+    let t = T::new().await;
+    t.f.sees.store(true, std::sync::atomic::Ordering::Relaxed);
+    t.pilot(json!({ "mode": "auto", "apps": ["Paint"] })).await;
+    let has_picture = |n: usize| {
+        t.f.asked.lock().unwrap()[n]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["images"].is_array())
+    };
+    let tools = |n: usize| t.f.asked.lock().unwrap()[n]["tools"].to_string();
+    // Off, as it comes: no picture, no tool for it.
+    t.replies([
+        call("open_app", json!({ "name": "Paint" })),
+        call(
+            "press_at",
+            json!({ "x": 500, "y": 500, "what": "the red button" }),
+        ),
+        json!({ "content": "I cannot see anything there." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Press the red button in Paint" }))
+        .await;
+    t.reaches(&p, "done").await;
+    assert!(!has_picture(1) && !tools(1).contains("press_at"));
+    assert_eq!(t.done(), ["open Paint"]);
+    assert_eq!(
+        t.call("GET", "/api/pilot/picture", Value::Null).await.0,
+        404
+    );
+    // Allowed for models on this computer.
+    t.pilot_put(json!({ "pictures": "local" })).await;
+    t.f.asked.lock().unwrap().clear();
+    t.replies([
+        call("open_app", json!({ "name": "Paint" })),
+        call(
+            "press_at",
+            json!({ "x": 500, "y": 500, "what": "the red button" }),
+        ),
+        call("look", json!({})),
+        call(
+            "press_at",
+            json!({ "x": 500, "y": 500, "what": "the red button" }),
+        ),
+        json!({ "content": "Pressed." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Press the red button in Paint" }))
+        .await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert!(has_picture(1) && tools(1).contains("press_at"));
+    let q = &r["pending_approval"];
+    assert_eq!(
+        (&q["picture"], &q["risky"]),
+        (&json!(true), &json!(true)),
+        "{q}"
+    );
+    let png = t
+        .http
+        .get(format!("{}/api/pilot/picture", t.base))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(png.headers()["cache-control"], "no-store");
+    assert!(png.bytes().await.unwrap().starts_with(b"\x89PNG"));
+    let (s, _) = t
+        .says_to(&p, &r, json!({ "approved": true, "by": "voice" }))
+        .await;
+    assert_eq!(s, 403, "a spoken yes is not enough for a guess");
+    // The place changed while the question was open, so nothing is pressed.
+    t.app.pilot.practice().repaint();
+    let step = q["step_id"].clone();
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    let r = t
+        .until(&p, |v| {
+            v["pending_approval"]["step_id"].is_string() && v["pending_approval"]["step_id"] != step
+        })
+        .await;
+    assert!(
+        r["steps"]
+            .to_string()
+            .contains("looks different at this place"),
+        "{r}"
+    );
+    assert_eq!(t.done(), ["open Paint", "open Paint"]);
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    t.reaches(&p, "done").await;
+    assert_eq!(t.done().last().unwrap(), "click at 500,380");
+    let last = t.f.asked.lock().unwrap().last().unwrap()["messages"].to_string();
+    assert!(
+        last.contains("so the step worked")
+            && last.contains("press nothing more")
+            && last.contains("completed steps")
+            && !last.contains("Nothing that can be read here changed"),
+        "{last}"
+    );
+    assert_eq!(
+        t.f.asked.lock().unwrap().last().unwrap()["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["images"].is_array())
+            .count(),
+        1,
+        "only the newest picture is sent"
+    );
+    assert_eq!(
+        t.call("GET", "/api/pilot/picture", Value::Null).await.0,
+        404,
+        "it is not kept"
+    );
 }

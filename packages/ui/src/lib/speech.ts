@@ -55,11 +55,13 @@ export const withoutMarks = (text: string) => text.replace(/\s?\[\d{1,2}(?:\s*[,
 
 /** Notices when somebody has finished speaking. How loud a room is differs, so it compares with the quietest it heard. */
 export class Quiet {
-  private floor = 1;
+  floor = 1; // goes to the next one, so that it knows the room from the start
   private spoke = 0; // how long somebody was loud
   private last = 0; // when that was
   private before = 0;
-  constructor(private readonly pause = 1300, private readonly most = 9000) {}
+  constructor(private readonly pause = 1300, private readonly most = 9000, floor = 1) { this.floor = floor; }
+  /** Whether somebody has begun to speak. */
+  get begun(): boolean { return this.spoke > 160; }
   hear(level: number, ms: number): 'ended' | 'nobody' | '' {
     const step = ms - this.before;
     this.before = ms;

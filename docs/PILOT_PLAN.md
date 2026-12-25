@@ -1,6 +1,6 @@
 # Pilot next to Skydive: what is missing, and a plan
 
-As of 25 December 2026. Skydive is described from [its documentation](https://learn.chatgpt.com/docs/features/skydive). It was not tried. Pilot is described from the code, with pull request 20. Phase 1 is built. The table below shows Pilot before it.
+As of 25 December 2026. Skydive is described from [its documentation](https://learn.chatgpt.com/docs/features/skydive). It was not tried. **Phases 1 to 6 are built.** Phase 0, working inside real Mac apps, still waits for the permission of the owner. The table below shows Pilot before phase 1, and is kept as the reason for the plan. What was tried and how is in [STATUS.md](STATUS.md).
 
 ## Comparison
 
@@ -38,7 +38,12 @@ The same settings everywhere. The engine keeps and enforces them, so the three a
 | **Opening apps and websites** | **Without asking, ask first** | **Without asking** |
 | Working inside apps | Ask each step, ask for risky steps | Ask each step |
 | Cloud models may see the window | On, off | Off |
-| Keep listening, shortcut, pace, instructions, memory (phases 2 to 4) | | |
+| Wait while I use the computer | On, off | On |
+| Pace | Slow, normal, fast | Normal |
+| Show on the screen what it uses | On, off | On |
+| Pictures of windows | Off, for local models, also for cloud models | Off |
+| Instructions, and notes that it remembers | Your own words | Empty |
+| Shortcut of the small window (desktop app) | Any | Ctrl+Alt+P |
 
 **Opening is separate from working inside.** Before phase 1, “Open VS Code” did not ask and “Open Word” did, because Pilot could go on to use Word. Now both open as you chose. The question whether Pilot may use an app comes when it wants to do something in it.
 
@@ -55,7 +60,7 @@ The same settings everywhere. The engine keeps and enforces them, so the three a
 | --- | --- | --- | --- |
 | On, off | A switch in the sidebar and under **Settings → Pilot** | `eomara pilot on`, `off`, and `/pilot on`, `/pilot off` in `eomara chat` | The same as the web app, and **Turn off Pilot** in the menu bar |
 | Opening | **Settings → Pilot** | `eomara pilot set opening ask` or `free`, and the same after `/pilot` | The same as the web app |
-| Stop now | A bar on every page while it works | `eomara pilot stop`, Ctrl-C | Menu bar. Esc twice comes with phase 2 |
+| Stop now | A bar on every page while it works | `eomara pilot stop`, Ctrl-C | Menu bar, or Esc twice on a Mac |
 | Talk from any app | No: a website gets no keys outside its window | No | Shortcut and small window |
 | Drawings on the screen | No: a website cannot draw over other apps | No | Yes |
 
@@ -77,36 +82,36 @@ You allow the terminal or the desktop app under **Privacy & Security → Accessi
 - Desktop: **Open Pilot**, **Stop**, **Turn off Pilot** in the menu bar. It uses the key file of the command line, as the extension for VS Code does, and has nothing that switches Pilot on
 - Tests: both choices in all three apps, and each rule above with “without asking”
 
-### 2. Talk from anywhere, and steer (L)
+### 2. Talk from anywhere, and steer (L): built
 
 - A second shortcut opens a small window on top of other apps, with microphone, text field, current step and Stop
 - New words during a task change it before the next step. They count as words of the person and never answer an open question
 - Pause when you use the mouse or keyboard, and go on when you stop. Esc twice stops
-- **To find out first:** how to notice your input without `unsafe` code, which the rules of this project forbid, and whether macOS asks for one more permission
+- **Found out:** `objc2-core-graphics` has safe functions that say how long ago the mouse and keyboard were used, and whether Esc is down. Without the permission for accessibility nothing was tried with real input. Windows and Linux have neither yet
 
-### 3. Know your way of working (M)
+### 3. Know your way of working (M): built
 
 - Custom instructions. They can make Pilot stricter, never looser
 - Memory: only what you ask it to keep, shown as a list, with delete and reset. Nothing that was read in a window
 - Pace: slow, normal, fast. A pause before each step to follow along
 - Double click, right click, drag and menus, with the same rules as a press
 
-### 4. Faster listening (L)
+### 4. Faster listening (L): built
 
 - The speech model stays loaded, in place of a new start for each sentence
 - It listens while it works, so “stop” and changes are heard at once. It has to tell your voice from its own
 - Clear requests start at the end of the phrase
 - `eomara pilot listen` for the terminal
 
-### 5. Show it on the screen (M, desktop app only)
+### 5. Show it on the screen (M, desktop app only): built
 
 - A frame around the element before it is pressed, and a short text beside it
 - “Show me where” points without pressing
 
-### 6. Pictures of the screen (L, a decision of its own)
+### 6. Pictures of the screen (L, a decision of its own): built, and off at first
 
 For apps that tell screen readers nothing. Off at first, needs the permission for screen recording, and local models only until you allow more. It ends the promise “takes no pictures of the screen” for people who switch it on, and a click at a guessed place cannot be checked as a named button can. Better decided after phases 0 to 3, when it is known which of your apps need it.
 
 ## Order
 
-0, 1, 2, 3, then 4 and 5. Phase 1 can begin without phase 0. Phase 6 only if you still miss something.
+Planned: 0, 1, 2, 3, then 4 and 5, and 6 only if something is still missing. Built: 1, and then 2 to 6 together, as the owner asked. Phase 0 is next.

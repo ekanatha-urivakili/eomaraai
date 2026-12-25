@@ -24,7 +24,7 @@ pdf-extract = "0.12.1"
 qrcode = { version = "0.15.0", default-features = false }
 rand = "0.10.5"
 regex = "1.13.2"
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "json"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream", "json", "multipart"] }
 ring = "0.17.14"
 rmcp = { version = "3.17.0", features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
@@ -59,6 +59,8 @@ reqwest = { version = "0.13.5", features = ["cookies", "json"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7.0"
+# Says when the mouse or the keyboard was used last, so that Pilot can wait. Its functions need no `unsafe` here.
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEventSource", "CGEventTypes", "CGRemoteOperation"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.192"

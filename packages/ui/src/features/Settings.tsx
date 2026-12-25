@@ -33,7 +33,7 @@ const SECTIONS: Section[] = [
   { id: 'privacy', label: 'Privacy', icon: 'shield', words: 'data shared chats export delete files cloud location', page: Privacy },
   { id: 'wellbeing', label: 'Wellbeing', icon: 'bulb', words: 'break reminders quiet hours reflect report', page: WellbeingSettings },
   { id: 'code', label: 'Code', icon: 'branch', words: 'branch prefix worktree separate copy transcript focus verbose thinking plan check workflow agents', page: CodeSettings, group: 'Work' },
-  { id: 'pilot', label: 'Pilot', icon: 'mic', words: 'voice control computer apps open without asking ask first practice on off', page: PilotSettings, local: true },
+  { id: 'pilot', label: 'Pilot', icon: 'mic', words: 'voice control computer apps open without asking ask first practice on off pause wait pace slow fast show frame pictures instructions remember memory notes', page: PilotSettings, local: true },
   { id: 'keyboard', label: 'Keyboard', icon: 'grid', words: 'shortcuts keys single-key', page: Keys },
   { id: 'desktop', label: 'Desktop app', icon: 'download', words: 'startup login menu bar tray shortcut keep awake downloads storage folder', page: DesktopSettings, local: true },
 ];
@@ -444,10 +444,20 @@ export function shortcutOf(e: { key: string; code: string; metaKey: boolean; ctr
 function DesktopSettings() {
   return useElsewhere() ? <OnlyHere what="The settings of the desktop app can be changed only at the computer itself." path="/app/settings/desktop" /> : <DesktopHere />;
 }
+/** A shortcut of the desktop app: the usual one, one of your own, or none. */
+function ShortcutKeys({ label, hint, value, change }: { label: string; hint: string; value: string; change(keys: string): void }) {
+  const [listening, setListening] = useState(false);
+  const what = label.toLowerCase();
+  return (
+    <div className="cell"><span className="cell-main"><b>{label}</b><small>{hint}</small></span>
+      <button className="btn sm" type="button" aria-label={listening ? 'Press the keys now' : 'Change the ' + what} onClick={() => setListening(true)} onBlur={() => setListening(false)}
+        onKeyDown={(e) => { if (!listening) return; e.preventDefault(); e.stopPropagation(); if (e.key === 'Escape') { setListening(false); return; } const keys = shortcutOf(e.nativeEvent); if (keys) { setListening(false); change(keys); } }}>{listening ? 'Press the keys…' : value === 'off' ? 'Off' : value || 'Usual'}</button>
+      <button className="btn sm" type="button" aria-label={(value === 'off' ? 'Turn on the ' : 'Turn off the ') + what} onClick={() => change(value === 'off' ? '' : 'off')}>{value === 'off' ? 'Turn on' : 'Turn off'}</button></div>
+  );
+}
 function DesktopHere() {
   const [got, error, again] = useRead<{ desktop: Desktop }>('/api/host/desktop');
   const [now, setNow] = useState<Desktop | null>(null);
-  const [listening, setListening] = useState(false);
   const queue = useRef(Promise.resolve());
   const d = now ?? got?.desktop;
   const save = (patch: Partial<Desktop>) => {
@@ -465,10 +475,8 @@ function DesktopHere() {
       <Switch label="Keep the computer awake" hint={d.can_stay_awake ? 'Only while an agent works. The screen may still go dark' : 'Not possible on this system'} on={d.awake} disabled={!d.can_stay_awake} change={(awake) => void save({ awake })} />
     </div></section>
     <section aria-label="Shortcut"><h2>From anywhere</h2><div className="group">
-      <div className="cell"><span className="cell-main"><b>Shortcut</b><small>Opens the app over any other program</small></span>
-        <button className="btn sm" type="button" aria-label={listening ? 'Press the keys now' : 'Change the shortcut'} onClick={() => setListening(true)} onBlur={() => setListening(false)}
-          onKeyDown={(e) => { if (!listening) return; e.preventDefault(); e.stopPropagation(); if (e.key === 'Escape') { setListening(false); return; } const keys = shortcutOf(e.nativeEvent); if (keys) { setListening(false); void save({ shortcut: keys }); } }}>{listening ? 'Press the keys…' : d.shortcut === 'off' ? 'Off' : d.shortcut || 'Usual'}</button>
-        <button className="btn sm" type="button" onClick={() => void save({ shortcut: d.shortcut === 'off' ? '' : 'off' })}>{d.shortcut === 'off' ? 'Turn on' : 'Turn off'}</button></div></div></section>
+      <ShortcutKeys label="Shortcut" hint="Opens the app over any other program" value={d.shortcut} change={(shortcut) => void save({ shortcut })} />
+      <ShortcutKeys label="Shortcut for Pilot" hint="Opens a small window that stays on top, to speak or write to Pilot" value={d.pilot_shortcut} change={(pilot_shortcut) => void save({ pilot_shortcut })} /></div></section>
     <section aria-label="Downloads"><h2>Downloads</h2><div className="group"><Switch label="Ask where to save" hint="Off: files go to your Downloads folder" on={d.ask_downloads} change={(ask_downloads) => void save({ ask_downloads })} /></div></section>
   </>;
 }

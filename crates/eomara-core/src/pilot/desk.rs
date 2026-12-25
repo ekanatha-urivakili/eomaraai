@@ -7,7 +7,122 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use xa11y::{App, AppExt, CaptureOptions, Element, Error, Key, Role, ScrollDelta, Toggled};
+use xa11y::{
+    App, AppExt, CaptureOptions, Element, Error, Key, Role, ScrollDelta, Toggled,
+    input::{ClickOptions, ClickTarget, MouseButton, Point},
+};
+
+/// Where something is on the screen, in the points that the system counts in.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Place {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+impl Place {
+    pub fn middle(&self) -> (i32, i32) {
+        (
+            self.x.saturating_add(self.w / 2),
+            self.y.saturating_add(self.h / 2),
+        )
+    }
+    pub fn holds(&self, x: i32, y: i32) -> bool {
+        x >= self.x
+            && y >= self.y
+            && x < self.x.saturating_add(self.w)
+            && y < self.y.saturating_add(self.h)
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Click {
+    #[default]
+    One,
+    Double,
+    Right,
+}
+/// An entry of the menus of an app, such as `File > Save`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub path: String,
+    pub enabled: bool,
+}
+/// A picture of one window. It is taken only when the owner switched that on.
+#[derive(Clone, Debug, Default)]
+pub struct Picture {
+    pub w: u32,
+    pub h: u32,
+    pub rgba: Vec<u8>,
+    /// The part of the screen that it shows.
+    pub place: Place,
+}
+impl Picture {
+    /// The place on the screen for a place in the picture, which a model gives in thousandths of its size.
+    pub fn at(&self, x: u32, y: u32) -> (i32, i32) {
+        let on = |from: i32, size: i32, n: u32| from + (size as i64 * n as i64 / 1000) as i32;
+        (
+            on(self.place.x, self.place.w, x.min(999)),
+            on(self.place.y, self.place.h, y.min(999)),
+        )
+    }
+    /// How different two pictures are around a place on the screen, from 0 to 255. Another size counts as wholly different.
+    pub fn differs(&self, other: &Picture, x: i32, y: i32) -> u32 {
+        if (self.w, self.h, self.place) != (other.w, other.h, other.place) || self.place.w < 1 {
+            return 255;
+        }
+        let px = (x - self.place.x) as i64 * self.w as i64 / self.place.w as i64;
+        let py = (y - self.place.y) as i64 * self.h as i64 / self.place.h.max(1) as i64;
+        let (mut sum, mut n) = (0u64, 0u64);
+        for yy in (py - 24).max(0)..(py + 24).min(self.h as i64) {
+            for xx in (px - 40).max(0)..(px + 40).min(self.w as i64) {
+                let i = ((yy * self.w as i64 + xx) * 4) as usize;
+                for c in i..i + 3 {
+                    let (a, b) = (self.rgba.get(c), other.rgba.get(c));
+                    sum += a.zip(b).map_or(255, |(a, b)| a.abs_diff(*b)) as u64;
+                    n += 1;
+                }
+            }
+        }
+        sum.checked_div(n).map_or(255, |d| d as u32)
+    }
+    /// Whether something more than a blinking cursor is different.
+    pub fn changed(&self, other: &Picture) -> bool {
+        if (self.w, self.h) != (other.w, other.h) {
+            return true;
+        }
+        let far = self
+            .rgba
+            .chunks(4)
+            .zip(other.rgba.chunks(4))
+            .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 24))
+            .count();
+        far * 2000 > self.rgba.len() / 4
+    }
+    /// The same picture with a cross at a place on the screen, for the person who decides.
+    pub fn marked(&self, x: i32, y: i32) -> Picture {
+        let mut p = self.clone();
+        let px = (x - self.place.x) as i64 * self.w as i64 / self.place.w.max(1) as i64;
+        let py = (y - self.place.y) as i64 * self.h as i64 / self.place.h.max(1) as i64;
+        for d in -22i64..=22 {
+            for t in -2i64..=2 {
+                for (xx, yy) in [(px + d, py + t), (px + t, py + d)] {
+                    if d.abs() > 5 && (0..self.w as i64).contains(&xx) && yy >= 0 {
+                        let i = ((yy * self.w as i64 + xx) * 4) as usize;
+                        if let Some(c) = p.rgba.get_mut(i..i + 4) {
+                            c.copy_from_slice(&[230, 30, 60, 255]);
+                        }
+                    }
+                }
+            }
+        }
+        p
+    }
+    pub fn png(&self) -> Did<Vec<u8>> {
+        xa11y::Screenshot::new(self.w, self.h, self.rgba.clone(), 1.0)
+            .to_png()
+            .map_err(|_| "The picture could not be saved.".into())
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Node {
@@ -23,6 +138,8 @@ pub struct Node {
     pub checked: Option<bool>,
     /// Whether it belongs to a question of the app, where “OK” can mean anything.
     pub dialog: bool,
+    /// Where it is on the screen, if the app says so.
+    pub place: Option<Place>,
 }
 impl Node {
     pub fn writes(&self) -> bool {
@@ -45,6 +162,7 @@ pub struct Seen {
     pub pid: u32,
     pub window: String,
     pub nodes: Vec<Node>,
+    pub place: Option<Place>,
     /// There was more than could be read.
     pub cut: bool,
 }
@@ -79,6 +197,25 @@ pub trait Desk: Send + Sync {
     fn write(&self, at: usize, text: &str, replace: bool) -> Did<()>;
     fn key(&self, k: &Combo) -> Did<()>;
     fn scroll(&self, at: Option<usize>, down: bool) -> Did<()>;
+    /// A double or a right click with the mouse, in the middle of an element.
+    fn click(&self, at: usize, how: Click) -> Did<()>;
+    fn drag(&self, from: usize, to: usize) -> Did<()>;
+    /// The menus of the app in front, and choosing one of their entries by its whole path.
+    fn menus(&self, pid: u32) -> Did<Vec<Entry>>;
+    fn choose(&self, pid: u32, path: &str) -> Did<()>;
+    /// For apps that tell assistive technology nothing: a picture of the window, a click at a place on the screen, and text for
+    /// whatever has the cursor.
+    fn picture(&self, pid: u32) -> Did<Picture>;
+    fn click_at(&self, x: i32, y: i32) -> Did<()>;
+    fn type_here(&self, text: &str) -> Did<()>;
+    /// How long ago the person used the mouse or the keyboard, where the system tells.
+    fn idle(&self) -> Option<Duration> {
+        None
+    }
+    /// Whether the person holds the Esc key down at this moment.
+    fn esc(&self) -> bool {
+        false
+    }
 }
 
 /// The name without case, ending and signs, to compare what somebody said with what is installed.
@@ -191,7 +328,90 @@ fn windows(app: &App) -> Did<Vec<Element>> {
     });
     Ok(l)
 }
+fn place(r: xa11y::Rect) -> Place {
+    let size = |n: u32| i32::try_from(n).unwrap_or(i32::MAX);
+    Place {
+        x: r.x,
+        y: r.y,
+        w: size(r.width),
+        h: size(r.height),
+    }
+}
+/// The entries below a menu bar with their elements. What belongs to the system and not to the app is left out.
+fn entries(bar: &Element) -> Vec<(Entry, Element)> {
+    fn below(
+        e: &Element,
+        path: &str,
+        depth: usize,
+        until: Instant,
+        out: &mut Vec<(Entry, Element)>,
+    ) {
+        for c in e.children().unwrap_or_default() {
+            if out.len() >= 400 || Instant::now() > until {
+                return;
+            }
+            let name = one_line(c.name.as_deref().unwrap_or(""), 80);
+            if c.role != Role::MenuItem || name.is_empty() {
+                if matches!(c.role, Role::Menu | Role::Group) {
+                    below(&c, path, depth, until, out);
+                }
+                continue;
+            }
+            if (depth == 0 && matches!(name.as_str(), "Apple" | "")) || name == "Services" {
+                continue;
+            }
+            let p = if path.is_empty() {
+                name
+            } else {
+                format!("{path} > {name}")
+            };
+            let had = out.len();
+            if depth < 3 {
+                below(&c, &p, depth + 1, until, out);
+            }
+            // A menu that only holds others is not an entry of its own.
+            if out.len() == had && depth > 0 {
+                let entry = Entry {
+                    path: p,
+                    enabled: c.states.enabled,
+                };
+                out.push((entry, c));
+            }
+        }
+    }
+    let mut out = vec![];
+    below(
+        bar,
+        "",
+        0,
+        Instant::now() + Duration::from_secs(5),
+        &mut out,
+    );
+    out
+}
 impl Real {
+    #[cfg(target_os = "macos")]
+    fn menu_bar(&self, _: u32) -> Did<Element> {
+        use xa11y::ShellSurfaceExt;
+        xa11y::ShellSurface::by_kind(xa11y::ShellSurfaceKind::MenuBar, WAIT)
+            .map(|s| s.as_element())
+            .map_err(|_| "This app has no menus.".into())
+    }
+    #[cfg(not(target_os = "macos"))]
+    fn menu_bar(&self, pid: u32) -> Did<Element> {
+        let app = App::by_pid(pid, WAIT).map_err(told)?;
+        let o = CaptureOptions::new()
+            .max_nodes(400)
+            .max_depth(8)
+            .timeout(WAIT);
+        windows(&app)?
+            .iter()
+            .filter_map(|w| w.capture(&o).ok())
+            .flat_map(|c| c.nodes)
+            .find(|n| n.element.role == Role::MenuBar)
+            .map(|n| n.element.clone())
+            .ok_or_else(|| "This app has no menus.".into())
+    }
     fn at(&self, i: usize) -> Did<Element> {
         self.last
             .lock()
@@ -219,6 +439,7 @@ impl Desk for Real {
         let mut kept = vec![];
         for (i, w) in windows(&app)?.iter().enumerate() {
             if i == 0 {
+                out.place = w.bounds.map(place);
                 out.window = one_line(w.name.as_deref().unwrap_or(""), 160);
             }
             let o = CaptureOptions::new()
@@ -277,6 +498,7 @@ impl Desk for Real {
                     focused: e.states.focused,
                     checked: e.states.checked.map(|t| t == Toggled::On),
                     dialog: in_dialog,
+                    place: e.bounds.map(place),
                 });
                 kept.push(e.clone());
             }
@@ -513,6 +735,93 @@ impl Desk for Real {
         sim.mouse()
             .scroll(e, ScrollDelta::vertical(lines))
             .map_err(told)
+    }
+    fn click(&self, at: usize, how: Click) -> Did<()> {
+        let e = self.at(at)?;
+        let mut o = ClickOptions::default();
+        match how {
+            Click::Right => o.button = MouseButton::Right,
+            Click::Double => o.count = 2,
+            Click::One => {}
+        }
+        xa11y::input_sim()
+            .and_then(|i| i.mouse().click_with(ClickTarget::Element(&e), o))
+            .map_err(told)
+    }
+    fn drag(&self, from: usize, to: usize) -> Did<()> {
+        let (a, z) = (self.at(from)?, self.at(to)?);
+        xa11y::input_sim()
+            .and_then(|i| i.mouse().drag(&a, &z))
+            .map_err(told)
+    }
+    fn menus(&self, pid: u32) -> Did<Vec<Entry>> {
+        Ok(entries(&self.menu_bar(pid)?)
+            .into_iter()
+            .map(|e| e.0)
+            .collect())
+    }
+    fn choose(&self, pid: u32, path: &str) -> Did<()> {
+        let (entry, e) = entries(&self.menu_bar(pid)?)
+            .into_iter()
+            .find(|e| e.0.path == path)
+            .ok_or("This entry is not in the menus any more.")?;
+        if !entry.enabled {
+            return Err("This entry is switched off at the moment.".into());
+        }
+        e.press().map_err(told)
+    }
+    fn picture(&self, pid: u32) -> Did<Picture> {
+        let app = App::by_pid(pid, WAIT).map_err(told)?;
+        let w = windows(&app)?;
+        let at = w
+            .first()
+            .and_then(|w| w.bounds)
+            .ok_or("The app has no open window.")?;
+        let shot = xa11y::screenshot_region(at).map_err(|e| match e {
+            Error::PermissionDenied { .. } if cfg!(target_os = "macos") => {
+                "macOS does not allow pictures of the screen yet. Open System Settings, Privacy & Security, Screen & System Audio Recording, and switch on the app that runs Eomara AI. Then start Eomara AI again.".to_string()
+            }
+            e => told(e),
+        })?;
+        // Enough to read, and small enough for a local model.
+        let most = 1280;
+        let shot = if shot.width > most {
+            let h = (shot.height as u64 * most as u64 / shot.width as u64).max(1) as u32;
+            shot.resize(most, h).map_err(told)?
+        } else {
+            shot
+        };
+        Ok(Picture {
+            w: shot.width,
+            h: shot.height,
+            rgba: shot.pixels,
+            place: place(at),
+        })
+    }
+    fn click_at(&self, x: i32, y: i32) -> Did<()> {
+        xa11y::input_sim()
+            .and_then(|i| i.mouse().click(Point::new(x, y)))
+            .map_err(told)
+    }
+    fn type_here(&self, text: &str) -> Did<()> {
+        xa11y::input_sim()
+            .and_then(|i| i.keyboard().type_text(text))
+            .map_err(told)
+    }
+    // Only the hardware counts, not the keys and clicks that Pilot sends itself. This reads no keys that were pressed: it says when
+    // something was used last, and whether Esc is down now.
+    #[cfg(target_os = "macos")]
+    fn idle(&self) -> Option<Duration> {
+        use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
+        let any = CGEventType(u32::MAX);
+        let s =
+            CGEventSource::seconds_since_last_event_type(CGEventSourceStateID::HIDSystemState, any);
+        Duration::try_from_secs_f64(s).ok()
+    }
+    #[cfg(target_os = "macos")]
+    fn esc(&self) -> bool {
+        use objc2_core_graphics::{CGEventSource, CGEventSourceStateID};
+        CGEventSource::key_state(CGEventSourceStateID::HIDSystemState, 53)
     }
 }
 

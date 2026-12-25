@@ -2,6 +2,7 @@
 mod design;
 mod doctor;
 mod knowledge;
+mod listen;
 mod mcp_serve;
 mod pilot;
 mod serve;

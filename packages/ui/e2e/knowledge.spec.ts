@@ -64,9 +64,10 @@ test('a collection is chosen beside the message box, and can be deleted', async 
 });
 
 test('Pilot works on the practice computer, asks before it sends, and stops', async ({ page }, info) => {
+  test.setTimeout(90_000); // one long talk, because Pilot takes one request at a time
   await owner(page, info);
   await page.goto('/app/pilot');
-  await expect(page.getByText('It takes no pictures of your screen.')).toBeVisible();
+  await expect(page.getByText('It takes no pictures of your screen, unless you switch that on.')).toBeVisible();
   await page.getByRole('button', { name: 'Practise first' }).click();
   await expect(page.getByText('Practice computer: nothing real happens')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
@@ -139,6 +140,62 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   await expect(page.getByRole('alert')).toContainText('Presses “Send” in Mail?'); // still waiting, nothing was sent
   await tell('No.');
   await expect(page.getByRole('group', { name: 'Request' }).getByText('The mail is not sent, because you said no.')).toBeVisible();
+
+  // Said while it works: it takes that up, and shows it among the steps.
+  await page.getByRole('button', { name: 'Start fresh' }).click();
+  await goal.fill('Think about it');
+  await page.getByRole('button', { name: 'Do it' }).click();
+  await goal.fill('in blue, please');
+  await page.getByRole('button', { name: 'Say it' }).click({ timeout: 5000 });
+  await expect(page.getByText('It is blue now.')).toBeVisible();
+  await page.getByText(/^Steps \(/).click();
+  await expect(page.getByRole('listitem').filter({ hasText: 'You added: “in blue, please”' })).toBeVisible();
+
+  // Listening all the time: what is said starts a request, more words steer it, and “stop listening” ends it.
+  const heardAll: string[] = [];
+  const nextWords: string[] = [];
+  await page.route('**/api/voice/transcriptions?for=pilot', (r) => { const text = nextWords.shift() ?? ''; if (text) heardAll.push(text); return r.fulfill({ json: { text, clear: /^(Open|Stop)/.test(text) } }); });
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => { // a word, a pause, a word, and so on
+      const sound = new AudioContext(), tone = sound.createOscillator(), loud = sound.createGain(), out = sound.createMediaStreamDestination();
+      tone.connect(loud).connect(out); tone.start(); await sound.resume();
+      loud.gain.value = 0;
+      const say = () => { loud.gain.value = 0.6; setTimeout(() => { loud.gain.value = 0; }, 500); };
+      const t = setInterval(say, 2000); setTimeout(say, 500);
+      out.stream.getTracks().forEach((x) => { const end = x.stop.bind(x); x.stop = () => { clearInterval(t); end(); }; });
+      return out.stream;
+    };
+  });
+  const keep = page.getByRole('switch', { name: 'Keep listening' });
+  nextWords.push('Think about it', 'in blue', 'Stop listening');
+  await keep.click();
+  await expect(page.getByRole('button', { name: 'Stop listening' })).toBeVisible();
+  await expect(page.getByText('It is blue now.')).toBeVisible();
+  await expect(keep).not.toBeChecked();
+  await expect(page.getByRole('button', { name: 'Talk to Pilot' })).toBeVisible();
+  expect(heardAll).toEqual(['Think about it', 'in blue', 'Stop listening']);
+
+  // It keeps a note, and forgets it again.
+  await goal.fill('Remember that I like short notes');
+  await page.getByRole('button', { name: 'Do it' }).click();
+  const notes = page.getByRole('list', { name: 'Notes of Pilot' });
+  await expect(notes).toContainText('I like short notes');
+  await page.getByRole('button', { name: 'Forget: I like short notes' }).click();
+  await expect(notes).toBeHidden();
+  await page.getByLabel('Instructions for every request').fill('Keep it short.');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible();
+  await page.getByLabel('Pace').selectOption({ label: 'Fast' });
+  await expect(page.getByLabel('Pace')).toHaveValue('fast');
+
+  // The small window of the desktop app has only what one needs to speak or write to it.
+  await page.goto('/app/pilot/small');
+  await expect(page.getByRole('button', { name: 'Talk to Pilot' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Create' })).toHaveCount(0);
+  await goal.fill('Open Notes');
+  await page.getByRole('button', { name: 'Do it' }).click();
+  await expect(page.getByRole('group', { name: 'Request' })).toContainText(/Open Notes\s*Done/);
+  await page.goto('/app/pilot');
 
   // Opening asks too, when it was set that way.
   await page.getByLabel('Opening apps and websites').selectOption({ label: 'Ask first' });
