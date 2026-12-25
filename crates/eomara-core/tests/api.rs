@@ -5832,6 +5832,87 @@ async fn pilot_refuses_secrets_and_looks_again_before_it_acts() {
     }
 }
 #[tokio::test]
+async fn typed_words_go_to_the_cursor_or_nowhere() {
+    let t = T::new().await;
+    t.pilot(json!({ "mode": "auto", "apps": ["Mail", "Notes"] }))
+        .await;
+    let p = t.told_pilot(json!({ "goal": "Open Mail" })).await;
+    t.reaches(&p, "done").await;
+    // Without a cursor no model may look for another place, because that could be any document.
+    let p = t.told_pilot(json!({ "goal": "type hunter2" })).await;
+    let r = t.reaches(&p, "halted").await;
+    assert!(
+        r["halt_reason"]
+            .as_str()
+            .unwrap()
+            .contains("Click into the field"),
+        "{r}"
+    );
+    t.app.pilot.practice().cursor(2);
+    let p = t.told_pilot(json!({ "goal": "write hunter2" })).await;
+    let r = t.reaches(&p, "halted").await;
+    assert!(
+        r["halt_reason"]
+            .as_str()
+            .unwrap()
+            .contains("password field"),
+        "{r}"
+    );
+    assert_eq!((t.asked(), t.done()), (0, vec!["open Mail".to_string()]));
+}
+#[tokio::test]
+async fn an_answer_of_pilot_is_held_against_what_was_done() {
+    let t = T::new().await;
+    t.pilot(json!({ "mode": "auto" })).await;
+    t.replies([
+        call("open_app", json!({ "name": "Notes" })),
+        call("type_text", json!({ "element": 3, "text": "Buy milk" })),
+        json!({ "content": "I wrote it and saved it." }),
+        call("press", json!({ "element": 4 })),
+        json!({ "content": "It is written and saved." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Write Buy milk into my note and save it" }))
+        .await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(r["final_answer"], "It is written and saved.");
+    assert_eq!(t.done().last().unwrap(), "press Save");
+    let asked =
+        t.f.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|a| a.to_string())
+            .collect::<Vec<_>>();
+    assert!(
+        asked[3].contains("These steps were really done"),
+        "{}",
+        asked[3]
+    );
+    assert!(
+        asked[2].contains("is now “Buy milk”"),
+        "the model hears what a step changed: {}",
+        asked[2]
+    );
+    // After a no of the person nothing pushes the model to go on.
+    t.replies([
+        call("open_app", json!({ "name": "Mail" })),
+        json!({ "content": "You did not want Mail to be opened." }),
+    ]);
+    let p = t.told_pilot(json!({ "goal": "Write to Ann" })).await;
+    let q = t.reaches(&p, "awaiting_approval").await;
+    t.says_to(&p, &q, json!({ "approved": false })).await;
+    t.reaches(&p, "done").await;
+    assert_eq!(t.asked(), 7);
+    // Its requests have a list of their own, away from the tasks of the other agents.
+    let l = t.ok("GET", "/api/agent/runs", json!(null)).await;
+    assert_eq!(l["runs"], json!([]));
+    let l = t
+        .ok("GET", "/api/agent/runs?agent=pilot", json!(null))
+        .await;
+    assert_eq!(l["runs"].as_array().unwrap().len(), 2);
+}
+#[tokio::test]
 async fn the_screen_stays_here_until_the_owner_says_otherwise() {
     let t = T::new().await;
     t.pilot(json!({})).await;

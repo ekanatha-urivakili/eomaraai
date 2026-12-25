@@ -78,9 +78,9 @@ impl Practice {
         s.front = APPS.iter().position(|a| *a == name).unwrap_or(0);
         s.focus = None;
     }
-    /// Another note than the one that Pilot saw, for the tests.
-    pub fn change(&self, said: &str) {
-        self.0.lock().unwrap().said = said.into();
+    /// The place where a person clicks, for the tests.
+    pub fn cursor(&self, at: usize) {
+        self.0.lock().unwrap().focus = Some(at);
     }
 }
 impl Desk for Practice {

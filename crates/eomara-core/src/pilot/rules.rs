@@ -126,12 +126,16 @@ fn hard(n: &Node) -> Option<String> {
     if n.dialog {
         return Some("It answers a question of the app.".into());
     }
-    RISKY.find(&n.name).map(|m| {
-        format!(
-            "“{}” can do something that cannot be taken back.",
-            m.as_str()
-        )
-    })
+    // An app can call a button “C” and say elsewhere that it clears everything.
+    RISKY
+        .find(&n.name)
+        .or_else(|| RISKY.find(&n.hint))
+        .map(|m| {
+            format!(
+                "“{}” can do something that cannot be taken back.",
+                m.as_str()
+            )
+        })
 }
 pub fn press(n: &Node) -> Verdict {
     if !n.enabled {
@@ -245,16 +249,17 @@ pub fn combo(text: &str) -> Result<Combo, String> {
     if ok {
         Ok(c)
     } else {
-        Err(format!(
-            "The keys “{}” are not on the list of Pilot. It can press {}, and cmd with {}.",
-            guard::clip(text.trim(), 40),
-            KEYS.join(", "),
-            WITH_CMD
-                .chars()
-                .map(String::from)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))
+        let asked = guard::clip(text.trim(), 40);
+        Err(if c.key.chars().count() == 1 && !c.cmd {
+            format!(
+                "press_key has no single letters or digits. To press a button named “{asked}”, use press with its number. To write, use type_text with the number of a field."
+            )
+        } else {
+            format!(
+                "The keys “{asked}” are not on the list of Pilot. There are {}, and cmd with one of these letters: {WITH_CMD}.",
+                KEYS.join(", ")
+            )
+        })
     }
 }
 pub fn key(c: &Combo) -> Verdict {
@@ -346,6 +351,11 @@ mod tests {
         };
         assert!(is_risky(press(&d)));
         assert!(is_no(press(&n("text", "Read me"))));
+        let c = Node {
+            hint: "Clear display".into(),
+            ..n("button", "C")
+        };
+        assert!(is_risky(press(&c)), "what the app says about it counts too");
     }
     #[test]
     fn secrets_are_never_written() {

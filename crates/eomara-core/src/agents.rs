@@ -162,10 +162,16 @@ pub(crate) fn clip_line(text: &str) -> String {
         l.into()
     }
 }
-pub async fn list(State(app): State<S>, u: User) -> R<Json<Value>> {
+/// The tasks of agents, or with `?agent=pilot` what Pilot was asked for.
+pub async fn list(
+    State(app): State<S>,
+    u: User,
+    Query(q): Query<HashMap<String, String>>,
+) -> R<Json<Value>> {
+    let pilot = q.get("agent").is_some_and(|a| a == crate::pilot::ID);
     let ids = app.db.rows(
-        "SELECT id FROM runs WHERE user_id=?1 ORDER BY created_at DESC LIMIT 50",
-        [&u.id],
+        "SELECT id FROM runs WHERE user_id=?1 AND (agent=?2)=?3 ORDER BY created_at DESC LIMIT 50",
+        (&u.id, crate::pilot::ID, pilot),
     )?;
     Ok(Json(
         json!({ "runs": ids.iter().map(|r| view(&app, &u.id, &s(&r["id"]))).collect::<R<Vec<_>>>()? }),

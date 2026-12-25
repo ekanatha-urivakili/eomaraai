@@ -13,6 +13,8 @@ pub struct Node {
     /// `button`, `text field` and so on.
     pub role: String,
     pub name: String,
+    /// What the app says about it besides the name. A button “C” can be “Clear display”.
+    pub hint: String,
     pub value: String,
     pub enabled: bool,
     pub password: bool,
@@ -61,7 +63,7 @@ pub trait Desk: Send + Sync {
     fn look(&self, pid: Option<u32>) -> Did<Seen>;
     /// The full name of an app that is installed or runs.
     fn find(&self, name: &str) -> Option<String>;
-    /// Names that are near, for a person who said it a little differently.
+    /// Names that are near, for a person who said it a little differently. Without any, a part of what there is.
     fn like(&self, name: &str) -> Vec<String>;
     fn open(&self, name: &str) -> Did<u32>;
     /// Brings an app to the front, and fails when another one stays there.
@@ -88,18 +90,21 @@ pub fn plain(name: &str) -> String {
 }
 pub fn near_names(name: &str, all: impl IntoIterator<Item = String>) -> Vec<String> {
     let want = plain(name);
-    let mut l: Vec<String> = all
+    let mut all: Vec<String> = all
         .into_iter()
-        .filter(|a| {
-            let a = plain(a);
-            !a.is_empty()
-                && !want.is_empty()
-                && (a.contains(&want) || want.split(' ').any(|w| w.len() > 3 && a.contains(w)))
-        })
+        .filter(|a| super::rules::closed(a, "").is_none())
         .collect();
-    l.sort();
-    l.dedup();
-    l.truncate(5);
+    all.sort();
+    all.dedup();
+    let near = |a: &&String| {
+        let a = plain(a);
+        a.contains(&want) || want.split(' ').any(|w| w.len() > 3 && a.contains(w))
+    };
+    let l: Vec<String> = all.iter().filter(near).take(5).cloned().collect();
+    if l.is_empty() {
+        all.truncate(60);
+        return all;
+    }
     l
 }
 
@@ -108,10 +113,12 @@ pub fn near_names(name: &str, all: impl IntoIterator<Item = String>) -> Vec<Stri
 pub struct Real {
     last: Mutex<Vec<Element>>,
 }
+const NONE: &str = "No window of an app is in front. Open the app that you need with open_app.";
 const WAIT: Duration = Duration::from_secs(2);
 
 fn told(e: Error) -> String {
     match e {
+        Error::SelectorNotMatched { .. } => NONE.into(),
         Error::PermissionDenied { .. } if cfg!(target_os = "macos") => "macOS does not allow it yet. Open System Settings, Privacy & Security, Accessibility, and switch on the app that runs Eomara AI: the desktop app, or the terminal where you started it. Then start Eomara AI again.".into(),
         Error::PermissionDenied { instructions } => instructions,
         Error::AccessibilityNotEnabled { app, .. } => format!("{app} shows nothing to assistive technology, so it cannot be used this way."),
@@ -158,19 +165,22 @@ fn one_line(t: &str, most: usize) -> String {
     }
 }
 fn windows(app: &App) -> Did<Vec<Element>> {
-    let mut l: Vec<Element> = app
-        .windows()
-        .map_err(told)?
-        .into_iter()
-        .filter(|w| w.states.minimized != Some(true))
-        .collect();
+    let mut l: Vec<Element> = app.windows().map_err(told)?;
+    // GTK shows a question as an alert, which counts as no window here. An app can begin with one.
+    if (cfg!(target_os = "linux") || l.is_empty())
+        && let Ok(all) = app.children()
+    {
+        l.extend(all.into_iter().filter(|e| e.role == Role::Alert));
+    }
+    l.retain(|w| w.states.minimized != Some(true));
+    let asks = |w: &Element| matches!(w.role, Role::Dialog | Role::Alert);
     // The one that is in use comes first. An open question of the app belongs to what a person sees.
-    l.sort_by_key(|w| (!w.states.active, w.role != Role::Dialog));
+    l.sort_by_key(|w| (!w.states.active, !asks(w)));
     let first = l.first().map(|w| w.role);
     let mut n = 0;
     l.retain(|w| {
         n += 1;
-        n == 1 || (w.role == Role::Dialog && first == Some(Role::Window))
+        n == 1 || (asks(w) && first == Some(Role::Window))
     });
     Ok(l)
 }
@@ -227,12 +237,13 @@ impl Desk for Real {
                 } else {
                     e.value.as_deref().unwrap_or("")
                 };
-                let mut name = [&e.name, &e.description, &e.placeholder]
+                let mut said = [&e.name, &e.description, &e.placeholder]
                     .into_iter()
                     .flatten()
                     .map(|n| one_line(n, 120))
-                    .find(|n| !n.is_empty())
-                    .unwrap_or_default();
+                    .filter(|n| !n.is_empty());
+                let mut name = said.next().unwrap_or_default();
+                let hint = said.find(|h| *h != name).unwrap_or_default();
                 let mut value = one_line(value, 200);
                 if matches!(r, "text" | "heading" | "status") {
                     // Some systems keep what is written there as the name, and others as the value.
@@ -246,6 +257,7 @@ impl Desk for Real {
                 out.nodes.push(Node {
                     role: r.into(),
                     name,
+                    hint,
                     value,
                     enabled: e.states.enabled,
                     password: e.states.password,
@@ -283,10 +295,12 @@ impl Desk for Real {
         let want = plain(name);
         let named = |a: &App| plain(&a.name) == want;
         let runs = App::list().map_err(told)?;
-        if let Some(pid) = runs.iter().find(|a| named(a)).and_then(|a| a.pid)
-            && self.front(pid).is_ok()
+        // An app can go on without a window. Starting it again then opens one.
+        if let Some(a) = runs.iter().find(|a| named(a))
+            && let Some(pid) = a.pid
+            && windows(a).is_ok_and(|w| !w.is_empty())
         {
-            return Ok(pid);
+            return self.front(pid).map(|()| pid);
         }
         let before: Vec<u32> = runs.iter().filter_map(|a| a.pid).collect();
         let (_, at) = installed()
@@ -307,8 +321,7 @@ impl Desk for Real {
                 && let Some(pid) = a.pid
                 && windows(a).is_ok_and(|w| !w.is_empty())
             {
-                let _ = self.front(pid);
-                return Ok(pid);
+                return self.front(pid).map(|()| pid);
             }
         }
         Err("The app was started, but no window of it appeared.".into())
@@ -331,10 +344,19 @@ impl Desk for Real {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        Err("Another app stayed in front.".into())
+        Err("Another app stayed in front. Maybe a menu or a question is open there, which the person has to close.".into())
     }
     fn press(&self, at: usize) -> Did<()> {
         let e = self.at(at)?;
+        // GTK apps answer nobody while a dialog is open that was opened over the bus of assistive technology, so there a
+        // press is a click in the middle of the element. Under Wayland nobody knows where that is.
+        if cfg!(target_os = "linux")
+            && std::env::var_os("WAYLAND_DISPLAY").is_none()
+            && e.bounds.is_some()
+            && xa11y::input_sim().is_ok_and(|i| i.mouse().click(&e).is_ok())
+        {
+            return Ok(());
+        }
         let first = match e.role {
             Role::ListItem | Role::TreeItem | Role::Tab | Role::RadioButton | Role::TableRow => {
                 e.select()
@@ -359,15 +381,20 @@ impl Desk for Real {
                 Err(Error::ActionNotSupported { .. } | Error::TextValueNotSupported) => {}
                 r => return r.map_err(told),
             }
-            if replace {
-                return Err("The text of this field cannot be replaced.".into());
-            }
         }
         // From here on the text is typed. A new line would be the Enter key, which sends a message in many apps.
         if text.contains(['\n', '\t']) {
             return Err("This field takes no text with several lines.".into());
         }
         e.focus().map_err(told)?;
+        if replace {
+            // What is selected is what the next text takes the place of.
+            self.key(&Combo {
+                key: "a".into(),
+                cmd: true,
+                shift: false,
+            })?;
+        }
         match e.type_text(text) {
             Err(Error::ActionNotSupported { .. } | Error::TextValueNotSupported) => {
                 xa11y::input_sim()
@@ -532,10 +559,59 @@ fn installed() -> Vec<(String, PathBuf)> {
 }
 #[cfg(not(any(target_os = "macos", windows)))]
 fn start(at: &std::path::Path) -> Did<()> {
-    let id = at.file_stem().unwrap_or_default();
-    run(Command::new("gtk-launch").arg(id))
+    let text = std::fs::read_to_string(at).unwrap_or_default();
+    let line = text
+        .split("\n[")
+        .next()
+        .and_then(|m| m.lines().find_map(|l| l.strip_prefix("Exec=")))
+        .unwrap_or("");
+    let words = command_words(line);
+    let (program, args) = words
+        .split_first()
+        .ok_or("The app says no way to start it.")?;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "The app could not be started.")?;
+    // Somebody has to wait for its end, or it stays in the list of processes.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
-#[cfg(not(windows))]
+/// The words of an `Exec` line. No shell reads it, and `%U` and the like stand for files that nobody gave.
+#[cfg_attr(any(target_os = "macos", windows), allow(dead_code))]
+fn command_words(line: &str) -> Vec<String> {
+    let (mut out, mut word, mut quoted, mut begun) = (vec![], String::new(), false, false);
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                begun = true;
+            }
+            '\\' if quoted => word.extend(chars.next()),
+            '%' if !quoted => {
+                if chars.next() == Some('%') {
+                    word.push('%');
+                }
+            }
+            c if c.is_whitespace() && !quoted => {
+                if begun || !word.is_empty() {
+                    out.push(std::mem::take(&mut word));
+                }
+                begun = false;
+            }
+            c => word.push(c),
+        }
+    }
+    if begun || !word.is_empty() {
+        out.push(word);
+    }
+    out
+}
+#[cfg(target_os = "macos")]
 fn run(c: &mut Command) -> Did<()> {
     let ok = c
         .stdin(Stdio::null())
@@ -547,5 +623,32 @@ fn run(c: &mut Command) -> Did<()> {
         Ok(())
     } else {
         Err("The app could not be started.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_start_entry_is_read_without_a_shell() {
+        let w = |l: &str| command_words(l);
+        assert_eq!(w("mousepad %U"), ["mousepad"]);
+        assert_eq!(
+            w(r#""/opt/My App/run" --title="a b" ; rm -rf x"#),
+            ["/opt/My App/run", "--title=a b", ";", "rm", "-rf", "x"]
+        );
+        assert_eq!(w(r#"sh -c "echo \"100%\"""#), ["sh", "-c", "echo \"100%\""]);
+        assert!(w("").is_empty());
+    }
+    #[test]
+    fn names_are_compared_as_people_say_them() {
+        assert_eq!(plain("TextEdit.app"), plain("textedit"));
+        let all = || ["Terminal", "Mail", "Google Chrome"].map(String::from);
+        assert_eq!(near_names("chrome browser", all()), ["Google Chrome"]);
+        assert_eq!(
+            near_names("xyz", all()),
+            ["Google Chrome", "Mail"],
+            "never a closed one"
+        );
     }
 }
