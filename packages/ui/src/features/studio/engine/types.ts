@@ -25,7 +25,8 @@ export type ThemeId =
   | 'social-card'
   | 'broadsheet'
   | 'pastel-clay'
-  | 'photo-backdrop';
+  | 'photo-backdrop'
+  | 'reference';
 
 export interface FormatSpec {
   id: FormatId;
@@ -50,8 +51,41 @@ export interface ThemeSpec {
   bodyFont: string;
   monoFont: string;
   mesh?: [string, string, string];
-  motif: 'editorial' | 'minimal' | 'dot-grid' | 'mesh' | 'bento' | 'swiss' | 'terminal' | 'notebook' | 'social' | 'broadsheet' | 'clay' | 'photo';
+  motif: 'editorial' | 'minimal' | 'dot-grid' | 'mesh' | 'bento' | 'swiss' | 'terminal' | 'notebook' | 'social' | 'broadsheet' | 'clay' | 'photo' | 'reference';
   dark: boolean;
+  reference?: Reference;
+}
+
+/** How a file looks, as the engine measured it. */
+export interface Look {
+  width: number;
+  height: number;
+  unit: string;
+  pages: number;
+  colors: { hex: string; role: string; share: number }[];
+  fonts: { role: string; name: string; kind: string; size: number; color: string; bold: boolean; estimated: boolean }[];
+  paper: string;
+  frame: string;
+  binding: string;
+  details: string[];
+}
+
+/** The style of a file as a theme of its own. It is kept in a brand kit. */
+export interface Reference {
+  name: string;
+  bg: string;
+  ink: string;
+  accent: string;
+  surface: string;
+  highlight?: string;
+  /** The colour of titles, when it is not that of the text. */
+  titleInk?: string;
+  headingFont: string;
+  bodyFont: string;
+  titleSize?: number;
+  paper: 'plain' | 'lined' | 'grid' | 'dots';
+  frame: 'none' | 'single' | 'double';
+  spiral: boolean;
 }
 
 export interface Slide {
@@ -83,6 +117,7 @@ export interface BrandKitConfig {
   counterStyle?: CounterStyle;
   showSwipe?: boolean;
   seamlessBridge?: boolean;
+  reference?: Reference;
 }
 
 export interface BrandKit {

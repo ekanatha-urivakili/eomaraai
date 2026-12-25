@@ -3,10 +3,13 @@ import { api, asMe, messageOf } from '../../api/client';
 import { Icon } from '../../shell/Icon';
 import { app, toast } from '../../state/app';
 import { useStore } from '../../state/store';
+import { studio } from '../../state/studio';
+import { TemplateBox, type Template } from './TemplateBox';
 import { buildSlidesPdf, buildZip, dataUrlToBytes, triggerDownload } from './engine/exporter';
 import { renderSlide } from './engine/layouts';
 import { autoPaginateText, createCanvasMeasurer } from './engine/paginator';
-import { FORMAT_LIST, FORMATS, LAYOUT_LABELS, RECIPES, THEME_LIST, THEMES } from './engine/themes';
+import { contentOf, formatFor, themeOf, toReference } from './engine/reference';
+import { FORMAT_LIST, FORMATS, LAYOUT_LABELS, RECIPES, THEME_LIST } from './engine/themes';
 import type {
   BrandKit,
   BrandKitConfig,
@@ -30,6 +33,9 @@ const DEFAULT_BRAND: BrandKitConfig = {
   seamlessBridge: false,
 };
 
+/** As many slides as a post on the networks can have, and as the engine keeps. */
+const MOST_SLIDES = 20;
+const MOST_TEXT = 32768;
 const TONES = ['executive', 'educational', 'storytelling', 'technical', 'punchy'] as const;
 
 export function CarouselStudio() {
@@ -71,6 +77,9 @@ export function CarouselStudio() {
   const [saving, setSaving] = useState(false);
   const [showBrand, setShowBrand] = useState(false);
   const [showSaved, setShowSaved] = useState(false);
+  const fromChat = useStore(studio, (s) => s.file);
+  const [showTemplate, setShowTemplate] = useState(!!fromChat);
+  useEffect(() => { if (fromChat) setShowTemplate(true); }, [fromChat]);
 
   // Loaded HTMLImageElement cache for per-slide uploaded backgrounds
   const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
@@ -79,7 +88,8 @@ export function CarouselStudio() {
   const abortRef = useRef<AbortController | null>(null);
   const currentSlide = slides[active] ?? slides[0] ?? null;
   const spec = FORMATS[format];
-  const theme = THEMES[themeId];
+  const theme = themeOf(themeId, brand);
+  const themes = brand.reference ? [themeOf('reference', brand), ...THEME_LIST] : THEME_LIST;
 
   const measurer = useMemo(() => createCanvasMeasurer(theme.bodyFont), [theme.bodyFont]);
 
@@ -110,13 +120,14 @@ export function CarouselStudio() {
   // Auto-paginate whenever rawText, format, or density changes (unless user explicitly switched to manual slide editing)
   useEffect(() => {
     if (manualOverride) return;
-    const next = autoPaginateText(rawText, format, density, measurer);
+    const all = autoPaginateText(rawText, format, density, measurer, 400);
+    const next = all.slice(0, MOST_SLIDES);
     setSlides(next);
     setActive((prev) => Math.min(prev, Math.max(0, next.length - 1)));
     if (next[0]?.title) setTitle(next[0].title.slice(0, 100));
     setStatus(
       next.length > 0
-        ? `Auto-fitted into ${next.length} ${next.length === 1 ? 'slide' : 'slides'} (${spec.width} × ${spec.height}).`
+        ? `Auto-fitted into ${next.length} ${next.length === 1 ? 'slide' : 'slides'} (${spec.width} × ${spec.height}).${all.length > next.length ? ` The text is long enough for ${all.length}, so the rest was left out.` : ''}`
         : 'Paste text above to generate slides.',
     );
   }, [rawText, format, density, measurer, manualOverride, spec.width, spec.height]);
@@ -156,7 +167,7 @@ export function CarouselStudio() {
     const r = RECIPES.find((x) => x.id === recipeId);
     if (!r) return;
     setManualOverride(false);
-    setThemeId(r.theme);
+    if (themeId !== 'reference') setThemeId(r.theme);
     setFormat(r.format);
     setRawText(r.sample);
     setSavedId(null);
@@ -381,13 +392,45 @@ export function CarouselStudio() {
     setSavedId(c.id);
     setTitle(c.title);
     setFormat(c.format);
-    setThemeId(c.theme_id in THEMES ? c.theme_id : 'editorial');
+    const kit = kits.find((k) => k.id === c.brand_kit_id);
+    if (kit) { setActiveKitId(kit.id); setBrand({ ...DEFAULT_BRAND, ...kit.config }); }
+    const lost = c.theme_id === 'reference' && !kit?.config.reference;
+    setThemeId(lost ? 'editorial' : themeOf(c.theme_id, kit?.config).id);
     setDensity(c.density);
     setRawText(c.raw_text);
     setManualOverride(c.slides.length > 0);
     setSlides(c.slides.length > 0 ? c.slides : autoPaginateText(c.raw_text, c.format, c.density, measurer));
     setActive(0);
-    setStatus(`Loaded “${c.title}”.`);
+    setStatus(lost ? `Loaded “${c.title}”. Its template was deleted, so it has another theme now.` : `Loaded “${c.title}”.`);
+  };
+
+  /** Takes the style of a file as a theme, and keeps it in a brand kit so that it is there the next time. */
+  const applyTemplate = async (t: Template) => {
+    const reference = toReference(t.name, t.look);
+    const config: BrandKitConfig = { ...brand, accent: '', background: '', reference };
+    setBrand(config);
+    setThemeId('reference');
+    setSavedId(null);
+    setFormat(formatFor(t.look) ?? format);
+    const content = contentOf(t.text);
+    if (content) {
+      setManualOverride(false);
+      setRawText(content.slice(0, MOST_TEXT));
+      setActive(0);
+    }
+    const missing = t.unread.length ? ` ${t.unread.length} pages could not be read.` : '';
+    toast(content.length > MOST_TEXT ? `The text of ${t.name} is too long, so its end was left out.${missing}` : `Your slides have the style of ${t.name} now.${missing}`);
+    const name = `Style of ${t.name}`.slice(0, 80);
+    try {
+      const old = kits.find((k) => k.name === name);
+      const res = old
+        ? await api<{ brand_kit: BrandKit }>(`/api/studio/brand-kits/${old.id}`, 'PATCH', { config })
+        : await api<{ brand_kit: BrandKit }>('/api/studio/brand-kits', 'POST', { name, config });
+      setActiveKitId(res.brand_kit.id);
+      await refreshLibrary();
+    } catch (err) {
+      toast('The template could not be saved: ' + messageOf(err));
+    }
   };
 
   const deleteDraft = async (id: string) => {
@@ -402,7 +445,8 @@ export function CarouselStudio() {
   };
 
   const saveBrandKit = async () => {
-    const name = brand.author?.trim() || brand.handle?.trim() || 'My Brand Kit';
+    const active = kits.find((k) => k.id === activeKitId);
+    const name = (active?.config.reference && active.name) || brand.author?.trim() || brand.handle?.trim() || 'My Brand Kit';
     try {
       if (activeKitId) {
         await api(`/api/studio/brand-kits/${activeKitId}`, 'PATCH', { name, is_default: true, config: brand });
@@ -434,6 +478,7 @@ export function CarouselStudio() {
                   key={f.id}
                   type="button"
                   className={'studio-format-btn' + (format === f.id ? ' active' : '')}
+                  title={f.platforms}
                   onClick={() => setFormat(f.id)}
                 >
                   <b>{f.ratio}</b>
@@ -446,9 +491,9 @@ export function CarouselStudio() {
           <div className="studio-bar-divider" aria-hidden="true" />
 
           <div className="studio-bar-group studio-bar-themes">
-            <span className="studio-bar-label">Themes ({THEME_LIST.length})</span>
+            <span className="studio-bar-label">Themes ({themes.length})</span>
             <div className="studio-themes" role="radiogroup" aria-label="Carousel themes">
-              {THEME_LIST.map((t) => (
+              {themes.map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -485,6 +530,15 @@ export function CarouselStudio() {
           <div className="studio-bar-actions">
             <button
               type="button"
+              className={'btn sm' + (showTemplate ? ' primary' : '')}
+              aria-expanded={showTemplate}
+              onClick={() => setShowTemplate((v) => !v)}
+            >
+              Template from file
+              <Icon name="chevron" size="xs" />
+            </button>
+            <button
+              type="button"
               className={'btn sm' + (showBrand ? ' primary' : '')}
               aria-expanded={showBrand}
               onClick={() => {
@@ -512,6 +566,8 @@ export function CarouselStudio() {
           </div>
         </div>
 
+        {showTemplate && <TemplateBox model={aiModel} done={(t) => { setShowTemplate(false); void applyTemplate(t); }} />}
+
         {showBrand && (
           <div className="studio-brand-box">
             <div className="studio-brand-row">
@@ -524,6 +580,8 @@ export function CarouselStudio() {
                     const k = kits.find((x) => x.id === e.target.value);
                     setActiveKitId(e.target.value);
                     if (k) setBrand({ ...DEFAULT_BRAND, ...k.config });
+                    if (k?.config.reference) setThemeId('reference');
+                    else if (k && themeId === 'reference') setThemeId('editorial');
                   }}
                 >
                   <option value="">Custom</option>
@@ -820,7 +878,7 @@ export function CarouselStudio() {
         <div className="studio-stage-bar">
           <div>
             <strong>{slides.length} {slides.length === 1 ? 'Slide' : 'Slides'}</strong>
-            <span className="muted small"> · {spec.label} ({spec.ratio} · {spec.width}×{spec.height})</span>
+            <span className="muted small"> · {spec.label} ({spec.ratio} · {spec.width}×{spec.height}) · for {spec.platforms}</span>
           </div>
           <span className={`small ${fits ? 'muted' : 'error'}`} role="status">
             {fits ? status : 'This slide has extra text — switch density to Compact or split it.'}

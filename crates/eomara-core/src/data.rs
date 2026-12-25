@@ -9,6 +9,7 @@ use crate::{
     http::Body,
     keys::{sha, token},
     llm::s,
+    look, reader,
 };
 use axum::{
     Json,
@@ -334,15 +335,15 @@ pub async fn store_file(
     project: Option<&str>,
     data: Vec<u8>,
 ) -> R<(Value, bool)> {
-    let (text, cut, media) = docs::text_of(name, data.clone()).await?;
+    let d = docs::read(name, data.clone()).await?;
     let id = new_id();
-    app.db.exec("INSERT INTO files(id,user_id,project_id,name,kind,media_type,bytes,text,data,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-        rusqlite::params![id, user, project, name, kind, media, data.len() as i64, text, data, now()])?;
+    app.db.exec("INSERT INTO files(id,user_id,project_id,name,kind,media_type,bytes,text,data,created_at,unread) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        rusqlite::params![id, user, project, name, kind, d.media, data.len() as i64, d.text, data, now(), json!(d.unread).to_string()])?;
     Ok((
         app.db
             .row(&format!("{FILE} WHERE id=?1"), [&id])?
             .unwrap_or_default(),
-        cut,
+        d.cut,
     ))
 }
 pub fn file_of(b: &Body) -> R<(String, Vec<u8>)> {
@@ -365,9 +366,33 @@ pub async fn file_new(State(app): State<S>, u: User, b: Body) -> R<Response> {
     let (name, data) = file_of(&b)?;
     if b.0["temporary"] == true {
         let bytes = data.len();
-        let (text, cut, _) = docs::text_of(&name, data).await?;
+        let mut d = docs::read(&name, data.clone()).await?;
+        // Nothing of a temporary chat is kept, so its pictures are read now and not with the question.
+        let chat = app.llm.pick(b.0["model"].as_str()).await.ok();
+        let eyes = reader::eyes(&app, chat.as_ref()).await;
+        if !d.unread.is_empty() {
+            match &eyes {
+                Some(eyes) => {
+                    let data = std::sync::Arc::new(data.clone());
+                    reader::complete(
+                        &app,
+                        eyes,
+                        data,
+                        &mut d.text,
+                        &mut d.unread,
+                        &mut |_| Ok(()),
+                    )
+                    .await?;
+                }
+                None if d.only_text().is_err() => return Err(bad(reader::NO_EYES)),
+                None => {}
+            }
+        }
+        let look = look::of(&app, data, eyes.as_ref())
+            .await
+            .map(|l| l.markdown());
         return Ok(
-            Json(json!({ "name": name, "bytes": bytes, "text": text, "truncated": cut }))
+            Json(json!({ "name": name, "bytes": bytes, "text": d.text, "truncated": d.cut, "unread": d.unread, "look": look.unwrap_or_default() }))
                 .into_response(),
         );
     }

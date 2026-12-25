@@ -149,15 +149,23 @@ export const GUIDE_ITEMS: GuideItem[] = [
   {
     id: 'attachments-vision',
     category: 'chat',
-    title: 'PDF, Word (.docx), code & image attachments',
-    summary: 'Attach up to 5 documents (PDF, DOCX, TXT, MD, CSV, JSON, code) and up to 4 images per message. Text is read from them on your Mac.',
+    title: 'PDF, Office, web, code & image attachments',
+    summary: 'Attach up to 5 documents (PDF, Word, PowerPoint, Excel, OpenDocument, EPUB, RTF, HTML, CSS, SVG, text, code) and up to 4 images per message. Text is read from them on your Mac, also from scanned pages.',
     where: 'Plus (+) button, drag-and-drop, or paste in Chat',
     steps: [
-      'Click + (or drag/paste) to attach PDFs (up to 10 MB), Word files, plain text/code (up to 1 MB), or PNG/JPEG/WebP photos.',
+      'Click + (or drag/paste) to attach PDF, Office and EPUB files (up to 20 MB), plain text/code (up to 2 MB), or PNG/JPEG/WebP photos.',
+      'Pages that are only pictures are read by the model of the chat when it can see, or by a local one that can, such as qwen3.5:4b. That takes about 15 to 20 seconds for each page, once for each file, for up to 60 pages at a time. Compare numbers with the page.',
+      'Ask for “the data” to get the text as it is, or for “the styles, colours, fonts and sizes” to get tables and CSS. In a picture, fonts and sizes are estimates.',
       'If a long document or chat exceeds the model context window, the app reports exactly which pages or excerpts were included rather than cutting silently.',
       'For images, pick a vision-capable model (such as local qwen3.5:4b, Claude, or OpenAI).',
     ],
     examples: [
+      {
+        label: 'Take the text and the look out of a file',
+        kind: 'chat',
+        text: 'Attach notes.pdf, then ask: Extract the data and the styles, CSS, theme, fonts and sizes.',
+        prompt: 'Extract the data and the styles, CSS, theme, fonts and sizes.',
+      },
       {
         label: 'Analyze an attached PDF or contract',
         kind: 'chat',
@@ -522,12 +530,13 @@ export const GUIDE_ITEMS: GuideItem[] = [
     id: 'carousel',
     category: 'tools',
     title: 'Carousel Studio',
-    summary: 'Draft, style and export 2 to 6 slides for Instagram.',
+    summary: 'Draft, style and export up to 20 slides for Instagram, Threads, X, LinkedIn and YouTube.',
     where: 'Create tab → Carousel Studio',
     steps: [
       'Write a brief and press Generate draft, start from the topics of Google Trends, or begin with blank slides.',
-      'Change the words, theme and colors of each slide.',
-      'Press Prepare PNG downloads, then save the slides. They are 1080 by 1350 pixels.',
+      'For slides in the style of a file, press Template from file, or the button beside a file in a chat. The colours, fonts, paper, frame and highlights become a theme, which is kept in a brand kit. Its text can come along, one slide or more for each page.',
+      'Change the words, theme and colors of each slide. Each format says which networks it is for.',
+      'Press Prepare PNG downloads, then save the slides.',
     ],
     examples: [],
     note: 'Only the source “Trending news” leaves your Mac: it reads the public list of Google Trends.',
@@ -697,7 +706,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'knowledge-nothing',
     q: 'Why does it find nothing, although it is in my document?',
-    a: 'Without a model for meaning, only words count. Use words of the document, or get embeddinggemma under More → Models and keys. A scanned PDF has no text in it. The field “Look into the documents” on the page of the collection shows what a question finds.',
+    a: 'Without a model for meaning, only words count. Use words of the document, or get embeddinggemma under More → Models and keys. Scanned pages are read when a model that sees is installed, such as qwen3.5:4b, and the file is added by itself. A folder leaves them out and says so. The field “Look into the documents” on the page of the collection shows what a question finds.',
     tags: ['knowledge', 'rag', 'search', 'embedding', 'pdf', 'scan'],
   },
   {

@@ -425,12 +425,19 @@ async fn read_folder(app: &S, user: &str, collection: &str, folder: &str) -> R<V
         if known.get(&rel) == Some(&hash) {
             continue;
         }
-        let kept = match docs::text_of(&rel, data).await {
-            Ok((text, cut, _)) => {
+        let kept = match docs::read(&rel, data).await {
+            Ok(read) if read.only_text().is_err() => Err(bad(
+                "Its pages are pictures without text. Add the file itself, and a model that sees reads them.",
+            )),
+            Ok(read) => {
+                let text = read.only_text()?;
+                if !read.unread.is_empty() {
+                    left_out.push(json!({ "name": rel, "why": format!("{} of its pages are pictures and were not read.", read.unread.len()) }));
+                }
                 let d = Doc {
                     name: rel.clone(),
                     text,
-                    cut,
+                    cut: read.cut || !read.unread.is_empty(),
                     file: None,
                     folder: Some(f.id.clone()),
                     path: Some(rel.clone()),
@@ -801,16 +808,15 @@ pub async fn add(State(app): State<S>, u: User, Path(id): Path<String>, b: Body)
     }
     let d = if b.has("file_id") {
         let file = b.str("file_id");
-        let f = app
-            .db
-            .row(
-                "SELECT name,text FROM files WHERE id=?1 AND user_id=?2",
-                (&file, &u.id),
-            )?
-            .ok_or_else(|| gone("file"))?;
-        let text = s(&f["text"]);
+        let f = crate::reader::stored(&app, &u.id, &file, None, &mut |_| {}).await?;
+        let read = docs::Doc {
+            text: f.text,
+            unread: f.unread,
+            ..Default::default()
+        };
+        let text = read.only_text()?;
         Doc {
-            name: s(&f["name"]),
+            name: f.name,
             hash: sha(&text),
             cut: text.len() + 4 > docs::MAX_TEXT,
             text,

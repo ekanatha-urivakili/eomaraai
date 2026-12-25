@@ -52,6 +52,7 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 | Speech | Turned into text on this computer. `whisper-server` stays loaded for five minutes after the last words, listens only on 127.0.0.1 at a random port and path, and ends with the engine. `eomara pilot listen` uses the microphone only until Ctrl-C. No recording is kept |
 | Screen text to a cloud | A switch of its own, off by default. Known forms of secrets are taken out first |
 | Diagram editor | The drawing surface of draw.io in a frame without an origin, a session or a network. It gives back a file, and the engine accepts only a draw.io file in place of a diagram that is in the message |
+| Files that you attach | Read in Rust with limits on size, parts and time. A PDF is drawn without running anything in it, and links in a file are never opened. The text counts as untrusted. Pages that are pictures go to the model of the chat, and to a local one when that cannot see, never to another cloud |
 | Cloud models | Used only when a `provider/model` name is chosen, and blocked for folders that are locked to local models |
 
 ## OWASP Top 10 for Agentic Applications (2026)

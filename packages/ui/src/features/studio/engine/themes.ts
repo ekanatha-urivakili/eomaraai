@@ -1,10 +1,10 @@
 import type { FormatId, FormatSpec, LayoutId, Recipe, ThemeId, ThemeSpec } from './types';
 
 export const FORMATS: Record<FormatId, FormatSpec> = {
-  portrait: { id: 'portrait', label: 'Portrait', ratio: '4:5', width: 1080, height: 1350, platforms: 'Instagram · LinkedIn PDF' },
-  square: { id: 'square', label: 'Square', ratio: '1:1', width: 1080, height: 1080, platforms: 'LinkedIn · Instagram' },
-  story: { id: 'story', label: 'Story / Reel', ratio: '9:16', width: 1080, height: 1920, platforms: 'TikTok · Stories · Shorts' },
-  landscape: { id: 'landscape', label: 'Widescreen', ratio: '16:9', width: 1920, height: 1080, platforms: 'X Cards · Slide Decks' },
+  portrait: { id: 'portrait', label: 'Portrait', ratio: '4:5', width: 1080, height: 1350, platforms: 'Instagram · Threads · LinkedIn PDF' },
+  square: { id: 'square', label: 'Square', ratio: '1:1', width: 1080, height: 1080, platforms: 'LinkedIn · Instagram · Threads · X' },
+  story: { id: 'story', label: 'Story / Reel', ratio: '9:16', width: 1080, height: 1920, platforms: 'TikTok · Stories · YouTube Shorts' },
+  landscape: { id: 'landscape', label: 'Widescreen', ratio: '16:9', width: 1920, height: 1080, platforms: 'YouTube · X · Slide Decks' },
 };
 
 export const FORMAT_LIST: FormatSpec[] = Object.values(FORMATS);
@@ -13,7 +13,7 @@ const SANS = 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Robo
 const SERIF = 'Georgia, "Times New Roman", serif';
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
-export const THEMES: Record<ThemeId, ThemeSpec> = {
+export const THEMES: Record<Exclude<ThemeId, 'reference'>, ThemeSpec> = {
   editorial: {
     id: 'editorial',
     name: 'Editorial Magazine',

@@ -269,6 +269,7 @@ pub fn router(app: S) -> Router {
         .route("/buffer/channels", get(buffer::channels))
         .route("/buffer/posts", post(buffer::post))
         .route("/carousel", post(carousel::draft))
+        .route("/studio/template", post(carousel::template))
         .route(
             "/studio/carousels",
             get(carousel::list).post(carousel::create),

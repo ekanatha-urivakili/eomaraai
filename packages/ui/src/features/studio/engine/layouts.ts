@@ -1,5 +1,6 @@
 import { isDarkColor, readableInk } from './contrast';
-import { FORMATS, THEMES } from './themes';
+import { themeOf } from './reference';
+import { FORMATS } from './themes';
 import type { BrandKitConfig, Density, FormatId, Slide, ThemeId, ThemeSpec } from './types';
 
 export interface RenderOptions {
@@ -41,6 +42,59 @@ function wrapCanvas(g: CanvasRenderingContext2D, text: string, font: string, max
 function roundRect(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   g.beginPath();
   g.roundRect(x, y, w, h, r);
+}
+
+/** The paper, the frame and the binding of the file that this theme was taken from. */
+function drawPaper(g: CanvasRenderingContext2D, w: number, h: number, theme: ThemeSpec, bg: string): void {
+  const { paper, frame, spiral } = theme.reference!;
+  const left = spiral ? 46 : 0;
+  g.save();
+  g.fillStyle = theme.ink;
+  g.globalAlpha = 0.1;
+  if (paper === 'lined' || paper === 'grid') for (let y = 58; y < h; y += 58) g.fillRect(left, y, w - left, 2);
+  if (paper === 'grid') for (let x = left + 58; x < w; x += 58) g.fillRect(x, 0, 2, h);
+  if (paper === 'dots') {
+    g.globalAlpha = 0.18;
+    for (let x = left + 44; x < w; x += 48) for (let y = 44; y < h; y += 48) { g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill(); }
+  }
+  g.globalAlpha = 1;
+  if (frame !== 'none') {
+    const x = left + 30;
+    g.strokeStyle = theme.reference!.titleInk ?? theme.ink;
+    g.lineWidth = 4;
+    roundRect(g, x, 30, w - x - 30, h - 60, 20);
+    g.stroke();
+    if (frame === 'double') {
+      g.lineWidth = 2;
+      roundRect(g, x + 11, 41, w - x - 52, h - 82, 13);
+      g.stroke();
+    }
+  }
+  if (spiral) {
+    const dark = isDarkColor(bg);
+    for (let y = 34; y < h - 20; y += 46) {
+      g.fillStyle = dark ? '#000000' : '#d4d4d8';
+      g.beginPath();
+      g.arc(38, y, 9, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = dark ? '#a1a1aa' : '#27272a';
+      g.lineWidth = 6;
+      g.beginPath();
+      g.ellipse(17, y, 22, 11, 0, 0.35, Math.PI * 2 - 0.35);
+      g.stroke();
+    }
+  }
+  g.restore();
+}
+
+/** A mark of a pen behind one line of a title. */
+function mark(g: CanvasRenderingContext2D, theme: ThemeSpec, line: string, x: number, base: number, px: number, most: number): void {
+  const color = theme.reference?.highlight;
+  if (!color || !line) return;
+  const before = g.fillStyle;
+  g.fillStyle = color;
+  g.fillRect(x - 8, base - px * 0.36, Math.min(most, g.measureText(line).width) + 16, px * 0.46);
+  g.fillStyle = before;
 }
 
 function drawBackdrop(
@@ -105,6 +159,8 @@ function drawBackdrop(
     g.arc(w * 0.08, h * 0.88, w * 0.28, 0, Math.PI * 2);
     g.fill();
   }
+
+  if (theme.reference) drawPaper(g, w, h, theme, bg);
 
   // Optional uploaded or AI-generated photo backdrop with WCAG contrast scrim
   if (bgImage && bgImage.naturalWidth > 0) {
@@ -192,6 +248,7 @@ function drawFooter(
   brand: BrandKitConfig | undefined,
   label: string,
   bodyFont: string,
+  left = 0,
 ): void {
   const padX = Math.round(w * 0.088);
   const footY = h - Math.round(h * 0.055);
@@ -201,7 +258,7 @@ function drawFooter(
   if (leftText) {
     g.fillStyle = muted;
     g.font = `600 26px ${bodyFont}`;
-    g.fillText(leftText, padX, footY, Math.round(w * 0.52));
+    g.fillText(leftText, padX + left, footY, Math.round(w * 0.52));
   }
 
   if (brand?.showSwipe !== false && index < total - 1) {
@@ -256,19 +313,21 @@ export function renderSlide(canvas: HTMLCanvasElement, opts: RenderOptions): { f
   const g = canvas.getContext('2d');
   if (!g) return { fits: true };
 
-  const theme = THEMES[opts.themeId] ?? THEMES.editorial;
+  const theme = themeOf(opts.themeId, opts.brand);
   const bg = opts.brand?.background && /^#[\da-f]{6}$/i.test(opts.brand.background) ? opts.brand.background : theme.bg;
   const accent = opts.brand?.accent && /^#[\da-f]{6}$/i.test(opts.brand.accent) ? opts.brand.accent : theme.accent;
   const hasPhoto = !!(opts.bgImage && opts.bgImage.naturalWidth > 0);
   const surfaceBg = hasPhoto ? '#111827' : theme.motif === 'bento' || theme.motif === 'social' ? theme.surface : bg;
   const ink = hasPhoto ? '#ffffff' : readableInk(surfaceBg, theme.ink);
-  const muted = hasPhoto ? '#e2e8f0' : isDarkColor(surfaceBg) ? '#94a3b8' : '#57534e';
+  const titleInk = hasPhoto || !theme.reference?.titleInk ? ink : readableInk(surfaceBg, theme.reference.titleInk);
+  const muted = hasPhoto ? '#e2e8f0' : theme.reference ? readableInk(bg, theme.muted) : isDarkColor(surfaceBg) ? '#94a3b8' : '#57534e';
 
   drawBackdrop(g, spec.width, spec.height, theme, bg, accent, opts.index, opts.total, !!opts.brand?.seamlessBridge, opts.bgImage);
 
   const padX = Math.round(spec.width * 0.088);
   const padY = Math.round(spec.height * 0.085);
   const box = drawSurfaceCard(g, spec.width, spec.height, theme, padX, padY);
+  if (theme.reference?.spiral) { box.x += 34; box.w -= 34; }
   const contentBottom = spec.height - Math.round(spec.height * 0.11);
   const availH = Math.max(260, contentBottom - box.y - 24);
   const { slide } = opts;
@@ -302,7 +361,7 @@ export function renderSlide(canvas: HTMLCanvasElement, opts: RenderOptions): { f
       g.fillText(pill, box.x + 18, y - 3, pw - 36);
       y += 66;
     }
-    const maxTitle = Math.round(92 * scaleFactor);
+    const maxTitle = Math.round((theme.reference?.titleSize ?? 92) * scaleFactor);
     let tPx = maxTitle;
     let tLines: string[] = [];
     for (let s = maxTitle; s >= 44; s -= 4) {
@@ -310,9 +369,10 @@ export function renderSlide(canvas: HTMLCanvasElement, opts: RenderOptions): { f
       tLines = wrapCanvas(g, slide.title || 'Untitled Carousel', `800 ${s}px ${theme.headingFont}`, box.w);
       if (tLines.length * s * 1.15 <= availH * 0.56) break;
     }
-    g.fillStyle = ink;
+    g.fillStyle = titleInk;
     g.font = `800 ${tPx}px ${theme.headingFont}`;
     for (const l of tLines) {
+      if (!hasPhoto && l === tLines.at(-1)) mark(g, theme, l, box.x, y + tPx * 0.85, tPx, box.w);
       g.fillText(l, box.x, y + tPx * 0.85, box.w);
       y += Math.round(tPx * 1.14);
     }
@@ -333,7 +393,7 @@ export function renderSlide(canvas: HTMLCanvasElement, opts: RenderOptions): { f
     g.font = `800 ${statPx}px ${theme.headingFont}`;
     g.fillText(statText, box.x, y, box.w);
     y += 56;
-    g.fillStyle = ink;
+    g.fillStyle = titleInk;
     const titlePx = 54;
     for (const l of wrapCanvas(g, slide.title, `700 ${titlePx}px ${theme.headingFont}`, box.w)) {
       g.fillText(l, box.x, y, box.w);
@@ -374,7 +434,7 @@ export function renderSlide(canvas: HTMLCanvasElement, opts: RenderOptions): { f
     }
   } else if (slide.layout === 'comparison_split') {
     let y = box.y + 62;
-    g.fillStyle = ink;
+    g.fillStyle = titleInk;
     g.font = `800 52px ${theme.headingFont}`;
     for (const l of wrapCanvas(g, slide.title || 'Comparison', g.font, box.w)) {
       g.fillText(l, box.x, y, box.w);
@@ -454,7 +514,7 @@ export function renderSlide(canvas: HTMLCanvasElement, opts: RenderOptions): { f
     roundRect(g, centerX - 44, y - 64, 88, 8, 4);
     g.fill();
 
-    g.fillStyle = ink;
+    g.fillStyle = titleInk;
     let tPx = 68;
     let tLines: string[] = [];
     for (let s = 68; s >= 40; s -= 4) {
@@ -487,7 +547,7 @@ export function renderSlide(canvas: HTMLCanvasElement, opts: RenderOptions): { f
     g.textAlign = 'left';
   } else if (slide.layout === 'checklist_bullets') {
     let y = box.y + 62;
-    g.fillStyle = ink;
+    g.fillStyle = titleInk;
     g.font = `800 54px ${theme.headingFont}`;
     for (const l of wrapCanvas(g, slide.title, g.font, box.w)) {
       g.fillText(l, box.x, y, box.w);
@@ -547,15 +607,17 @@ export function renderSlide(canvas: HTMLCanvasElement, opts: RenderOptions): { f
       if (totalH <= maxBudget) break;
     }
 
-    g.fillStyle = ink;
+    g.fillStyle = titleInk;
     if (titleLines.length) {
       g.font = titleFont;
       for (const l of titleLines) {
+        if (!hasPhoto) mark(g, theme, l, box.x, y, titleH / 1.16, box.w);
         g.fillText(l, box.x, y, box.w);
         y += titleH;
       }
       y += 24;
     }
+    g.fillStyle = ink;
     g.font = bodyFont;
     for (const l of bodyLines) {
       if (y > contentBottom) { fits = false; break; }
@@ -564,6 +626,6 @@ export function renderSlide(canvas: HTMLCanvasElement, opts: RenderOptions): { f
     }
   }
 
-  drawFooter(g, spec.width, spec.height, ink, muted, accent, opts.index, opts.total, opts.brand, opts.label || '', theme.bodyFont);
+  drawFooter(g, spec.width, spec.height, ink, muted, accent, opts.index, opts.total, opts.brand, opts.label || '', theme.bodyFont, theme.reference?.spiral ? 34 : 0);
   return { fits };
 }

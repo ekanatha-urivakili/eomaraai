@@ -3,7 +3,7 @@ import { picturesOf, withoutPictures } from './util';
 
 // A temporary chat lives in this page only. The gateway gets all of it with every question, and saves nothing.
 
-export interface Said { role: string; content: string; images?: string[]; documents?: { name: string; text: string }[] }
+export interface Said { role: string; content: string; images?: string[]; documents?: { name: string; text: string; look?: string }[] }
 
 const ROOM = 96 * 1024; // the gateway refuses more than 128 KB of text
 const sizeOf = (text: string) => new TextEncoder().encode(text).length;
@@ -17,7 +17,7 @@ export function forModel(messages: Message[], sees: boolean): { messages: Said[]
     const said: Said = { role: m.role, content: withoutPictures(m.content, '[image: $1]') };
     room -= sizeOf(said.content);
     if (room < 0 && out.length) break;
-    const documents = (m.files ?? []).flatMap((f) => (f.text === undefined ? [] : [{ name: f.name, text: f.text }]));
+    const documents = (m.files ?? []).flatMap((f) => (f.text === undefined ? [] : [{ name: f.name, text: f.text, ...(f.look ? { look: f.look } : {}) }]));
     if (documents.length) said.documents = documents;
     const pictures = looked || m.role !== 'user' ? [] : picturesOf(m.content).slice(0, 4);
     if (pictures.length) { looked = true; said.images = pictures.map((p) => p.src.slice(p.src.indexOf(',') + 1)); }

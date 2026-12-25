@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, messageOf } from '../api/client';
 import type { SpaceFile } from '../api/types';
+import { DOCUMENTS, mostMB } from '../lib/files';
 import { fileSize, readAsDataURL, shortDate } from '../lib/util';
 import { Icon } from '../shell/Icon';
 import { app, ask, toast } from '../state/app';
@@ -40,7 +41,7 @@ export function Documents({ project = '' }: { project?: string }) {
 
   const upload = async (list: File[]) => {
     for (const file of list) {
-      const most = /\.(pdf|docx?)$/i.test(file.name) ? 10 : 1;
+      const most = mostMB(file.name);
       if (file.size > most * 1024 * 1024) { toast(`${file.name} exceeds ${most} MB.`); continue; }
       setUploading(file.name);
       try {
@@ -61,7 +62,7 @@ export function Documents({ project = '' }: { project?: string }) {
     <section aria-label="Documents" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void upload([...e.dataTransfer.files]); }}>
       <div className="page-head-row">
         <div><h2>Documents</h2><p className="muted small">{project ? 'For the chats of this project. A chat reads one after you press Use in chat.' : 'PDF, Word and text, stored in this app. Your Mac\'s folders are not touched.'}</p></div>
-        <input ref={picker} type="file" multiple hidden aria-label="Choose documents" accept=".pdf,.doc,.docx,.txt,.md,.csv,.json,.yaml,.yml,.xml,.log,text/*" onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
+        <input ref={picker} type="file" multiple hidden aria-label="Choose documents" accept={DOCUMENTS} onChange={(e) => { void upload([...(e.target.files ?? [])]); e.target.value = ''; }} />
         <button className="btn sm" type="button" disabled={!!uploading} onClick={() => picker.current?.click()}><Icon name="plus" size="sm" />{uploading ? 'Uploading…' : 'Upload'}</button>
       </div>
       {(query || (files?.length ?? 0) > 0) && <label className="search guide-search"><Icon name="search" size="sm" /><input type="search" value={query} placeholder="Find a document" aria-label="Find a document" onChange={(e) => setQuery(e.target.value)} /></label>}

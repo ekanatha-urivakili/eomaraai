@@ -29,7 +29,7 @@ export interface Conversation {
 }
 
 /** text is there only in a temporary chat, which keeps its documents in the page. */
-export interface FileRef { id: string; name: string; text?: string }
+export interface FileRef { id: string; name: string; text?: string; look?: string }
 
 export interface Message {
   id: string; role: string; content: string; thinking?: string; model?: string; status: string;
@@ -190,7 +190,7 @@ export interface Channel { id: string; name: string; service: string; usable: bo
 
 /** What did not fit into the context of the model. */
 export interface Fit {
-  excerpts?: { name: string; pages?: number[] }[]; unread_files?: string[];
+  excerpts?: { name: string; pages?: number[] }[]; unread_files?: string[]; unread_pages?: string[];
   dropped_messages?: number; recalled_messages?: number; shortened_messages?: number;
   memories?: number; past_chats?: { id: string; title: string }[];
 }

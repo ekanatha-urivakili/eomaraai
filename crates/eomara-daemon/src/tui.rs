@@ -239,6 +239,14 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 
 /// The part of a document that a progress event is about.
 pub fn step(d: &Value) -> Option<String> {
+    if d["stage"] == "reading" {
+        return Some(format!(
+            "Reading page {} of {}: {}",
+            d["at"],
+            d["of"],
+            t(&d["name"])
+        ));
+    }
     (d["stage"] == "writing").then(|| {
         format!(
             "Writing part {} of {}: {}",
