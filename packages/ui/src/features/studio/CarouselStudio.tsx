@@ -69,6 +69,8 @@ export function CarouselStudio() {
   const [kits, setKits] = useState<BrandKit[]>([]);
   const [activeKitId, setActiveKitId] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const [showBrand, setShowBrand] = useState(false);
+  const [showSaved, setShowSaved] = useState(false);
 
   // Loaded HTMLImageElement cache for per-slide uploaded backgrounds
   const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
@@ -420,9 +422,198 @@ export function CarouselStudio() {
   };
 
   return (
-    <div className="studio-grid">
-      {/* LEFT PANE: Big Textbox, Recipes, AI Assist, Active Slide Editor */}
-      <section className="studio-pane" aria-label="Content and slides">
+    <div className="studio-layout">
+      {/* TOP SINGLE ROW: Format, Visual Themes, Brand Kit & Saved Drafts */}
+      <section className="studio-bar" aria-label="Themes and styling">
+        <div className="studio-bar-row">
+          <div className="studio-bar-group studio-bar-formats">
+            <span className="studio-bar-label">Format</span>
+            <div className="studio-formats" role="group" aria-label="Aspect ratio">
+              {FORMAT_LIST.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  className={'studio-format-btn' + (format === f.id ? ' active' : '')}
+                  onClick={() => setFormat(f.id)}
+                >
+                  <b>{f.ratio}</b>
+                  <small>{f.label}</small>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="studio-bar-divider" aria-hidden="true" />
+
+          <div className="studio-bar-group studio-bar-themes">
+            <span className="studio-bar-label">Themes ({THEME_LIST.length})</span>
+            <div className="studio-themes" role="radiogroup" aria-label="Carousel themes">
+              {THEME_LIST.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={themeId === t.id}
+                  title={`${t.name} — ${t.tagline}`}
+                  className={'studio-theme-card' + (themeId === t.id ? ' active' : '')}
+                  onClick={() => {
+                    setThemeId(t.id);
+                    setBrand((b) => ({ ...b, accent: '', background: '' }));
+                  }}
+                >
+                  <span
+                    className="studio-swatch"
+                    style={{
+                      background: t.mesh ? `linear-gradient(135deg, ${t.mesh[0]}, ${t.mesh[1]}, ${t.mesh[2]})` : t.bg,
+                      borderColor: t.border,
+                    }}
+                  >
+                    <span className="studio-swatch-bar" style={{ background: t.accent }} />
+                    <span className="studio-swatch-ink" style={{ color: t.ink }}>Aa</span>
+                  </span>
+                  <span className="studio-theme-meta">
+                    <b>{t.name}</b>
+                    <small>{t.tagline}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="studio-bar-divider" aria-hidden="true" />
+
+          <div className="studio-bar-actions">
+            <button
+              type="button"
+              className={'btn sm' + (showBrand ? ' primary' : '')}
+              aria-expanded={showBrand}
+              onClick={() => {
+                setShowBrand((v) => !v);
+                setShowSaved(false);
+              }}
+            >
+              Brand Kit
+              <Icon name="chevron" size="xs" />
+            </button>
+            {savedList.length > 0 && (
+              <button
+                type="button"
+                className={'btn sm' + (showSaved ? ' primary' : '')}
+                aria-expanded={showSaved}
+                onClick={() => {
+                  setShowSaved((v) => !v);
+                  setShowBrand(false);
+                }}
+              >
+                Saved Drafts ({savedList.length})
+                <Icon name="chevron" size="xs" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {showBrand && (
+          <div className="studio-brand-box">
+            <div className="studio-brand-row">
+              {kits.length > 0 && (
+                <select
+                  className="input sm-select"
+                  aria-label="Saved brand kit"
+                  value={activeKitId}
+                  onChange={(e) => {
+                    const k = kits.find((x) => x.id === e.target.value);
+                    setActiveKitId(e.target.value);
+                    if (k) setBrand({ ...DEFAULT_BRAND, ...k.config });
+                  }}
+                >
+                  <option value="">Custom</option>
+                  {kits.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
+                </select>
+              )}
+              <input
+                className="input sm-select"
+                placeholder="Author name"
+                aria-label="Author name"
+                value={brand.author ?? ''}
+                onChange={(e) => setBrand((b) => ({ ...b, author: e.target.value }))}
+              />
+              <input
+                className="input sm-select"
+                placeholder="@handle"
+                aria-label="Social handle"
+                value={brand.handle ?? ''}
+                onChange={(e) => setBrand((b) => ({ ...b, handle: e.target.value }))}
+              />
+              <label className="small muted row" style={{ alignItems: 'center' }}>
+                Accent
+                <input
+                  type="color"
+                  value={brand.accent || theme.accent}
+                  onChange={(e) => setBrand((b) => ({ ...b, accent: e.target.value }))}
+                />
+              </label>
+              <label className="small muted row" style={{ alignItems: 'center' }}>
+                Bg
+                <input
+                  type="color"
+                  value={brand.background || theme.bg}
+                  onChange={(e) => setBrand((b) => ({ ...b, background: e.target.value }))}
+                />
+              </label>
+              <select
+                className="input sm-select"
+                aria-label="Slide counter style"
+                value={brand.counterStyle ?? 'fraction'}
+                onChange={(e) => setBrand((b) => ({ ...b, counterStyle: e.target.value as CounterStyle }))}
+              >
+                <option value="fraction">01 / 05</option>
+                <option value="dots">Dots</option>
+                <option value="bar">Progress bar</option>
+                <option value="none">No counter</option>
+              </select>
+              <label className="row small" style={{ alignItems: 'center', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                <input
+                  type="checkbox"
+                  checked={brand.showSwipe !== false}
+                  onChange={(e) => setBrand((b) => ({ ...b, showSwipe: e.target.checked }))}
+                />
+                “Swipe →”
+              </label>
+              <label className="row small" style={{ alignItems: 'center', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                <input
+                  type="checkbox"
+                  checked={!!brand.seamlessBridge}
+                  onChange={(e) => setBrand((b) => ({ ...b, seamlessBridge: e.target.checked }))}
+                />
+                Wave
+              </label>
+              <button type="button" className="btn sm primary" onClick={() => void saveBrandKit()}>Save Kit</button>
+            </div>
+          </div>
+        )}
+
+        {showSaved && savedList.length > 0 && (
+          <div className="studio-saved-box">
+            <ul className="studio-saved-list">
+              {savedList.map((c) => (
+                <li key={c.id} className={'studio-saved-item' + (savedId === c.id ? ' active' : '')}>
+                  <button type="button" className="grow" onClick={() => loadDraft(c)}>
+                    <b>{c.title}</b>
+                    <small className="muted">{c.slides.length} slides · {c.format}</small>
+                  </button>
+                  <button type="button" className="icon-btn" aria-label={`Delete ${c.title}`} onClick={() => void deleteDraft(c.id)}>
+                    ✕
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+
+      <div className="studio-grid">
+        {/* LEFT PANE: Big Textbox, Recipes, AI Assist, Active Slide Editor */}
+        <section className="studio-pane" aria-label="Content and slides">
         <div className="studio-pane-head">
           <h2>Paste Content</h2>
           <span className="muted small">{rawText.length.toLocaleString()} / 32,768</span>
@@ -684,158 +875,7 @@ export function CarouselStudio() {
           </button>
         </div>
       </section>
-
-      {/* RIGHT PANE: Format, Visual Themes, Brand Kit, Saved Drafts */}
-      <section className="studio-pane" aria-label="Themes and styling">
-        <h2>Format</h2>
-        <div className="studio-formats" role="group" aria-label="Aspect ratio">
-          {FORMAT_LIST.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              className={'studio-format-btn' + (format === f.id ? ' active' : '')}
-              onClick={() => setFormat(f.id)}
-            >
-              <b>{f.ratio}</b>
-              <small>{f.label}</small>
-            </button>
-          ))}
-        </div>
-
-        <h2>Themes ({THEME_LIST.length})</h2>
-        <div className="studio-themes" role="radiogroup" aria-label="Carousel themes">
-          {THEME_LIST.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="radio"
-              aria-checked={themeId === t.id}
-              className={'studio-theme-card' + (themeId === t.id ? ' active' : '')}
-              onClick={() => {
-                setThemeId(t.id);
-                setBrand((b) => ({ ...b, accent: '', background: '' }));
-              }}
-            >
-              <span
-                className="studio-swatch"
-                style={{
-                  background: t.mesh ? `linear-gradient(135deg, ${t.mesh[0]}, ${t.mesh[1]}, ${t.mesh[2]})` : t.bg,
-                  borderColor: t.border,
-                }}
-              >
-                <span className="studio-swatch-bar" style={{ background: t.accent }} />
-                <span className="studio-swatch-ink" style={{ color: t.ink }}>Aa</span>
-              </span>
-              <span className="studio-theme-meta">
-                <b>{t.name}</b>
-                <small>{t.tagline}</small>
-              </span>
-            </button>
-          ))}
-        </div>
-
-        <div className="studio-brand-box">
-          <div className="studio-pane-head">
-            <h3>Brand Kit</h3>
-            <button type="button" className="btn sm" onClick={() => void saveBrandKit()}>Save Kit</button>
-          </div>
-          {kits.length > 0 && (
-            <select
-              className="input sm-select"
-              aria-label="Saved brand kit"
-              value={activeKitId}
-              onChange={(e) => {
-                const k = kits.find((x) => x.id === e.target.value);
-                setActiveKitId(e.target.value);
-                if (k) setBrand({ ...DEFAULT_BRAND, ...k.config });
-              }}
-            >
-              <option value="">Custom</option>
-              {kits.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
-            </select>
-          )}
-          <div className="row">
-            <input
-              className="input sm-select grow"
-              placeholder="Author name"
-              aria-label="Author name"
-              value={brand.author ?? ''}
-              onChange={(e) => setBrand((b) => ({ ...b, author: e.target.value }))}
-            />
-            <input
-              className="input sm-select grow"
-              placeholder="@handle"
-              aria-label="Social handle"
-              value={brand.handle ?? ''}
-              onChange={(e) => setBrand((b) => ({ ...b, handle: e.target.value }))}
-            />
-          </div>
-          <div className="row" style={{ alignItems: 'center' }}>
-            <label className="small muted row" style={{ alignItems: 'center' }}>
-              Accent
-              <input
-                type="color"
-                value={brand.accent || theme.accent}
-                onChange={(e) => setBrand((b) => ({ ...b, accent: e.target.value }))}
-              />
-            </label>
-            <label className="small muted row" style={{ alignItems: 'center' }}>
-              Bg
-              <input
-                type="color"
-                value={brand.background || theme.bg}
-                onChange={(e) => setBrand((b) => ({ ...b, background: e.target.value }))}
-              />
-            </label>
-            <select
-              className="input sm-select grow"
-              aria-label="Slide counter style"
-              value={brand.counterStyle ?? 'fraction'}
-              onChange={(e) => setBrand((b) => ({ ...b, counterStyle: e.target.value as CounterStyle }))}
-            >
-              <option value="fraction">01 / 05</option>
-              <option value="dots">Dots</option>
-              <option value="bar">Progress bar</option>
-              <option value="none">No counter</option>
-            </select>
-          </div>
-          <label className="row small" style={{ alignItems: 'center', cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={brand.showSwipe !== false}
-              onChange={(e) => setBrand((b) => ({ ...b, showSwipe: e.target.checked }))}
-            />
-            Show “Swipe →” cue
-          </label>
-          <label className="row small" style={{ alignItems: 'center', cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={!!brand.seamlessBridge}
-              onChange={(e) => setBrand((b) => ({ ...b, seamlessBridge: e.target.checked }))}
-            />
-            Seamless wave across slides
-          </label>
-        </div>
-
-        {savedList.length > 0 && (
-          <div className="studio-saved-box">
-            <h3>Saved Drafts ({savedList.length})</h3>
-            <ul className="studio-saved-list">
-              {savedList.map((c) => (
-                <li key={c.id} className={'studio-saved-item' + (savedId === c.id ? ' active' : '')}>
-                  <button type="button" className="grow" onClick={() => loadDraft(c)}>
-                    <b>{c.title}</b>
-                    <small className="muted">{c.slides.length} slides · {c.format}</small>
-                  </button>
-                  <button type="button" className="icon-btn" aria-label={`Delete ${c.title}`} onClick={() => void deleteDraft(c.id)}>
-                    ✕
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </section>
+      </div>
     </div>
   );
 }
