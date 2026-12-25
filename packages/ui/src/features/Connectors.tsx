@@ -4,6 +4,7 @@ import type { Plugin } from '../api/types';
 import { Modal } from '../shell/Dialogs';
 import { SecretField } from '../shell/SecretField';
 import { toast } from '../state/app';
+import { useElsewhere } from './parts';
 import { saysNothing, type useSecured } from './Security';
 
 // The windows and lists of the page Tool servers: connect an app, add or edit a server, decide about tools.
@@ -194,6 +195,7 @@ export function Catalog({ list, admin, pick, pickFound }: { list: Suggested[]; a
   const [find, setFind] = useState('');
   const [all, setAll] = useState(false);
   const [found, setFound] = useState<{ servers: Found[]; apps: string[] } | null>(null);
+  const elsewhere = useElsewhere();
   const [busy, setBusy] = useState(false);
   const word = find.trim().toLowerCase();
   const hits = list.filter((c) => [c.name, c.category, c.description].join(' ').toLowerCase().includes(word));
@@ -215,7 +217,7 @@ export function Catalog({ list, admin, pick, pickFound }: { list: Suggested[]; a
       {!shown.length && <div className="card"><p className="muted">No app with this name. {admin && 'If it has an MCP server, press Add at the top and enter its address.'}</p></div>}
       <div className="row wrap">
         {!word && !all && hits.length > shown.length && <button className="btn sm" type="button" onClick={() => setAll(true)}>Show all {hits.length}</button>}
-        {admin && <button className="btn sm" type="button" disabled={busy} onClick={() => void look()}>Look in other apps on this computer</button>}
+        {admin && !elsewhere && <button className="btn sm" type="button" disabled={busy} onClick={() => void look()}>Look in other apps on this computer</button>}
       </div>
       {found && <div className="stack found" role="region" aria-label="Found in other apps">
         <p className="muted small">{found.apps.length ? `Looked at the settings of ${found.apps.join(', ')}. ` : 'No other app with tool servers was found. '}{found.apps.length > 0 && (found.servers.length ? 'Values of secrets were not taken over, and nothing was started.' : 'They have no tool servers.')}</p>

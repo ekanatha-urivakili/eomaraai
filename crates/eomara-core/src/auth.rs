@@ -56,6 +56,15 @@ impl User {
     pub fn json(&self) -> Value {
         json!({ "id": self.id, "email": self.email, "is_admin": self.is_admin, "created_at": self.created_at })
     }
+    /// What the page knows about the person. The owner at another address also learns where the rest of the app works.
+    /// This is only a hint for the page. `host::Here` decides.
+    fn seen_from(&self, app: &S, h: &HeaderMap) -> Value {
+        let mut v = self.json();
+        if self.is_admin && !crate::server::from_here(h) {
+            v["local_url"] = json!(app.cfg.local_url());
+        }
+        v
+    }
 }
 fn cookie(h: &HeaderMap) -> Option<String> {
     named(h, COOKIE).or_else(|| named(h, OLD_COOKIE))
@@ -256,7 +265,7 @@ pub fn signed_in(app: &S, id: &str, how: &str, h: &HeaderMap) -> R<Response> {
             (header::SET_COOKIE, session(app, id, h)?),
             (header::SET_COOKIE, ended(OLD_COOKIE)),
         ]),
-        Json(User::of(&u, None).json()),
+        Json(User::of(&u, None).seen_from(app, h)),
     )
         .into_response())
 }
@@ -274,8 +283,8 @@ async fn slow<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R<T>
     Ok(tokio::task::spawn_blocking(f).await?)
 }
 
-pub async fn me(u: User) -> Json<Value> {
-    Json(u.json())
+pub async fn me(State(app): State<S>, u: User, h: HeaderMap) -> Json<Value> {
+    Json(u.seen_from(&app, &h))
 }
 
 pub async fn register(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {

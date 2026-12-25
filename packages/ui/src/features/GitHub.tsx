@@ -10,7 +10,7 @@ import { app, ask, navigate, toast } from '../state/app';
 import { useStore } from '../state/store';
 import { refreshWorkspace, removeFolder, setAccess, setEnd, workspace } from '../state/workspace';
 import { WorkspaceNotice } from './Folders';
-import { Failure, HowLong, SubPage } from './parts';
+import { Failure, HowLong, OnlyHere, SubPage, useElsewhere } from './parts';
 
 /** What an agent can start with in a repository. The person sees the goal, and can change it, before it runs. */
 const TASKS = [
@@ -26,6 +26,7 @@ export function GitHubPage() {
   const [info, setInfo] = useState<GitHub | null>(null);
   const [error, setError] = useState('');
   const [opening, setOpening] = useState(false);
+  const elsewhere = useElsewhere();
   const load = useCallback(async () => {
     try { setInfo(await api<GitHub>('/api/github')); setError(''); } catch (err) { setError(messageOf(err)); }
   }, []);
@@ -40,7 +41,7 @@ export function GitHubPage() {
       {error && <Failure text={error} retry={() => void load()} />}
       <WorkspaceNotice />
       {info && !info.can_manage && <p className="muted">Only the admin account can connect GitHub, because the repositories are kept on the owner’s computer.</p>}
-      {info?.can_manage && (info.connection ? <Connected info={info} changed={load} /> : <Connect info={info} done={setInfo} />)}
+      {info?.can_manage && (info.connection ? <Connected info={info} changed={load} /> : elsewhere ? <OnlyHere what="Connecting GitHub works only at the computer itself, because it gives agents the key to your repositories." path="/app/github" /> : <Connect info={info} done={setInfo} />)}
 
       {(info?.connection || !!mine.length) && <section aria-label="Repositories">
         <div className="page-head-row">

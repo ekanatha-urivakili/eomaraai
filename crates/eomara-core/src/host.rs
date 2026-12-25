@@ -31,11 +31,15 @@ impl FromRequestParts<S> for Here {
         let u = User::from_request_parts(p, app).await?;
         u.admin()?;
         if far {
+            let at = app.cfg.local_url();
             return Err(ApiError::new(
                 403,
-                "This works only on the computer where Eomara AI runs.",
+                format!(
+                    "This works only on the computer where Eomara AI runs. Open {at}/app/ there."
+                ),
             )
-            .code("only_here"));
+            .code("only_here")
+            .extra(json!({ "local_url": at })));
         }
         Ok(Self(u))
     }

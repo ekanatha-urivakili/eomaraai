@@ -3363,6 +3363,62 @@ async fn planned_tasks_start_once_a_day() {
         .await;
 }
 #[tokio::test]
+async fn the_owner_elsewhere_learns_where_the_rest_of_the_app_works() {
+    let t = T::with(|c| {
+        c.port = 5999;
+        c.hosts = vec!["far.example.test".into()];
+    })
+    .await;
+    let here = "http://localhost:5999";
+    // At this computer there is nothing to say.
+    let me = t.ok("GET", "/api/auth/me", Value::Null).await;
+    assert_eq!(me["local_url"], Value::Null);
+    // At another address the page is told, right after signing in and at each start.
+    let sign_in = |who: &str, n: u8| json!({ "email": format!("{who}@example.test"), "password": format!("test-password-{n}") });
+    let from_far = |c: &reqwest::Client, m: &str, p: &str, b: Value| {
+        c.request(m.parse().unwrap(), format!("{}{p}", t.base))
+            .header("host", "far.example.test")
+            .json(&b)
+            .send()
+    };
+    let phone = client();
+    let r = from_far(&phone, "POST", "/api/auth/login", sign_in("a", 1))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.json::<Value>().await.unwrap()["local_url"], here);
+    let r = from_far(&phone, "GET", "/api/auth/me", Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(r.json::<Value>().await.unwrap()["local_url"], here);
+    // The two pages stay closed there, and the refusal names the address that works.
+    for (m, p) in [("GET", "/api/host"), ("POST", "/api/github/connect")] {
+        let r = from_far(&phone, m, p, json!({ "method": "gh", "hours": 8 }))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 403, "{p}");
+        let b: Value = r.json().await.unwrap();
+        assert_eq!(
+            (&b["code"], &b["local_url"]),
+            (&json!("only_here"), &json!(here))
+        );
+        assert!(
+            b["error"]
+                .as_str()
+                .unwrap()
+                .contains("http://localhost:5999/app/")
+        );
+    }
+    // Somebody else learns nothing about the computer of the owner.
+    let other = client();
+    t.as_(&other, "POST", "/api/auth/register", sign_in("b", 2))
+        .await;
+    for (m, p) in [("GET", "/api/auth/me"), ("GET", "/api/host")] {
+        let r = from_far(&other, m, p, Value::Null).await.unwrap();
+        assert!(!r.text().await.unwrap().contains("localhost"), "{p}");
+    }
+}
+#[tokio::test]
 async fn the_terminal_and_files_are_for_the_owner_at_this_computer() {
     let t = T::with(|c| c.hosts = vec!["far.example.test".into()]).await;
     let d = repo();

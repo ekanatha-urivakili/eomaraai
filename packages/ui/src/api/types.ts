@@ -1,7 +1,7 @@
 // The replies of the gateway that this app reads. samples.json holds one real reply of each kind:
 // a Go test compares it with the gateway, and samples.test.ts compares it with these types.
 
-export interface User { id: string; email: string; is_admin: boolean; created_at: string }
+export interface User { id: string; email: string; is_admin: boolean; created_at: string; local_url?: string } // local_url: only for the owner at another address than localhost
 
 export interface SecondStep {
   ticket: string; totp: boolean; recovery: boolean; passkey: boolean; passkey_usable: boolean;
