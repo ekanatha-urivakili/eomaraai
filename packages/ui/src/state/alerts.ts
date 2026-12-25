@@ -2,7 +2,7 @@ import { api } from '../api/client';
 import type { Note } from '../api/types';
 import { readStored, store as keep } from '../lib/util';
 import { isQuiet } from '../lib/wellbeing';
-import { app } from './app';
+import { app, navigate } from './app';
 import { afterReply, chat } from './chat';
 import { createStore } from './store';
 
@@ -24,10 +24,14 @@ export async function setBanners(on: boolean): Promise<string> {
 }
 export const setSound = (sound: boolean) => { device.set({ sound }); save(); if (sound) chime(); };
 
+let audioCtx: AudioContext | null = null;
 /** Two short tones, made here, so that no file has to be loaded. */
 export function chime(): void {
   try {
-    const audio = new AudioContext();
+    if (!audioCtx || audioCtx.state === 'closed') audioCtx = new AudioContext();
+    const audio = audioCtx;
+    if (audio.state === 'suspended') void audio.resume().catch(() => undefined);
+    if (audio.state !== 'running') return;
     [660, 880].forEach((pitch, i) => {
       const [tone, level, at] = [audio.createOscillator(), audio.createGain(), audio.currentTime + i * 0.14];
       tone.frequency.value = pitch;
@@ -36,7 +40,6 @@ export function chime(): void {
       level.gain.exponentialRampToValueAtTime(0.0001, at + 0.22);
       tone.connect(level).connect(audio.destination);
       tone.start(at); tone.stop(at + 0.24);
-      if (i) tone.onended = () => void audio.close();
     });
   } catch { /* no sound on this device */ }
 }
@@ -47,8 +50,8 @@ async function tell(title: string, body: string, path: string): Promise<void> {
   if (!device.get().banners || !document.hidden || !bannersHere() || Notification.permission !== 'granted') return;
   const worker = await navigator.serviceWorker?.getRegistration('/app/').catch(() => undefined);
   try {
-    if (worker) await worker.showNotification(title, { body, tag: path, icon: '/app/icons/icon-192.png', data: { path } }); // the only way on a phone
-    else new Notification(title, { body, tag: path }).onclick = () => window.focus();
+    if (worker?.active) await worker.showNotification(title, { body, tag: path, icon: '/app/icons/icon-192.png', data: { path } }); // the only way on a phone
+    else new Notification(title, { body, tag: path }).onclick = () => { window.focus(); navigate(path); };
   } catch { /* the system refused it */ }
 }
 
@@ -71,6 +74,10 @@ async function look(): Promise<void> {
 
 export function startAlerts(): void {
   setInterval(() => void look(), 15_000);
+  navigator.serviceWorker?.addEventListener('message', (e) => {
+    const data = e.data as { type?: string; path?: unknown } | null;
+    if (data?.type === 'navigate' && typeof data.path === 'string' && data.path.startsWith('/app/')) navigate(data.path);
+  });
   afterReply(() => {
     const { conv, temporary } = chat.get();
     if (document.hidden && app.get().notifications.completion_toasts) void tell('The reply is ready', temporary ? '' : conv?.title ?? '', conv ? '/app/c/' + conv.id : '/app/');

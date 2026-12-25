@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ComponentType, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentType, type FormEvent } from 'react';
 import { api, messageOf } from '../api/client';
 import type { Desktop, Report, SharedChat, Usage } from '../api/types';
 import { effortName, explain, LEVELS, levelsOf, usedEffort } from '../lib/effort';
@@ -271,17 +271,19 @@ function Capabilities() {
 function BlockedSites() {
   const blocked = useStore(app, (s) => s.sites.blocked);
   const [text, setText] = useState('');
-  const save = async (list: string[]) => { await saveDoc('sites', { blocked: list }); await loadSettings(true); };
+  const [saving, setSaving] = useState(false);
+  const save = (list: string[]) => saveDoc('sites', { blocked: [...new Set(list)] });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const names = text.split(/[\s,]+/).filter(Boolean);
-    if (!names.length) return;
-    try { await save([...blocked, ...names]); setText(''); } catch (err) { says(err); }
+    if (!names.length || saving) return;
+    setSaving(true);
+    try { await save([...blocked, ...names]); setText(''); } catch (err) { says(err); } finally { setSaving(false); }
   };
   return (
     <section aria-label="Blocked websites"><h2>Blocked websites</h2>
       <p className="muted small">Agents cannot open them, and no picture is fetched from them. Other websites still need your yes each time. A name closes its subdomains too.</p>
-      <form className="row memory-add" onSubmit={(e) => void submit(e)}><input className="input grow" aria-label="Website to block" placeholder="example.com" autoCapitalize="none" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} /><button className="btn primary" type="submit" disabled={!text.trim()}>Block</button></form>
+      <form className="row memory-add" onSubmit={(e) => void submit(e)}><input className="input grow" aria-label="Website to block" placeholder="example.com" autoCapitalize="none" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} /><button className="btn primary" type="submit" disabled={!text.trim() || saving}>Block</button></form>
       <div className="group">{blocked.map((name) => <div key={name} className="cell"><span className="cell-main"><b>{name}</b></span><button className="icon-btn" type="button" aria-label={'Allow ' + name} onClick={() => void save(blocked.filter((b) => b !== name)).catch(says)}><Icon name="x" size="sm" /></button></div>)}
         {!blocked.length && <div className="cell muted">No website is blocked.</div>}</div>
     </section>
@@ -441,8 +443,13 @@ function DesktopSettings() {
   const [got, error, again] = useRead<{ desktop: Desktop }>('/api/host/desktop');
   const [now, setNow] = useState<Desktop | null>(null);
   const [listening, setListening] = useState(false);
+  const queue = useRef(Promise.resolve());
   const d = now ?? got?.desktop;
-  const save = async (patch: Partial<Desktop>) => { try { setNow((await api<{ desktop: Desktop }>('/api/host/desktop', 'PUT', patch)).desktop); } catch (err) { says(err); } };
+  const save = (patch: Partial<Desktop>) => {
+    queue.current = queue.current.then(async () => {
+      try { setNow((await api<{ desktop: Desktop }>('/api/host/desktop', 'PUT', patch)).desktop); } catch (err) { says(err); }
+    });
+  };
   if (error) return <><Failure text={error} retry={() => void again()} /><p className="muted">These settings can only be changed on the computer that runs the app.</p></>;
   if (!d) return <p className="muted" aria-busy="true">Loading…</p>;
   return <>
