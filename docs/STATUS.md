@@ -188,7 +188,7 @@ bash scripts/engines.sh
 | Knowledge: search by meaning | Automated with a stand-in. No model for it is on this Mac |
 | Knowledge for other AI apps over MCP | By command, and with the real LangGraph 1.3 and `qwen3.5:4b` in a container |
 | Pilot on the practice computer, by typing and by voice, on the page and in the terminal | Automated, browser, real `qwen3.5:4b`. Recorded speech went through the real Whisper |
-| Pilot with real apps on Linux (X11) | By hand in a container. `qwen3.5:4b` calculated in Galculator and wrote in Mousepad. `gemma4:12b` also saved the text under a name, in 80 seconds |
+| Pilot with real apps on Linux (X11) | By hand in a container. `qwen3.5:4b` calculated in Galculator and wrote in Mousepad. `gemma4:12b` also saved the text under a name, in one and a half to two minutes |
 | Pilot with real apps on macOS and Windows | **Not tried.** On this Mac the permission for accessibility was not given. The engine for Windows is only compiled and tested by GitHub |
 | Shorter output of commands for agents | Automated |
 | Effort for chats, agents, reviews, planned tasks and each kind of work, in every app | Automated, browser, VS Code, real `qwen3.5:4b` at Low (7 seconds) and High (117 seconds). Claude, OpenAI and Gemini only against stand-in servers |

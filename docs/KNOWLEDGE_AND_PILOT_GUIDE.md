@@ -91,7 +91,7 @@ When a window holds text that reads like orders to an AI, every step asks from t
 
 ### Which model
 
-Simple requests need none. For requests with several steps, choose a larger model under **What it may do**. In our tries, `gemma4:12b` opened an editor, wrote a line and saved it under a name in 80 seconds. `qwen3.5:4b` handled one or two steps and failed at saving under a name. The model has to be able to use tools.
+Simple requests need none. For requests with several steps, choose a larger model under **What it may do**. In our tries, `gemma4:12b` opened an editor, wrote a line and saved it under a name in one and a half to two minutes. `qwen3.5:4b` handled one or two steps and failed at saving under a name. The model has to be able to use tools.
 
 Cloud models are locked for Pilot until you switch on **Cloud models may see the window**. The text in the window then goes to that provider.
 

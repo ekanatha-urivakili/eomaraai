@@ -267,6 +267,19 @@ sequenceDiagram
 
 Plans and payments, tasks in a cloud, other computers as a place to run, and a choice about training have no counterpart: there is no vendor account, and the engine runs on this computer.
 
+### 0.7 Rust edition: Knowledge and Pilot
+
+Knowledge answers from the documents of a person and compares the answer with them. Pilot operates the apps of the computer, step by step and with permission. The high-level design, the low-level design with numbered sequence diagrams, the choices between frameworks and the threats are in [docs/KNOWLEDGE_AND_PILOT.md](docs/KNOWLEDGE_AND_PILOT.md).
+
+| Part | Where |
+| --- | --- |
+| Collections, cutting, search | `crates/eomara-core/src/knowledge.rs` |
+| Search, grade, rewrite once, answer or say that nothing was found, check | `crates/eomara-core/src/grounded.rs` |
+| Shorter command output | `crates/eomara-core/src/compact.rs` |
+| Rules, views, approvals, practice computer | `crates/eomara-core/src/pilot/` |
+| Commands and the MCP server for a collection | `crates/eomara-daemon/src/{knowledge,pilot,mcp_serve}.rs` |
+| Pages | `packages/ui/src/features/{Knowledge,Pilot,Sources}.tsx` |
+
 ## 1. Recommendation and latency review
 
 Use **Go for the application backend**. Its standard HTTP streaming and cancellation primitives, PostgreSQL tooling, and single-binary deployment suit a local, single-instance app. Keep Rust in the existing Tauri shell. Go and Rust both spend most of a chat turn waiting on the same Ollama runtime. Compare them only if profiling shows application overhead is material. Reuse the React feature surfaces and port observable contracts before changing interaction semantics.
