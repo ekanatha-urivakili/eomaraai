@@ -219,7 +219,7 @@ export class Chat implements vscode.WebviewViewProvider {
     } catch {
       // An older engine has none, and one that is not running yet is asked again later.
     }
-    this.show();
+    this.post({ type: 'knowledge', collections: this.collections, knowledge: this.knowledge });
     return this.collections;
   }
 

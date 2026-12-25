@@ -63,10 +63,12 @@ function Details({ id, changed, embedder }: { id: string; changed(): Promise<voi
     const t = setInterval(() => void load(), 900);
     return () => { clearInterval(t); void changed(); };
   }, [working, load, changed]);
-  const act = async (what: () => Promise<{ knowledge: Collection }>) => {
+  const act = async (what: () => Promise<{ knowledge: Collection }>): Promise<boolean> => {
     setBusy(true);
-    try { setK((await what()).knowledge); await changed(); } catch (err) { toast(messageOf(err)); await load(); }
+    let ok = false;
+    try { setK((await what()).knowledge); await changed(); ok = true; } catch (err) { toast(messageOf(err)); await load(); }
     setBusy(false);
+    return ok;
   };
   const upload = async (files: File[]) => {
     setBusy(true);
@@ -83,7 +85,7 @@ function Details({ id, changed, embedder }: { id: string; changed(): Promise<voi
   };
   if (error) return <Failure text={error} retry={() => void load()} />;
   if (!k) return <span className="spinner" role="img" aria-label="Loading" />;
-  const out = (what: string, label: string) => ask({ title: `Take out “${label}”?`, text: 'Answers no longer come from it. The file itself stays where it is.', ok: 'Take out', danger: true, run: () => act(() => api(`${path}/sources/${what}`, 'DELETE')) });
+  const out = (what: string, label: string) => ask({ title: `Take out “${label}”?`, text: 'Answers no longer come from it. The file itself stays where it is.', ok: 'Take out', danger: true, run: async () => { await act(() => api(`${path}/sources/${what}`, 'DELETE')); } });
   const free = folders.filter((f) => !f.ended && !k.folders?.some((x) => x.id === f.id));
   return (
     <section className="card stack knowledge" aria-label={k.name}>
@@ -98,7 +100,7 @@ function Details({ id, changed, embedder }: { id: string; changed(): Promise<voi
           <option value="" disabled>Add a folder…</option>{free.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select>}
         <button className="btn sm" type="button" onClick={() => navigate('/app/space')}><Icon name="folder" size="sm" />Allow another folder</button>
       </div>
-      {text && <form className="stack-sm" onSubmit={(e) => { e.preventDefault(); void act(() => api(path + '/sources', 'POST', text)).then(() => setText(null)); }}>
+      {text && <form className="stack-sm" onSubmit={(e) => { e.preventDefault(); void act(() => api(path + '/sources', 'POST', text)).then((ok) => { if (ok) setText(null); }); }}>
         <input className="input" aria-label="Name of the text" placeholder="Name, such as House rules" maxLength={200} value={text.name} onChange={(e) => setText({ ...text, name: e.target.value })} />
         <textarea className="input area" aria-label="Text" rows={5} value={text.text} onChange={(e) => setText({ ...text, text: e.target.value })} />
         <div><button className="btn sm primary" type="submit" disabled={busy || !text.name.trim() || !text.text.trim()}>Save the text</button></div></form>}

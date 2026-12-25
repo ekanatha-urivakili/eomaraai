@@ -97,16 +97,20 @@ pub async fn run(api: &Api, cmd: KnowledgeCmd) -> Res<()> {
                 json!({ "name": name, "strict": !open, "cloud_allowed": cloud }),
             )
             .await?;
-            println!("Made. Add documents with: eomara knowledge add '{name}' FILE");
+            println!(
+                "Made. Add documents with: eomara knowledge add '{}' FILE",
+                safe(&name)
+            );
         }
         KnowledgeCmd::Add { name, paths } => {
             let k = named(api, &name).await?;
             let to = format!("/api/knowledge/{}/sources", t(&k["id"]));
+            let mut last = None;
             for p in paths {
                 if p.is_dir() {
                     let f = api.folder(&p).await?;
                     api.post(&to, json!({ "folder_id": f["id"] })).await?;
-                    wait(api, t(&k["id"])).await?;
+                    last = Some(wait(api, t(&k["id"])).await?);
                     continue;
                 }
                 let file = p.file_name().unwrap_or_default().to_string_lossy();
@@ -119,9 +123,14 @@ pub async fn run(api: &Api, cmd: KnowledgeCmd) -> Res<()> {
                     )
                     .await?;
                 api.post(&to, json!({ "file_id": f["id"] })).await?;
-                println!("Added {file}.");
+                println!("Added {}.", safe(&file));
+                last = None;
             }
-            println!("{}", count(&wait(api, t(&k["id"])).await?));
+            let summary = match last {
+                Some(v) => v,
+                None => wait(api, t(&k["id"])).await?,
+            };
+            println!("{}", count(&summary));
         }
         KnowledgeCmd::Update { name } => {
             let k = named(api, &name).await?;

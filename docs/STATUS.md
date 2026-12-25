@@ -127,10 +127,11 @@ bash scripts/tunnel.sh https://chat.example.com
 
 Tailscale works too: `tailscale serve --bg 5310`, and its name in `EOMARA_HOSTS`. It is not on this Mac, so it was not tried.
 
-**Picture and voice engines on another Mac:** they are on this one already. The script shows the sizes with `--help`, and checks every download against a fixed checksum.
+**Picture and voice engines on another Mac:** they are on this one already. The script shows the sizes with `--help`, and checks every download against a fixed checksum. For voice dictation alone (about 140 MB, without the picture engine), pass `voice`:
 
 ```bash
-bash scripts/engines.sh
+bash scripts/engines.sh        # picture, video and voice engines
+bash scripts/engines.sh voice  # voice dictation only
 ```
 
 **Gemma and MedGemma:** `gemma4:12b`, `gemma4:26b`, `medgemma2:e4b` and `medgemma2:26b` are used when Ollama has them. More, Models and keys has a switch for each. The two 26b models are larger than what 16 GB can hold well, so they start switched off. A large model leaves the memory two minutes after its last answer, and “Free memory” does it at once.
@@ -151,7 +152,22 @@ bash scripts/engines.sh
 
 **A folder for a limited time:** `eomara folder add --hours 2 .`, or choose the time in Space.
 
-**In other editors:** any app that speaks MCP can use this agent's search, reading and code review of one folder, with the command `eomara mcp-serve --folder /path/to/project`.
+**In other editors:** any app that speaks MCP can use this agent's search, reading and code review of one folder, with the command `eomara mcp-serve --folder /path/to/project`, or search a Knowledge collection with `eomara mcp-serve --knowledge NAME`.
+
+**Knowledge:** group PDFs, Office files, notes and folders under More, Knowledge, then answer from them with numbered sources in any chat, in VS Code, or from the command line:
+
+```bash
+./target/release/eomara knowledge create Handbook
+./target/release/eomara knowledge add Handbook ./handbook.pdf
+./target/release/eomara knowledge ask Handbook "When do refunds arrive?"
+```
+
+**Pilot:** operate the apps of this computer by text or voice under More, Pilot, or from the command line. Start with `--practice` to try it on pretend apps first:
+
+```bash
+./target/release/eomara pilot on --practice
+./target/release/eomara pilot do "Open Notes and write Buy milk"
+```
 
 ## What works
 

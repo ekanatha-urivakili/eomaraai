@@ -18,7 +18,7 @@ export function PilotPage() {
   const [error, setError] = useState('');
   const load = useCallback(async () => { try { setPilot((await api<{ pilot: PilotState }>('/api/pilot')).pilot); setError(''); } catch (err) { setError(messageOf(err)); } }, []);
   useEffect(() => { void load(); }, [load]);
-  const save = async (b: Partial<PilotState>) => { try { setPilot((await api<{ pilot: PilotState }>('/api/pilot', 'PUT', b)).pilot); } catch (err) { toast(messageOf(err)); } };
+  const save = async (b: Partial<PilotState>): Promise<boolean> => { try { setPilot((await api<{ pilot: PilotState }>('/api/pilot', 'PUT', b)).pilot); return true; } catch (err) { toast(messageOf(err)); return false; } };
   const off = async () => { try { setPilot((await api<{ pilot: PilotState }>('/api/pilot', 'DELETE')).pilot); toast('Pilot is off'); } catch (err) { toast(messageOf(err)); } };
   const here = atThisComputer();
   return (
@@ -52,7 +52,7 @@ function Begin({ here, start }: { here: boolean; start(practice: boolean): void 
   );
 }
 
-function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b: Partial<PilotState>): Promise<void> }) {
+function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b: Partial<PilotState>): Promise<boolean> }) {
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [goal, setGoal] = useState('');
   const [hands, setHands] = useState(false);
@@ -64,8 +64,8 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
   const { mic, speaking } = useStore(voice, (s) => s);
   const run = runs[0];
   const active = isActive(run);
-  const now = useRef({ run, hands, spoken: false, gone: false });
-  now.current.run = run; now.current.hands = hands;
+  const now = useRef({ run, hands, fresh, model, models, spoken: false, gone: false });
+  now.current.run = run; now.current.hands = hands; now.current.fresh = fresh; now.current.model = model; now.current.models = models;
   useEffect(() => { now.current.gone = false; return () => { now.current.gone = true; cancelDictation(); stopSpeaking(); }; }, []);
   useEffect(() => { if (preset) { setGoal(preset); app.set({ pilotGoal: '' }); } }, [preset]);
 
@@ -84,8 +84,8 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
     now.current.spoken = by === 'voice';
     setBusy(true);
     try {
-      const last = now.current.run;
-      const r = await api<AgentRun & { stopped?: boolean }>('/api/pilot/tasks', 'POST', { goal: words, by, model: model && models?.models.includes(model) ? model : undefined, parent: !fresh && goesOn(last) ? last!.id : undefined });
+      const { run: last, fresh: startFresh, model: picked, models: allModels } = now.current;
+      const r = await api<AgentRun & { stopped?: boolean }>('/api/pilot/tasks', 'POST', { goal: words, by, model: picked && allModels?.models.includes(picked) ? picked : undefined, parent: !startFresh && goesOn(last) ? last!.id : undefined });
       if (r.stopped) setHands(false); else { put(r); setFresh(false); }
       setGoal('');
     } catch (err) { toast(messageOf(err)); setHands(false); if (by) void say(messageOf(err)); }
@@ -109,7 +109,7 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
     if (!isActive(r)) { void start(words, 'voice'); return; }
     if (!r!.pending_approval) { toast('Pilot is still working. Say stop to end it.'); return; }
     if (what) void decide(what === 'yes', 'voice');
-    else void say('Please say yes or no.').then(listen);
+    else void say('Please say yes or no.').then((ok) => { if (ok) listen(); });
   };
   const listen = () => {
     if (now.current.gone) return;
@@ -120,14 +120,14 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
   useEffect(() => {
     const p = now.current.run?.pending_approval;
     if (!question || !p || !now.current.spoken) return;
-    void say(`${p.says}? ${p.by_voice ? 'Yes or no?' : 'This needs a press of the button. You can say no.'}`).then(() => { if (now.current.run?.pending_approval?.step_id === question) listen(); });
+    void say(`${p.says}? ${p.by_voice ? 'Yes or no?' : 'This needs a press of the button. You can say no.'}`).then((ok) => { if (ok && now.current.run?.pending_approval?.step_id === question) listen(); });
   }, [question]);
   const ended = run && !active ? run.id : '';
   useEffect(() => {
     if (!ended || !now.current.spoken) return;
     now.current.spoken = false;
     cancelDictation();
-    void say(now.current.run!.final_answer || now.current.run!.halt_reason || 'Done.').then(() => { if (now.current.hands) listen(); });
+    void say(now.current.run!.final_answer || now.current.run!.halt_reason || 'Done.').then((ok) => { if (ok && now.current.hands) listen(); });
   }, [ended]);
 
   const p = run?.pending_approval;
@@ -157,7 +157,7 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
           <b>{p.says}?</b><p className="small">{p.reason}</p>
           {p.risky && <p className="small muted">A spoken yes does not count for this step.</p>}
           <div className="row wrap"><button className="btn sm primary" type="button" disabled={busy} onClick={() => void decide(true)}>Yes, do it</button>
-            {p.new_app && here && !p.risky && <button className="btn sm" type="button" disabled={busy} onClick={() => void save({ apps: [...pilot.apps, p.new_app!] }).then(() => decide(true))}>Yes, and always allow {p.new_app}</button>}
+            {p.new_app && here && !p.risky && <button className="btn sm" type="button" disabled={busy} onClick={() => void save({ apps: [...pilot.apps, p.new_app!] }).then((ok) => { if (ok) void decide(true); })}>Yes, and always allow {p.new_app}</button>}
             <button className="btn sm danger" type="button" disabled={busy} onClick={() => void decide(false)}>No</button></div></div></div>}
         {run.state === 'done' && <p className="answer" role="status">{run.final_answer}</p>}
         {run.state === 'halted' && <p className="callout danger small" role="alert">{run.halt_reason}</p>}
@@ -181,10 +181,10 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
   );
 }
 
-function Choices({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b: Partial<PilotState>): Promise<void> }) {
+function Choices({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b: Partial<PilotState>): Promise<boolean> }) {
   const [name, setName] = useState('');
   if (!here) return null;
-  const add = (e: FormEvent) => { e.preventDefault(); if (name.trim()) void save({ apps: [...pilot.apps, name.trim()] }).then(() => setName('')); };
+  const add = (e: FormEvent) => { e.preventDefault(); if (name.trim()) void save({ apps: [...pilot.apps, name.trim()] }).then((ok) => { if (ok) setName(''); }); };
   return (
     <section aria-label="What Pilot may do"><h2>What it may do</h2>
       <div className="group">

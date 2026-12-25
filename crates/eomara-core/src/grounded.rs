@@ -86,20 +86,36 @@ fn roots(text: &str) -> BTreeSet<String> {
         .map(|w| root(&w))
         .collect()
 }
-/// The numbers in a text, written in one way: `1,200` is `1200`, and `14.0` is `14`.
+/// The numbers in a text, written in one way: `1,200` is `1200`, `14.0` is `14`, and `3.50` is `3.5`.
 fn numbers(text: &str) -> BTreeSet<String> {
     let plain = |n: &str| {
         // A comma parts thousands when three digits follow each one. Otherwise it is the sign of a fraction.
         let (whole, rest) = n.split_once('.').unwrap_or((n, ""));
         let mut groups = whole.split(',').skip(1).peekable();
         let joined = if groups.peek().is_some() && groups.all(|p| p.len() == 3) {
-            [&whole.replace(',', ""), rest].join(".")
+            if rest.is_empty() {
+                whole.replace(',', "")
+            } else {
+                format!("{}.{rest}", whole.replace(',', ""))
+            }
         } else {
             n.replace(',', ".")
         };
+        fn norm_int(a: &str) -> &str {
+            let trimmed = a.trim_start_matches('0');
+            if trimmed.is_empty() { "0" } else { trimmed }
+        }
         match joined.split_once('.') {
-            Some((a, b)) if b.bytes().all(|c| c == b'0') => a.to_string(),
-            _ => joined.trim_start_matches('0').to_string(),
+            Some((a, b)) => {
+                let frac = b.trim_end_matches('0');
+                let int = norm_int(a);
+                if frac.is_empty() {
+                    int.to_string()
+                } else {
+                    format!("{int}.{frac}")
+                }
+            }
+            None => norm_int(&joined).to_string(),
         }
     };
     let mut out: BTreeSet<String> = NUMBER
@@ -180,8 +196,8 @@ pub async fn prepare(app: &S, a: &Asked<'_>) -> R<(Found, Value)> {
         if g.1 > all || (follows && (g.1 >= ENOUGH || near(&more))) {
             (best, all) = g;
             list = more;
+            again = Some(q);
         }
-        again = Some(q);
     }
     let nothing = list.is_empty() || (all < ENOUGH && !near(&list));
     let mut left = a.room.min(MOST_CHARS);
@@ -620,5 +636,13 @@ mod tests {
         let l = [p("Refunds for cancelled flights are paid within 14 days.")];
         assert!(grade("When are refunds for a cancelled flight paid?", &l).0 > 0.9);
         assert!(grade("How tall is the Eiffel tower?", &l).1 < ENOUGH);
+    }
+    #[test]
+    fn zero_and_trailing_decimal_zeros_are_normalized() {
+        assert_eq!(numbers("0 days"), numbers("0.0 days"));
+        assert!(numbers("0 days").contains("0"));
+        assert_eq!(numbers("Costs 3.50 pounds"), numbers("Costs 3.5 pounds"));
+        assert_eq!(numbers("0.50 percent"), numbers("0.5 percent"));
+        assert_eq!(numbers("1,200.00"), numbers("1200"));
     }
 }

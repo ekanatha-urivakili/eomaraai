@@ -224,9 +224,15 @@ impl Desk for Real {
             let mut dialog = vec![false; c.nodes.len()];
             for n in &c.nodes {
                 let e = &n.element;
-                dialog[n.index] = n.parent.is_some_and(|p| dialog[p])
+                let in_dialog = n
+                    .parent
+                    .and_then(|p| dialog.get(p).copied())
+                    .unwrap_or(false)
                     || matches!(e.role, Role::Dialog | Role::Alert)
                     || e.states.modal;
+                if let Some(slot) = dialog.get_mut(n.index) {
+                    *slot = in_dialog;
+                }
                 out.cut |= n.children_truncated;
                 let r = role(e.role);
                 if r.is_empty() || !e.states.visible {
@@ -263,7 +269,7 @@ impl Desk for Real {
                     password: e.states.password,
                     focused: e.states.focused,
                     checked: e.states.checked.map(|t| t == Toggled::On),
-                    dialog: dialog[n.index],
+                    dialog: in_dialog,
                 });
                 kept.push(e.clone());
             }

@@ -6061,3 +6061,34 @@ async fn review_clamps_max_tokens_and_adds_guidance_for_non_reasoning_cloud_mode
         "{asked}"
     );
 }
+
+#[tokio::test]
+async fn revoking_pilot_cloud_stops_an_active_cloud_task() {
+    let t = T::new().await;
+    t.ok(
+        "PUT",
+        "/api/providers/anthropic",
+        json!({ "key": "test-key-anthropic-0001", "base_url": t.model_url }),
+    )
+    .await;
+    t.ok(
+        "PUT",
+        "/api/pilot",
+        json!({ "on": true, "practice": true, "cloud": true, "mode": "ask" }),
+    )
+    .await;
+    let run = t
+        .ok(
+            "POST",
+            "/api/pilot/tasks",
+            json!({ "goal": "Open Notes", "model": "anthropic/claude-test" }),
+        )
+        .await;
+    let path = format!("/api/agent/runs/{}", run["id"].as_str().unwrap());
+    let waiting = t.until(&path, |r| r["state"] == "awaiting_approval").await;
+    assert_eq!(waiting["state"], "awaiting_approval");
+    // Switching off cloud models for Pilot must stop the in-flight cloud task.
+    t.ok("PUT", "/api/pilot", json!({ "cloud": false })).await;
+    let ended = t.until(&path, |r| r["state"] == "halted").await;
+    assert_eq!(ended["state"], "halted");
+}

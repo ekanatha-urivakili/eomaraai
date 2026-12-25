@@ -50,6 +50,8 @@ pub struct Pilot {
     practice: Mutex<Arc<practice::Practice>>,
     /// The task that goes on now.
     running: Mutex<Option<String>>,
+    /// Serializes OS desk calls so a cancelled blocking call cannot race with a new task.
+    busy: tokio::sync::Mutex<()>,
     /// The app that was used last, because the page of Pilot itself is in front when the next request comes.
     last: Mutex<Option<(u32, Instant)>>,
 }
@@ -59,6 +61,7 @@ impl Default for Pilot {
             real: Arc::new(desk::Real::default()),
             practice: Default::default(),
             running: Default::default(),
+            busy: Default::default(),
             last: Default::default(),
         }
     }
@@ -161,7 +164,7 @@ pub async fn settings(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Va
         }
     })?;
     let is = choice(&app, &u.id);
-    if was.on != is.on || was.practice != is.practice {
+    if was.on != is.on || was.practice != is.practice || (was.cloud && !is.cloud) {
         stop(&app);
     }
     for (what, a, z) in [
@@ -277,8 +280,25 @@ pub async fn start(State(app): State<S>, Here(u): Here, b: Body) -> R<Response> 
     tokio::spawn(drive(app.clone(), task, cancel));
     Ok((StatusCode::ACCEPTED, Json(agents::view(&app, &u.id, &id)?)).into_response())
 }
+struct PilotGuard {
+    app: S,
+    id: String,
+}
+impl Drop for PilotGuard {
+    fn drop(&mut self) {
+        let mut r = self.app.pilot.running.lock().unwrap();
+        if r.as_deref() == Some(self.id.as_str()) {
+            *r = None;
+        }
+        self.app.runs.end(&self.id);
+    }
+}
 async fn drive(app: S, task: Task, cancel: CancellationToken) {
     let (user, id) = (task.user.clone(), task.id.clone());
+    let _guard = PilotGuard {
+        app: app.clone(),
+        id: id.clone(),
+    };
     let end = {
         let _awake = crate::awake::hold(&app);
         tokio::select! {
@@ -297,8 +317,6 @@ async fn drive(app: S, task: Task, cancel: CancellationToken) {
     );
     app.audit(&user, "pilot.end", Some(ID), Some(state), None);
     tracing::info!(event = "pilot_ended", ok = end.is_ok(), "pilot ended");
-    *app.pilot.running.lock().unwrap() = None;
-    app.runs.end(&id);
 }
 
 // ---- the wishes of a model ----
@@ -633,6 +651,7 @@ impl Session<'_> {
         &self,
         f: impl FnOnce(&dyn Desk) -> Did<T> + Send + 'static,
     ) -> Result<T, No> {
+        let _lock = self.app.pilot.busy.lock().await;
         let d = self.desk.clone();
         match tokio::task::spawn_blocking(move || f(&*d)).await {
             Ok(r) => r.map_err(No::Told),
@@ -826,6 +845,9 @@ impl Session<'_> {
         if !c.on || c.practice != self.practice {
             return Err(Halt("Pilot was switched off.".into()));
         }
+        if self.cloud && !c.cloud {
+            return Err(Halt("Cloud models were switched off for Pilot.".into()));
+        }
         let planned = match given.is_object() && given.get("_unreadable").is_none() {
             true => self.plan(tool, given).await,
             false => Err(No::Told("The arguments are not a JSON object.".into())),
@@ -901,6 +923,9 @@ impl Session<'_> {
             if !c.on || c.practice != self.practice {
                 return Err(Halt("Pilot was switched off.".into()));
             }
+            if self.cloud && !c.cloud {
+                return Err(Halt("Cloud models were switched off for Pilot.".into()));
+            }
         }
         let decision = if asked { "approved" } else { "auto" };
         agents::set(app, &task.id, "executing");
@@ -922,6 +947,7 @@ impl Session<'_> {
                     Some(t) => format!("{short} It says: {t}"),
                     None => short,
                 };
+                let short = guard::redact(&short).0;
                 save(&args, &digest, decision, Some(&short))?;
                 if !harmless {
                     self.done.push(says(tool, &args).unwrap_or_default());
@@ -948,9 +974,11 @@ impl Session<'_> {
     }
     /// Looks again, finds the same element, and only then acts. Afterwards it looks once more, for the next step.
     async fn carry_out(&mut self, act: Act, only_look: bool) -> Result<(String, Seen), No> {
+        let mut opened_app: Option<String> = None;
         match act {
             Act::Look => {}
             Act::Open(name) => {
+                opened_app = Some(name.clone());
                 let pid = self.on(move |d| d.open(&name)).await?;
                 self.pid = Some(pid);
             }
@@ -985,10 +1013,16 @@ impl Session<'_> {
                         self.on(move |d| d.scroll(i, down)).await?;
                     }
                     Act::Key(k) => {
-                        // Keys go to whatever has the cursor, so the window has to be the one that was shown.
-                        if now.window != old.seen.window {
+                        // Keys go to whatever has the cursor, so the app and window have to match and focus must not be on a password field.
+                        if now.app != old.seen.app || now.window != old.seen.window {
                             return Err(No::Told(
                                 "Another window came to the front. Look again.".into(),
+                            ));
+                        }
+                        if now.nodes.iter().any(|n| n.password && n.focused) {
+                            return Err(No::Told(
+                                "The cursor is in a password field. Pilot does not send keys there."
+                                    .into(),
                             ));
                         }
                         self.on(move |d| d.key(&k)).await?;
@@ -1007,6 +1041,16 @@ impl Session<'_> {
             return Err(No::Told(format!(
                 "It was done, but now a closed window is in front. {why}"
             )));
+        }
+        if let Some(ref want) = opened_app {
+            let c = choice(self.app, &self.task.user);
+            if plain(&seen.app) != plain(want) && !self.is_allowed(&c, &seen.app) {
+                self.view = None;
+                return Err(No::Told(format!(
+                    "{} came to the front instead of {want}, and Pilot is not allowed to use it.",
+                    seen.app
+                )));
+            }
         }
         let did = if only_look { "" } else { "Done. Now: " };
         Ok((did.into(), seen))
@@ -1274,8 +1318,9 @@ async fn with_model(x: &mut Session<'_>, model: &Installed) -> Result<String, Ha
             if !t.is_empty() && !checked && !last && !x.refused && (x.done.len() > 1 || stuck) {
                 checked = true;
                 let did = clip(&guard::redact(&x.done.join("\n- ")).0, 2000);
+                let did = wrap_untrusted("completed steps", &format!("- {did}"));
                 messages.push(Msg::assistant(t));
-                messages.push(Msg::user(format!("I have not read this answer, so do not refer to it. Check first. These steps were really done:\n- {did}\n\nMy request was: {}\nLook at the newest view. If a part of the request is not done yet, go on with a tool. If it cannot be done, say so. If all is done, give the answer again, with nothing that is neither in these steps nor in a view.", task.goal)));
+                messages.push(Msg::user(format!("I have not read this answer, so do not refer to it. Check first. These steps were really done:\n{did}\n\nMy request was: {}\nLook at the newest view. If a part of the request is not done yet, go on with a tool. If it cannot be done, say so. If all is done, give the answer again, with nothing that is neither in these steps nor in a view.", task.goal)));
                 continue;
             }
             if !t.is_empty() {

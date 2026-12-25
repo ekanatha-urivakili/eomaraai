@@ -408,12 +408,11 @@ async fn chat(
 }
 /// Finds a collection, and lets the chat that is open answer from it. `off` ends that.
 async fn collection(api: &Api, name: &str, chat: Option<String>) -> Res<Option<(String, String)>> {
-    let k = match name {
-        "off" | "none" => None,
-        name => {
-            let k = crate::knowledge::named(api, name).await?;
-            Some((t(&k["id"]).to_string(), t(&k["name"]).to_string()))
-        }
+    let k = if name.eq_ignore_ascii_case("off") || name.eq_ignore_ascii_case("none") {
+        None
+    } else {
+        let k = crate::knowledge::named(api, name).await?;
+        Some((t(&k["id"]).to_string(), t(&k["name"]).to_string()))
     };
     if let Some(c) = chat {
         let id = k.as_ref().map_or("", |k| k.0.as_str());
@@ -590,33 +589,33 @@ pub async fn run(
         };
         match e {
             Ev::Term(Event::Paste(p)) if v.wait.is_none() => v.input.push_str(&safe(&p)),
-            Ev::Term(Event::Key(k)) => {
-                match v.key(k) {
-                    Do::Nothing => {}
-                    Do::Quit => break Ok(()),
-                    Do::Stop => stop.cancel(),
-                    Do::Answer(w, yes) => {
-                        v.say(Who::Note, if yes { "Allowed." } else { "Refused." });
-                        let (api, to) = (api.clone(), to.clone());
-                        tokio::spawn(async move {
-                            let r = api
-                                .post(
-                                    &format!("{}/approvals/{}", w.path, w.step),
-                                    json!({ "action_digest": w.digest, "approved": yes }),
-                                )
-                                .await;
-                            if let Err(e) = r {
-                                let _ = to.send(Ev::Say(Who::Problem, e));
-                            }
-                        });
-                    }
-                    Do::Send(text) => {
-                        v.say(Who::Me, format!("> {text}"));
-                        let (cmd, rest) = text.split_once(' ').unwrap_or((&text, ""));
-                        let rest = rest.trim();
-                        let id = folder.as_ref().map(|f| f["id"].clone());
-                        let need = "Start this in a folder that agents may use, or name one with --folder.";
-                        match cmd {
+            Ev::Term(Event::Key(k)) => match v.key(k) {
+                Do::Nothing => {}
+                Do::Quit => break Ok(()),
+                Do::Stop => stop.cancel(),
+                Do::Answer(w, yes) => {
+                    v.say(Who::Note, if yes { "Allowed." } else { "Refused." });
+                    let (api, to) = (api.clone(), to.clone());
+                    tokio::spawn(async move {
+                        let r = api
+                            .post(
+                                &format!("{}/approvals/{}", w.path, w.step),
+                                json!({ "action_digest": w.digest, "approved": yes }),
+                            )
+                            .await;
+                        if let Err(e) = r {
+                            let _ = to.send(Ev::Say(Who::Problem, e));
+                        }
+                    });
+                }
+                Do::Send(text) => {
+                    v.say(Who::Me, format!("> {text}"));
+                    let (cmd, rest) = text.split_once(' ').unwrap_or((&text, ""));
+                    let rest = rest.trim();
+                    let id = folder.as_ref().map(|f| f["id"].clone());
+                    let need =
+                        "Start this in a folder that agents may use, or name one with --folder.";
+                    match cmd {
                         "/quit" | "/exit" => break Ok(()),
                         "/help" => v.say(Who::Note, HELP),
                         "/new" => {
@@ -808,6 +807,16 @@ pub async fn run(
                                 }
                             });
                         }
+                        "/knowledge" if rest.is_empty() => v.say(
+                            Who::Note,
+                            match &known {
+                                Some((_, name)) => format!(
+                                    "Answering from {}. Use /knowledge NAME to switch, or /knowledge off.",
+                                    safe(name)
+                                ),
+                                None => "Write /knowledge NAME to answer from a collection, or /knowledge off.".into(),
+                            },
+                        ),
                         "/knowledge" => {
                             let (api, to, name, here) =
                                 (api.clone(), to.clone(), rest.to_string(), here.clone());
@@ -903,9 +912,8 @@ pub async fn run(
                             });
                         }
                     }
-                    }
                 }
-            }
+            },
             Ev::Term(_) => {}
             Ev::Answer(text, whole) => {
                 let text = safe(&text);

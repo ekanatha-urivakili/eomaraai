@@ -89,14 +89,25 @@ pub async fn run(api: &Api, cmd: PilotCmd) -> Res<()> {
     Ok(())
 }
 async fn follow(api: &Api, path: &str) -> Res<()> {
+    let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            let _ = stop_tx.send(true);
+        }
+    });
     let mut shown = 0;
     loop {
+        if *stop_rx.borrow() {
+            let _ = api.post(&format!("{path}/cancel"), json!({})).await;
+            return Err("Stopped.".into());
+        }
         let r = tokio::select! {
-            r = api.get(path) => r?,
-            _ = tokio::signal::ctrl_c() => {
-                api.post(&format!("{path}/cancel"), json!({})).await?;
+            biased;
+            _ = stop_rx.changed() => {
+                let _ = api.post(&format!("{path}/cancel"), json!({})).await;
                 return Err("Stopped.".into());
             }
+            r = api.get(path) => r?,
         };
         for x in r["steps"]
             .as_array()
@@ -123,7 +134,16 @@ async fn follow(api: &Api, path: &str) -> Res<()> {
                     "\n{}",
                     safe(&format!("{}? {}", t(&p["says"]), t(&p["reason"])))
                 );
-                let yes = ask_yes("Allow this once?")?;
+                let yes = tokio::select! {
+                    biased;
+                    _ = stop_rx.changed() => {
+                        let _ = api.post(&format!("{path}/cancel"), json!({})).await;
+                        return Err("Stopped.".into());
+                    }
+                    r = tokio::task::spawn_blocking(|| ask_yes("Allow this once?")) => {
+                        r.map_err(|e| e.to_string())??
+                    }
+                };
                 api.post(
                     &format!("{path}/approvals/{}", t(&p["step_id"])),
                     json!({ "action_digest": p["action_digest"], "approved": yes }),
@@ -133,11 +153,12 @@ async fn follow(api: &Api, path: &str) -> Res<()> {
             _ => {}
         }
         tokio::select! {
-            () = tokio::time::sleep(Duration::from_millis(250)) => {}
-            _ = tokio::signal::ctrl_c() => {
-                api.post(&format!("{path}/cancel"), json!({})).await?;
+            biased;
+            _ = stop_rx.changed() => {
+                let _ = api.post(&format!("{path}/cancel"), json!({})).await;
                 return Err("Stopped.".into());
             }
+            () = tokio::time::sleep(Duration::from_millis(250)) => {}
         }
     }
 }

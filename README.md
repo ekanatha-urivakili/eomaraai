@@ -122,6 +122,20 @@ One agent reads the folder and makes a plan. The agent that you chose does the w
 
 Tick **Plan, work, check** in Agents, choose it from the effort menu of a chat, switch it on in the **`+`** menu of VS Code, or use `eomara ask --workflow "…"` and `/workflow …` in the terminal.
 
+### 📚 Knowledge: Grounded Answers from Your Documents (Web, Desktop, PWA, CLI, VS Code & MCP)
+Group PDFs, Office files, folders, and notes into a collection under **More → Knowledge**, then pick it with the book button beside any chat. Hybrid keyword + semantic search finds the relevant passages, cites each statement with clickable `[1]` badges that open the exact passage, marks unsupported claims, and abstains without calling a model when nothing fits. Expose any collection to external agents (including LangGraph) via `eomara mcp-serve --knowledge NAME`.
+
+<p align="center">
+  <img src="docs/assets/web-knowledge.gif" alt="Eomara AI Knowledge: grounded answers with numbered sources and abstention in Light and Dark themes" width="820" />
+</p>
+
+### 🎙️ Pilot: Operate Your Computer by Text or Voice (Web, Desktop, PWA & CLI)
+Open **More → Pilot** (or run `eomara pilot on --practice` to try it on pretend apps first). Pilot reads the OS accessibility tree without taking screenshots, acts step by step under Rust-enforced safety rules (terminals, editors, password managers, system settings, and password fields stay closed), and requires a real button press — never a spoken "yes" — for risky steps like sending, deleting, or paying. A paired phone can answer approval prompts and stop Pilot remotely.
+
+<p align="center">
+  <img src="docs/assets/web-pilot.gif" alt="Eomara AI Pilot operating apps step by step with approvals and safety rules in Light and Dark themes" width="820" />
+</p>
+
 ### ⚙️ Settings, Usage and Wellbeing (Web, Desktop & PWA)
 Press your name at the foot of the sidebar, or <kbd>⌘</kbd> <kbd>,</kbd>. On a phone: **More → Settings**.
 
@@ -183,7 +197,7 @@ A quiet sidebar inside VS Code, with one message box and three dropdowns, for th
 - **Mode dropdown** — **Chat** (changes nothing), **Ask first**, **Accept edits**, **Plan**, **Auto** (autonomous edits + safe sandboxed commands), and **Turbo** (fewest stops), each with one line that says what it may do
 - **Model dropdown** — models on this computer, and cloud models (`anthropic/`, `openai/`, `gemini/`) under a heading that says your code is sent there
 - **Effort dropdown** — the levels of the chosen model, or as set in the app
-- **`+` menu** — upload files or images, mention a workspace file, send the open file along, and **Plan, work, check** for a large task. Drag-and-drop, paste and `@` work too (secret files like `.env` and `*.pem` are blocked)
+- **`+` menu** — upload files or images, mention a workspace file, send the open file along, choose a **Knowledge** collection (**Answer from your documents**, with inline numbered sources and warnings), and **Plan, work, check** for a large task. Drag-and-drop, paste and `@` work too (secret files like `.env` and `*.pem` are blocked)
 - **Copy or delete each message** — a deleted message is gone for good, and the rest of the chat stays
 - **Documents and memory** — `/design-doc` writes an architecture document that opens as a Markdown file or is saved as PDF, and `/remember` keeps a fact for later
 - **Inline Code Review** — line-pinned findings, Problems panel diagnostics, one-click suggested fix, and side-by-side proposed diffs
@@ -195,7 +209,7 @@ VS Code gives no sidebar access to the microphone, so voice dictation works in t
 </p>
 
 ### ⌨️ CLI & Interactive Terminal TUI (Dark & Light)
-Everything the VS Code extension does — autonomous coding (`--mode auto` / `--mode turbo`), interactive TUI (`eomara chat` with `/auto`, `/turbo`, `/workflow`, `/effort`, `/attach`, `/review`, `/model`), AI code review (`eomara review`), undo checkpoints (`eomara undo`), and MCP serving (`eomara mcp-serve`) — right from your terminal.
+Everything the VS Code extension does — autonomous coding (`--mode auto` / `--mode turbo`), interactive TUI (`eomara chat` with `/auto`, `/turbo`, `/workflow`, `/effort`, `/knowledge`, `/pilot`, `/attach`, `/review`, `/model`), AI code review (`eomara review`), undo checkpoints (`eomara undo`), and MCP serving (`eomara mcp-serve`) — right from your terminal.
 
 <p align="center">
   <img src="docs/assets/cli-tui.gif" alt="Eomara AI CLI Setup and Interactive TUI in Dark and Light themes" width="820" />

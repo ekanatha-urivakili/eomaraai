@@ -280,6 +280,15 @@ async fn store(app: &S, collection: &str, d: Doc) -> R<usize> {
     })?;
     Ok(list.len())
 }
+struct ReadingGuard {
+    app: S,
+    id: String,
+}
+impl Drop for ReadingGuard {
+    fn drop(&mut self) {
+        self.app.reading.end(&self.id);
+    }
+}
 /// Makes the vectors that are missing, one after the other, while the search by words works already.
 fn learn_meaning(app: &S, collection: &str) {
     let (app, id) = (app.clone(), collection.to_string());
@@ -287,10 +296,13 @@ fn learn_meaning(app: &S, collection: &str) {
         return;
     }
     tokio::spawn(async move {
+        let _guard = ReadingGuard {
+            app: app.clone(),
+            id: id.clone(),
+        };
         if let Err(e) = vectors(&app, &id).await {
             tracing::warn!(event = "embedding_failed", detail = %e.msg, "search by words only");
         }
-        app.reading.end(&id);
     });
 }
 async fn vectors(app: &S, collection: &str) -> R<()> {
@@ -379,15 +391,28 @@ async fn read_folder(app: &S, user: &str, collection: &str, folder: &str) -> R<V
         } else {
             1_000_000
         };
-        let size = std::fs::metadata(&p).map_or(0, |m| m.len());
-        if size > most {
-            left_out.push(json!({ "name": rel, "why": "The file is too large." }));
-            continue;
-        }
-        let at = p.clone();
-        let Ok(Ok(data)) = tokio::task::spawn_blocking(move || std::fs::read(at)).await else {
-            left_out.push(json!({ "name": rel, "why": "The file cannot be read." }));
-            continue;
+        let root = f.root.clone();
+        let rel_for_read = rel.clone();
+        let read = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, &'static str> {
+            let safe =
+                tools::resolve(&root, &rel_for_read).map_err(|_| "The file cannot be read.")?;
+            let size = std::fs::metadata(&safe).map_or(0, |m| m.len());
+            if size > most {
+                return Err("The file is too large.");
+            }
+            std::fs::read(&safe).map_err(|_| "The file cannot be read.")
+        })
+        .await;
+        let data = match read {
+            Ok(Ok(data)) => data,
+            Ok(Err(why)) => {
+                left_out.push(json!({ "name": rel, "why": why }));
+                continue;
+            }
+            Err(_) => {
+                left_out.push(json!({ "name": rel, "why": "The file cannot be read." }));
+                continue;
+            }
         };
         // Pictures, programs and the like are no documents, so they are not worth a word.
         if data.is_empty()
@@ -437,16 +462,30 @@ fn read_folders(app: &S, user: &str, collection: &str, folders: Vec<String>) -> 
     }
     let (app, user, id) = (app.clone(), user.to_string(), collection.to_string());
     tokio::spawn(async move {
+        let mut deleted = false;
         let mut out = vec![];
-        for f in folders {
-            match read_folder(&app, &user, &id, &f).await {
-                Ok(l) => out.extend(l),
-                Err(e) => out.push(json!({ "name": "", "why": e.msg })),
+        {
+            let _guard = ReadingGuard {
+                app: app.clone(),
+                id: id.clone(),
+            };
+            for f in folders {
+                match read_folder(&app, &user, &id, &f).await {
+                    Ok(l) => out.extend(l),
+                    Err(e) if e.status == StatusCode::NOT_FOUND => {
+                        deleted = true;
+                        break;
+                    }
+                    Err(e) => out.push(json!({ "name": "", "why": e.msg })),
+                }
+            }
+            if !deleted {
+                app.reading.left_out.lock().unwrap().insert(id.clone(), out);
             }
         }
-        app.reading.left_out.lock().unwrap().insert(id.clone(), out);
-        app.reading.end(&id);
-        learn_meaning(&app, &id);
+        if !deleted {
+            learn_meaning(&app, &id);
+        }
     });
     Ok(())
 }

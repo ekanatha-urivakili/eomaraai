@@ -170,4 +170,5 @@ Branch `feat/knowledge-and-computer-control`. The design is in `docs/KNOWLEDGE_A
 - [ ] Pilot with real apps on macOS. It needs the permission for accessibility, which only the owner can give
 - [ ] Pilot with real apps on Windows
 - [ ] Search by meaning with a real embedding model, and both features with a real cloud model
-- [ ] A new `eomara.vsix` and GIFs with the new pages
+- [x] GIFs for Knowledge (`docs/assets/web-knowledge.gif`) and Pilot (`docs/assets/web-pilot.gif`) in `README.md`
+- [ ] A new `eomara.vsix`

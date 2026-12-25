@@ -224,13 +224,14 @@ $('effort').onclick=()=>{
   openMenu($('effort'),[{title:'Effort: higher is more thorough, and takes longer'},{label:'Automatic',hint:'As set in the app',on:!effort,run:()=>post('effort',{effort:''})},
     ...levels.map(([id,label,hint])=>({label,hint,on:id===active,run:()=>post('effort',{effort:id})}))]);
 };
-$('add').onclick=()=>{post('refreshKnowledge');openMenu($('add'),[
+const addMenuItems=()=>[
   {label:'Upload files or images',icon:'clip',run:()=>post('pickFiles')},
   {label:'Mention a file of this project',icon:'file',run:()=>post('mention')},
   ...(currentMode==='chat'?['-',{label:'Send the open file along',icon:'eye',on:withFile,toggle:true,run:()=>{withFile=!withFile;chips();}},
 ]:currentMode!=='plan'?['-',{label:'Plan, work, check',hint:'For a large task: agents plan it, do it and check it',icon:'list',on:workflow,toggle:true,run:()=>{workflow=!workflow;chips();}}]:[]),
   ...(collections.length?[{title:'Answer from your documents'},...collections.map((k)=>({label:k.name,hint:k.documents+(k.documents===1?' document':' documents'),icon:'book',on:k.id===knowledge,toggle:true,run:()=>post('knowledge',{knowledge:k.id===knowledge?'':k.id})}))]:[]),
-]);};
+];
+$('add').onclick=()=>{post('refreshKnowledge');openMenu($('add'),addMenuItems());};
 $('more').onclick=()=>openMenu($('more'),[
   {label:'Review my changes',icon:'list',run:()=>post('review')},
   {label:'Write an architecture document',icon:'file',run:()=>{setMode('chat');$('text').value='/design-doc ';ready();$('text').focus();}},
@@ -333,6 +334,12 @@ const setSendIcon=(isBusy)=>{
 };
 
 addEventListener('message',({data:m})=>{
+  if(m.type==='knowledge'){
+    collections=m.collections||[];knowledge=m.knowledge||'';
+    chips();
+    if(opener===$('add'))openMenu($('add'),addMenuItems());
+    return;
+  }
   if(m.type==='all'){
     busy=m.busy;voiceReady=!!m.voiceReady;
     $('list').replaceChildren();m.messages.forEach(add);

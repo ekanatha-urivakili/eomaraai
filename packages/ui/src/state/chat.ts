@@ -236,8 +236,15 @@ export async function answerFrom(id: string): Promise<void> {
   const { conv, knowledge } = chat.get();
   chat.set({ knowledge: id });
   if (!conv) return; // it goes along when the chat is made
-  try { patchConv(conv.id, { knowledge_id: id || undefined }); chat.set({ conv: (await api<{ conversation: Conversation }>(`/api/conversations/${conv.id}`, 'PATCH', { knowledge_id: id })).conversation }); }
-  catch (err) { chat.set({ knowledge }); patchConv(conv.id, { knowledge_id: knowledge || undefined }); toast(messageOf(err)); }
+  try {
+    patchConv(conv.id, { knowledge_id: id || undefined });
+    const next = (await api<{ conversation: Conversation }>(`/api/conversations/${conv.id}`, 'PATCH', { knowledge_id: id })).conversation;
+    if (chat.get().conv?.id === conv.id) chat.set({ conv: next });
+  } catch (err) {
+    if (chat.get().conv?.id === conv.id) chat.set({ knowledge });
+    patchConv(conv.id, { knowledge_id: knowledge || undefined });
+    toast(messageOf(err));
+  }
 }
 
 export async function send(): Promise<void> {

@@ -126,7 +126,11 @@ impl Desk for Practice {
         Ok(i as u32 + 1)
     }
     fn front(&self, pid: u32) -> Did<()> {
-        self.0.lock().unwrap().front = pid as usize - 1;
+        let i = (pid as usize)
+            .checked_sub(1)
+            .filter(|&i| i < APPS.len())
+            .ok_or("There is no app with this number.")?;
+        self.0.lock().unwrap().front = i;
         Ok(())
     }
     fn press(&self, at: usize) -> Did<()> {

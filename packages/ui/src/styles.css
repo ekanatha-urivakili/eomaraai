@@ -586,7 +586,8 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .passage { max-height: 46dvh; margin: 0; padding: 12px; overflow: auto; border-radius: 12px; background: var(--code); font: .88rem/1.55 var(--ff); white-space: pre-wrap; overflow-wrap: anywhere; }
 .knows { display: flex; align-items: center; gap: 8px; margin: 0; padding: 4px 8px 6px; color: var(--muted); } .knows span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .knows b { color: var(--text); }
 .knows button, .app-chip button { width: 28px; height: 28px; margin: -4px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: inherit; display: inline-grid; place-items: center; flex: none; }
-.knows-menu .pop-btn { width: 44px; justify-content: center; } .knows-menu.on .pop-btn .ic { color: var(--accent); } .knows-menu .pop { left: 0; right: auto; }
+.knows-menu .pop-btn { width: 44px; justify-content: center; } .knows-menu.on .pop-btn .ic { color: var(--accent); }
+@media (min-width: 861px) { .knows-menu .pop { left: 0; right: auto; } }
 .knowledge .group, .pilot .group { margin: 0; background: var(--hover); } .knowledge summary, .pilot summary { cursor: pointer; min-height: 32px; }
 .ticks { display: grid; gap: 10px; } .ticks li { display: flex; gap: 10px; } .ticks .ic { margin-top: 5px; color: var(--ok); }
 .talk { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; font-weight: 600; } .talk span[role="status"] { flex: 1; min-width: 150px; }

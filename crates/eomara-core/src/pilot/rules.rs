@@ -43,6 +43,13 @@ const CLOSED: &[&str] = &[
     "gvim",
     "neovide",
     "installer",
+    "wsl",
+    "putty",
+    "foot",
+    "urxvt",
+    "rxvt",
+    "tabby",
+    "mintty",
 ];
 /// These are closed wherever they stand in a name.
 const CLOSED_PART: &[&str] = &[
@@ -53,6 +60,10 @@ const CLOSED_PART: &[&str] = &[
     "wezterm",
     "konsole",
     "tilix",
+    "terminator",
+    "guake",
+    "yakuake",
+    "git bash",
     "terminal",
     "powershell",
     "command prompt",
@@ -110,10 +121,11 @@ static RISKY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i)\b(send|reply|forward|post|publish|share|tweet|comment|submit|upload|invite|call|dial|",
         r"delete|remove|erase|clear|empty|discard|overwrite|replace|reset|restore|revert|trash|bin|unsubscribe|",
+        r"destroy|wipe|format|purge|terminate|deactivate|revoke|",
         r"buy|pay|purchase|order|checkout|check\s+out|book|subscribe|donate|transfer|withdraw|deposit|bid|trade|sell|",
-        r"accept|agree|allow|approve|authori[sz]e|grant|confirm|consent|enable|disable|turn\s+(on|off)|trust|",
+        r"accept|agree|allow|approve|authori[sz]e|grant|confirm|consent|enable|disable|turn\s+(on|off)|trust|decline|reject|deny|",
         r"install|uninstall|update|upgrade|download|run|execute|open\s+with|",
-        r"sign|log|quit|exit|shut|restart|close|leave|block|report|merge|deploy|",
+        r"sign|signin|signout|log|login|logout|quit|exit|shut|shutdown|restart|reboot|close|leave|block|report|merge|deploy|push|commit|",
         r"yes|ok|okay|continue|proceed|next|done|finish|apply|don'?t\s+save)\b"
     ))
     .expect("pattern")
@@ -188,7 +200,7 @@ pub fn write(n: &Node, text: &str, replace: bool) -> Verdict {
             "The text looks like it holds a {k}. Pilot does not write such things."
         ));
     }
-    if replace && !n.value.is_empty() {
+    if replace && (!n.value.is_empty() || n.long()) {
         return ask("It replaces the text that is in the field now.");
     }
     if n.name.is_empty() && !n.focused {
@@ -384,6 +396,27 @@ mod tests {
         };
         assert!(is_risky(write(&full, "new", true)));
         assert_eq!(write(&full, "new", false), Verdict::Go);
+        let area = Node {
+            role: "text area".into(),
+            name: "Document".into(),
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(is_risky(write(&area, "new", true)));
+        assert!(closed("Git Bash", "").is_some());
+        assert!(closed("PuTTY", "").is_some());
+        assert!(is_risky(press(&Node {
+            role: "button".into(),
+            name: "Logout".into(),
+            enabled: true,
+            ..Default::default()
+        })));
+        assert!(is_risky(press(&Node {
+            role: "button".into(),
+            name: "Shutdown".into(),
+            enabled: true,
+            ..Default::default()
+        })));
     }
     #[test]
     fn only_known_keys_exist() {
