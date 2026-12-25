@@ -63,6 +63,7 @@ pub struct Teams {
     /// What a check does right now, by its task.
     stages: Mutex<HashMap<String, &'static str>>,
     rest: Mutex<HashMap<String, Rest>>,
+    pub(crate) pulses: super::live::Pulses,
 }
 impl Teams {
     pub fn of(&self, id: &str) -> Arc<Live> {

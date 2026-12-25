@@ -608,6 +608,13 @@ fn update_entry(v: &serde_json::Value) -> String {
         None => "Updates…".into(),
     }
 }
+/// The entry for teams says how many tasks and questions wait for the person.
+fn team_entry(v: &serde_json::Value) -> String {
+    match v["count"].as_u64() {
+        Some(n) if n > 0 => format!("Teams, {n} {} you", if n == 1 { "needs" } else { "need" }),
+        _ => "Teams".into(),
+    }
+}
 /// Ends the engine that this app started.
 fn end_engine(app: &AppHandle) {
     let Some(engine) = app.try_state::<Engine>() else {
@@ -668,6 +675,13 @@ fn main() {
             window(h, works, !quiet)?;
             let open = MenuItem::with_id(h, "open", "Open Eomara AI", true, None::<&str>)?;
             let pilot = MenuItem::with_id(h, "pilot", "Open Pilot", true, None::<&str>)?;
+            let team = MenuItem::with_id(
+                h,
+                "team",
+                team_entry(&serde_json::Value::Null),
+                true,
+                None::<&str>,
+            )?;
             let little =
                 MenuItem::with_id(h, "pilot-small", "Small Pilot window", true, None::<&str>)?;
             let stop = MenuItem::with_id(h, "pilot-stop", "Stop Pilot", true, None::<&str>)?;
@@ -687,6 +701,7 @@ fn main() {
                     h,
                     &[
                         &open,
+                        &team,
                         &line()?,
                         &pilot,
                         &little,
@@ -700,6 +715,7 @@ fn main() {
                 .on_menu_event(|app, e| match e.id().as_ref() {
                     "open" => show(app),
                     "pilot" => open_page(app, "/app/pilot"),
+                    "team" => open_page(app, "/app/agents/team"),
                     "updates" => open_page(app, "/app/settings/updates"),
                     "pilot-small" => small(app),
                     "pilot-stop" => end_pilot(app, false),
@@ -722,6 +738,10 @@ fn main() {
                     if n == 10 {
                         let v = ask_engine(&token, "GET", "/api/updates", "").unwrap_or_default();
                         let _ = newer.set_text(update_entry(&v));
+                    }
+                    if n % 5 == 0 {
+                        let v = ask_engine(&token, "GET", "/api/needs-you", "").unwrap_or_default();
+                        let _ = team.set_text(team_entry(&v));
                     }
                     let new = chosen(&h);
                     let same = h.state::<Now>().0.lock().unwrap().as_ref() == Some(&new);
@@ -790,6 +810,14 @@ mod tests {
         assert_eq!(update_entry(&v(true)), "Update to 9.0.0…");
         assert_eq!(update_entry(&v(false)), "Updates…");
         assert_eq!(update_entry(&serde_json::Value::Null), "Updates…");
+    }
+    #[test]
+    fn the_menu_says_how_many_tasks_wait() {
+        let v = |n: u64| serde_json::json!({ "count": n });
+        assert_eq!(team_entry(&v(1)), "Teams, 1 needs you");
+        assert_eq!(team_entry(&v(3)), "Teams, 3 need you");
+        assert_eq!(team_entry(&v(0)), "Teams");
+        assert_eq!(team_entry(&serde_json::Value::Null), "Teams");
     }
     #[test]
     fn the_frame_leaves_room_for_its_text() {

@@ -16,6 +16,9 @@ for project in phone desktop; do # folders for each browser
   echo 'The demo code is 4711.' > "$E2E_HOME/demo-$project/notes.txt"
   (cd "$E2E_HOME/review-$project"; echo start > notes.txt; git init -q; git add .; git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm first; echo 'teh end' >> notes.txt)
   (cd "$E2E_HOME/work-$project"; echo start > notes.txt; git init -q -b main; git config user.name t; git config user.email t@example.com; git config commit.gpgsign false; git add .; git commit -qm first)
+  mkdir -p "$E2E_HOME/team-$project" "$E2E_HOME/nogit-$project" "$E2E_HOME/change-$project"; echo 'a project' > "$E2E_HOME/nogit-$project/notes.txt"; echo 'TOKEN=not-to-be-seen' > "$E2E_HOME/nogit-$project/.env"
+  (cd "$E2E_HOME/change-$project"; echo start > notes.txt; git init -q; git add .; git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm first; echo 'teh end' >> notes.txt)
+  for kind in team asks; do (mkdir -p "$E2E_HOME/$kind-$project"; cd "$E2E_HOME/$kind-$project"; echo start > notes.txt; git init -q -b main; git config user.name t; git config user.email t@example.com; git config commit.gpgsign false; git add .; git commit -qm first); done
 done
 # Repositories that a stand-in for GitHub serves, with a licence that asks for something.
 printf '[user]\n\tname = t\n\temail = t@example.com\n[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = main\n' > "$E2E_HOME/.gitconfig"

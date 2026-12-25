@@ -77,6 +77,10 @@ createServer(async (req, res) => {
     line({ content: JSON.stringify({ tables: [{ name: 'Customer', columns: [id] }, { name: 'Order', columns: [id, 'customer_id uuid foreign'] }], relations: [{ from: 'Customer', to: 'Order', kind: 'one to many', label: 'places' }] }) });
     line({}, { done: true, done_reason: 'stop' }); return res.end();
   }
+  const say = (v) => { line({ content: JSON.stringify(v) }); line({}, { done: true, done_reason: 'stop', eval_count: 5 }); return res.end(); };
+  if (body.format?.properties?.tasks) return say({ goal_points: ['Both files are there'], tasks: ['one', 'two'].map((n, i) => ({ title: `write ${n}.txt: ${n}`, detail: `write ${n}.txt: ${n}`, role: 'engineer', needs: i ? [1] : [], paths: [`${n}.txt`], points: [`${n}.txt is there`], trouble: '' })) }); // the plan of a team
+  if (body.format?.properties?.cases) return say({ points: Array.from({ length: body.format.properties.points.minItems }, (_, i) => ({ number: i + 1, state: /not good/.test(raw) ? 'unclear' : 'met', place: 'one.txt:1', why: 'It is there.', repair: '' })), cases: [] }); // the second look
+  if (body.format?.properties?.findings?.items?.properties?.quote) return say({ findings: /one question only: wrong logic/.test(raw) ? [{ path: 'notes.txt', line: 2, quote: 'teh end', severity: 'medium', title: 'Wrong word', claim: 'It says teh.', remedy: 'Write the.' }] : [] }); // a pass of a review
   if (body.format) { line({ content: JSON.stringify({ findings: [{ line: 2, end_line: 2, severity: 'medium', category: 'correctness', title: 'Wrong word', explanation: 'It says teh.', original: 'teh end', replacement: 'the end' }] }) }); line({}, { done: true, done_reason: 'stop' }); return res.end(); } // a code review
   if (!body.stream) return json({ model: body.model, message: { role: 'assistant', content: 'Fake title' }, done: true });
   const part = JSON.stringify(body.messages).match(/write only (?:the part \\"([^"\\]+)|about the flow \\"([^"\\]+))/i);

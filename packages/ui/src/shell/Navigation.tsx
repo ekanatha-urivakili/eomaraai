@@ -4,6 +4,7 @@ import { ChatList } from '../features/ChatList';
 import { PilotRow } from '../features/PilotParts';
 import { app, openTab, routeOf, tabRoot, TABS, type Tab } from '../state/app';
 import { useStore } from '../state/store';
+import { needs } from '../state/team';
 import { Icon, type IconName } from './Icon';
 import { Logo } from './Logo';
 
@@ -14,6 +15,7 @@ const LOOK: Record<Tab, { label: string; icon: IconName }> = {
 
 function TabLink({ tab, current }: { tab: Tab; current: Tab }) {
   const unread = useStore(app, (s) => s.unread);
+  const waiting = useStore(needs, (s) => s.count);
   const go = (e: MouseEvent) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; // a new browser tab or window
     e.preventDefault();
@@ -23,6 +25,7 @@ function TabLink({ tab, current }: { tab: Tab; current: Tab }) {
     <a href={tabRoot(tab)} onClick={go} aria-current={tab === current ? 'page' : undefined}>
       <Icon name={LOOK[tab].icon} /><span>{LOOK[tab].label}</span>
       {tab === 'more' && unread > 0 && <b className="badge" aria-label={`${unread} unread`}>{unread > 99 ? '99+' : unread}</b>}
+      {tab === 'agents' && waiting > 0 && <b className="badge" aria-label={`${waiting} ${waiting === 1 ? 'needs' : 'need'} you`}>{waiting}</b>}
     </a>
   );
 }

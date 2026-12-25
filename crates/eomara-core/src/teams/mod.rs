@@ -3,6 +3,7 @@
 mod check;
 pub mod drive;
 pub mod join;
+pub(crate) mod live;
 pub mod plan;
 mod planner;
 pub mod ready;
@@ -544,8 +545,23 @@ pub async fn get(
     Part(id): Part<String>,
     Query(q): Query<HashMap<String, String>>,
 ) -> R<Response> {
-    let b = board(&app, &team_of(&app, &u.id, &id)?)?;
-    if q.get("since").is_some_and(|m| b["mark"] == m.as_str()) {
+    let t = team_of(&app, &u.id, &id)?;
+    let mut b = board(&app, &t)?;
+    let same = q.get("since").is_some_and(|m| b["mark"] == m.as_str());
+    // Whoever has the page open also sees what agents do this second. `live` is the number of the open task, or 0.
+    if let Some(open) = q.get("live") {
+        let mut l = serde_json::Map::new();
+        for c in cards(&app, &t.id)? {
+            let run = c.run_id.as_ref().filter(|_| c.at() == At::Working);
+            if let Some(p) = run.and_then(|r| app.teams.pulses.of(r, *open == c.n.to_string())) {
+                l.insert(c.n.to_string(), p);
+            }
+        }
+        if same {
+            return Ok(Json(json!({ "same": true, "mark": b["mark"], "live": l })).into_response());
+        }
+        b["live"] = json!(l);
+    } else if same {
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
     Ok(Json(b).into_response())
@@ -563,7 +579,11 @@ pub async fn needs_you(State(app): State<S>, u: User) -> J {
         }
     }
     l.sort_by_key(|x| s(&x["since"]));
-    Ok(Json(json!({ "count": l.len(), "items": l })))
+    // A team that cannot go on by itself, for example without a key.
+    let teams = app.db.rows("SELECT id AS team,name AS team_name,why AS says,why_code,updated_at AS since FROM teams WHERE user_id=?1 AND state='paused' AND why_code IS NOT NULL ORDER BY updated_at", [&u.id])?;
+    Ok(Json(
+        json!({ "count": l.len() + teams.len(), "items": l, "teams": teams }),
+    ))
 }
 /// The files of the result, or of one task with `?card=N`, and the text of the changes. `?path=` gives one file.
 pub async fn changes(

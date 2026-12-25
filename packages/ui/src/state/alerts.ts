@@ -5,6 +5,7 @@ import { isQuiet } from '../lib/wellbeing';
 import { app, navigate } from './app';
 import { afterReply, chat } from './chat';
 import { createStore } from './store';
+import { refreshNeeds, watchNeeds } from './team';
 
 // Alerts of this device: a banner of the system while the app is in the background, and a sound. They have titles only,
 // and never the text of an answer, because a banner can be read on a locked screen.
@@ -55,7 +56,9 @@ async function tell(title: string, body: string, path: string): Promise<void> {
   } catch { /* the system refused it */ }
 }
 
-const PLACES: Record<string, string> = { jobs: '/app/jobs', agent_run: '/app/agents', review: '/app/code' };
+const PLACES: Record<string, string> = { jobs: '/app/jobs', agent_run: '/app/agents', review: '/app/code', team: '/app/agents/team' };
+/** A note about a team opens that team. */
+export const placeOf = (n: Pick<Note, 'resource_type' | 'resource_id'>) => (n.resource_type === 'team' && n.resource_id ? `/app/agents/team/${n.resource_id}` : PLACES[n.resource_type ?? ''] ?? '/app/dot');
 let known: Set<string> | null = null;
 let user = '';
 async function look(): Promise<void> {
@@ -69,11 +72,13 @@ async function look(): Promise<void> {
   const fresh = known && user === who.id ? unread.filter((n) => !known!.has(n.id)) : []; // what was there before is not news
   known = new Set(unread.map((n) => n.id));
   user = who.id;
-  if (fresh[0]) await tell(fresh.length > 1 ? `${fresh.length} new notes` : fresh[0].title, fresh.length > 1 ? fresh.map((n) => n.title).join('\n') : '', PLACES[fresh[0].resource_type ?? ''] ?? '/app/dot');
+  if (fresh[0]) await tell(fresh.length > 1 ? `${fresh.length} new notes` : fresh[0].title, fresh.length > 1 ? fresh.map((n) => n.title).join('\n') : '', placeOf(fresh[0]));
 }
 
 export function startAlerts(): void {
   setInterval(() => void look(), 15_000);
+  watchNeeds();
+  void refreshNeeds();
   navigator.serviceWorker?.addEventListener('message', (e) => {
     const data = e.data as { type?: string; path?: unknown } | null;
     if (data?.type === 'navigate' && typeof data.path === 'string' && data.path.startsWith('/app/')) navigate(data.path);

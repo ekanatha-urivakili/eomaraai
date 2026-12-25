@@ -426,6 +426,25 @@ export const GUIDE_ITEMS: GuideItem[] = [
     note: 'It takes about three times as long, so keep it for large tasks.',
   },
   {
+    id: 'teams',
+    category: 'agents',
+    title: 'Teams: several agents on one goal, with a board',
+    summary: 'Give a team a goal. Agents split the work, check each other, and show you one result. Your folder stays as it is until you take it.',
+    where: 'Agents → Team, or eomara team in the Terminal',
+    steps: [
+      'Open Agents → Team, choose the folder and write what should be done. The folder needs git, and one button sets that up.',
+      'Choose a team: a pair, a bug, a review, a feature that a model splits into tasks, or your own tasks.',
+      'Look at the tasks, change or leave out what you like, and press Start. Each task works in a copy of its own.',
+      'What needs you is on the left of the board: a question, a conflict or a check that failed. Each has a button that solves it.',
+      'At the end you see what you asked for, point by point, and all changes. Take into my folder puts them there without a commit.',
+    ],
+    examples: [
+      { label: 'In the Terminal', kind: 'shell', text: './target/release/eomara team "Add a login page with tests and a section in the README"' },
+      { label: 'Review what changed', kind: 'shell', text: './target/release/eomara team review' },
+    ],
+    note: 'With one model on this computer, tasks run one after the other. A team is then not faster than one agent, but each change is checked.',
+  },
+  {
     id: 'github',
     category: 'agents',
     title: 'GitHub: repositories for a time you choose, pull requests and tests (github-engineer, test-writer)',

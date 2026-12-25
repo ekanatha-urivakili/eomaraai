@@ -938,7 +938,9 @@ fn report(r: &Value) -> String {
             o.push_str(&format!("   Repair: {}\n", t(&f["remedy"])));
         }
     }
-    if l.is_empty() {
+    // A point that is not met is a finding too, so the report does not say that there is nothing.
+    let open = list(&r["passes"]).any(|p| list(&p["points"]).any(|x| x["state"] != "met"));
+    if l.is_empty() && !open {
         o.push_str("No findings.\n");
     }
     o.push('\n');
@@ -1067,6 +1069,14 @@ async fn approve(api: &Api, team: Option<&str>) -> Res<()> {
     let l: Vec<&Value> = list(&v["items"])
         .filter(|x| team.is_none_or(|id| x["team"] == id))
         .collect();
+    for x in list(&v["teams"]).filter(|x| team.is_none_or(|id| x["team"] == id)) {
+        note(&format!(
+            "{} is paused. {} Go on with: eomara team start {}",
+            t(&x["team_name"]),
+            t(&x["says"]),
+            short(t(&x["team"]))
+        ));
+    }
     if l.is_empty() {
         note("Nothing waits for you.");
         return Ok(());

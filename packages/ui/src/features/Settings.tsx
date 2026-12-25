@@ -426,7 +426,7 @@ const KEYS = [
   ['New chat', mac ? '⇧ ⌘ O' : 'Ctrl Shift O'], ['Search chats', mac ? '⌘ K' : 'Ctrl K'], ['Attach a file', mac ? '⌘ U' : 'Ctrl U'], ['Settings', mac ? '⌘ ,' : 'Ctrl ,'],
   ['Send, also when Enter makes a new line', mac ? '⌘ Enter' : 'Ctrl Enter'], ['New line', 'Shift Enter'], ['Choose a command', '/'], ['Cancel dictation, close a window', 'Esc'],
 ];
-const SINGLE = [['New chat', 'N'], ['Message box', '/'], ['Model and effort', 'M'], ['Search chats', 'S'], ['This list', '?']];
+const SINGLE = [['New chat', 'N'], ['Message box', '/'], ['Model and effort', 'M'], ['Search chats', 'S'], ['Allow or refuse, in a task of a team', 'Y N'], ['This list', '?']];
 function Keys() {
   const single = useStore(app, (s) => s.prefs.single_keys);
   return <>

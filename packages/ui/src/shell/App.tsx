@@ -37,6 +37,8 @@ const Knowledge = later(() => import('../features/Knowledge').then((m) => m.Know
 const Pilot = later(() => import('../features/Pilot').then((m) => m.PilotPage));
 const Logs = later(() => import('../features/Logs').then((m) => m.Logs));
 const Plugins = later(() => import('../features/Plugins').then((m) => m.Plugins));
+const TeamStart = later(() => import('../features/team/Start').then((m) => m.Start));
+const TeamPage = later<{ id: string; card: number }>(() => import('../features/team/TeamPage').then((m) => m.TeamPage));
 const Security = later(() => import('../features/Security').then((m) => m.Security));
 const Settings = later(() => import('../features/Settings').then((m) => m.Settings));
 const Shared = later<{ token: string }>(() => import('../features/Shared').then((m) => m.Shared));
@@ -71,7 +73,7 @@ function Shell() {
   const Page = (route.page && PAGES[route.page]) || More;
   const inChat = route.tab === 'chats' && !!route.chat;
   const chats = route.tab === 'chats' && (inChat || (!route.project && !route.page));
-  useEffect(() => { document.getElementById('main')?.focus({ preventScroll: true }); }, [route.tab, route.page, route.project, inChat]);
+  useEffect(() => { document.getElementById('main')?.focus({ preventScroll: true }); }, [route.tab, route.page, route.project, route.team, inChat]);
   if (route.page === 'pilot' && route.section === 'small') return <main id="main" className="pilot-small" tabIndex={-1}><Page /></main>;
   return (
     <div className={'app' + (inChat ? ' in-chat' : '')}>
@@ -84,7 +86,7 @@ function Shell() {
         {chats && !inChat && <div className="only-narrow"><ChatList /></div>}
         {chats && <div className={'chat-slot' + (inChat ? '' : ' only-wide')}><ChatView id={route.chat === 'new' || route.chat === 'temporary' ? '' : route.chat ?? ''} project={route.project} temporary={route.chat === 'temporary'} /></div>}
         {route.tab === 'chats' && !chats && (route.page === 'archive' ? <Archive /> : <ProjectPage key={route.project} id={route.project!} />)}
-        {route.tab === 'agents' && <Agents />}
+        {route.tab === 'agents' && (route.team === undefined ? <Agents /> : route.team ? <TeamPage key={route.team} id={route.team} card={route.card ?? 0} /> : <TeamStart />)}
         {route.tab === 'space' && <Space />}
         {route.tab === 'more' && <Page />}
         {route.tab === 'create' && <Create />}

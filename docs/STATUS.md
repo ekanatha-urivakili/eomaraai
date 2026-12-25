@@ -192,6 +192,7 @@ bash scripts/engines.sh voice  # voice dictation only
 | A team of agents on a list of tasks, with `eomara team`: each task in a copy, put together by git, taken by you as one result | Automated, and with `qwen3.5:4b` |
 | Plans by a model, the tests of the project before and after each task, a second agent that reads each change, small corrections, notes to and between agents | Automated. Plan and checks also with `qwen3.5:9b` |
 | Reviews of a folder or a result: 12 passes, each finding proven by the words of a line, tasks from findings | Automated |
+| Teams in the web app, the PWA and the desktop window: a plan to look at, a board that says what each agent does this second, questions answered with a button or a key, the result point by point, reports | Automated, browser on a phone and a desktop. A result of `qwen3.5:9b` was looked at in it. The entry in the menu of the desktop app has only a unit test |
 | Tokens of agents under Usage. Copies of a project go with the account | Automated |
 | Symbols (Rust, TypeScript, JavaScript, Python, Go): outline, definitions and uses, warning after an edit that breaks the syntax, context for reviews | Automated |
 | Commands of agents: approval each time, macOS sandbox, no network by default | Automated |
