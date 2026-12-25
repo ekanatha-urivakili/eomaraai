@@ -21,9 +21,15 @@
 
 ---
 
-Eomara AI runs as one fast, self-contained Rust binary (`eomarad`) backed by SQLite, serving a modern React web app, an installable iOS/Desktop PWA, a terminal TUI (`eomara chat`), a desktop app for macOS and Windows (Tauri), a VS Code extension, and an MCP server.
+- **Local unless you choose otherwise.** Chats run on [Ollama](https://ollama.com). A saved cloud key is never used by itself: only a model that you pick as `provider/model` leaves your computer. Without a local model you get an error, not a silent switch to a cloud.
+- **One program to run.** The engine is a single Rust binary with SQLite inside. No Docker, no database server. [Installers for Mac and Windows](#-download) are ready.
+- **Limits in code, not in a prompt.** Agents work only in folders that you open to them, show their changes as diffs, and have an undo for changed files. On a Mac their commands run in a sandbox. See [SECURITY.md](SECURITY.md).
 
-By default, **everything stays on your machine** using [Ollama](https://ollama.com). Add an API key for **Claude**, **OpenAI**, or **Gemini** only when you want to explicitly route a conversation to a cloud model (`provider/model`) — a configured key never silently sends local chats to the cloud.
+<p align="center">
+  <img src="docs/assets/web-agents.gif" alt="A coding agent in Eomara AI works on a project folder" width="820" />
+</p>
+
+Eomara AI runs as one fast, self-contained Rust binary (`eomarad`) backed by SQLite, serving a modern React web app, an installable iOS/Desktop PWA, a terminal TUI (`eomara chat`), a desktop app for macOS and Windows (Tauri), a VS Code extension, and an MCP server.
 
 ## 📥 Download
 
@@ -65,7 +71,7 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 ## ✨ Highlights
 
 - **Local-First by Default** — Runs on Ollama + SQLite with zero external infrastructure. Single-lane GPU/memory scheduling (`Llm::take_lane`) keeps chat, agents, reviews, and media generation smooth on a 16 GB Mac.
-- **Autonomous Coding Agents** — Role-scoped agents with step limits, tree-sitter symbol awareness (Rust, TypeScript, JavaScript, Python, Go), exact diff approval before any write, macOS `sandbox-exec` command sandboxing, and one-click Undo checkpoints.
+- **Autonomous Coding Agents** — Role-scoped agents with step limits, tree-sitter symbol awareness (Rust, TypeScript, JavaScript, Python, Go), exact diffs that wait for your approval (or are applied at once in the modes **Accept edits**, **Auto** and **Turbo**), macOS `sandbox-exec` command sandboxing, and one-click Undo checkpoints.
 - **Five Ways to Work** — **Ask first**, **Accept edits**, **Plan first**, **Auto** (autonomous edits + safe sandboxed commands), and **Turbo** (fastest direct autonomous execution). Tasks run side by side, in a separate git worktree if you like, on a schedule, in VS Code, or from the CLI.
 - **Effort You Choose** — Low, Medium, High, Extra or Max for each chat, task and kind of work, from one menu beside the model. Each model gets the nearest level that it has, and every answer says which one it used.
 - **Plan, Work, Check** — For a large task, one agent plans, one works, and a third checks the changes before you get the result.
@@ -466,7 +472,7 @@ The whole design is also drawn in draw.io: the [high-level design](docs/architec
 - **Zero Silent Cloud Leakage**: Only models explicitly named `provider/model` leave the machine. If Ollama is unavailable, default model selection returns `503` instead of falling back to a configured cloud key.
 - **Prompt Injection Fencing**: All untrusted content (attached files, web pages, tool outputs, git diffs, repo instructions) enters prompts strictly through `guard::wrap_untrusted`.
 - **Live Permission Enforcement**: Agent folder access (`read`/`write`, `cloud_allowed`) is re-verified from SQLite before planning and again after any approval wait. Sensitive paths (`~/.ssh`, `~/Library/**`, `.env*`, credentials, keys) are blocked from folder grants and stripped from `git_diff`.
-- **Sandboxed Execution**: Agent commands require explicit approval and execute inside macOS `sandbox-exec` with no network access by default and clean process-group teardown.
+- **Sandboxed Execution**: On macOS, agent commands run inside `sandbox-exec`, with no network access by default and clean process-group teardown. They ask first, except in **Auto** and **Turbo**: there, sandboxed commands without network run without a question, until the run has read text from outside. On Windows there is no sandbox, so every command asks.
 - **Strict Tenant Isolation**: Every user-data SQL query filters by `user_id` and returns `404` (never `403`) for nonexistent or foreign records.
 - **No Private Data in Service Worker**: The PWA service worker caches only static app shell assets, never `/api/` responses.
 
