@@ -221,7 +221,7 @@ Branch `feat/pilot-steer-see-speed`, from `main`. The owner asked for all phases
 - [x] Phase 5: a frame of the desktop app around what is used next, “show me where”
 - [x] Phase 6: pictures of windows that say nothing about themselves, off at first, each step with a press
 - [x] Found with the real `gemma4:12b`: it pressed “New note” until it was stopped. A step that changed nothing is now refused once, and the practice app says that the note is open. With pictures it pressed on after it was done, until the request and the steps stood beside each new picture
-- [ ] Of phase 0: a real Esc key and a real mouse during a task
+- [x] Of phase 0: a real Esc key and a real mouse during a task, in Safari
 - [ ] `eomara pilot listen` with a real microphone
 - [ ] Waiting for the person and Esc on Windows and Linux
 

@@ -113,7 +113,7 @@ With **Keep listening** you can go on talking, and answer its questions with “
 ### While it works
 
 - **Say more, or type it** and press **Say it**: “no, make it about coffee”. The change counts before the next step. It never answers an open question: that takes “yes”, “no” or the button.
-- **Use your mouse or keyboard**, and Pilot waits until you have not touched them for a moment. Then it looks again and goes on. (On a Mac. Switch it off under **Wait while I use the computer**.)
+- **Use your mouse or keyboard**, and Pilot waits until you have not touched them for a moment. Then it looks again and goes on. Right after you say yes to a step, it does that step at once. (On a Mac. Switch it off under **Wait while I use the computer**.)
 - **Press Esc twice** to stop it, in any app. (On a Mac.)
 - **Watch it:** the desktop app draws a red frame around what it is about to use, with a few words beside it. Under **Pace**, **Slow** leaves you time to follow.
 

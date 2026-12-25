@@ -82,7 +82,8 @@ You allow the terminal or the desktop app under **Privacy & Security → Accessi
 - Failed with a small model, and is repaired: it said that a refused step had worked, so the engine names the refused steps first. It opened an invented address for “search this website”, so it has to look at the window first
 - Second round, in Safari: tabs work. A search on Wikipedia did not, because the text was written without the cursor in the field, and because the next page was not waited for. Both are repaired, and the search then opened the article by one request
 - `gemma4:12b` found and pressed the button in the picture of a real window once. Then it failed: the picture is a part of the screen, and the window of another app lay there. That app was in the picture, and the click was refused or missed. Repaired: the window comes to the front first, and a picture with another app in front is thrown away
-- Still to try: the picture of a real window with that repair, a real mouse during a task, and Esc twice
+- With a real mouse and a real keyboard, in Safari: Pilot waited while the mouse moved and did nothing on the page, and Esc twice ended the task. Right after a yes it does not wait, because the yes itself uses the mouse
+- Still to try: the picture of a real window with that repair
 - For whoever tries it: Pilot opens browsers by their name, so a second copy of a browser with an empty profile does not keep it away from the windows of the owner. Say no to every step that opens something, and use a browser without private tabs
 
 ### 1. Switches and settings everywhere (M): built
