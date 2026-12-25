@@ -1,7 +1,9 @@
 //! `eomara`: the command line. It talks to the running engine, so it sees the same folders, models and history as the web app.
 mod design;
 mod doctor;
+mod knowledge;
 mod mcp_serve;
+mod pilot;
 mod serve;
 mod tui;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -105,7 +107,16 @@ enum Cmd {
         /// Go on from an earlier task: the id that `ask` showed for it
         #[arg(long)]
         after: Option<String>,
+        /// A collection of your documents that the agent may search
+        #[arg(long)]
+        knowledge: Option<String>,
     },
+    /// Collections of your documents, and answers from them with sources
+    #[command(subcommand)]
+    Knowledge(knowledge::KnowledgeCmd),
+    /// Say what to do, and it operates the apps of this computer. It is off until you switch it on
+    #[command(subcommand)]
+    Pilot(pilot::PilotCmd),
     /// Download a model with Ollama, such as qwen3.5:9b
     Pull { model: String },
     /// Review the changes of a git folder
@@ -153,6 +164,9 @@ enum Cmd {
     McpServe {
         #[arg(long, default_value = ".")]
         folder: PathBuf,
+        /// Offer only the search in this collection of documents, and no folder. This suits a RAG agent, such as one made with LangGraph
+        #[arg(long, conflicts_with = "folder")]
+        knowledge: Option<String>,
     },
     /// Take back the last change of an agent, or a named one
     Undo {
@@ -568,6 +582,7 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
             workflow,
             copy,
             after,
+            knowledge,
         } => {
             let goal = if file.is_empty() {
                 goal
@@ -575,10 +590,14 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
                 format!("{goal}\n\nRead these files first: {}", file.join(", "))
             };
             let f = api.folder(&folder).await?;
+            let known = match knowledge {
+                Some(k) => knowledge::named(&api, &k).await?["id"].clone(),
+                None => Value::Null,
+            };
             ask(
                 &api,
                 with_effort(
-                    json!({ "agent": agent, "goal": goal, "folder": f["id"], "model": model, "mode": mode.name(), "isolated": copy, "parent": after, "workflow": workflow }),
+                    json!({ "agent": agent, "goal": goal, "folder": f["id"], "model": model, "mode": mode.name(), "isolated": copy, "parent": after, "workflow": workflow, "knowledge_id": known }),
                     effort,
                 ),
             )
@@ -594,7 +613,11 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
             effort,
             ..
         } => review(&api, folder, staged, base, model, effort, format, strict).await?,
-        Cmd::McpServe { folder } => mcp_serve::run(&api, &folder).await?,
+        Cmd::Knowledge(cmd) => knowledge::run(&api, cmd).await?,
+        Cmd::Pilot(cmd) => pilot::run(&api, cmd).await?,
+        Cmd::McpServe { folder, knowledge } => {
+            mcp_serve::run(&api, &folder, knowledge.as_deref()).await?
+        }
         Cmd::Folder(FolderCmd::List) => {
             for f in api.get("/api/workspace").await?["folders"]
                 .as_array()
@@ -1164,6 +1187,20 @@ fn new_stage(run: &Value, before: &mut String) -> Option<&'static str> {
         _ => None,
     }
 }
+/// Asks the person. Nobody at the terminal means no.
+fn ask_yes(question: &str) -> Res<bool> {
+    if !std::io::stdin().is_terminal() {
+        eprintln!("Refused, because nobody can answer here.");
+        return Ok(false);
+    }
+    eprint!("{question} [y/N] ");
+    let _ = std::io::stderr().flush();
+    let mut l = String::new();
+    std::io::stdin()
+        .read_line(&mut l)
+        .map_err(|e| e.to_string())?;
+    Ok(matches!(l.trim().to_lowercase().as_str(), "y" | "yes"))
+}
 async fn ask(api: &Api, body: Value) -> Res<()> {
     let r = api.post("/api/agent/runs", body).await?;
     eprintln!("· task {}", t(&r["id"]));
@@ -1211,18 +1248,7 @@ async fn ask(api: &Api, body: Value) -> Res<()> {
                             .map_or_else(|| format!("{:#}", p["args"]), str::to_string)
                     ))
                 );
-                let yes = if std::io::stdin().is_terminal() {
-                    eprint!("Allow this once? [y/N] ");
-                    let _ = std::io::stderr().flush();
-                    let mut l = String::new();
-                    std::io::stdin()
-                        .read_line(&mut l)
-                        .map_err(|e| e.to_string())?;
-                    matches!(l.trim().to_lowercase().as_str(), "y" | "yes")
-                } else {
-                    eprintln!("Refused, because nobody can answer here.");
-                    false
-                };
+                let yes = ask_yes("Allow this once?")?;
                 api.post(
                     &format!("{path}/approvals/{}", t(&p["step_id"])),
                     json!({ "action_digest": p["action_digest"], "approved": yes }),
@@ -1344,6 +1370,12 @@ async fn setup_cli(cfg: &Config, folder: Option<PathBuf>, write: bool) -> Res<()
         "  eomara design \"...\" --save design.md            # architecture document (.md or .pdf)"
     );
     println!("  eomara review                                   # AI code review on git diff");
+    println!(
+        "  eomara knowledge ask NAME \"...\"                # an answer from your documents, with sources"
+    );
+    println!(
+        "  eomara pilot on --practice                      # try out how it operates apps for you"
+    );
     println!("  eomara undo                                     # roll back the last agent edit");
     Ok(())
 }

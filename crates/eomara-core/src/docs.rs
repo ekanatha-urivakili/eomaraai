@@ -2,6 +2,10 @@
 use crate::err::{R, bad};
 use std::io::{Cursor, Read};
 
+/// A file as it is sent to `POST /api/files`.
+pub fn as_base64(b: &[u8]) -> String {
+    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, b)
+}
 pub const MAX_FILE: usize = 20 << 20;
 pub const MAX_TEXT: usize = 2_000_000;
 
