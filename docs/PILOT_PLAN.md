@@ -1,6 +1,6 @@
 # Pilot next to Skydive: what is missing, and a plan
 
-As of 25 December 2026. Skydive is described from [its documentation](https://learn.chatgpt.com/docs/features/skydive). It was not tried. **Phases 1 to 6 are built.** Phase 0, working inside real Mac apps, was tried in TextEdit, Firefox and Safari, and what failed is repaired. Some of it still has to be tried again. The table below shows Pilot before phase 1, and is kept as the reason for the plan. What was tried and how is in [STATUS.md](STATUS.md).
+As of 25 December 2026. Skydive is described from [its documentation](https://learn.chatgpt.com/docs/features/skydive). It was not tried. **All phases are done.** Phase 0, working inside real Mac apps, was tried in TextEdit, Firefox and Safari, and what failed is repaired. The table below shows Pilot before phase 1, and is kept as the reason for the plan. What was tried and how is in [STATUS.md](STATUS.md).
 
 ## Comparison
 
