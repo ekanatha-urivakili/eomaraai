@@ -80,7 +80,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     id: 'optional-models',
     category: 'models',
     title: 'Gemma and MedGemma as optional models, and what to do when the Mac gets slow',
-    summary: 'gemma4:12b, gemma4:26b, medgemma2:e4b and medgemma2:26b appear by themselves once Ollama has them. Each can be switched off without deleting it.',
+    summary: 'gemma4:12b and medgemma2:e4b appear by themselves once Ollama has them. Each can be switched off without deleting it.',
     where: 'More, Models and keys',
     steps: [
       'Pull a model with Ollama, or download it in the app. A model that is larger than your memory starts switched off.',
@@ -92,7 +92,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
       { label: 'Switch a model off', kind: 'shell', text: 'eomara models off gemma4:12b' },
       { label: 'Free the memory now', kind: 'shell', text: 'eomara models free' },
     ],
-    note: 'With 16 GB, qwen3.5:4b is the comfortable choice and gemma4:12b works when other large apps are closed. The 26b models need more memory than that. MedGemma does not replace a doctor.',
+    note: 'With 16 GB, qwen3.5:4b is the comfortable choice and gemma4:12b works when other large apps are closed. MedGemma does not replace a doctor.',
   },
   {
     id: 'cloud-keys',

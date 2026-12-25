@@ -30,7 +30,7 @@ struct Known {
     good_for: &'static [&'static str],
     about: &'static str,
 }
-const KNOWN: [Known; 11] = [
+const KNOWN: [Known; 9] = [
     Known {
         name: "qwen3.5:4b",
         gb: 3.3,
@@ -53,25 +53,11 @@ const KNOWN: [Known; 11] = [
         about: "Writes well and reads pictures, from Google. With 16 GB of memory, close other large apps.",
     },
     Known {
-        name: "gemma4:26b",
-        gb: 18.7,
-        needs: 32,
-        good_for: &["design", "thinking", "review"],
-        about: "The larger Gemma, for long designs and hard questions.",
-    },
-    Known {
         name: "medgemma2:e4b",
         gb: 6.6,
         needs: 16,
         good_for: &["medical questions"],
         about: "Trained on medical texts and pictures. It does not replace a doctor.",
-    },
-    Known {
-        name: "medgemma2:26b",
-        gb: 18.7,
-        needs: 32,
-        good_for: &["medical questions"],
-        about: "The larger medical Gemma. It does not replace a doctor.",
     },
     Known {
         name: "gpt-oss:20b",
