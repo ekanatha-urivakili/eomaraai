@@ -1,28 +1,52 @@
-//! Text for the slides of Carousel Studio: from a brief with the chat model, or from public lists of current topics.
-//! The page draws the slides itself. Only plain words come from here.
+//! Carousel Studio: AI slide drafting, public trend sources, saved carousel projects, and per-user brand kits.
+//! The UI renders and paginates slides on canvas. Only structured text and metadata are stored here.
 use crate::{
     app::S,
     auth::User,
-    err::{ApiError, R, bad},
-    guard::clip,
+    data::named,
+    db::{new_id, now},
+    err::{ApiError, R, bad, gone},
+    guard::{clip, wrap_untrusted},
     http::Body,
     llm::{Msg, Req, is_cloud},
 };
-use axum::{Json, extract::State};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{sync::LazyLock, time::Duration};
 
-const ASK: &str = "Write the actual readable text for exactly {n} slides of an Instagram carousel, one idea per slide, in order. Return a title (up to 100 characters) and 1 to 3 short lines (up to 220 characters each) per slide. The first slide has a concise hook, the last one a useful takeaway. Follow the requested subject, language and audience. Use supplied notes as evidence, keep quoted wording exactly, and never invent facts. Plain text only, no layout instructions, no repeated entries.";
+const ASK: &str = "Write the actual readable text for exactly {n} slides of a social media carousel, one idea per slide, in order. Return a title (up to 100 characters) and 1 to 4 short lines (up to 220 characters each) per slide. The first slide has a concise hook, the last one a useful takeaway or call to action. Follow the requested subject, tone, language and audience. Use supplied notes as evidence, keep quoted wording exactly, and never invent facts. Plain text only, no layout instructions, no repeated entries.";
+
+const FORMATS: [&str; 4] = ["portrait", "square", "story", "landscape"];
+const DENSITIES: [&str; 3] = ["airy", "balanced", "compact"];
+const TONES: [&str; 5] = [
+    "executive",
+    "educational",
+    "storytelling",
+    "technical",
+    "punchy",
+];
+const MAX_BRIEF_BYTES: usize = 32 * 1024;
+const MAX_SLIDES_BYTES: usize = 256 * 1024;
+const MAX_CAPTION_BYTES: usize = 8 * 1024;
+const MAX_CONFIG_BYTES: usize = 16 * 1024;
 
 fn env(k: &str) -> Option<String> {
     std::env::var(k).ok().filter(|v| !v.trim().is_empty())
 }
+
 pub async fn draft(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     let n = b.0["count"].as_u64().unwrap_or(0) as usize;
-    if !(2..=6).contains(&n) {
-        return Err(bad("Choose 2 to 6 slides."));
+    if !(2..=15).contains(&n) {
+        return Err(bad("Choose 2 to 15 slides."));
     }
+    let tone = b.str("tone").trim().to_lowercase();
+    let tone = TONES.iter().find(|&&t| t == tone).copied();
     let (slides, label) = match b.str("source").as_str() {
         "news" => {
             let region = env("CAROUSEL_NEWS_REGION")
@@ -42,13 +66,13 @@ pub async fn draft(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
             )
         }
         "x" => (x(n).await?, "X trends".into()),
-        "brief" => {
+        "brief" | "repurpose" => {
             let brief = b.str("brief").trim().to_string();
-            if brief.is_empty() || brief.len() > 4096 {
-                return Err(bad("Enter a brief or source notes of up to 4 KB."));
+            if brief.is_empty() || brief.len() > MAX_BRIEF_BYTES {
+                return Err(bad("Enter a brief or source notes of up to 32 KB."));
             }
             (
-                write(&app, &b.str("model"), &brief, n).await?,
+                write(&app, &b.str("model"), &brief, n, tone).await?,
                 String::new(),
             )
         }
@@ -63,7 +87,7 @@ pub async fn draft(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     Ok(Json(json!({ "slides": slides, "label": label })))
 }
 
-async fn write(app: &S, model: &str, brief: &str, n: usize) -> R<Vec<Value>> {
+async fn write(app: &S, model: &str, brief: &str, n: usize, tone: Option<&str>) -> R<Vec<Value>> {
     let model = app
         .llm
         .pick(Some(model).filter(|m| !m.is_empty()))
@@ -72,8 +96,12 @@ async fn write(app: &S, model: &str, brief: &str, n: usize) -> R<Vec<Value>> {
     let text = json!({ "type": "string" });
     let schema = json!({ "type": "object", "additionalProperties": false, "required": ["pages"], "properties": { "pages": { "type": "array", "items":
         { "type": "object", "additionalProperties": false, "required": ["title", "lines"], "properties": { "title": text, "lines": { "type": "array", "items": text } } } } } });
+    let tone_hint = tone
+        .map(|t| format!("\nRequested tone: {t}."))
+        .unwrap_or_default();
+    let wrapped = wrap_untrusted("carousel_brief", brief);
     let mut messages = vec![Msg::user(format!(
-        "{}\n\nThe brief:\n{brief}",
+        "{}{tone_hint}\n\nThe brief:\n{wrapped}",
         ASK.replace("{n}", &n.to_string())
     ))];
     let _lane = if is_cloud(&model) {
@@ -86,7 +114,7 @@ async fn write(app: &S, model: &str, brief: &str, n: usize) -> R<Vec<Value>> {
             model: model.clone(),
             messages: messages.clone(),
             schema: Some(schema.clone()),
-            max_tokens: Some(if is_cloud(&model) { 8000 } else { 2400 }),
+            max_tokens: Some(if is_cloud(&model) { 8000 } else { 3200 }),
             ..Default::default()
         };
         let a = tokio::time::timeout(Duration::from_secs(300), app.llm.run(&req, &mut |_| {}))
@@ -96,13 +124,14 @@ async fn write(app: &S, model: &str, brief: &str, n: usize) -> R<Vec<Value>> {
             return Ok(p);
         }
         messages.push(Msg::assistant(clip(&a.text, 1000)));
-        messages.push(Msg::user(format!("That was not complete JSON with exactly {n} pages, each with a title and 1 to 3 lines. Send all of it again.")));
+        messages.push(Msg::user(format!("That was not complete JSON with exactly {n} pages, each with a title and 1 to 4 lines. Send all of it again.")));
     }
     Err(ApiError::new(
         502,
-        "The chat model could not finish this draft. Try a shorter brief, or start with blank slides.",
+        "The chat model could not finish this draft. Try a shorter brief, or use Direct Auto-Fit.",
     ))
 }
+
 fn pages(t: &str, n: usize) -> Option<Vec<Value>> {
     let v = crate::review::json_in(t)?;
     let line = |v: &Value, most: usize| {
@@ -118,13 +147,355 @@ fn pages(t: &str, n: usize) -> Option<Vec<Value>> {
                 .as_array()?
                 .iter()
                 .filter_map(|l| line(l, 220))
-                .take(6)
+                .take(8)
                 .collect();
             (!lines.is_empty())
                 .then_some(json!({ "title": line(&p["title"], 100)?, "lines": lines }))
         })
         .collect();
     (list.len() == n).then_some(list)
+}
+
+// ---- saved carousel projects ----
+
+const CAROUSEL_ROW: &str = "SELECT id,brand_kit_id AS \"brand_kit_id!o\",title,format,theme_id,raw_text,density,slides AS \"slides!j\",caption,created_at,updated_at FROM studio_carousels";
+
+fn check_format(v: &str) -> R<&'static str> {
+    FORMATS
+        .iter()
+        .find(|&&f| f == v)
+        .copied()
+        .ok_or_else(|| bad("Format must be portrait, square, story or landscape."))
+}
+
+fn check_density(v: &str) -> R<&'static str> {
+    DENSITIES
+        .iter()
+        .find(|&&d| d == v)
+        .copied()
+        .ok_or_else(|| bad("Density must be airy, balanced or compact."))
+}
+
+fn check_theme_id(v: &str) -> R<String> {
+    let t = v.trim();
+    if t.is_empty()
+        || t.len() > 40
+        || !t
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(bad("Invalid theme id."));
+    }
+    Ok(t.to_string())
+}
+
+fn check_slides(v: &Value) -> R<String> {
+    let Some(arr) = v.as_array() else {
+        return Err(bad("Slides must be a list."));
+    };
+    if arr.len() > 20 {
+        return Err(bad("A carousel can have at most 20 slides."));
+    }
+    let text = serde_json::to_string(arr).map_err(|_| bad("Slides could not be serialized."))?;
+    if text.len() > MAX_SLIDES_BYTES {
+        return Err(bad("Slides payload is too large."));
+    }
+    Ok(text)
+}
+
+fn own_kit(app: &S, user: &str, id: &str) -> R<()> {
+    if app.db.int(
+        "SELECT COUNT(*) FROM studio_brand_kits WHERE id=?1 AND user_id=?2",
+        (id, user),
+    )? == 1
+    {
+        Ok(())
+    } else {
+        Err(gone("brand kit"))
+    }
+}
+
+fn one_carousel(app: &S, user: &str, id: &str) -> R<Value> {
+    app.db
+        .row(
+            &format!("{CAROUSEL_ROW} WHERE id=?1 AND user_id=?2"),
+            (id, user),
+        )?
+        .ok_or_else(|| gone("carousel"))
+}
+
+pub async fn list(State(app): State<S>, u: User) -> R<Json<Value>> {
+    let rows = app.db.rows(
+        &format!("{CAROUSEL_ROW} WHERE user_id=?1 ORDER BY updated_at DESC LIMIT 100"),
+        [&u.id],
+    )?;
+    Ok(Json(json!({ "carousels": rows })))
+}
+
+pub async fn get(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
+    Ok(Json(json!({ "carousel": one_carousel(&app, &u.id, &id)? })))
+}
+
+pub async fn create(State(app): State<S>, u: User, b: Body) -> R<Response> {
+    let title = if b.str("title").trim().is_empty() {
+        "Untitled carousel".into()
+    } else {
+        named(&b.str("title"), 140, "The title")?
+    };
+    let format = if b.has("format") {
+        check_format(&b.str("format"))?
+    } else {
+        "portrait"
+    };
+    let theme_id = if b.has("theme_id") {
+        check_theme_id(&b.str("theme_id"))?
+    } else {
+        "editorial".into()
+    };
+    let density = if b.has("density") {
+        check_density(&b.str("density"))?
+    } else {
+        "balanced"
+    };
+    let raw_text = b.str("raw_text");
+    if raw_text.len() > MAX_BRIEF_BYTES {
+        return Err(bad("Content can be at most 32 KB."));
+    }
+    let caption = b.str("caption");
+    if caption.len() > MAX_CAPTION_BYTES {
+        return Err(bad("Caption can be at most 8 KB."));
+    }
+    let slides = if b.has("slides") {
+        check_slides(&b.0["slides"])?
+    } else {
+        "[]".into()
+    };
+    let kit = b.0["brand_kit_id"].as_str().filter(|k| !k.is_empty());
+    if let Some(k) = kit {
+        own_kit(&app, &u.id, k)?;
+    }
+    let id = new_id();
+    let ts = now();
+    app.db.exec(
+        "INSERT INTO studio_carousels(id,user_id,brand_kit_id,title,format,theme_id,raw_text,density,slides,caption,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
+        (&id, &u.id, kit, &title, format, &theme_id, &raw_text, density, &slides, &caption, &ts),
+    )?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "carousel": one_carousel(&app, &u.id, &id)? })),
+    )
+        .into_response())
+}
+
+pub async fn patch(
+    State(app): State<S>,
+    u: User,
+    Path(id): Path<String>,
+    b: Body,
+) -> R<Json<Value>> {
+    one_carousel(&app, &u.id, &id)?;
+    let title = if b.has("title") {
+        Some(named(&b.str("title"), 140, "The title")?)
+    } else {
+        None
+    };
+    let format = if b.has("format") {
+        Some(check_format(&b.str("format"))?)
+    } else {
+        None
+    };
+    let theme_id = if b.has("theme_id") {
+        Some(check_theme_id(&b.str("theme_id"))?)
+    } else {
+        None
+    };
+    let density = if b.has("density") {
+        Some(check_density(&b.str("density"))?)
+    } else {
+        None
+    };
+    let raw_text = if b.has("raw_text") {
+        let t = b.str("raw_text");
+        if t.len() > MAX_BRIEF_BYTES {
+            return Err(bad("Content can be at most 32 KB."));
+        }
+        Some(t)
+    } else {
+        None
+    };
+    let caption = if b.has("caption") {
+        let c = b.str("caption");
+        if c.len() > MAX_CAPTION_BYTES {
+            return Err(bad("Caption can be at most 8 KB."));
+        }
+        Some(c)
+    } else {
+        None
+    };
+    let slides = if b.has("slides") {
+        Some(check_slides(&b.0["slides"])?)
+    } else {
+        None
+    };
+    let update_kit = b.has("brand_kit_id");
+    let kit = b.0["brand_kit_id"].as_str().filter(|k| !k.is_empty());
+    if let Some(k) = kit {
+        own_kit(&app, &u.id, k)?;
+    }
+    let ts = now();
+    app.db.exec(
+        "UPDATE studio_carousels SET title=COALESCE(?3,title), format=COALESCE(?4,format), theme_id=COALESCE(?5,theme_id), raw_text=COALESCE(?6,raw_text), density=COALESCE(?7,density), slides=COALESCE(?8,slides), caption=COALESCE(?9,caption), updated_at=?10 WHERE id=?1 AND user_id=?2",
+        (&id, &u.id, title, format, theme_id, raw_text, density, slides, caption, &ts),
+    )?;
+    if update_kit {
+        app.db.exec(
+            "UPDATE studio_carousels SET brand_kit_id=?3, updated_at=?4 WHERE id=?1 AND user_id=?2",
+            (&id, &u.id, kit, &ts),
+        )?;
+    }
+    Ok(Json(json!({ "carousel": one_carousel(&app, &u.id, &id)? })))
+}
+
+pub async fn remove(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
+    let n = app.db.exec(
+        "DELETE FROM studio_carousels WHERE id=?1 AND user_id=?2",
+        (&id, &u.id),
+    )?;
+    if n == 0 {
+        return Err(gone("carousel"));
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---- brand kits ----
+
+const KIT_ROW: &str = "SELECT id,name,is_default AS \"is_default!b\",config AS \"config!j\",created_at,updated_at FROM studio_brand_kits";
+
+fn check_config(v: &Value) -> R<String> {
+    if !v.is_object() {
+        return Err(bad("Brand kit config must be an object."));
+    }
+    let text = serde_json::to_string(v).map_err(|_| bad("Invalid brand kit config."))?;
+    if text.len() > MAX_CONFIG_BYTES {
+        return Err(bad("Brand kit config is too large."));
+    }
+    Ok(text)
+}
+
+fn one_kit(app: &S, user: &str, id: &str) -> R<Value> {
+    app.db
+        .row(&format!("{KIT_ROW} WHERE id=?1 AND user_id=?2"), (id, user))?
+        .ok_or_else(|| gone("brand kit"))
+}
+
+pub async fn kits_list(State(app): State<S>, u: User) -> R<Json<Value>> {
+    let rows = app.db.rows(
+        &format!("{KIT_ROW} WHERE user_id=?1 ORDER BY is_default DESC, updated_at DESC LIMIT 50"),
+        [&u.id],
+    )?;
+    Ok(Json(json!({ "brand_kits": rows })))
+}
+
+pub async fn kit_create(State(app): State<S>, u: User, b: Body) -> R<Response> {
+    let name = named(&b.str("name"), 80, "The brand kit name")?;
+    let config = if b.has("config") {
+        check_config(&b.0["config"])?
+    } else {
+        "{}".into()
+    };
+    let is_default = b.0["is_default"].as_bool().unwrap_or(false);
+    let id = new_id();
+    let ts = now();
+    let made = app.db.tx(|t| {
+        if t.query_row(
+            "SELECT COUNT(*) FROM studio_brand_kits WHERE user_id=?1 AND name=?2",
+            (&u.id, &name),
+            |r| r.get::<_, i64>(0),
+        )? > 0
+        {
+            return Ok(false);
+        }
+        if is_default {
+            t.execute(
+                "UPDATE studio_brand_kits SET is_default=0 WHERE user_id=?1",
+                [&u.id],
+            )?;
+        }
+        t.execute(
+            "INSERT INTO studio_brand_kits(id,user_id,name,is_default,config,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?6)",
+            (&id, &u.id, &name, is_default, &config, &ts),
+        )?;
+        Ok(true)
+    })?;
+    if !made {
+        return Err(ApiError::new(
+            409,
+            "There is already a brand kit with this name.",
+        ));
+    }
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "brand_kit": one_kit(&app, &u.id, &id)? })),
+    )
+        .into_response())
+}
+
+pub async fn kit_patch(
+    State(app): State<S>,
+    u: User,
+    Path(id): Path<String>,
+    b: Body,
+) -> R<Json<Value>> {
+    one_kit(&app, &u.id, &id)?;
+    let name = if b.has("name") {
+        Some(named(&b.str("name"), 80, "The brand kit name")?)
+    } else {
+        None
+    };
+    let config = if b.has("config") {
+        Some(check_config(&b.0["config"])?)
+    } else {
+        None
+    };
+    let is_default = b.0["is_default"].as_bool();
+    let ts = now();
+    app.db.tx(|t| {
+        if let Some(ref n) = name
+            && t.query_row(
+                "SELECT COUNT(*) FROM studio_brand_kits WHERE user_id=?1 AND name=?2 AND id<>?3",
+                (&u.id, n, &id),
+                |r| r.get::<_, i64>(0),
+            )? > 0
+        {
+            return Err(ApiError::new(
+                409,
+                "There is already a brand kit with this name.",
+            ));
+        }
+        if is_default == Some(true) {
+            t.execute(
+                "UPDATE studio_brand_kits SET is_default=0 WHERE user_id=?1",
+                [&u.id],
+            )?;
+        }
+        t.execute(
+            "UPDATE studio_brand_kits SET name=COALESCE(?3,name), is_default=COALESCE(?4,is_default), config=COALESCE(?5,config), updated_at=?6 WHERE id=?1 AND user_id=?2",
+            (&id, &u.id, &name, is_default, &config, &ts),
+        )?;
+        Ok(())
+    })?;
+    Ok(Json(json!({ "brand_kit": one_kit(&app, &u.id, &id)? })))
+}
+
+pub async fn kit_remove(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
+    let n = app.db.exec(
+        "DELETE FROM studio_brand_kits WHERE id=?1 AND user_id=?2",
+        (&id, &u.id),
+    )?;
+    if n == 0 {
+        return Err(gone("brand kit"));
+    }
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// The text of the first element with this name.
@@ -145,6 +516,7 @@ fn tag(xml: &str, name: &str) -> Option<String> {
         .replace("&amp;", "&");
     Some(clip(t.trim(), 300)).filter(|t| !t.is_empty())
 }
+
 fn news(feed: &str, n: usize) -> Vec<Value> {
     static ITEM: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?s)<item>(.*?)</item>").expect("pattern"));
@@ -180,6 +552,7 @@ fn news(feed: &str, n: usize) -> Vec<Value> {
     }
     out
 }
+
 async fn x(n: usize) -> R<Vec<Value>> {
     let place = env("CAROUSEL_X_WOEID").and_then(|p| p.trim().parse::<u32>().ok());
     let (Some(key), Some(place)) = (env("CAROUSEL_X_BEARER_TOKEN"), place) else {
@@ -251,5 +624,17 @@ mod tests {
         assert_eq!(p[0]["lines"], json!(["one two"]));
         assert!(pages(two, 3).is_none());
         assert!(pages(r#"{"pages":[{"title":"","lines":["x"]}]}"#, 1).is_none());
+    }
+    #[test]
+    fn studio_validation_checks() {
+        assert_eq!(check_format("portrait").unwrap(), "portrait");
+        assert!(check_format("wide").is_err());
+        assert_eq!(check_density("airy").unwrap(), "airy");
+        assert!(check_density("dense").is_err());
+        assert_eq!(check_theme_id("dark-tech").unwrap(), "dark-tech");
+        assert!(check_theme_id("../evil").is_err());
+        assert!(check_slides(&json!("not-array")).is_err());
+        assert!(check_slides(&json!(vec![json!({}); 21])).is_err());
+        assert!(check_config(&json!([1, 2])).is_err());
     }
 }

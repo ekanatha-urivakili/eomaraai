@@ -244,6 +244,24 @@ pub fn router(app: S) -> Router {
         .route("/buffer/channels", get(buffer::channels))
         .route("/buffer/posts", post(buffer::post))
         .route("/carousel", post(carousel::draft))
+        .route(
+            "/studio/carousels",
+            get(carousel::list).post(carousel::create),
+        )
+        .route(
+            "/studio/carousels/{id}",
+            get(carousel::get)
+                .patch(carousel::patch)
+                .delete(carousel::remove),
+        )
+        .route(
+            "/studio/brand-kits",
+            get(carousel::kits_list).post(carousel::kit_create),
+        )
+        .route(
+            "/studio/brand-kits/{id}",
+            patch(carousel::kit_patch).delete(carousel::kit_remove),
+        )
         .route("/import/first-app", post(crate::import_first::chats))
         .route(
             "/import/chats",

@@ -40,25 +40,48 @@ test('a passkey signs in, alone and after the password', async ({ page, context 
   await expect(page.getByText('not enough')).toBeVisible(); // the second step is off again
 });
 
-test('Carousel Studio drafts, edits and exports slides', async ({ page }) => {
+test('Carousel Studio auto-fits pasted text, switches themes, drafts with AI, saves and exports', async ({ page }) => {
   await signUp(page);
   await page.goto('/app/create');
-  await page.getByRole('link', { name: 'Carousel Studio' }).click();
-  await page.getByLabel('Brief', { exact: true }).fill('Three facts about tea');
-  await page.getByRole('combobox', { name: 'Slides' }).selectOption('3');
-  await page.getByRole('button', { name: 'Generate draft' }).click();
-  await expect(page.getByText('3 slides ready to edit.')).toBeVisible();
-  await expect(page.getByLabel('Title')).toHaveValue('Slide idea 1');
-  await page.getByRole('button', { name: 'Slide 2' }).click();
-  await page.getByLabel('Title').fill('Changed');
-  await page.getByRole('combobox', { name: 'Theme' }).selectOption('midnight');
-  await page.getByRole('button', { name: 'Prepare PNG downloads' }).click();
+  await expect(page.getByRole('heading', { name: 'Create Studio' })).toBeVisible();
+
+  // Paste long structured text into the big textbox -> instant auto-fit into multiple slides
+  const bigBox = page.getByLabel('Carousel content');
+  await bigBox.fill('# Tea Rituals\n\nBrewing better tea at home.\n\n## 01. Water Temp\nGreen tea shines at 80 degrees Celsius.\n\n## 02. Timing\nSteep for two to three minutes.');
+  await expect(page.getByText(/Auto-fitted into 3 slides/)).toBeVisible();
+
+  // Switch theme to Dark Mode Tech and format to Square
+  await page.getByRole('radio', { name: /Dark Mode Tech/ }).click();
+  await page.getByRole('button', { name: /1:1 Square/ }).click();
+
+  // Save draft to SQLite under current account
+  await page.getByRole('button', { name: 'Save Draft' }).click();
+  await expect(page.getByText('Saved Drafts (1)')).toBeVisible();
+
+  // Switch back to Portrait and test AI restructure
+  await page.getByRole('button', { name: /4:5 Portrait/ }).click();
+  await page.getByRole('button', { name: /AI Restructure/ }).click();
+  await page.getByLabel('AI slide count').selectOption('3');
+  await page.getByRole('button', { name: 'Restructure with AI' }).click();
+  await expect(page.getByText('3 AI slides ready to edit.')).toBeVisible();
+
+  // Edit slide 2 and export PNG + ZIP + PDF
+  await page.getByRole('tab', { name: 'Slide 2' }).click();
+  await page.getByLabel('Slide title').fill('Changed');
   const saved = page.waitForEvent('download');
-  await page.getByRole('link', { name: 'Download slide 2' }).click();
+  await page.getByRole('button', { name: 'Slide 2 PNG' }).click();
   const png = await readFile(await (await saved).path());
   expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1080, 1350]);
-  await page.getByRole('link', { name: 'Back to the app' }).click();
-  await expect(page.getByRole('heading', { name: 'Create' })).toBeVisible();
+
+  const zipDl = page.waitForEvent('download');
+  await page.getByRole('button', { name: /Download All \(\.zip\)/ }).click();
+  const zip = await readFile(await (await zipDl).path());
+  expect(zip.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+
+  const pdfDl = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'LinkedIn PDF' }).click();
+  const pdf = await readFile(await (await pdfDl).path());
+  expect(pdf.subarray(0, 8).toString('utf8')).toBe('%PDF-1.4');
 });
 
 test('chats go out as a file and come in again', async ({ page }) => {

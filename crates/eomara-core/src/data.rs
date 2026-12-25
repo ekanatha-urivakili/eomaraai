@@ -662,6 +662,14 @@ pub async fn export(State(app): State<S>, u: User) -> R<Response> {
             "SELECT id,project_id,name,kind,media_type,bytes,text,created_at FROM files WHERE user_id=?1",
         ),
         ("memories", "SELECT * FROM memories WHERE user_id=?1"),
+        (
+            "studio_brand_kits",
+            "SELECT * FROM studio_brand_kits WHERE user_id=?1",
+        ),
+        (
+            "studio_carousels",
+            "SELECT * FROM studio_carousels WHERE user_id=?1",
+        ),
         ("knowledge", "SELECT * FROM knowledge WHERE user_id=?1"),
         (
             "knowledge_documents",
