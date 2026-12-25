@@ -33,6 +33,7 @@ serde_json = "1.0.157"
 sha1 = "0.11.0"
 sha2 = "0.11.3"
 similar = "3.3.0"
+text-splitter = { version = "0.33", features = ["markdown"] }
 tokio = { version = "1.55.0", features = ["full"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tokio-util = "0.7.20"
@@ -46,6 +47,7 @@ tree-sitter-rust = "0.24.2"
 tree-sitter-typescript = "0.23.2"
 url = "2.5.9"
 uuid = { version = "1.30.0", features = ["v7", "v4"] }
+xa11y = { version = "0.17", default-features = false }
 zip = "9.10.1"
 
 [dev-dependencies]

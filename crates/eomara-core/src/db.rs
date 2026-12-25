@@ -1,7 +1,7 @@
 //! SQLite storage: one connection behind a lock, in WAL mode. Queries are short, so the lock is held briefly.
 //!
 //! `rows` turns a row into JSON by its column names. A suffix on the name says how:
-//! `x!b` is a boolean, `x!j` holds JSON, and `x!o` is left out when it is null.
+//! `x!b` is a boolean, `x!j` holds JSON, `x!o` is left out when it is null, and `x!jo` is JSON that is left out when it is null.
 use crate::err::R;
 use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, types::ValueRef};
 use serde_json::{Map, Value, json};
@@ -23,6 +23,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../data/schema_5.sql"),
     include_str!("../data/schema_6.sql"),
     include_str!("../data/schema_7.sql"),
+    include_str!("../data/schema_8.sql"),
 ];
 
 /// Whether the pages of a database file fit together. The file is only read.
@@ -55,7 +56,7 @@ pub fn to_json(row: &Row) -> rusqlite::Result<Value> {
             ValueRef::Real(n) => json!(n),
             ValueRef::Text(t) => {
                 let t = String::from_utf8_lossy(t);
-                if kind == "j" {
+                if kind.starts_with('j') {
                     serde_json::from_str(&t).unwrap_or(Value::Null)
                 } else {
                     json!(t)
@@ -63,7 +64,7 @@ pub fn to_json(row: &Row) -> rusqlite::Result<Value> {
             }
             ValueRef::Blob(_) => Value::Null,
         };
-        if v.is_null() && kind == "o" {
+        if v.is_null() && kind.ends_with('o') {
             continue;
         }
         out.insert(name.to_string(), v);

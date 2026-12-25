@@ -1,8 +1,8 @@
 //! The routes, and the checks that every request passes.
 use crate::{
     agents, app::S, auth, buffer, carousel, chat, data, err::ApiError, github, host, import, jobs,
-    mail, mcp, mcp_auth, mcp_found, media, memory, models, passkeys, pdf, prefs, review, schedules,
-    work,
+    knowledge, mail, mcp, mcp_auth, mcp_found, media, memory, models, passkeys, pdf, prefs, review,
+    schedules, work,
 };
 use axum::{
     Router,
@@ -176,6 +176,20 @@ pub fn router(app: S) -> Router {
             "/memories/{id}",
             patch(memory::change).delete(memory::remove),
         )
+        .route("/knowledge", get(knowledge::list).post(knowledge::create))
+        .route(
+            "/knowledge/{id}",
+            get(knowledge::get)
+                .patch(knowledge::change)
+                .delete(knowledge::remove),
+        )
+        .route("/knowledge/{id}/sources", post(knowledge::add))
+        .route(
+            "/knowledge/{id}/sources/{source}",
+            delete(knowledge::take_out),
+        )
+        .route("/knowledge/{id}/update", post(knowledge::update))
+        .route("/knowledge/{id}/search", post(knowledge::find))
         .route("/documents/pdf", post(pdf::make))
         .route("/messages/{id}/diagram", put(chat::redraw))
         .route("/models/local/{*name}", delete(models::delete))

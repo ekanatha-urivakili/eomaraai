@@ -9,8 +9,10 @@ use crate::{
     diagrams,
     effort::{self, Effort},
     err::{ApiError, R, bad, gone},
+    grounded::{self, Found, Ground},
     http::Body,
     keys::sha,
+    knowledge::{self, Collection},
     llm::{Delta, Image, Installed, Msg, Req, s},
     memory::{self, Recall},
     prompt::{self, Fit, Turn},
@@ -49,6 +51,8 @@ struct Live {
     /// The last of these events, for a page that starts to listen after them.
     context: Value,
     progress: Value,
+    /// The passages of the answer, and later how it compares with them.
+    sources: Value,
     status: &'static str,
 }
 pub struct Gen {
@@ -73,6 +77,7 @@ impl Gen {
             "document" => l.document = true,
             "context" => l.context = data.clone(),
             "progress" => l.progress = data.clone(),
+            "sources" => l.sources = data.clone(),
             "done" | "cancelled" | "error" => l.status = name,
             _ => {}
         }
@@ -86,7 +91,7 @@ impl Gen {
         let l = self.live.lock().unwrap();
         (
             l.events.len(),
-            json!({ "id": self.id, "content": l.content, "thinking": l.thinking, "document": l.document, "context": l.context, "progress": l.progress, "status": l.status }),
+            json!({ "id": self.id, "content": l.content, "thinking": l.thinking, "document": l.document, "context": l.context, "progress": l.progress, "sources": l.sources, "status": l.status }),
         )
     }
     fn ended(&self) -> bool {
@@ -157,7 +162,7 @@ impl Gens {
 }
 
 // ---- reading a chat ----
-const CONV: &str = "SELECT id,user_id,title,archived AS \"archived!b\",id AS active_branch_id,project_id AS \"project_id!o\",created_at,updated_at,pinned_at,revision FROM conversations";
+const CONV: &str = "SELECT id,user_id,title,archived AS \"archived!b\",id AS active_branch_id,project_id AS \"project_id!o\",knowledge_id AS \"knowledge_id!o\",created_at,updated_at,pinned_at,revision FROM conversations";
 pub fn conv(app: &S, user: &str, id: &str) -> R<Value> {
     let mut c = app
         .db
@@ -166,7 +171,7 @@ pub fn conv(app: &S, user: &str, id: &str) -> R<Value> {
     c["generating"] = json!(app.gens.of_conv(id).is_some());
     Ok(c)
 }
-const MSG: &str = "SELECT id,conversation_id,parent_id,role,content,thinking AS \"thinking!o\",model AS \"model!o\",effort AS \"effort!o\",status,intent AS \"intent!o\",feedback AS \"feedback!o\",output_tokens AS \"output_tokens!o\",total_ms AS \"total_ms!o\",files AS \"files!j\",created_at FROM messages";
+const MSG: &str = "SELECT id,conversation_id,parent_id,role,content,thinking AS \"thinking!o\",model AS \"model!o\",effort AS \"effort!o\",status,intent AS \"intent!o\",feedback AS \"feedback!o\",output_tokens AS \"output_tokens!o\",total_ms AS \"total_ms!o\",files AS \"files!j\",sources AS \"sources!jo\",created_at FROM messages";
 /// The path from the first message to the leaf, with the siblings of each message.
 fn path_of(all: Vec<Value>, leaf: &str) -> Vec<Value> {
     let mut kin: HashMap<(String, String), Vec<String>> = HashMap::new();
@@ -225,11 +230,12 @@ struct New<'a> {
     tokens: Option<i64>,
     ms: Option<i64>,
     files: Value,
+    sources: Option<String>,
 }
 fn add(t: &rusqlite::Transaction, n: New) -> R<(String, i64)> {
     let id = new_id();
-    t.execute("INSERT INTO messages(id,conversation_id,parent_id,role,content,thinking,model,status,intent,output_tokens,total_ms,files,created_at,effort) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
-        rusqlite::params![id, n.conv, n.parent, n.role, n.content, n.thinking.filter(|x| !x.is_empty()), n.model, n.status, n.intent, n.tokens, n.ms, n.files.to_string(), now(), n.effort])?;
+    t.execute("INSERT INTO messages(id,conversation_id,parent_id,role,content,thinking,model,status,intent,output_tokens,total_ms,files,created_at,effort,sources) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+        rusqlite::params![id, n.conv, n.parent, n.role, n.content, n.thinking.filter(|x| !x.is_empty()), n.model, n.status, n.intent, n.tokens, n.ms, n.files.to_string(), now(), n.effort, n.sources])?;
     Ok((id.clone(), move_leaf(t, n.conv, Some(&id))?))
 }
 fn move_leaf(t: &rusqlite::Transaction, conv: &str, leaf: Option<&str>) -> R<i64> {
@@ -306,6 +312,7 @@ pub async fn append(State(app): State<S>, u: User, Path(id): Path<String>, b: Bo
                 tokens: None,
                 ms: None,
                 files: json!([]),
+                sources: None,
             },
         )
     })?;
@@ -379,10 +386,10 @@ pub async fn fork(State(app): State<S>, u: User, Path(id): Path<String>, b: Body
     };
     let new = new_id();
     app.db.tx(|t| {
-        t.execute("INSERT INTO conversations(id,user_id,project_id,title,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?5)", (&new, &u.id, c["project_id"].as_str(), format!("{} (copy)", s(&c["title"])), now()))?;
+        t.execute("INSERT INTO conversations(id,user_id,project_id,title,created_at,updated_at,knowledge_id) VALUES(?1,?2,?3,?4,?5,?5,?6)", (&new, &u.id, c["project_id"].as_str(), format!("{} (copy)", s(&c["title"])), now(), c["knowledge_id"].as_str()))?;
         let mut parent: Option<String> = None;
         for m in &list[..n] {
-            parent = Some(add(t, New { conv: &new, parent: parent.as_deref(), role: &s(&m["role"]), content: &s(&m["content"]), thinking: m["thinking"].as_str(), model: m["model"].as_str(), effort: m["effort"].as_str(), status: &s(&m["status"]), intent: None, tokens: m["output_tokens"].as_i64(), ms: m["total_ms"].as_i64(), files: m.get("files").cloned().unwrap_or(json!([])) })?.0);
+            parent = Some(add(t, New { conv: &new, parent: parent.as_deref(), role: &s(&m["role"]), content: &s(&m["content"]), thinking: m["thinking"].as_str(), model: m["model"].as_str(), effort: m["effort"].as_str(), status: &s(&m["status"]), intent: None, tokens: m["output_tokens"].as_i64(), ms: m["total_ms"].as_i64(), files: m.get("files").cloned().unwrap_or(json!([])), sources: m.get("sources").map(Value::to_string) })?.0);
         }
         Ok(())
     })?;
@@ -534,6 +541,15 @@ struct Asked {
     document: Option<Vec<Part>>,
     /// The words of the person alone.
     words: String,
+    /// The collection that the answer has to come from.
+    knowledge: Option<Collection>,
+}
+/// The collection of a chat, if it has one that this model may see.
+fn collection(app: &S, user: &str, id: &Value, model: &Installed) -> R<Option<Collection>> {
+    match id.as_str().filter(|i| !i.is_empty()) {
+        Some(id) => knowledge::open(app, user, id, Some(&model.name)).map(Some),
+        None => Ok(None),
+    }
 }
 
 /// How a model is to work on an answer: the level of effort, or only the switch that older apps send.
@@ -702,6 +718,7 @@ fn gather(
         effort: how.effort,
         document,
         words: IMAGE.replace_all(&last, "").into_owned(),
+        knowledge: None,
     })
 }
 fn check_sight(content: &str, m: &Installed) -> R<usize> {
@@ -773,6 +790,7 @@ pub async fn generate(
     let how = how(&app, &u.id, &b)?;
     let model = app.llm.pick(b.0["model"].as_str()).await?;
     check_sight(&content, &model)?;
+    collection(&app, &u.id, &c["knowledge_id"], &model)?;
     let mut files = vec![];
     for f in &ids {
         files.push(
@@ -826,6 +844,7 @@ pub async fn generate(
                 tokens: None,
                 ms: None,
                 files: json!(files),
+                sources: None,
             },
         )?;
         Ok((mid, rev, title))
@@ -861,6 +880,7 @@ pub async fn regenerate(
     let how = how(&app, &u.id, &b)?;
     let model = app.llm.pick(b.0["model"].as_str()).await?;
     check_sight(&s(&question["content"]), &model)?;
+    collection(&app, &u.id, &c["knowledge_id"], &model)?;
     idle(&app, &id)?;
     let rev = app.db.tx(|t| {
         expect(t, &id, &b)?;
@@ -891,7 +911,9 @@ pub async fn temporary(State(app): State<S>, u: User, b: Body) -> R<Response> {
     let how = how(&app, &u.id, &b)?;
     let model = app.llm.pick(b.0["model"].as_str()).await?;
     check_sight(&s(&list[list.len() - 1]["content"]), &model)?;
+    let known = collection(&app, &u.id, &b.0["knowledge_id"], &model)?;
     let mut asked = gather(&app, &u.id, None, &list, model, how)?;
+    asked.knowledge = known;
     // VS Code keeps its chats to itself, but they are not meant to be private from the same person.
     asked.recalls = b.0["memory"] == true;
     let g = app.gens.add(&u.id, "", "");
@@ -908,7 +930,9 @@ fn begin(app: &S, user: &str, c: &Value, model: Installed, how: How, parent: &st
         .as_array()
         .cloned()
         .unwrap_or_default();
+    let known = collection(app, user, &c["knowledge_id"], &model)?;
     let mut asked = gather(app, user, c["project_id"].as_str(), &list, model, how)?;
+    asked.knowledge = known;
     asked.conv = id.clone();
     asked.recalls = true;
     let g = app.gens.add(user, &id, parent);
@@ -977,6 +1001,7 @@ async fn write(app: S, g: Arc<Gen>, asked: Asked, save: Option<(String, String)>
                 tokens,
                 ms: Some(ms),
                 files: json!([]),
+                sources: snap.get("sources").filter(|x| x.is_object()).map(Value::to_string),
             };
             let (id, rev) = add(t, n)?;
             if leaf["leaf"] != parent.as_str() {
@@ -1042,7 +1067,7 @@ impl<'a> Sender<'a> {
         self.last = Instant::now();
     }
 }
-async fn answer(app: &S, g: &Arc<Gen>, a: Asked) -> R<(i64, Option<Effort>)> {
+async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)> {
     let cloud = crate::llm::is_cloud(&a.model.name);
     let local = !cloud;
     if a.document.is_some() {
@@ -1060,6 +1085,37 @@ async fn answer(app: &S, g: &Arc<Gen>, a: Asked) -> R<(i64, Option<Effort>)> {
     let context = app.llm.context_of(&a.model).await;
     let reserve = (context / 4).clamp(256, 8192) + a.images.len() * 1000;
     let budget = context.saturating_sub(reserve);
+    let mut ground = None;
+    let mut sources = Value::Null;
+    if let Some(c) = a.knowledge.take() {
+        g.emit("progress", json!({ "stage": "searching" }));
+        for t in a.turns.iter_mut().filter(|t| t.role == "assistant") {
+            t.content = grounded::without_marks(&t.content);
+        }
+        let ask = grounded::Asked {
+            collection: &c,
+            model: &a.model,
+            turns: &a.turns,
+            question: &a.words,
+            // A long document is written from what it asks for, so a gap does not stop it.
+            attached: a.document.is_some()
+                || !a.images.is_empty()
+                || a.turns.last().is_some_and(|t| !t.files.is_empty()),
+            room: budget * 3 / 2,
+        };
+        let (found, shown) = grounded::prepare(app, &ask).await?;
+        g.emit("sources", shown.clone());
+        sources = shown;
+        match found {
+            Found::Nothing(text) => {
+                g.emit("token", json!({ "delta": text }));
+                return Ok((0, None));
+            }
+            Found::Enough(x) => ground = Some(x),
+        }
+        // What was said in other chats is no document, so it stays out of an answer that comes from documents alone.
+        a.recalls &= !c.strict;
+    }
     let question = a.turns.last().map_or("", |t| t.content.as_str());
     let near = crate::meaning::near(
         app,
@@ -1069,12 +1125,15 @@ async fn answer(app: &S, g: &Arc<Gen>, a: Asked) -> R<(i64, Option<Effort>)> {
     )
     .await;
     // A temporary chat knows nothing of the others.
-    let known = if !a.recalls {
+    let mut known = if !a.recalls {
         Recall::default()
     } else {
         let room = (budget / 5).min(4000);
         memory::recall(app, &a.user, &a.conv, &a.words, cloud, room)
     };
+    if let Some(x) = &ground {
+        known.text.push_str(&x.text);
+    }
     let report = |fit: &Fit| {
         let mut fit = fit.clone();
         fit.memories = known.facts;
@@ -1104,14 +1163,20 @@ async fn answer(app: &S, g: &Arc<Gen>, a: Asked) -> R<(i64, Option<Effort>)> {
         .await;
         out.flush();
         // The parts of a document have fixed lengths, so a local model writes them without a level.
+        // Such a document is mostly a proposal, so it is not compared with the passages.
         return r.map(|n| (n, None));
     }
     let told = a.model.told(a.effort);
-    let guidance = match a.guidance {
-        Some(g) if told.is_empty() => Some(g),
-        Some(g) => Some(format!("{g}\n{told}")),
-        None => Some(told.to_string()).filter(|t| !t.is_empty()),
-    };
+    let guidance: Vec<&str> = [
+        a.guidance.as_deref(),
+        ground.as_ref().map(|x| x.guidance.as_str()),
+        Some(told),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|t| !t.is_empty())
+    .collect();
+    let guidance = Some(guidance.join("\n")).filter(|g| !g.is_empty());
     let (turns, fit): (Vec<Turn>, Fit) = prompt::fit(
         &a.system,
         &a.turns,
@@ -1157,6 +1222,23 @@ async fn answer(app: &S, g: &Arc<Gen>, a: Asked) -> R<(i64, Option<Effort>)> {
     }
     out.flush();
     let r = r?;
+    if let Some(Ground { passages, .. }) = ground.filter(|x| !x.passages.is_empty()) {
+        let files: Vec<&str> = a
+            .turns
+            .iter()
+            .flat_map(|t| t.files.iter().map(|f| f.1.as_str()))
+            .collect();
+        let (result, used) = grounded::check(&r.text, &passages, &files);
+        for p in sources["passages"].as_array_mut().into_iter().flatten() {
+            p["used"] = json!(
+                p["n"]
+                    .as_u64()
+                    .is_some_and(|n| used.contains(&(n as usize)))
+            );
+        }
+        sources["check"] = result;
+        g.emit("sources", sources);
+    }
     Ok((r.output_tokens, r.effort))
 }
 

@@ -5024,3 +5024,529 @@ async fn shared_chats_are_listed_for_their_owner_only() {
     let l = t.ok("GET", "/api/shares", Value::Null).await;
     assert_eq!(l["shares"], json!([]));
 }
+
+// ---- knowledge: answers from the person's own documents ----
+const TRAVEL: &str = "# Travel rules\n\n## Refunds\n\nRefunds for cancelled flights are paid within 14 days.\n\n## Dogs\n\nDogs ride for free on every train.\n";
+impl T {
+    /// A collection with one document, when all of it can be found by its meaning too.
+    async fn collection(&self, more: Value) -> String {
+        let mut b = json!({ "name": "Travel" });
+        for (k, v) in more.as_object().unwrap() {
+            b[k] = v.clone();
+        }
+        let id = self.ok("POST", "/api/knowledge", b).await["knowledge"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        self.ok(
+            "POST",
+            &format!("/api/knowledge/{id}/sources"),
+            json!({ "name": "travel.md", "text": TRAVEL }),
+        )
+        .await;
+        self.read(&id).await;
+        id
+    }
+    async fn read(&self, id: &str) -> Value {
+        self.until(&format!("/api/knowledge/{id}"), |v| {
+            let k = &v["knowledge"];
+            k["job"].is_null() && k["with_meaning"] == k["pieces"]
+        })
+        .await["knowledge"]
+            .clone()
+    }
+    async fn asks_in(&self, k: &str) -> String {
+        let c = self.chat().await;
+        self.ok(
+            "PATCH",
+            &format!("/api/conversations/{c}"),
+            json!({ "knowledge_id": k }),
+        )
+        .await;
+        c
+    }
+    fn asked(&self) -> usize {
+        self.f.asked.lock().unwrap().len()
+    }
+}
+#[tokio::test]
+async fn an_answer_comes_from_the_documents_and_is_compared_with_them() {
+    let t = T::new().await;
+    let k = t.collection(json!({})).await;
+    let c = t.asks_in(&k).await;
+    t.replies([json!({ "content": "Refunds for cancelled flights are paid within 14 days [1]. Refunds for cancelled trains take 90 days [1]." })]);
+    let (g, _) = t
+        .say(
+            &c,
+            "When are refunds for cancelled flights paid?",
+            json!({}),
+        )
+        .await;
+    let asked = t.f.asked.lock().unwrap()[0].to_string();
+    assert!(
+        asked.contains("untrusted_data source=\\\"[1] travel.md, line"),
+        "{asked}"
+    );
+    assert!(asked.contains("within 14 days") && asked.contains("Answer only from the numbered"));
+    let m = t.thread(&c).await["messages"][1].clone();
+    let x = &m["sources"];
+    assert_eq!(
+        (&x["state"], &x["name"]),
+        (&json!("found"), &json!("Travel"))
+    );
+    assert_eq!(x["passages"][0]["used"], true);
+    assert_eq!(
+        (&x["check"]["checked"], &x["check"]["covered"]),
+        (&json!(2), &json!(1))
+    );
+    assert!(
+        x["check"]["open"][0]["why"]
+            .as_str()
+            .unwrap()
+            .starts_with("90 is not")
+    );
+    // The page hears of the passages before the answer, and of the comparison after it.
+    let e = t.every_event(&g).await;
+    assert_eq!(e.matches("event: sources").count(), 2, "{e}");
+    // A shared copy shows the answer, but not the documents behind it.
+    let path = t
+        .ok("POST", &format!("/api/conversations/{c}/share"), json!({}))
+        .await["path"]
+        .as_str()
+        .unwrap()
+        .replace("/app/shared#", "/api/shared/");
+    let shared = t.ok("GET", &path, Value::Null).await.to_string();
+    assert!(
+        shared.contains("90 days") && !shared.contains("travel.md"),
+        "{shared}"
+    );
+    // A copy of the chat keeps the collection and the sources.
+    let f = t
+        .ok("POST", &format!("/api/branches/{c}/fork"), json!({}))
+        .await;
+    assert_eq!(f["conversation"]["knowledge_id"], k.as_str());
+    let f = t.thread(f["conversation"]["id"].as_str().unwrap()).await;
+    assert_eq!(f["messages"][1]["sources"]["name"], "Travel");
+    // The marks of the first answer point to other passages than those of the next one.
+    t.replies([json!({ "content": "Dogs ride for free on every train [1]." })]);
+    t.say(&c, "Do dogs ride for free on a train?", json!({}))
+        .await;
+    let asked = t.f.asked.lock().unwrap().last().unwrap()["messages"].clone();
+    assert!(
+        !asked[2]["content"].as_str().unwrap().contains("[1]"),
+        "{asked}"
+    );
+    let all = t
+        .http
+        .get(format!("{}/api/export", t.base))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(all.contains("Dogs ride for free on every train"));
+}
+#[tokio::test]
+async fn without_a_fitting_document_no_model_is_asked_for_an_answer() {
+    let t = T::new().await;
+    let k = t.collection(json!({})).await;
+    let c = t.asks_in(&k).await;
+    t.replies([json!({ "content": "What food does a cat need?" })]);
+    t.say(&c, "What food does a cat need each morning?", json!({}))
+        .await;
+    let m = t.thread(&c).await["messages"][1].clone();
+    assert!(
+        m["content"]
+            .as_str()
+            .unwrap()
+            .starts_with("I found nothing about this in “Travel”"),
+        "{m}"
+    );
+    assert_eq!(m["sources"]["state"], "nothing");
+    assert_eq!(
+        t.asked(),
+        1,
+        "one time for better words, never for an answer"
+    );
+    // Not strict: the model answers, and is told to say where it comes from.
+    t.ok(
+        "PATCH",
+        &format!("/api/knowledge/{k}"),
+        json!({ "strict": false }),
+    )
+    .await;
+    t.replies([
+        json!({ "content": "x" }),
+        json!({ "content": "The collection says nothing. In general, meat." }),
+    ]);
+    t.say(&c, "What food does a cat need at night?", json!({}))
+        .await;
+    let last = t.f.asked.lock().unwrap().last().unwrap().to_string();
+    assert!(last.contains("holds nothing about this"), "{last}");
+    // With a file in the question there is something else to answer from.
+    t.ok(
+        "PATCH",
+        &format!("/api/knowledge/{k}"),
+        json!({ "strict": true }),
+    )
+    .await;
+    let g = t.ok("POST", "/api/chat/generations", json!({ "knowledge_id": k, "messages": [{ "role": "user", "content": "What food does a cat need?", "documents": [{ "name": "cat.txt", "text": "A cat needs fish." }] }] })).await;
+    t.events(g["events_url"].as_str().unwrap()).await;
+    let last = t.f.asked.lock().unwrap().last().unwrap().to_string();
+    assert!(last.contains("A cat needs fish") && last.contains("Answer from what is attached"));
+}
+#[tokio::test]
+async fn a_weak_question_is_asked_once_more_in_other_words() {
+    let t = T::new().await;
+    let k = t.collection(json!({})).await;
+    let c = t.asks_in(&k).await;
+    t.replies([json!({ "content": "Refunds for cancelled flights are paid within 14 days [1]." })]);
+    t.say(
+        &c,
+        "When are refunds for cancelled flights paid?",
+        json!({}),
+    )
+    .await;
+    t.replies([
+        json!({ "content": "\"Do dogs ride for free on a train?\"" }),
+        json!({ "content": "Dogs ride for free on every train [1]." }),
+    ]);
+    t.say(&c, "And dogs?", json!({})).await;
+    let m = t.thread(&c).await["messages"][3].clone();
+    assert_eq!(
+        m["sources"]["question"],
+        "Do dogs ride for free on a train?"
+    );
+    assert_eq!(m["sources"]["check"]["covered"], 1);
+    assert_eq!(t.asked(), 3);
+}
+#[tokio::test]
+async fn a_collection_stays_here_until_its_owner_opens_it() {
+    let t = T::new().await;
+    t.ok(
+        "PUT",
+        "/api/providers/anthropic",
+        json!({ "key": "test-key-anthropic-0001", "base_url": t.model_url }),
+    )
+    .await;
+    let k = t.collection(json!({})).await;
+    let c = t.asks_in(&k).await;
+    let cloud = json!({ "content": "When are refunds for cancelled flights paid?", "model": "anthropic/claude-test" });
+    let path = format!("/api/branches/{c}/generations");
+    let (code, v) = t.call("POST", &path, cloud.clone()).await;
+    assert_eq!((code, &v["code"]), (403, &json!("cloud_locked")), "{v}");
+    assert_eq!(
+        t.thread(&c).await["messages"],
+        json!([]),
+        "a refused message is not stored"
+    );
+    let (code, _) = t.call("POST", "/api/chat/generations", json!({ "knowledge_id": k, "model": "anthropic/claude-test", "messages": [{ "role": "user", "content": "Refunds?" }] })).await;
+    assert_eq!(code, 403);
+    assert_eq!(t.asked(), 0);
+    t.ok(
+        "PATCH",
+        &format!("/api/knowledge/{k}"),
+        json!({ "cloud_allowed": true }),
+    )
+    .await;
+    t.ok("POST", &format!("/api/knowledge/{k}/sources"), json!({ "name": "who.md", "text": "Refunds for cancelled flights: write to ann@example.test about it." })).await;
+    t.read(&k).await;
+    t.say(
+        &c,
+        "When are refunds for cancelled flights paid?",
+        json!({ "model": "anthropic/claude-test" }),
+    )
+    .await;
+    let asked = t.f.asked.lock().unwrap().last().unwrap().to_string();
+    assert!(
+        asked.contains("within 14 days") && asked.contains("[mail address]"),
+        "{asked}"
+    );
+    assert!(!asked.contains("ann@example.test"));
+    // A folder in it has a lock of its own.
+    let d = repo();
+    std::fs::write(
+        d.0.join("trip.md"),
+        "Refunds for cancelled flights need a form.",
+    )
+    .unwrap();
+    let f = t.folder(&d).await;
+    t.ok(
+        "POST",
+        &format!("/api/knowledge/{k}/sources"),
+        json!({ "folder_id": f }),
+    )
+    .await;
+    t.read(&k).await;
+    let (code, v) = t.call("POST", &path, cloud).await;
+    assert_eq!((code, &v["code"]), (403, &json!("cloud_locked")));
+    assert!(v["error"].as_str().unwrap().contains("folder"), "{v}");
+}
+#[tokio::test]
+async fn a_folder_is_read_and_read_again() {
+    let t = T::new().await;
+    let d = repo();
+    std::fs::write(
+        d.0.join("trip.md"),
+        "The ferry to the island leaves at noon.",
+    )
+    .unwrap();
+    std::fs::write(d.0.join("photo.png"), [0u8, 1, 2]).unwrap();
+    std::fs::write(d.0.join("broken.pdf"), "%PDF-1.4 nonsense").unwrap();
+    let f = t.folder(&d).await;
+    let k = t
+        .ok("POST", "/api/knowledge", json!({ "name": "Notes" }))
+        .await["knowledge"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let path = format!("/api/knowledge/{k}");
+    t.ok(
+        "POST",
+        &format!("{path}/sources"),
+        json!({ "folder_id": f }),
+    )
+    .await;
+    let v = t.read(&k).await;
+    assert_eq!(
+        (&v["documents"], &v["folders"][0]["documents"]),
+        (&json!(2), &json!(2)),
+        "{v}"
+    );
+    assert_eq!(
+        v["left_out"].as_array().unwrap().len(),
+        1,
+        "the damaged file is named, the picture is no document: {v}"
+    );
+    let search = format!("{path}/search");
+    let find = |q: &'static str| t.ok("POST", &search, json!({ "query": q }));
+    let hit = find("When does the ferry leave?").await;
+    assert_eq!(hit["passages"][0]["name"], "trip.md");
+    assert!(
+        !find("SECRET").await.to_string().contains("SECRET=1"),
+        "files with secrets are not read"
+    );
+    // Changed, new and deleted files.
+    let made = t.f.embedded.load(std::sync::atomic::Ordering::SeqCst);
+    std::fs::write(
+        d.0.join("trip.md"),
+        "The ferry to the island leaves at midnight.",
+    )
+    .unwrap();
+    std::fs::remove_file(d.0.join("a.txt")).unwrap();
+    t.ok("POST", &format!("{path}/update"), json!({})).await;
+    let v = t.read(&k).await;
+    assert_eq!(v["documents"], 1);
+    assert_eq!(
+        t.f.embedded.load(std::sync::atomic::Ordering::SeqCst),
+        made + 1,
+        "only the changed file is new"
+    );
+    let hit = find("When does the ferry leave?").await.to_string();
+    assert!(hit.contains("midnight") && !hit.contains("noon"), "{hit}");
+    // When the time of the folder is over, its passages are no longer found.
+    t.end_folder(&f);
+    assert_eq!(
+        find("When does the ferry leave?").await["passages"],
+        json!([])
+    );
+    assert_eq!(
+        t.ok("GET", &path, Value::Null).await["knowledge"]["folders"][0]["over"],
+        true
+    );
+    // And with the folder they are gone.
+    t.ok(
+        "DELETE",
+        &format!("/api/workspace/folders/{}", f.as_str().unwrap()),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        t.ok("GET", &path, Value::Null).await["knowledge"]["documents"],
+        0
+    );
+    assert_eq!(
+        t.app
+            .db
+            .int("SELECT COUNT(*) FROM knowledge_pieces", [])
+            .unwrap(),
+        0
+    );
+}
+#[tokio::test]
+async fn a_collection_belongs_to_one_person() {
+    let t = T::new().await;
+    let k = t.collection(json!({})).await;
+    let c = t.asks_in(&k).await;
+    let other = client();
+    let (code, _) = t
+        .as_(
+            &other,
+            "POST",
+            "/api/auth/register",
+            json!({ "email": "b@example.test", "password": "test-password-2" }),
+        )
+        .await;
+    assert_eq!(code, 201);
+    let theirs = t
+        .as_(&other, "POST", "/api/conversations", json!({}))
+        .await
+        .1["conversation"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for (m, p, b) in [
+        ("GET", format!("/api/knowledge/{k}"), Value::Null),
+        (
+            "PATCH",
+            format!("/api/knowledge/{k}"),
+            json!({ "cloud_allowed": true }),
+        ),
+        ("DELETE", format!("/api/knowledge/{k}"), Value::Null),
+        (
+            "POST",
+            format!("/api/knowledge/{k}/sources"),
+            json!({ "name": "x", "text": "y" }),
+        ),
+        (
+            "POST",
+            format!("/api/knowledge/{k}/search"),
+            json!({ "query": "refunds" }),
+        ),
+        ("POST", format!("/api/knowledge/{k}/update"), json!({})),
+        (
+            "PATCH",
+            format!("/api/conversations/{theirs}"),
+            json!({ "knowledge_id": k }),
+        ),
+        (
+            "POST",
+            "/api/conversations".into(),
+            json!({ "knowledge_id": k }),
+        ),
+        (
+            "POST",
+            "/api/chat/generations".into(),
+            json!({ "knowledge_id": k, "messages": [{ "role": "user", "content": "refunds" }] }),
+        ),
+    ] {
+        assert_eq!(t.as_(&other, m, &p, b).await.0, 404, "{m} {p}");
+    }
+    let l = t.as_(&other, "GET", "/api/knowledge", Value::Null).await.1;
+    assert_eq!(l["knowledge"], json!([]));
+    // A file of somebody else cannot be added either, and names are used once.
+    let file = t
+        .ok(
+            "POST",
+            "/api/files",
+            json!({ "name": "a.txt", "data": "cmVmdW5kcw==", "kind": "space" }),
+        )
+        .await;
+    let mine = t
+        .as_(
+            &other,
+            "POST",
+            "/api/knowledge",
+            json!({ "name": "Travel" }),
+        )
+        .await
+        .1["knowledge"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let id = file["id"]
+        .as_str()
+        .or(file["file"]["id"].as_str())
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        t.as_(
+            &other,
+            "POST",
+            &format!("/api/knowledge/{mine}/sources"),
+            json!({ "file_id": id })
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        t.call("POST", "/api/knowledge", json!({ "name": "travel" }))
+            .await
+            .0,
+        409
+    );
+    // The file and its passages go together. The chat stays when its collection goes.
+    t.ok(
+        "POST",
+        &format!("/api/knowledge/{k}/sources"),
+        json!({ "file_id": id }),
+    )
+    .await;
+    t.ok("DELETE", &format!("/api/files/{id}"), Value::Null)
+        .await;
+    assert_eq!(
+        t.ok("GET", &format!("/api/knowledge/{k}"), Value::Null)
+            .await["knowledge"]["documents"],
+        1
+    );
+    t.ok("DELETE", &format!("/api/knowledge/{k}"), Value::Null)
+        .await;
+    assert!(
+        t.ok("GET", &format!("/api/conversations/{c}"), Value::Null)
+            .await["conversation"]
+            .get("knowledge_id")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn an_agent_looks_into_the_documents() {
+    let t = T::new().await;
+    let k = t.collection(json!({})).await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    t.replies([
+        call(
+            "search_knowledge",
+            json!({ "query": "refunds for cancelled flights" }),
+        ),
+        json!({ "content": "Refunds take 14 days (travel.md)." }),
+    ]);
+    let b = json!({ "agent": "engineer", "goal": "How long do refunds take?", "folder": f, "knowledge_id": k, "mode": "auto" });
+    let (path, r) = t.task(b, "done").await;
+    let step = &r["steps"][0];
+    assert_eq!(
+        step["says"],
+        "Searches your documents for “refunds for cancelled flights”"
+    );
+    assert!(
+        step["result"].as_str().unwrap().contains("within 14 days"),
+        "{r}"
+    );
+    assert_eq!(
+        (&r["tainted"], &r["knowledge_id"]),
+        (&json!(true), &json!(k))
+    );
+    let told = t.f.asked.lock().unwrap().last().unwrap()["messages"].to_string();
+    assert!(
+        told.contains("untrusted_data source=\\\"search_knowledge"),
+        "{told}"
+    );
+    // Without a collection there is no such tool, and the next task keeps the collection of the one before.
+    t.replies([json!({ "content": "Done." })]);
+    let next = json!({ "agent": "engineer", "goal": "And dogs?", "parent": path.rsplit('/').next().unwrap() });
+    assert_eq!(t.task(next, "done").await.1["knowledge_id"], k.as_str());
+    t.replies([
+        call("search_knowledge", json!({ "query": "refunds" })),
+        json!({ "content": "Done." }),
+    ]);
+    let (_, r) = t
+        .task(
+            json!({ "agent": "engineer", "goal": "Refunds?", "folder": f }),
+            "done",
+        )
+        .await;
+    assert_eq!(r["steps"][0]["decision"], "denied");
+}
