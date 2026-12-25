@@ -93,7 +93,7 @@ pub fn parse(diff: &str) -> Vec<FileDiff> {
     });
     out
 }
-const SEVERITY: [&str; 5] = ["critical", "high", "medium", "low", "nit"];
+pub(crate) const SEVERITY: [&str; 5] = ["critical", "high", "medium", "low", "nit"];
 const CATEGORY: [&str; 8] = [
     "correctness",
     "security",
@@ -394,7 +394,7 @@ fn changed(part: &str) -> (Vec<usize>, String) {
     (numbers, text)
 }
 /// Splits a file's diff at its hunks, and a very long hunk at a line.
-fn chunks(text: &str, room: usize) -> Vec<String> {
+pub(crate) fn chunks(text: &str, room: usize) -> Vec<String> {
     let mut out = vec![String::new()];
     for l in text.split_inclusive('\n') {
         let now = out.last_mut().expect("one");

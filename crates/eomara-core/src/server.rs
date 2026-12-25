@@ -233,6 +233,24 @@ pub fn router(app: S) -> Router {
         .route("/schedules/{id}/run", post(schedules::now_))
         .route("/teams", get(teams::list).post(teams::create))
         .route("/teams/kinds", get(teams::kinds))
+        .route("/teams/ready", get(teams::ready::ready))
+        .route("/teams/passes", get(teams::report::passes))
+        .route("/teams/{id}/reviews", post(teams::report::start))
+        .route("/teams/{id}/reviews/{batch}", get(teams::report::get))
+        .route(
+            "/teams/{id}/reviews/{batch}/stop",
+            post(teams::report::stop),
+        )
+        .route(
+            "/teams/{id}/reviews/{batch}/passes/{pass}/retry",
+            post(teams::report::retry),
+        )
+        .route(
+            "/teams/{id}/reviews/{batch}/findings/{finding}/task",
+            post(teams::report::task),
+        )
+        .route("/teams/setup", post(teams::ready::setup))
+        .route("/teams/{id}/plan", post(teams::plan_again))
         .route("/needs-you", get(teams::needs_you))
         .route(
             "/teams/{id}",

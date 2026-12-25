@@ -190,6 +190,8 @@ bash scripts/engines.sh voice  # voice dictation only
 | Agents that ask other agents, which only read | Automated |
 | Tasks of agents with a local model take turns, and say so. Chats and cloud models go on beside them | Automated |
 | A team of agents on a list of tasks, with `eomara team`: each task in a copy, put together by git, taken by you as one result | Automated, and with `qwen3.5:4b` |
+| Plans by a model, the tests of the project before and after each task, a second agent that reads each change, small corrections, notes to and between agents | Automated. Plan and checks also with `qwen3.5:9b` |
+| Reviews of a folder or a result: 12 passes, each finding proven by the words of a line, tasks from findings | Automated |
 | Tokens of agents under Usage. Copies of a project go with the account | Automated |
 | Symbols (Rust, TypeScript, JavaScript, Python, Go): outline, definitions and uses, warning after an edit that breaks the syntax, context for reviews | Automated |
 | Commands of agents: approval each time, macOS sandbox, no network by default | Automated |

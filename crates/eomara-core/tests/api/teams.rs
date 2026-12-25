@@ -28,8 +28,22 @@ pub fn asked_for(b: &Value) -> String {
         .unwrap_or("")
         .to_string()
 }
+/// A request to the agent that reads a finished change.
+pub fn checks(b: &Value) -> bool {
+    b.to_string()
+        .contains("You check the work of another agent")
+}
+/// What that agent answers: one state for each point, and the cases that it found. Without spaces, because the fake model
+/// waits before each word.
+pub fn verdict(states: &[&str], cases: Value) -> Value {
+    let l: Vec<Value> = states.iter().enumerate().map(|(i, s)| json!({ "number": i + 1, "place": "a.txt:1", "why": "Because", "state": s, "repair": "Repair-it" })).collect();
+    json!({ "content": json!({ "points": l, "cases": cases }).to_string() })
+}
 pub fn plays(t: &T, l: Vec<Does>) {
     *t.f.script.lock().unwrap() = Some(Box::new(move |b| {
+        if checks(b) {
+            return Some(verdict(&["met"; 5], json!([])));
+        }
         let first = asked_for(b);
         let task = first
             .split("You are one of several agents")
@@ -55,6 +69,7 @@ pub fn plays(t: &T, l: Vec<Does>) {
 pub fn heard(t: &T, of: &str) -> Vec<String> {
     let l = t.f.asked.lock().unwrap();
     l.iter()
+        .filter(|b| !checks(b))
         .map(asked_for)
         .filter(|a| {
             a.split("You are one of several agents")
@@ -159,7 +174,7 @@ async fn a_team_works_in_copies_and_the_person_takes_the_result() {
     assert_eq!(states(&v), ["done", "done"]);
     assert_eq!(
         (&v["done"], &v["all"], &v["changed"], &v["tokens"]["used"]),
-        (&json!(2), &json!(2), &json!(true), &json!(48))
+        (&json!(2), &json!(2), &json!(true), &json!(72))
     );
     assert_eq!(
         card(&v, 1)["files"],
@@ -744,6 +759,13 @@ async fn a_team_belongs_to_one_person() {
         ("PATCH", format!("{p}/cards/1")),
         ("POST", format!("{p}/cards/1/accept")),
         ("POST", format!("{p}/cards/1/drop")),
+        ("POST", format!("{p}/cards/1/tell")),
+        ("POST", format!("{p}/plan")),
+        ("POST", format!("{p}/reviews")),
+        ("GET", format!("{p}/reviews/x")),
+        ("POST", format!("{p}/reviews/x/stop")),
+        ("POST", format!("{p}/reviews/x/passes/code/retry")),
+        ("POST", format!("{p}/reviews/x/findings/y/task")),
     ] {
         let r = t.as_(&other, m, &path, json!({})).await;
         assert_eq!(r.0, 404, "{m} {path}: {}", r.1);
@@ -818,5 +840,764 @@ async fn folders_that_do_not_fit_are_refused_with_a_reason() {
     assert_eq!(
         t.ok("GET", "/api/teams", Value::Null).await["teams"],
         json!([])
+    );
+}
+
+/// A folder with a test that python runs: `form.txt` must have the word button.
+const TEST: &str = "import sys\nt = open('form.txt').read() if __import__('os').path.exists('form.txt') else 'button'\nsys.exit(0 if 'button' in t else 'no button')\n";
+impl T {
+    /// Without a fence around commands, the person allows the tests for each change.
+    async fn allows_tests(&self, p: &str, state: &str) -> Value {
+        for _ in 0..12 {
+            let v = self
+                .until(p, |v| {
+                    v["state"] == state
+                        || v["cards"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|c| c["state"] == "review")
+                })
+                .await;
+            let Some(c) = v["cards"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["why_code"] == "tests_ask")
+            else {
+                return v;
+            };
+            self.ok(
+                "POST",
+                &format!("{p}/cards/{}/accept", c["n"]),
+                json!({ "digest": c["digest"] }),
+            )
+            .await;
+        }
+        panic!("the tests were asked for again and again")
+    }
+}
+#[tokio::test]
+async fn failed_tests_send_a_task_back_with_their_output() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    std::fs::write(d.0.join("t.py"), TEST).unwrap();
+    let f = t.folder(&d).await;
+    *t.f.script.lock().unwrap() = Some(Box::new(|b| {
+        if checks(b) {
+            return Some(verdict(&["met"], json!([])));
+        }
+        let done = b["messages"]
+            .as_array()?
+            .iter()
+            .any(|m| m["role"] == "tool");
+        let text = if asked_for(b).contains("no button") {
+            "a button\n"
+        } else {
+            "a form\n"
+        };
+        Some(if done {
+            json!({ "content": "Made it." })
+        } else {
+            call("write_file", json!({ "path": "form.txt", "content": text }))
+        })
+    }));
+    let (p, _) = t
+        .team(
+            &f,
+            json!(["Make the form"]),
+            json!({ "tests": "python3 t.py" }),
+        )
+        .await;
+    let v = t.allows_tests(&p, "finished").await;
+    let c = card(&v, 1);
+    assert_eq!(
+        (
+            v["state"].as_str(),
+            c["state"].as_str(),
+            c["fixes"].as_i64(),
+            c["tries"].as_i64()
+        ),
+        (Some("finished"), Some("done"), Some(1), Some(2)),
+        "{v:#}"
+    );
+    assert_eq!(v["options"]["tests_at_start"], "ok");
+    assert!(
+        c["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["kind"] == "tests" && x["ok"] == true),
+        "{c:#}"
+    );
+    let l = heard(&t, "Make the form");
+    assert!(
+        l.last().unwrap().contains("Repair only these points")
+            && l.last().unwrap().contains("no button")
+    );
+    assert!(!d.0.join("form.txt").exists());
+}
+#[tokio::test]
+async fn tests_that_failed_before_pause_the_team_once() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    std::fs::write(d.0.join("t.py"), "import sys\nsys.exit('broken before')\n").unwrap();
+    let f = t.folder(&d).await;
+    plays(
+        &t,
+        vec![does("Make the form", &[("form.txt", "x\n")], "Done.")],
+    );
+    let (p, _) = t
+        .team(
+            &f,
+            json!(["Make the form"]),
+            json!({ "tests": "python3 t.py" }),
+        )
+        .await;
+    let v = t.ends(&p, "paused").await;
+    assert_eq!(
+        (v["why_code"].as_str(), card(&v, 1)["tries"].as_i64()),
+        (Some("tests_before"), Some(0))
+    );
+    assert!(v["events"].to_string().contains("broken before"));
+    // The person goes on. The old error is named, and stops nobody.
+    t.ok("POST", &format!("{p}/start"), json!({})).await;
+    let v = t.allows_tests(&p, "finished").await;
+    let c = card(&v, 1);
+    assert_eq!(
+        (v["state"].as_str(), c["fixes"].as_i64()),
+        (Some("finished"), Some(0)),
+        "{v:#}"
+    );
+    assert!(
+        c["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["kind"] == "tests" && x["known"] == true),
+        "{c:#}"
+    );
+}
+#[tokio::test]
+async fn two_changes_that_are_wrong_together_are_not_joined() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    // Each file may be there alone, and both only when b.txt says so.
+    std::fs::write(d.0.join("t.py"), "import os, sys\ne = os.path.exists\nsys.exit('both are there' if e('c.txt') and e('b.txt') and 'with a' not in open('b.txt').read() else 0)\n").unwrap();
+    let f = t.folder(&d).await;
+    t.allow_cloud(&f).await;
+    *t.f.script.lock().unwrap() = Some(Box::new(|b| {
+        if checks(b) {
+            return Some(verdict(&["met"], json!([])));
+        }
+        let first = asked_for(b);
+        let done = b["messages"]
+            .as_array()?
+            .iter()
+            .any(|m| m["role"] == "tool");
+        let (path, text) = if first.starts_with("Write one") {
+            ("c.txt", "c\n")
+        } else if first.contains("both are there") {
+            ("b.txt", "b with a\n")
+        } else {
+            ("b.txt", "b\n")
+        };
+        Some(if done {
+            json!({ "content": "Made it." })
+        } else {
+            call("write_file", json!({ "path": path, "content": text }))
+        })
+    }));
+    *t.f.delay.lock().unwrap() = 150;
+    let (p, _) = t
+        .team(
+            &f,
+            json!(["Write one", "Write two"]),
+            json!({ "tests": "python3 t.py", "model": "openai/gpt-test" }),
+        )
+        .await;
+    let v = t.allows_tests(&p, "finished").await;
+    assert_eq!(v["state"], "finished", "{v:#}");
+    let twice: i64 = v["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["tries"].as_i64().unwrap())
+        .sum();
+    assert_eq!(twice, 3, "{v:#}");
+    let diff = t.ok("GET", &format!("{p}/changes"), Value::Null).await["diff"].to_string();
+    assert!(
+        diff.contains("c.txt") && diff.contains("b with a"),
+        "{diff}"
+    );
+}
+#[tokio::test]
+async fn a_second_agent_reads_each_change() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let verdicts = Arc::new(Mutex::new(vec![
+        "not met", "not met", "not met", "unclear", "nothing",
+    ]));
+    let l = verdicts.clone();
+    *t.f.script.lock().unwrap() = Some(Box::new(move |b| {
+        if checks(b) {
+            let mut l = l.lock().unwrap();
+            let s = if l.len() > 1 { l.remove(0) } else { l[0] };
+            return Some(match s {
+                "nothing" => json!({ "content": "I cannot say." }),
+                s => verdict(&["met", s], json!([])),
+            });
+        }
+        let n = b["messages"]
+            .as_array()?
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .count();
+        let text = format!("{}\n", asked_for(b).len());
+        Some(if n > 0 {
+            json!({ "content": "Made it." })
+        } else {
+            call("write_file", json!({ "path": "a.txt", "content": text }))
+        })
+    }));
+    let task = json!([{ "title": "Make a", "points": ["It is there", "It says hello"] }]);
+    let (p, _) = t.team(&f, task, json!({})).await;
+    let v = t.until(&p, |v| v["cards"][0]["state"] == "review").await;
+    let c = card(&v, 1);
+    assert_eq!(
+        (
+            c["why_code"].as_str(),
+            c["fixes"].as_i64(),
+            c["tries"].as_i64()
+        ),
+        (Some("points"), Some(2), Some(3)),
+        "{c:#}"
+    );
+    assert_eq!(
+        (
+            c["checks"][0]["state"].as_str(),
+            c["checks"][1]["state"].as_str(),
+            c["checks"][1]["text"].as_str()
+        ),
+        (Some("met"), Some("not met"), Some("It says hello"))
+    );
+    let l = heard(&t, "Make a");
+    assert!(
+        l.last().unwrap().contains("Not met: It says hello")
+            && l.last().unwrap().contains("Smallest repair: Repair-it")
+    );
+    // The words of a model about a change are data for the next one.
+    assert!(l.last().unwrap().contains("untrusted_data"));
+    // Sent back by the person, it may be corrected anew. Now nobody can say whether it is right.
+    t.ok(
+        "POST",
+        &format!("{p}/cards/1/back"),
+        json!({ "text": "Say hello" }),
+    )
+    .await;
+    let v = t
+        .until(&p, |v| v["cards"][0]["why_code"] == "unclear")
+        .await;
+    assert!(
+        card(&v, 1)["why"]
+            .as_str()
+            .unwrap()
+            .contains("It says hello"),
+        "{v:#}"
+    );
+    t.ok(
+        "POST",
+        &format!("{p}/cards/1/back"),
+        json!({ "text": "Louder" }),
+    )
+    .await;
+    let v = t
+        .until(&p, |v| {
+            v["cards"][0]["state"] == "review"
+                && v["cards"][0]["why"]
+                    .as_str()
+                    .is_some_and(|w| w.contains("Nothing could check"))
+        })
+        .await;
+    assert!(v["tokens"]["used"].as_i64().unwrap() > 0);
+    // The person decides, and that counts.
+    t.ok(
+        "POST",
+        &format!("{p}/cards/1/accept"),
+        json!({ "digest": card(&v, 1)["digest"] }),
+    )
+    .await;
+    t.ends(&p, "finished").await;
+}
+#[tokio::test]
+async fn a_model_makes_the_plan_and_the_person_starts_it() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let good = Arc::new(Mutex::new(false));
+    let g = good.clone();
+    *t.f.script.lock().unwrap() = Some(Box::new(move |b| {
+        if !b.to_string().contains("You split a goal into tasks") {
+            return Some(json!({ "content": "There is a README." }));
+        }
+        if !*g.lock().unwrap() {
+            return Some(json!({ "content": "I would rather not." }));
+        }
+        Some(
+            json!({ "content": json!({ "goal_points": ["A shop is there"], "tasks": [
+            { "title": "Form", "role": "engineer", "detail": "Make the form", "paths": ["form.txt", "/etc/passwd"], "needs": [], "points": ["It has a button"], "trouble": "An empty name shows a message" },
+            { "title": "Tests", "role": "test-writer", "detail": "Test the form", "paths": ["form.txt"], "needs": [], "points": [], "trouble": "none" }] }).to_string() }),
+        )
+    }));
+    let new = json!({ "folder": f, "goal": "Build a shop", "kind": "feature", "options": { "mode": "edits" } });
+    let v = t.ok("POST", "/api/teams", new).await;
+    let p = team_path(&v);
+    assert_eq!(
+        (v["state"].as_str(), v["cards"].as_array().unwrap().len()),
+        (Some("planning"), 0)
+    );
+    let v = t.ends(&p, "failed").await;
+    assert_eq!(v["why_code"], "no_plan");
+    *good.lock().unwrap() = true;
+    t.ok(
+        "POST",
+        &format!("{p}/plan"),
+        json!({ "text": "With a form" }),
+    )
+    .await;
+    let v = t.ends(&p, "ready").await;
+    assert_eq!(
+        (states(&v), v["options"]["points"][0].as_str()),
+        (
+            vec!["proposed".to_string(), "proposed".to_string()],
+            Some("A shop is there")
+        )
+    );
+    assert_eq!(card(&v, 1)["paths"], json!(["form.txt"]));
+    assert!(
+        card(&v, 1)["detail"]
+            .as_str()
+            .unwrap()
+            .contains("An empty name shows a message")
+    );
+    let said = v["events"].to_string();
+    assert!(
+        said.contains("files outside the folder") && said.contains("name the same files"),
+        "{said}"
+    );
+    let asked = t.f.asked.lock().unwrap().last().unwrap().to_string();
+    assert!(asked.contains("With a form") && asked.contains("There is a README."));
+    assert!(v["tokens"]["used"].as_i64().unwrap() > 0);
+    // A plan takes the place of the one before.
+    t.ok("POST", &format!("{p}/plan"), json!({})).await;
+    let v = t.ends(&p, "ready").await;
+    assert_eq!(v["cards"].as_array().unwrap().len(), 2);
+    // Without a usable plan the person writes the tasks.
+    *good.lock().unwrap() = false;
+    t.ok("POST", &format!("{p}/plan"), json!({})).await;
+    t.ends(&p, "failed").await;
+    let v = t
+        .ok("POST", &format!("{p}/cards"), json!({ "title": "My task" }))
+        .await;
+    assert_eq!(v["state"], "ready");
+}
+#[tokio::test]
+async fn notes_reach_the_next_step_and_borders_hold() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    t.allow_cloud(&f).await;
+    *t.f.delay.lock().unwrap() = 250;
+    *t.f.script.lock().unwrap() = Some(Box::new(|b| {
+        if checks(b) {
+            return Some(verdict(&["met"], json!([])));
+        }
+        let first = asked_for(b);
+        let n = b["messages"]
+            .as_array()?
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .count();
+        Some(match (first.starts_with("Make one"), n) {
+            (true, 0) => call(
+                "tell_team",
+                json!({ "task": 2, "text": "The field is called email" }),
+            ),
+            (true, 1) => call(
+                "write_file",
+                json!({ "path": "two/b.txt", "content": "mine\n" }),
+            ),
+            (true, 2) => call("write_file", json!({ "path": "a.txt", "content": "a\n" })),
+            (false, 0..=3) => call("list_files", json!({ "path": ".", "n": n })),
+            (false, 4) => call(
+                "write_file",
+                json!({ "path": "two/b.txt", "content": "b\n" }),
+            ),
+            _ => json!({ "content": "Done." }),
+        })
+    }));
+    let tasks = json!([{ "title": "Make one" }, { "title": "Make two", "paths": ["two"] }]);
+    let (p, _) = t
+        .team(&f, tasks, json!({ "model": "openai/gpt-test" }))
+        .await;
+    t.until(&p, |v| {
+        v["cards"][1]["state"] == "working" && v["cards"][1]["steps"].as_i64() > Some(0)
+    })
+    .await;
+    t.ok(
+        "POST",
+        &format!("{p}/cards/2/tell"),
+        json!({ "text": "Use small letters" }),
+    )
+    .await;
+    let v = t.ends(&p, "finished").await;
+    let all =
+        t.f.asked
+            .lock()
+            .unwrap()
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+    assert!(
+        all.contains("The person writes to you:\\nUse small letters"),
+        "{v:#}"
+    );
+    assert!(
+        all.contains("The agent of task 1 writes to you")
+            && all.contains("The field is called email")
+    );
+    assert!(all.contains("two/b.txt belongs to task 2, which is at work"));
+    assert_eq!(card(&v, 1)["files"].as_array().unwrap().len(), 1);
+    let notes = card(&v, 2)["notes"].clone();
+    assert_eq!(
+        (
+            notes.as_array().unwrap().len(),
+            notes.to_string().contains("\"read\":false")
+        ),
+        (2, false),
+        "{notes}"
+    );
+    let (s, _) = t
+        .call(
+            "POST",
+            &format!("{p}/cards/2/tell"),
+            json!({ "text": "Late" }),
+        )
+        .await;
+    assert_eq!(s, 409);
+}
+#[tokio::test]
+async fn a_folder_says_what_is_missing_and_git_is_set_up() {
+    let (t, _at) = apart().await;
+    let d = Dir(temp().join(format!("eomara-api-{}", eomara_core::db::new_id())));
+    std::fs::create_dir_all(&d.0).unwrap();
+    std::fs::write(d.0.join("app.py"), "x = 1\n").unwrap();
+    std::fs::write(d.0.join("test_app.py"), "import unittest\n").unwrap();
+    std::fs::write(d.0.join(".env"), "KEY=1\n").unwrap();
+    std::fs::create_dir(d.0.join("node_modules")).unwrap();
+    std::fs::write(d.0.join("node_modules/a.js"), "1\n").unwrap();
+    let f = t.folder(&d).await;
+    let at = format!("/api/teams/ready?folder={}", f.as_str().unwrap());
+    let v = t.ok("GET", &at, Value::Null).await;
+    assert_eq!(
+        (v["ready"].as_bool(), v["findings"][0]["code"].as_str()),
+        (Some(false), Some("no_git")),
+        "{v:#}"
+    );
+    assert!(
+        v["files"]["some"].to_string().contains("app.py")
+            && !v["files"].to_string().contains(".env")
+    );
+    t.ok("POST", "/api/teams/setup", json!({ "folder": f }))
+        .await;
+    let v = t.ok("GET", &at, Value::Null).await;
+    assert_eq!(
+        (
+            v["ready"].as_bool(),
+            v["tests"].as_str(),
+            v["bring"][0].as_str()
+        ),
+        (
+            Some(true),
+            Some("python3 -m unittest"),
+            Some("node_modules")
+        ),
+        "{v:#}"
+    );
+    let l = git_in(&d.0, &["ls-files"]);
+    assert!(
+        l.contains("app.py") && !l.lines().any(|l| l == ".env") && !l.contains("node_modules"),
+        "{l}"
+    );
+    let (s, _) = t
+        .call("POST", "/api/teams/setup", json!({ "folder": f }))
+        .await;
+    assert_eq!(s, 409);
+    // The copies get the packages, and they are no part of the change.
+    std::fs::write(
+        d.0.join("t.py"),
+        "import os, sys\nsys.exit(0 if os.path.exists('node_modules/a.js') else 'no packages')\n",
+    )
+    .unwrap();
+    plays(&t, vec![does("Make a", &[("a.txt", "a\n")], "Done.")]);
+    let (p, _) = t
+        .team(&f, json!(["Make a"]), json!({ "tests": "python3 t.py" }))
+        .await;
+    let v = t.allows_tests(&p, "finished").await;
+    assert_eq!(
+        (v["state"].as_str(), v["options"]["tests_at_start"].as_str()),
+        (Some("finished"), Some("ok")),
+        "{v:#}"
+    );
+    assert_eq!(card(&v, 1)["files"].as_array().unwrap().len(), 1);
+    let (s, e) = t
+        .call(
+            "POST",
+            "/api/teams",
+            json!({ "folder": f, "goal": "x", "options": { "tests": "a && b" } }),
+        )
+        .await;
+    assert_eq!((s, e["code"].as_str()), (400, Some("command")), "{e}");
+}
+
+/// What the reviewing agents answer. `product` gets a verdict, all others these findings.
+fn reviews(b: &Value, found: &Value) -> Option<Value> {
+    if checks(b) {
+        return Some(verdict(&["met", "unclear"], json!([])));
+    }
+    b.to_string()
+        .contains("with one question only")
+        .then(|| json!({ "content": json!({ "findings": found }).to_string() }))
+}
+#[tokio::test]
+async fn a_folder_is_reviewed_without_a_change() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    std::fs::write(d.0.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+    std::fs::write(d.0.join("new.sql"), "SELECT 1\n").unwrap();
+    let f = t.folder(&d).await;
+    let good = Arc::new(Mutex::new(false));
+    let g = good.clone();
+    *t.f.script.lock().unwrap() = Some(Box::new(move |b| {
+        // Tests are answered in no form until later.
+        if b.to_string().contains("missing or weak tests") && !*g.lock().unwrap() {
+            return Some(json!({ "content": "Hm." }));
+        }
+        reviews(
+            b,
+            &json!([
+                { "path": "a.txt", "line": 9, "quote": "TWO", "severity": "high", "title": "Loud", "claim": "It shouts", "remedy": "Write two" },
+                { "path": "a.txt", "line": 2, "quote": "made up", "severity": "high", "title": "False", "claim": "x", "remedy": "" },
+            ]),
+        )
+    }));
+    let v = t
+        .ok(
+            "POST",
+            "/api/teams",
+            json!({ "kind": "review", "folder": f, "preset": "recommended" }),
+        )
+        .await;
+    let p = team_path(&v);
+    assert_eq!(
+        (v["state"].as_str(), v["kind"].as_str()),
+        (Some("running"), Some("review"))
+    );
+    let v = t.ends(&p, "finished").await;
+    let r = v["reviews"][0].clone();
+    let one = |r: &Value, id: &str| {
+        r["passes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["pass"] == id)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(
+        (
+            one(&r, "code")["state"].as_str(),
+            one(&r, "tests")["state"].as_str()
+        ),
+        (Some("findings"), Some("partial")),
+        "{r:#}"
+    );
+    assert_eq!(one(&r, "data")["chosen"], "Because of new.sql");
+    assert_eq!(one(&r, "code")["coverage"]["dropped"], 1);
+    assert!(!r.to_string().contains(".env"));
+    let at = format!("{p}/reviews/{}", r["id"].as_str().unwrap());
+    let r = t.ok("GET", &at, Value::Null).await;
+    // The place comes from the words. Three passes (code, security, data) found the same thing at the same place.
+    let l = r["found"].as_array().unwrap();
+    assert_eq!(
+        (l.len(), l[0]["line"].as_i64(), r["findings"].as_i64()),
+        (3, Some(2), Some(1)),
+        "{r:#}"
+    );
+    assert_eq!(l.iter().filter(|x| !x["same_as"].is_null()).count(), 2);
+    // The pass without an answer is tried again, on the same state.
+    *good.lock().unwrap() = true;
+    std::fs::write(d.0.join("a.txt"), "one\nother\nthree\n").unwrap();
+    t.ok("POST", &format!("{at}/passes/tests/retry"), json!({}))
+        .await;
+    let r = t.until(&at, |r| r["state"] == "finished").await;
+    assert_eq!(
+        (
+            one(&r, "tests")["state"].as_str(),
+            one(&r, "tests")["n"].as_i64()
+        ),
+        (Some("findings"), Some(2)),
+        "{r:#}"
+    );
+    // A finding becomes a task for a normal team, and only when the person says so.
+    let v = t
+        .ok(
+            "POST",
+            &format!(
+                "{at}/findings/{}/task",
+                r["found"][0]["id"].as_str().unwrap()
+            ),
+            json!({}),
+        )
+        .await;
+    assert_eq!(
+        (
+            card(&v, 1)["title"].as_str(),
+            card(&v, 1)["column"].as_str()
+        ),
+        (Some("Loud"), Some("later"))
+    );
+    let (s, _) = t
+        .call(
+            "POST",
+            &format!(
+                "{at}/findings/{}/task",
+                r["found"][0]["id"].as_str().unwrap()
+            ),
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, 409);
+    let v = t.ok("POST", &format!("{p}/next"), json!({})).await;
+    assert_eq!(
+        (v["kind"].as_str(), v["state"].as_str()),
+        (Some("own"), Some("ready"))
+    );
+    // Nobody else sees it.
+    assert_eq!(
+        std::fs::read_to_string(d.0.join("a.txt")).unwrap(),
+        "one\nother\nthree\n"
+    );
+    git_in(&d.0, &["checkout", "-q", "."]);
+    std::fs::remove_file(d.0.join("new.sql")).unwrap();
+    let r = t
+        .call(
+            "POST",
+            "/api/teams",
+            json!({ "kind": "review", "folder": f }),
+        )
+        .await;
+    assert_eq!((r.0, r.1["code"].as_str()), (400, Some("no_change")));
+    let r = t
+        .call(
+            "POST",
+            "/api/teams",
+            json!({ "kind": "review", "folder": f, "base": "--output=x" }),
+        )
+        .await;
+    assert_eq!(
+        (r.0, r.1["code"].as_str()),
+        (400, Some("no_base")),
+        "{}",
+        r.1
+    );
+}
+#[tokio::test]
+async fn the_goal_is_checked_at_the_end_and_a_review_can_be_stopped() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    *t.f.script.lock().unwrap() = Some(Box::new(|b| {
+        if let Some(r) = reviews(b, &json!([])) {
+            return Some(r);
+        }
+        let done = b["messages"]
+            .as_array()?
+            .iter()
+            .any(|m| m["role"] == "tool");
+        let path = if asked_for(b).starts_with("Make one") {
+            "one.txt"
+        } else {
+            "two.txt"
+        };
+        Some(if done {
+            json!({ "content": "Done." })
+        } else {
+            call("write_file", json!({ "path": path, "content": "x\n" }))
+        })
+    }));
+    let (p, _) = t
+        .team(
+            &f,
+            json!(["Make one", "Make two"]),
+            json!({ "points": ["Both are there", "They are nice"] }),
+        )
+        .await;
+    let v = t
+        .until(&p, |v| {
+            v["state"] == "finished" && v["reviews"][0]["state"] == "finished"
+        })
+        .await;
+    let pass = &v["reviews"][0]["passes"][0];
+    assert_eq!(
+        (pass["pass"].as_str(), pass["state"].as_str()),
+        (Some("product"), Some("findings")),
+        "{v:#}"
+    );
+    assert_eq!(
+        (
+            pass["points"][0]["state"].as_str(),
+            pass["points"][1]["state"].as_str()
+        ),
+        (Some("met"), Some("unclear"))
+    );
+    assert_eq!(v["reviews"][0]["stale"], false);
+    // All passes, and the last one needs no model.
+    let r = t
+        .ok("POST", &format!("{p}/reviews"), json!({ "preset": "all" }))
+        .await;
+    let at = format!("{p}/reviews/{}", r["id"].as_str().unwrap());
+    let r = t.until(&at, |r| r["state"] == "finished").await;
+    let l = r["passes"].as_array().unwrap();
+    assert_eq!(l.len(), 12);
+    assert!(
+        l[11]["facts"].to_string().contains("2 tasks, 2 tries"),
+        "{r:#}"
+    );
+    // Stopped in the middle: what is missing is said.
+    *t.f.script.lock().unwrap() = Some(Box::new(|_| {
+        Some(json!({ "content": "a b c d e f g h i j k l m n" }))
+    }));
+    *t.f.delay.lock().unwrap() = 300;
+    let r = t
+        .ok(
+            "POST",
+            &format!("{p}/reviews"),
+            json!({ "passes": ["code"] }),
+        )
+        .await;
+    let r = t
+        .ok(
+            "POST",
+            &format!("{p}/reviews/{}/stop", r["id"].as_str().unwrap()),
+            json!({}),
+        )
+        .await;
+    assert_eq!(
+        (r["state"].as_str(), r["passes"][0]["state"].as_str()),
+        (Some("canceled"), Some("canceled")),
+        "{r:#}"
     );
 }

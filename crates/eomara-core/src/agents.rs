@@ -194,6 +194,7 @@ pub(crate) fn says(tool: &str, a: &Value) -> String {
         "git_status" => "Looks at the state of the repository".into(),
         "git_diff" => "Reads the changes that are not committed".into(),
         "working_style" => "Learns how this project is worked on".into(),
+        TELL => format!("Writes to task {}", a["task"]),
         "edit_file" => format!("Changes {}", at("path")),
         "write_file" => format!("Writes {}", at("path")),
         "run_command" => {
@@ -286,6 +287,8 @@ pub(crate) struct Managed {
     /// What it hears beside its task.
     pub more: String,
     pub tainted: bool,
+    /// It may write short notes to the agents of other tasks.
+    pub talks: bool,
 }
 /// How long a question waits: a team also works while nobody is there.
 const PATIENCE: i64 = 1800;
@@ -462,6 +465,7 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
     Ok(id)
 }
 const SEARCH: &str = "search_knowledge";
+const TELL: &str = "tell_team";
 struct Task {
     user: String,
     id: String,
@@ -527,7 +531,23 @@ impl Task {
                 &["query"],
             ));
         }
+        if self.card.as_ref().is_some_and(|c| c.talks) {
+            l.push(tools::def(
+                TELL,
+                "Write a short note to the agent of another task of your team, when it has to know something now, such as a name that you chose. At most 3 notes. There is no answer.",
+                json!({ "task": { "type": "integer" }, "text": { "type": "string" } }),
+                &["task", "text"],
+            ));
+        }
         l
+    }
+    /// Notes that came in since the last step.
+    fn mail(&self, app: &S) -> R<Vec<Msg>> {
+        let Some(c) = &self.card else {
+            return Ok(vec![]);
+        };
+        let l = crate::teams::unread(app, &c.card)?;
+        Ok(l.into_iter().map(Msg::user).collect())
     }
 }
 pub async fn cancel(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
@@ -599,12 +619,18 @@ pub(crate) fn set(app: &S, id: &str, state: &str) {
         (id, state, now()),
     );
 }
-/// Adds the tokens of one answer to its run.
+/// Adds the tokens of one answer to its run, or to the team that made it without a run.
 pub(crate) fn spent(app: &S, id: &str, r: &Reply) {
-    let _ = app.db.exec(
+    let n = app.db.exec(
         "UPDATE runs SET input_tokens=input_tokens+?2, output_tokens=output_tokens+?3 WHERE id=?1",
         (id, r.input_tokens, r.output_tokens),
     );
+    if n.is_ok_and(|n| n == 0) {
+        let _ = app.db.exec(
+            "UPDATE teams SET tokens_used=tokens_used+?2 WHERE id=?1",
+            (id, r.input_tokens + r.output_tokens),
+        );
+    }
 }
 /// Why a run ended without an answer: the words for the person, and a code for a team that has to go on from there.
 pub(crate) struct Halt(pub String, pub Option<&'static str>);
@@ -833,6 +859,7 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
     for round in 0..role.step_budget {
         task.take_turn(app).await; // it was given back while the person decided
         set(app, id, "thinking");
+        messages.extend(task.mail(app)?);
         let last = round + 1 == role.step_budget;
         if last {
             messages.push(Msg::user(
@@ -910,6 +937,17 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
                     }
                 }
             }
+            let mail = if last { vec![] } else { task.mail(app)? };
+            if !mail.is_empty() {
+                messages.push(Msg {
+                    role: "assistant",
+                    content: reply.text,
+                    raw: reply.raw,
+                    ..Default::default()
+                });
+                messages.extend(mail);
+                continue;
+            }
             // Small models call a failed test a success. They get one chance to look again, and the person is told in any case.
             let Some(failed) = failing(app, id) else {
                 return Ok(reply.text.trim().to_string());
@@ -944,7 +982,9 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
         for call in reply.calls {
             seq += 1;
             let digest = sha(format!("{}\n{}", call.name, call.args));
-            let n = same.entry(digest.clone()).or_insert(0);
+            let change = matches!(call.name.as_str(), "edit_file" | "write_file");
+            let key = format!("{}{digest}", if change { "change " } else { "" });
+            let n = same.entry(key).or_insert(0);
             *n += 1;
             if *n >= 3 && !call.name.starts_with("git_") {
                 return Err(Halt(
@@ -954,6 +994,10 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
             }
             let note = said.take().filter(|t| !t.is_empty());
             let result = act(app, task, hub, &call, seq, &digest, note, &mut tainted).await?;
+            // After a change, the same file or the same test says something new. The same change again does not.
+            if change && result.contains("Saved ") && !result.starts_with("Error:") {
+                same.retain(|k, _| k.starts_with("change "));
+            }
             messages.push(Msg {
                 role: "tool",
                 content: result,
@@ -1142,7 +1186,7 @@ async fn ask_agents(app: &S, task: &Task, f: &Folder, a: &Value) -> R<String> {
     Ok(futures::future::join_all(work).await.join("\n\n"))
 }
 #[allow(clippy::too_many_arguments)]
-async fn help(
+pub(crate) async fn help(
     app: &S,
     run: &str,
     user: &str,
@@ -1394,6 +1438,12 @@ async fn act(
             Ok(p) => plan = Some(p),
             Err(e) => return refuse(e.msg),
         }
+        if let (Some(c), Some((p, ..))) = (&task.card, &plan) {
+            let path = tools::show(&f.root, p);
+            if let Some(why) = crate::teams::border(app, &c.team, &c.card, &path)? {
+                return refuse(why);
+            }
+        }
     }
     // The same for a commit, a push and a pull request.
     let mut sending = None;
@@ -1582,6 +1632,11 @@ async fn act(
                     let wanted = args["timeout_seconds"].as_i64().unwrap_or(120);
                     args["timeout_seconds"] = json!(wanted.min(left).max(1));
                 }
+                // Commands of teams take turns where something exists only once. The answer of the person came before.
+                let _turn = match &task.card {
+                    Some(c) => Some(crate::teams::turn_for(app, c, &args).await?),
+                    None => None,
+                };
                 tools::run_command(&f.root, &app.cfg.data, app.cfg.port, &args).await
             }
             t if crate::repo::acts(t) => {
@@ -1615,6 +1670,12 @@ async fn act(
                 knowledge::for_agent(app, &k, &s(&call.args["query"]), is_cloud(model)).await
             }
             "ask_agents" => ask_agents(app, task, f.expect("known"), &call.args).await,
+            TELL => match &task.card {
+                Some(c) => {
+                    crate::teams::tell_other(app, &c.team, &c.card, &call.args, task.tainted || *tainted)
+                }
+                None => Err(bad("There is no such tool.")),
+            },
             "search_codebase" => {
                 tools::search_code(app, user, f.expect("known"), &s(&call.args["query"])).await
             }

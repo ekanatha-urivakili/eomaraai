@@ -2365,6 +2365,9 @@ flowchart LR
 | The next version of a board by `since=REV` | By `since=MARK`, a digest of the whole board | Steps of agents change the board without a new revision, so none can be missed. `rev` still guards changes of the plan |
 | `EOMARA_TEAMS=1` until phase 3 | No switch | All phases come out in one release |
 | Going on through `parent` | The same copy, with a list of what was changed and the last answer | The parent chain repeats the first task with each round, and small models lose their way in it |
+| Tables for tries of a review pass and for its findings, apart from the team | A review belongs to a team, also when it looks at a folder: that is a team of the kind `review` without tasks. A new try is a new row of the pass | One list, one address and one way to stop for everything |
+| Findings that name a wrong line are marked | The words of the line count and the number does not. A finding without the exact words of a new line is dropped, and the report counts it | Models count lines badly but copy text well |
+| Free ports and a folder for temporary files for each copy, a search for tests left over after a crash, a check of the space on the disk | Not built | Shared things are locked in memory, and commands without network cannot open a port. The rest waits until somebody needs it |
 | A copy of the team until the result is taken | It goes when the round has ended | Git keeps the state under `refs/eomara/`, so the result can be taken without it |
 
 ## 14. Risks and open questions
