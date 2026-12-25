@@ -277,3 +277,21 @@ Every model called a PDF of 11 scanned pages empty. Only the text layer was read
 - [x] AI Restructure takes a long text in parts, each with its share of the slides. Before, a text of more than 4096 tokens was cut without a word (`write` in `carousel.rs`)
 - [ ] Scanned files in a folder of a collection. They are named in the list of what was left out
 - [ ] A cloud model that sees was not tried
+
+## Twentieth part: a team of agents, only the design (25 Dec 2026)
+
+- [x] `docs/MULTI_AGENT_ARCHITECTURE.md`: several agents on one goal, on a board, in the web app, the desktop app, the command line and VS Code. Only the document exists, no code
+- [x] Tried for the design: joining copies with git in a throwaway repository, the SQL on schema 1 to 12, and all diagrams with Mermaid
+- [x] Measured with `qwen3.5:4b`: two local tasks that take turns need about 40 s, one after the other about 12 s, because the model reads the prompt again at each change. So a local team works on one task at a time
+- [x] `git apply --3way --check` says yes to a patch that conflicts. Apply it, look for unmerged files, and roll back
+- [x] Added on request: locks for ports, test browser and Docker, local tasks grouped by model, `eomara team approve` with `y` and `n`, left-over copies in `eomara doctor`, times for teams in `trace.rs`. Changing between two local models takes 3 to 6 s, so grouping is only a small rule
+- [x] Compared with the second draft, idea by idea (section 4.1), and with the video and the Reddit post as texts from the owner. New: ready-made teams, points for done, rounds and Later, notes to and between agents, live view, one list of what needs you, specialists at the end with a report, a branch with one commit for each task, tests before the first task, strict paths
+- [x] `git gc` deletes saved trees without a name, so each state gets one under `refs/eomara/`. `git push --all` leaves them out, `git push --mirror` sends them
+- [x] The owner allowed short notes between agents of a team (question 6). ASI07 in `SECURITY.md` changes in step 2.6, together with the code
+- [x] The owner decided question 2: a team begins with Auto on a Mac, with Accept edits on Windows and Linux, and with Read only for reviews
+- [x] Mismatches after the review was added: a card waits 24 hours for an answer, the team is called Review only (`--team review`, `eomara team review`), and 7.1 has the tables for rounds, attempts, journal, request keys (`schema_14.sql`) and reviews (`schema_15.sql`)
+- [x] The owner decided the other four questions: good results are joined without a click for each, single local tasks run one after the other, 3 cloud tasks at once at first, written tasks before plans by a model
+- [x] A second video (Simplilearn) added: corrections stay small, each task says what happens when something goes wrong, the goal as a whole is checked at the end, usual tasks are added with a click
+- [x] Found while checking the plan against the code: `launch` in `agents.rs` counts runs at its beginning and registers them much later, so two starts at once can pass the limit of 4. Read in the code, not tried. Step 0.7 repairs it
+- [x] Tried: a program goes on after its engine is killed hard, and a committed `.env` is in every copy of git. LLD-15 and LLD-2 say what follows from it
+- [ ] Phase 0

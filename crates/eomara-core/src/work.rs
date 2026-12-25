@@ -29,10 +29,133 @@ const NOT: [&str; 4] = [
 ];
 
 /// Worktrees are beside the data folder, because the sandbox closes the data folder itself.
-fn place(app: &S, run: &str) -> PathBuf {
-    let mut d = app.cfg.data.clone().into_os_string();
+pub fn copies(data: &Path) -> PathBuf {
+    let mut d = data.to_path_buf().into_os_string();
     d.push("-worktrees");
-    PathBuf::from(d).join(run)
+    PathBuf::from(d)
+}
+fn place(app: &S, run: &str) -> PathBuf {
+    copies(&app.cfg.data).join(run)
+}
+/// Takes a copy away: its folder, its branch, and what the repository knows of it. The repository may be gone.
+pub(crate) async fn remove(app: &S, repo: &Path, tree: &Path, branch: &str) -> R<()> {
+    // Only what this app has made. A path in the database is no reason to delete anything else.
+    let home = copies(&app.cfg.data);
+    let home = tools::real(&home).unwrap_or(home);
+    if tree.parent() != Some(home.as_path()) || tree.file_name().is_none() {
+        return Err(bad("This is no copy that the app has made."));
+    }
+    if tree.exists() {
+        let to = tree.display().to_string();
+        let done = match repo.exists() {
+            true => git(repo, &["worktree", "remove", "--force", &to]).await,
+            false => Err(bad("The repository is gone.")),
+        };
+        if let Err(e) = done
+            && let Err(io) = std::fs::remove_dir_all(tree)
+        {
+            tracing::warn!(event = "copy_stays", error = %e, io = %io, "a copy could not be removed");
+            return Err(bad(
+                "The copy could not be removed. A program may still have one of its files open.",
+            ));
+        }
+    }
+    if repo.exists() {
+        let _ = git(repo, &["worktree", "prune"]).await;
+        if !branch.is_empty() {
+            let _ = git(repo, &["branch", "-D", branch]).await;
+        }
+    }
+    Ok(())
+}
+/// The copies of a person go with the account. With `folder`, those of one folder go, but one with work that was not taken
+/// stays, because this work is in no other place. Returns how many stay.
+pub(crate) async fn remove_all(app: &S, user: &str, folder: Option<&str>) -> R<usize> {
+    let l = app.db.rows(
+        "SELECT worktree,MAX(folder) AS folder,MAX(branch) AS branch,MAX(base) AS base,MAX(brought_at) AS brought_at,SUM(state NOT IN ('done','halted')) AS open FROM runs WHERE user_id=?1 AND worktree IS NOT NULL AND (?2 IS NULL OR folder=?2) GROUP BY worktree",
+        (user, folder),
+    )?;
+    let mut kept = 0;
+    for r in l {
+        let (tree, repo) = (s(&r["worktree"]), PathBuf::from(s(&r["folder"])));
+        let at = Path::new(&tree);
+        let keep = folder.is_some()
+            && at.exists()
+            && (r["open"].as_i64() != Some(0)
+                || r["brought_at"].is_null() && changed(at, &s(&r["base"])).await != Some(0));
+        if keep || remove(app, &repo, at, &s(&r["branch"])).await.is_err() {
+            kept += 1;
+            continue;
+        }
+        app.db.exec(
+            "UPDATE runs SET worktree=NULL, branch=NULL WHERE worktree=?1 AND user_id=?2",
+            (&tree, user),
+        )?;
+    }
+    Ok(kept)
+}
+/// How many files differ from the commit that a copy started from. Nothing when git does not say.
+async fn changed(tree: &Path, base: &str) -> Option<usize> {
+    let base = if base.is_empty() { "HEAD" } else { base };
+    let known = git(tree, &["diff", "--name-only", "-z", base]).await.ok()?;
+    let new = git(tree, &["ls-files", "--others", "--exclude-standard", "-z"])
+        .await
+        .ok()?;
+    let mut l: Vec<&str> = known.split('\0').chain(new.split('\0')).collect();
+    l.retain(|p| !p.is_empty());
+    l.sort_unstable();
+    l.dedup();
+    Some(l.len())
+}
+
+/// A copy, or the patch of one, that nothing in the database names any more.
+pub struct Left {
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub age: std::time::Duration,
+}
+/// The copies that were left over, such as after the app was ended while it made one. Reads only.
+pub fn left_over(data: &Path) -> Vec<Left> {
+    let Ok(dir) = std::fs::read_dir(copies(data)) else {
+        return vec![];
+    };
+    // Without the list of what is in use, nothing can be called left over.
+    let Ok(used) = crate::db::copies_in_use(&data.join("eomara.db")) else {
+        return vec![];
+    };
+    let mut out = vec![];
+    for e in dir.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Ok(m) = e.metadata() else { continue };
+        let age = m
+            .modified()
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .unwrap_or_default();
+        let known = used
+            .iter()
+            .any(|u| Path::new(u).file_name().is_some_and(|n| n == e.file_name()));
+        if known || age.as_secs() < 3600 || !(m.is_dir() || name.ends_with(".patch")) {
+            continue;
+        }
+        out.push(Left {
+            bytes: size(&e.path()),
+            path: e.path(),
+            age,
+        });
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    out
+}
+fn size(p: &Path) -> u64 {
+    let Ok(m) = std::fs::symlink_metadata(p) else {
+        return 0;
+    };
+    if !m.is_dir() {
+        return m.len();
+    }
+    let l = std::fs::read_dir(p).into_iter().flatten().flatten();
+    l.map(|e| size(&e.path())).sum()
 }
 /// A second checkout of the folder on a branch of its own. Returns the path, the branch and the commit it starts from.
 pub async fn separate(app: &S, user: &str, f: &Folder, run: &str) -> R<(PathBuf, String, String)> {
@@ -308,7 +431,6 @@ pub async fn discard(State(app): State<S>, u: User, Part(id): Part<String>) -> R
             "The agent is still working. Wait, or stop it first.",
         ));
     }
-    let main = tools::folder(&app, &u.id, &s(&r["folder"]))?;
     let used = app.db.int(
         "SELECT COUNT(*) FROM runs WHERE worktree=?1 AND state NOT IN ('done','halted')",
         [tree],
@@ -316,10 +438,9 @@ pub async fn discard(State(app): State<S>, u: User, Part(id): Part<String>) -> R
     if used > 0 {
         return Err(ApiError::new(409, "Another task still works in this copy."));
     }
-    if Path::new(tree).exists() {
-        git(&main.root, &["worktree", "remove", "--force", tree]).await?;
-    }
-    let _ = git(&main.root, &["branch", "-D", &s(&r["branch"])]).await;
+    // This works without the permission for the folder too. Otherwise a copy could not be deleted after that was taken away.
+    let repo = PathBuf::from(s(&r["folder"]));
+    remove(&app, &repo, Path::new(tree), &s(&r["branch"])).await?;
     app.db.exec(
         "UPDATE runs SET worktree=NULL, branch=NULL WHERE worktree=?1",
         [tree],

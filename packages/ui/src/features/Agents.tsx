@@ -15,6 +15,7 @@ import { EffortField } from './ModelMenu';
 import { AGENT_EXAMPLES } from './guideData';
 
 const STATE_LABEL: Record<AgentRun['state'], string> = {
+  waiting: 'Waits for its turn',
   thinking: 'Thinking…',
   awaiting_approval: 'Waiting for approval',
   executing: 'Running tool…',

@@ -28,6 +28,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../data/schema_10.sql"),
     include_str!("../data/schema_11.sql"),
     include_str!("../data/schema_12.sql"),
+    include_str!("../data/schema_13.sql"),
 ];
 
 /// Whether the pages of a database file fit together. The file is only read.
@@ -35,6 +36,28 @@ pub fn healthy(file: &std::path::Path) -> bool {
     Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .and_then(|c| c.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0)))
         .is_ok_and(|x| x == "ok")
+}
+
+/// The copies of projects that something in a database names. The file is only read, and only the tables that it has.
+pub fn copies_in_use(file: &std::path::Path) -> R<Vec<String>> {
+    let c = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut out = vec![];
+    for t in ["runs", "teams", "cards"] {
+        let there: i64 = c.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name='worktree'",
+            [t],
+            |r| r.get(0),
+        )?;
+        if there > 0 {
+            let mut q = c.prepare(&format!(
+                "SELECT DISTINCT worktree FROM {t} WHERE worktree IS NOT NULL"
+            ))?;
+            for p in q.query_map([], |r| r.get::<_, String>(0))? {
+                out.push(p?);
+            }
+        }
+    }
+    Ok(out)
 }
 
 pub fn now() -> String {

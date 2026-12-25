@@ -244,7 +244,7 @@ function Talk({ pilot, here, save, small }: { pilot: PilotState; here: boolean; 
         {active && <button className="btn sm danger" type="button" onClick={() => void stop()}><Icon name="stop" size="sm" />Stop</button>}</div>}
 
       {run && <div className="stack" aria-label="Request" role="group">
-        <div className="row wrap space-between"><b>{run.goal}</b><span className={'pill ' + run.state}>{{ thinking: 'Thinking', executing: 'Working', awaiting_approval: 'Needs you', done: 'Done', halted: 'Stopped' }[run.state]}</span></div>
+        <div className="row wrap space-between"><b>{run.goal}</b><span className={'pill ' + run.state}>{{ waiting: 'Waiting', thinking: 'Thinking', executing: 'Working', awaiting_approval: 'Needs you', done: 'Done', halted: 'Stopped' }[run.state]}</span></div>
         {p && <div className="callout warn" role="alert"><Icon name="shield" /><div className="stack-sm">
           <b>{p.says}?</b><p className="small">{p.reason}</p>
           {p.picture && here && <img className="pilot-picture" src={'/api/pilot/picture?step=' + p.step_id} alt="The window, with a cross at the place that would be pressed" />}

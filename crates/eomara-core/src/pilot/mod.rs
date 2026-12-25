@@ -2582,6 +2582,7 @@ async fn with_model(
             };
             app.llm.run(&req, &mut |_| {}).await?
         };
+        agents::spent(app, &task.id, &reply);
         app.db.exec(
             "UPDATE runs SET saved_tokens=?2 WHERE id=?1",
             (&task.id, saved as i64),

@@ -167,8 +167,10 @@ pub async fn report(
         "SELECT COUNT(*) FROM runs WHERE user_id=?1 AND created_at>=?2",
         (&u.id, &from),
     )?;
+    // A run without tokens is older than the counting.
+    let agents = app.db.rows("SELECT model, COUNT(*) AS runs, SUM(input_tokens) AS read, SUM(output_tokens) AS written FROM runs WHERE user_id=?1 AND created_at>=?2 AND input_tokens+output_tokens>0 GROUP BY 1 ORDER BY 3+4 DESC LIMIT 20", (&u.id, &from))?;
     Ok(Json(
-        json!({ "days": days, "per_day": per_day, "per_hour": per_hour, "models": models, "efforts": efforts, "runs": runs }),
+        json!({ "days": days, "per_day": per_day, "per_hour": per_hour, "models": models, "efforts": efforts, "runs": runs, "agents": agents }),
     ))
 }
 

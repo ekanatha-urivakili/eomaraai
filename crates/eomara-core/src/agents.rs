@@ -11,7 +11,7 @@ use crate::{
     http::Body,
     keys::sha,
     knowledge::{self, Collection},
-    llm::{Msg, Req, ToolCall, is_cloud, s},
+    llm::{Msg, Reply, Req, ToolCall, is_cloud, s},
     mcp::{self, Hub, Rule},
     prompt::tokens,
     tools::{self, Folder},
@@ -24,7 +24,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Mutex, time::Duration};
-use tokio::sync::oneshot;
+use tokio::sync::{OwnedSemaphorePermit, oneshot};
 use tokio_util::sync::CancellationToken;
 
 struct Waiting {
@@ -39,20 +39,25 @@ struct Ctl {
     cancel: CancellationToken,
     waiting: Mutex<Option<Waiting>>,
 }
+impl Ctl {
+    fn new(user: &str, cancel: &CancellationToken) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            user: user.into(),
+            cancel: cancel.clone(),
+            waiting: Mutex::new(None),
+        })
+    }
+}
 /// Runs and reviews that are going on now.
 #[derive(Default)]
 pub struct Runs(Mutex<HashMap<String, std::sync::Arc<Ctl>>>);
 impl Runs {
     pub fn begin(&self, id: &str, user: &str) -> CancellationToken {
         let cancel = CancellationToken::new();
-        self.0.lock().unwrap().insert(
-            id.into(),
-            std::sync::Arc::new(Ctl {
-                user: user.into(),
-                cancel: cancel.clone(),
-                waiting: Mutex::new(None),
-            }),
-        );
+        self.0
+            .lock()
+            .unwrap()
+            .insert(id.into(), Ctl::new(user, &cancel));
         cancel
     }
     pub fn end(&self, id: &str) {
@@ -67,6 +72,20 @@ impl Runs {
             c.cancel.cancel();
         }
     }
+    /// Stops everything of one person, and waits a moment until it has ended.
+    pub async fn stop_all_of(&self, user: &str) {
+        for _ in 0..100 {
+            let left: Vec<_> = {
+                let all = self.0.lock().unwrap();
+                all.values().filter(|c| c.user == user).cloned().collect()
+            };
+            if left.is_empty() {
+                return;
+            }
+            left.iter().for_each(|c| c.cancel.cancel());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
     pub fn cancel(&self, id: &str) {
         if let Some(c) = self.0.lock().unwrap().get(id) {
             c.cancel.cancel();
@@ -75,13 +94,46 @@ impl Runs {
     pub fn running(&self, id: &str) -> bool {
         self.0.lock().unwrap().contains_key(id)
     }
-    fn of(&self, user: &str) -> usize {
-        self.0
-            .lock()
-            .unwrap()
-            .values()
-            .filter(|c| c.user == user)
-            .count()
+    /// Counts the runs of a person and takes a place in one step, so that two starts at the same moment cannot both get
+    /// the last one. The place is free again when the start fails.
+    fn take(&self, id: &str, user: &str) -> R<Place<'_>> {
+        let mut all = self.0.lock().unwrap();
+        if all.values().filter(|c| c.user == user).count() >= MOST {
+            return Err(ApiError::new(
+                429,
+                "Four runs are going on already. Wait for one to end.",
+            ));
+        }
+        let cancel = CancellationToken::new();
+        all.insert(id.into(), Ctl::new(user, &cancel));
+        Ok(Place {
+            runs: self,
+            id: id.into(),
+            cancel,
+            started: false,
+        })
+    }
+}
+/// How many runs one person can have at the same time.
+const MOST: usize = 4;
+/// A place that was counted, until the run has started.
+struct Place<'a> {
+    runs: &'a Runs,
+    id: String,
+    cancel: CancellationToken,
+    started: bool,
+}
+impl Place<'_> {
+    fn started(mut self) -> CancellationToken {
+        self.started = true;
+        self.cancel.clone()
+    }
+}
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        if !self.started {
+            self.runs.end(&self.id);
+        }
     }
 }
 
@@ -90,7 +142,7 @@ pub async fn roles(_u: User) -> Json<Value> {
         json!({ "agents": ROLES.iter().map(|r| json!({ "id": r.id, "name": r.name, "description": r.description, "step_budget": r.step_budget, "work": crate::models::work_of(&r.id), "tools": tools::defs(&r.kind).into_iter().map(|t| t.name).collect::<Vec<_>>() })).collect::<Vec<_>>() }),
     )
 }
-const RUN: &str = "SELECT id,agent,model,folder,goal,mode,parent_id AS \"parent_id!o\",effort AS \"effort!o\",workflow AS \"workflow!b\",stage AS \"stage!o\",worktree AS \"worktree!o\",branch AS \"branch!o\",brought_at AS \"brought_at!o\",created_at,state,tainted AS \"tainted!b\",web AS \"web!b\",final_answer AS \"final_answer!o\",halt_reason AS \"halt_reason!o\",knowledge_id AS \"knowledge_id!o\",saved_tokens,pending AS \"pending_approval!j\" FROM runs";
+const RUN: &str = "SELECT id,agent,model,folder,goal,mode,parent_id AS \"parent_id!o\",effort AS \"effort!o\",workflow AS \"workflow!b\",stage AS \"stage!o\",worktree AS \"worktree!o\",branch AS \"branch!o\",brought_at AS \"brought_at!o\",created_at,state,tainted AS \"tainted!b\",web AS \"web!b\",final_answer AS \"final_answer!o\",halt_reason AS \"halt_reason!o\",knowledge_id AS \"knowledge_id!o\",saved_tokens,input_tokens,output_tokens,pending AS \"pending_approval!j\" FROM runs";
 pub fn view(app: &S, user: &str, id: &str) -> R<Value> {
     let mut r = app
         .db
@@ -237,12 +289,8 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
         m @ ("ask" | "edits" | "plan" | "auto" | "turbo") => m.to_string(),
         _ => return Err(bad("The mode must be ask, edits, plan, auto or turbo.")),
     };
-    if app.runs.of(user) >= 4 {
-        return Err(ApiError::new(
-            429,
-            "Four runs are going on already. Wait for one to end.",
-        ));
-    }
+    let id = new_id();
+    let place = app.runs.take(&id, user)?;
     let chosen = b.0["model"]
         .as_str()
         .filter(|m| !m.is_empty())
@@ -323,7 +371,6 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
         _ => None,
     };
     let web = b.0["web"] == true;
-    let id = new_id();
     let main = f
         .as_ref()
         .map_or(String::new(), |f| f.root.display().to_string());
@@ -349,7 +396,7 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
     app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted,web,effort,workflow,knowledge_id) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
         rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted, web, model.at(effort).map(Effort::name), workflow, known.as_ref().map(|k| &k.id)])?;
     app.audit(user, "agent.start", Some(&role.id), Some(&mode), None);
-    let cancel = app.runs.begin(&id, user);
+    let cancel = place.started();
     tokio::spawn(drive(
         app.clone(),
         Task {
@@ -368,6 +415,7 @@ pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
             workflow,
             planned: b.0["planned"] == true,
             known,
+            turn: Mutex::new(None),
         },
         cancel,
     ));
@@ -394,8 +442,28 @@ struct Task {
     planned: bool,
     /// The person's own documents that it may search.
     known: Option<Collection>,
+    /// The turn at the local model, while the task has it.
+    turn: Mutex<Option<OwnedSemaphorePermit>>,
 }
 impl Task {
+    /// Waits until no other task works with the local model. Two of them that take turns make Ollama read both prompts
+    /// again and again, and are slower than one after the other. A chat is not held up: it needs only the lane.
+    async fn take_turn(&self, app: &S) {
+        if is_cloud(&self.model) || self.turn.lock().unwrap().is_some() {
+            return;
+        }
+        let turn = match app.llm.try_take_turn() {
+            Some(t) => t,
+            None => {
+                set(app, &self.id, "waiting");
+                app.llm.take_turn().await
+            }
+        };
+        *self.turn.lock().unwrap() = Some(turn);
+    }
+    fn give_turn_back(&self) {
+        self.turn.lock().unwrap().take();
+    }
     /// The tools of the role, and the web when the person allowed to ask for it.
     fn tools(&self) -> Vec<crate::llm::ToolDef> {
         let mut l = tools::defs(&self.role.kind);
@@ -489,6 +557,13 @@ pub(crate) fn set(app: &S, id: &str, state: &str) {
         (id, state, now()),
     );
 }
+/// Adds the tokens of one answer to its run.
+pub(crate) fn spent(app: &S, id: &str, r: &Reply) {
+    let _ = app.db.exec(
+        "UPDATE runs SET input_tokens=input_tokens+?2, output_tokens=output_tokens+?3 WHERE id=?1",
+        (id, r.input_tokens, r.output_tokens),
+    );
+}
 pub(crate) struct Halt(pub String);
 impl From<ApiError> for Halt {
     fn from(e: ApiError) -> Self {
@@ -514,6 +589,7 @@ async fn drive(app: S, task: Task, cancel: CancellationToken) {
             r = span.inside(async { hub = Hub::open(&app, user).await; steps(&app, &task, &hub).await }) => r,
         };
         span.end(r.is_ok());
+        task.give_turn_back();
         hub.close().await;
         r
     };
@@ -682,6 +758,7 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
     if !told.is_empty() {
         system.push_str(&format!("\n{told}"));
     }
+    task.take_turn(app).await;
     if let Some(f) = f.filter(|_| task.workflow) {
         seq += 1;
         if let Some(plan) = first_plan(app, task, f, seq).await? {
@@ -698,6 +775,7 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
     let (mut nudged, mut asked) = (false, false);
     let mut checked = !task.workflow;
     for round in 0..role.step_budget {
+        task.take_turn(app).await; // it was given back while the person decided
         set(app, id, "thinking");
         let last = round + 1 == role.step_budget;
         if last {
@@ -733,6 +811,7 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
             };
             app.llm.run(&req, &mut |_| {}).await?
         };
+        spent(app, id, &reply);
         if last && !reply.calls.is_empty() {
             return Err(Halt(format!(
                 "The agent used all of its {} steps without an answer.",
@@ -886,6 +965,7 @@ async fn aside(
     app.db.exec("INSERT INTO run_steps(id,run_id,seq,tool,args,action_digest,decision,created_at) VALUES(?1,?2,?3,?4,'{}',?5,'auto',?6)", (&id, &task.id, seq, step, sha(step), now()))?;
     let said = help(
         app,
+        &task.id,
         &task.user,
         &f,
         &task.model,
@@ -975,6 +1055,7 @@ fn helpers() -> crate::llm::ToolDef {
 /// With a local model they take turns, because this Mac runs one at a time.
 async fn ask_agents(app: &S, task: &Task, f: &Folder, a: &Value) -> R<String> {
     let (user, model, effort) = (task.user.as_str(), task.model.as_str(), task.effort);
+    let run = task.id.as_str();
     let tasks = a["tasks"].as_array().cloned().unwrap_or_default();
     if tasks.is_empty() || tasks.len() > 3 {
         return Err(bad("Give 1 to 3 tasks."));
@@ -985,12 +1066,12 @@ async fn ask_agents(app: &S, task: &Task, f: &Folder, a: &Value) -> R<String> {
             .iter()
             .find(|r| t["agent"] == r.id.as_str() && r.kind == "read")
             .ok_or_else(|| bad("Only agents that read can be asked."))?;
-        let task = s(&t["task"]);
-        if task.trim().is_empty() {
+        let ask = s(&t["task"]);
+        if ask.trim().is_empty() {
             return Err(bad("A task is empty."));
         }
         work.push(async move {
-            let said = help(app, user, f, model, role, &task, effort, 200).await;
+            let said = help(app, run, user, f, model, role, &ask, effort, 200).await;
             format!(
                 "## {}\n{}",
                 role.name,
@@ -1003,6 +1084,7 @@ async fn ask_agents(app: &S, task: &Task, f: &Folder, a: &Value) -> R<String> {
 #[allow(clippy::too_many_arguments)]
 async fn help(
     app: &S,
+    run: &str,
     user: &str,
     f: &Folder,
     model: &str,
@@ -1043,6 +1125,7 @@ async fn help(
             };
             app.llm.run(&req, &mut |_| {}).await?
         };
+        spent(app, run, &reply);
         if reply.calls.is_empty() {
             return Ok(clip(reply.text.trim(), 6000));
         }
@@ -1332,6 +1415,7 @@ async fn act(
             body: format!("It wants to use {}. {reason}", call.name),
             shown: p,
         };
+        task.give_turn_back();
         let Some(yes) = ask_person(app, q).await? else {
             let _ = save("expired", None);
             return Err(Halt("Nobody answered the approval in 30 minutes.".into()));
@@ -1629,20 +1713,27 @@ pub async fn folder_patch(
     }
     Ok(Json(json!({ "folder": folder_view(&app, &u.id, &id)? })))
 }
+/// Takes the permission away. Copies of the folder whose work was taken, or that hold no change, go with it. The others stay,
+/// because their work is in no other place, and the answer says how many there are.
 pub async fn folder_delete(
     State(app): State<S>,
     u: User,
     Path(id): Path<String>,
 ) -> R<Json<Value>> {
     u.admin()?;
-    if app.db.exec(
+    let path = app
+        .db
+        .text(
+            "SELECT path FROM folders WHERE id=?1 AND user_id=?2",
+            (&id, &u.id),
+        )?
+        .ok_or_else(|| gone("folder"))?;
+    app.db.exec(
         "DELETE FROM folders WHERE id=?1 AND user_id=?2",
         (id, &u.id),
-    )? == 0
-    {
-        return Err(gone("folder"));
-    }
-    Ok(Json(json!({ "ok": true })))
+    )?;
+    let kept = crate::work::remove_all(&app, &u.id, Some(&path)).await?;
+    Ok(Json(json!({ "ok": true, "copies_kept": kept })))
 }
 pub async fn checkpoints(
     State(app): State<S>,

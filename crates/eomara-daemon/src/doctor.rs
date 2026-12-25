@@ -173,6 +173,27 @@ fn data(r: &mut Report, cfg: &Config) {
         "is whole",
         "is damaged. Stop the engine and put a backup of eomara.db in its place",
     );
+    let left = eomara_core::work::left_over(&cfg.data);
+    if !left.is_empty() {
+        let mb = left
+            .iter()
+            .map(|l| l.bytes)
+            .sum::<u64>()
+            .div_ceil(1_000_000);
+        let (n, are) = match left.len() {
+            1 => ("1".into(), "is"),
+            n => (n.to_string(), "are"),
+        };
+        // No fault: nothing is broken, and scripts look at the exit code.
+        r.say(
+            Is::Off,
+            "Copies",
+            &format!(
+                "{n} {are} left over from tasks of agents, up to {mb} MB in {}",
+                eomara_core::work::copies(&cfg.data).display()
+            ),
+        );
+    }
     for f in ["keys.env", "secret.key", "cli.token", "tunnel.token"] {
         let p = cfg.data.join(f);
         if p.exists() && !private(&p) {

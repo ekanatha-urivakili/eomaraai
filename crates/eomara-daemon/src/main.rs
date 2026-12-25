@@ -1325,9 +1325,13 @@ async fn ask(api: &Api, body: Value) -> Res<()> {
     let r = api.post("/api/agent/runs", body).await?;
     eprintln!("· task {}", t(&r["id"]));
     let path = format!("/api/agent/runs/{}", t(&r["id"]));
-    let (mut shown, mut stage) = (0, String::new());
+    let (mut shown, mut stage, mut waits) = (0, String::new(), false);
     loop {
         let r = api.get(&path).await?;
+        if r["state"] == "waiting" && !waits {
+            eprintln!("· Waits for its turn. Another task uses the local model.");
+        }
+        waits = r["state"] == "waiting";
         if let Some(s) = new_stage(&r, &mut stage) {
             eprintln!("{s}");
         }
