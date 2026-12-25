@@ -267,7 +267,7 @@ pub async fn command(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Val
     };
     let args: Vec<&str> = first.into_iter().chain([line.as_str()]).collect();
     app.audit(&u.id, "terminal.run", None, None, None);
-    let out = tools::run_command(&f.root, &app.cfg.data, &json!({ "program": program, "args": args, "network": b.0["network"] == true, "timeout_seconds": 600 })).await?;
+    let out = tools::run_command(&f.root, &app.cfg.data, app.cfg.port, &json!({ "program": program, "args": args, "network": b.0["network"] == true, "timeout_seconds": 600 })).await?;
     Ok(Json(json!({ "output": out })))
 }
 pub async fn file(

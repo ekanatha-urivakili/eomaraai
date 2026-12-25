@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
-import { ask, narrow, reply, signUp, watch } from './kit';
+import { ask, finger, narrow, reply, signUp, watch } from './kit';
 
 watch();
 const more = async (page: Page, name: string) => {
@@ -13,10 +13,8 @@ const signOut = async (page: Page) => {
   await page.getByRole('dialog').getByRole('button', { name: 'Sign out' }).click();
 };
 
-test('a passkey signs in, alone and after the password', async ({ page, context }) => {
-  const cdp = await context.newCDPSession(page);
-  await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+test('a passkey signs in, alone and after the password', async ({ page }) => {
+  await finger(page);
   const email = await signUp(page);
   await page.goto('/app/security');
   await page.getByRole('button', { name: 'Add a passkey' }).click();
@@ -35,7 +33,7 @@ test('a passkey signs in, alone and after the password', async ({ page, context 
   await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
   await page.goto('/app/security');
   await expect(page.getByText(/last used/)).toBeVisible();
-  await page.getByRole('button', { name: /^Remove (This|Phone)/ }).click();
+  await page.getByRole('button', { name: /^Remove (Touch ID on Mac|Phone)/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
   await expect(page.getByText('not enough')).toBeVisible(); // the second step is off again
 });

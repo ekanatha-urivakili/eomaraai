@@ -575,7 +575,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     summary: 'Protect the account with an authenticator app, and keep Eomara AI in the Dock.',
     where: 'More → Security · More → Install this app',
     steps: [
-      'Security: add a passkey (Touch ID) or codes of an authenticator app in More → Security, and save the recovery codes.',
+      'Security: in More → Security, add a passkey (Touch ID, Face ID or Windows Hello) or codes of an authenticator app, and save the recovery codes. Add a lock there when others use this computer too.',
       'Mac Dock: open http://localhost:5310/app/ in Safari (File → Add to Dock) or Chrome (install icon in the address bar).',
       'The engine listens only on this Mac. For a phone, a script makes an https address on your Wi-Fi, or a Cloudflare Tunnel leads to the app from anywhere. The steps are in docs/PHONE.md.',
       'Backup: stop the engine and copy the folder ~/.local/share/eomara. It holds everything, also the key that opens stored API keys.',
@@ -671,7 +671,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'iphone-options',
     q: 'How can I use the app on my iPhone?',
-    a: 'At home, run bash scripts/https.sh on the Mac and install the certificate it makes on the iPhone. Away from home, use a Cloudflare Tunnel with scripts/tunnel.sh, or Tailscale Serve. docs/PHONE.md has every step. New accounts need the setup token from keys.env. The Mac has to be awake, because the models, chats and files stay on it.',
+    a: 'At home, run bash scripts/https.sh on the Mac and install the certificate it makes on the iPhone. Away from home, use a Cloudflare Tunnel with scripts/tunnel.sh, or Tailscale Serve. docs/PHONE.md has every step. Pair the phone with a code from More → Security, and let it use Face ID from then on. Everyone who reaches the address can make an account and use your models, so protect a tunnel with Cloudflare Access. The Mac has to be awake, because the models, chats and files stay on it.',
     tags: ['iphone', 'phone', 'mobile', 'https', 'remote', 'tailscale', 'tunnel', 'cloudflare'],
   },
   {

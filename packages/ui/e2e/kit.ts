@@ -44,3 +44,11 @@ export function watch(): string[] {
   test.afterEach(() => expect(problems).toEqual([]));
   return problems;
 }
+
+/** A reader such as Touch ID, that always knows the person. */
+export async function finger(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+}
+export const atHome = (page: Page) => expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();

@@ -37,7 +37,6 @@ pub struct Config {
     pub model: String,
     pub hosts: Vec<String>,
     pub web: Option<PathBuf>,
-    pub setup_token: Option<String>,
     pub engine: Option<PathBuf>,
     pub whisper: PathBuf,
     /// The model for speech. It lies beside the pictures' models, but works without the picture engine.
@@ -150,7 +149,6 @@ impl Config {
                 })
                 .unwrap_or_default(),
             web: var("EOMARA_WEB").map(PathBuf::from),
-            setup_token: var("EOMARA_SETUP_TOKEN"),
             speech: engine.join("models/whisper/ggml-small-q5_1.bin"),
             engine: engine
                 .join(if cfg!(windows) {

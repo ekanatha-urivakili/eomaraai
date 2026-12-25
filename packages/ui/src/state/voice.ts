@@ -1,4 +1,4 @@
-import { messageOf, readReply } from '../api/client';
+import { asMe, messageOf, readReply } from '../api/client';
 import type { Message } from '../api/types';
 import { encodeWav, parts, Quiet, RATE, spoken, withoutMarks } from '../lib/speech';
 import { app, beforeLeaving, refreshModels, toast } from './app';
@@ -213,7 +213,7 @@ export async function attend(take: (words: string, clear: boolean, over: string)
       try {
         const { wav, silent } = await toWav(blob);
         if (silent || !on) return;
-        const r = await readReply<{ text: string; clear?: boolean }>(fetch('/api/voice/transcriptions?for=pilot', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'audio/wav' }, body: wav }));
+        const r = await readReply<{ text: string; clear?: boolean }>(fetch('/api/voice/transcriptions?for=pilot', { method: 'POST', credentials: 'same-origin', headers: { ...asMe(), 'Content-Type': 'audio/wav' }, body: wav }));
         failed = 0;
         if (on && r.text.trim()) take(r.text.trim(), !!r.clear, over);
       } catch (err) { if (++failed > 2) end(messageOf(err)); }
@@ -259,7 +259,7 @@ async function transcribe(blob: Blob, mine: number, take: (words: string) => voi
     const { wav, silent } = await toWav(blob);
     if (silent) problem = 'No sound was recorded. Check the microphone.';
     else {
-      words = (await readReply<{ text: string }>(fetch('/api/voice/transcriptions' + (hands.pause ? '?for=pilot' : ''), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'audio/wav' }, body: wav }))).text.trim();
+      words = (await readReply<{ text: string }>(fetch('/api/voice/transcriptions' + (hands.pause ? '?for=pilot' : ''), { method: 'POST', credentials: 'same-origin', headers: { ...asMe(), 'Content-Type': 'audio/wav' }, body: wav }))).text.trim();
       if (!words) problem = 'No speech was recognized.';
     }
   } catch (err) { problem = messageOf(err); }

@@ -15,6 +15,7 @@ use axum::{
     response::{AppendHeaders, IntoResponse, Response},
 };
 use hmac::{Hmac, KeyInit, Mac};
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -47,12 +48,15 @@ fn verify(p: &str, hash: &str) -> bool {
 static DECOY: LazyLock<String> = LazyLock::new(|| hash_password("decoy").unwrap_or_default());
 
 const ACTIVE_USER_KEY: &str = "active_local_user_id";
-const USER_COLS: &str =
-    "id,email,is_admin AS \"is_admin!b\",auth_mode,email_set AS \"email_set!b\",created_at";
-const USER_JOIN_COLS: &str = "u.id,u.email,u.is_admin AS \"is_admin!b\",u.auth_mode,u.email_set AS \"email_set!b\",u.created_at";
+const USER_COLS: &str = "id,email,is_admin AS \"is_admin!b\",auth_mode,email_set AS \"email_set!b\",password_hash<>'' AS \"has_password!b\",created_at";
+const USER_JOIN_COLS: &str = "u.id,u.email,u.is_admin AS \"is_admin!b\",u.auth_mode,u.email_set AS \"email_set!b\",u.password_hash<>'' AS \"has_password!b\",u.created_at";
+/// For how long a sign-in counts as recent, in seconds.
+const RECENT: i64 = 600;
 
+/// Someone at this computer has to own it. Another account never becomes the owner by itself, because anyone who
+/// reaches the app can have made it.
 pub fn ensure_local_profile(db: &Db) -> R<()> {
-    if db.int("SELECT COUNT(*) FROM users", [])? > 0 {
+    if db.int("SELECT COUNT(*) FROM users WHERE is_admin=1", [])? > 0 {
         return Ok(());
     }
     let id = new_id();
@@ -87,19 +91,13 @@ fn active_local_user(db: &Db) -> R<Option<Value>> {
     {
         return Ok(Some(u));
     }
-    if let Some(u) = db.row(
-        &format!("SELECT {USER_COLS} FROM users WHERE is_admin=1 ORDER BY created_at LIMIT 1"),
-        [],
-    )? {
-        return Ok(Some(u));
-    }
     db.row(
-        &format!("SELECT {USER_COLS} FROM users ORDER BY created_at LIMIT 1"),
+        &format!("SELECT {USER_COLS} FROM users WHERE is_admin=1 ORDER BY created_at LIMIT 1"),
         [],
     )
 }
 
-fn valid_email(raw: &str) -> R<String> {
+pub fn valid_email(raw: &str) -> R<String> {
     let email = raw.trim().to_lowercase();
     if email.len() > 254
         || !email.split_once('@').is_some_and(|(a, d)| {
@@ -118,9 +116,13 @@ pub struct User {
     pub auth_mode: String,
     pub email_set: bool,
     pub created_at: String,
+    /// A locked account can be without one, and is then opened with a passkey.
+    password: bool,
     session: Option<String>,
     /// The request came from another device, or through the network or a tunnel.
     far: bool,
+    /// The name in the address of the app. Empty for an address with numbers. A passkey belongs to it.
+    host: String,
 }
 impl User {
     pub fn json(&self) -> Value {
@@ -130,9 +132,16 @@ impl User {
             "is_admin": self.is_admin,
             "auth_mode": self.auth_mode,
             "email_set": self.email_set,
-            "has_password": self.auth_mode == "protected",
+            "has_password": self.password,
+            "locked": self.locked(),
             "created_at": self.created_at,
         })
+    }
+    pub fn locked(&self) -> bool {
+        self.auth_mode == "protected"
+    }
+    pub fn has_password(&self) -> bool {
+        self.password
     }
     /// What the page knows about the person. The owner at another address also learns where the rest of the app works.
     /// This is only a hint for the page. `host::Here` decides.
@@ -160,7 +169,7 @@ fn named(h: &HeaderMap, name: &str) -> Option<String> {
         })
 }
 /// Whether a request came from elsewhere: through the listener for the network, or with another address than localhost.
-fn is_far(ext: &axum::http::Extensions, h: &HeaderMap) -> bool {
+pub fn is_far(ext: &axum::http::Extensions, h: &HeaderMap) -> bool {
     ext.get::<ConnectInfo<crate::lan::Peer>>().is_some() || !crate::server::from_here(h)
 }
 impl FromRequestParts<S> for User {
@@ -168,7 +177,17 @@ impl FromRequestParts<S> for User {
     async fn from_request_parts(parts: &mut Parts, app: &S) -> R<Self> {
         let far = is_far(&parts.extensions, &parts.headers);
         let mut u = Self::who(parts, app, far)?;
+        // The page says for whom it was drawn. The open profile can change in another window, and what is written here
+        // must not end up in that one.
+        if parts
+            .headers
+            .get("x-eomara-user")
+            .is_some_and(|v| v.as_bytes() != u.id.as_bytes())
+        {
+            return Err(ApiError::new(401, "Another profile is open now.").code("other_profile"));
+        }
         u.far = far;
+        u.host = crate::passkeys::usable(&parts.headers).unwrap_or_default();
         Ok(u)
     }
 }
@@ -219,8 +238,14 @@ impl User {
                 return Ok(Self::of(&u, Some(hash)));
             }
         }
-        // Passwordless auto-access is strictly restricted to loopback requests on this machine.
+        // Without a password only for requests of this computer. Like a strict cookie, it does not go along with what
+        // another website starts, and not with what another program on localhost starts either.
+        let own = parts
+            .headers
+            .get("sec-fetch-site")
+            .is_none_or(|v| v == "same-origin" || v == "none");
         if !far
+            && own
             && let Some(u) = active_local_user(&app.db)?
             && u["auth_mode"] != "protected"
         {
@@ -236,8 +261,10 @@ impl User {
             auth_mode: u["auth_mode"].as_str().unwrap_or("protected").to_string(),
             email_set: u["email_set"] != false,
             created_at: crate::llm::s(&u["created_at"]),
+            password: u["has_password"] == true,
             session,
             far: false,
+            host: String::new(),
         }
     }
     /// Passes only on the computer of the engine. A phone and a tunnel never pass.
@@ -254,10 +281,10 @@ impl User {
             .code("only_here")
             .extra(json!({ "local_url": at })))
     }
-    /// Sensitive changes need the password within the last ten minutes. A profile without one has nothing to ask for,
-    /// so they work only at this computer: whoever holds a paired phone is not yet its owner.
+    /// Sensitive changes need the password or a passkey within the last ten minutes. A profile without a lock has nothing
+    /// to ask for, so they work only at this computer: whoever holds a paired phone is not yet its owner.
     pub fn recent(&self, app: &S) -> R<()> {
-        if self.auth_mode != "protected" {
+        if !self.locked() {
             return self.here(app);
         }
         let Some(h) = &self.session else {
@@ -270,7 +297,42 @@ impl User {
         {
             return Ok(());
         }
-        Err(ApiError::new(403, "Enter your password to continue.").code("reauth"))
+        let passkey = !crate::passkeys::ids(app, &self.id, &self.host)?.is_empty();
+        if !self.password && !passkey {
+            // Nothing that this address could ask for.
+            self.here(app)?;
+            return Err(ApiError::new(
+                403,
+                "Open the app at the address where you made your passkey, and do this there.",
+            )
+            .code("only_here"));
+        }
+        Err(ApiError::new(403, "Confirm that it is you to continue.")
+            .code("reauth")
+            .extra(json!({ "password": self.password, "passkey": passkey })))
+    }
+    /// Whether this device may get a passkey. Without a password there is nothing to type on a phone that was just
+    /// paired. The code from the computer stands in for it, but only right after it was used, so that a phone that was
+    /// found unlocked later cannot keep a way in.
+    pub fn may_add_passkey(&self, app: &S) -> R<()> {
+        if self.far
+            && !self.password
+            && let Some(h) = &self.session
+            && app.db.int(
+                "SELECT COUNT(*) FROM sessions WHERE token_hash=?1 AND created_at>?2",
+                (h, after(-RECENT)),
+            )? == 1
+        {
+            return Ok(());
+        }
+        self.recent(app)
+    }
+    pub fn proved(&self, app: &S) -> R<()> {
+        app.db.exec(
+            "UPDATE sessions SET reauth_until=?2 WHERE token_hash=?1",
+            (self.session.clone().unwrap_or_default(), after(RECENT)),
+        )?;
+        Ok(())
     }
     pub fn admin(&self) -> R<()> {
         if self.is_admin {
@@ -292,10 +354,15 @@ pub enum Kind {
     /// A sign-in with a passkey alone.
     Passkey,
     NewPasskey,
+    /// A new account that is opened with a passkey. The person is not known yet, only the address for it.
+    NewAccount,
+    /// Someone who is signed in shows the passkey again.
+    Again,
 }
 #[derive(Clone)]
 pub struct Ticket {
     pub user: Option<String>,
+    pub email: String,
     pub challenge: Vec<u8>,
     kind: Kind,
     until: Instant,
@@ -309,6 +376,9 @@ pub struct Limits {
 impl Limits {
     /// Remembers a step that is under way, and returns its secret name and a challenge for a passkey.
     pub fn ticket(&self, user: Option<String>, kind: Kind) -> (String, Vec<u8>) {
+        self.ticket_for(user, String::new(), kind)
+    }
+    pub fn ticket_for(&self, user: Option<String>, email: String, kind: Kind) -> (String, Vec<u8>) {
         let (t, challenge) = (token(), random::<32>().to_vec());
         let mut list = self.tickets.lock().unwrap();
         list.retain(|_, x| x.until > Instant::now());
@@ -325,6 +395,7 @@ impl Limits {
             sha(&t),
             Ticket {
                 user,
+                email,
                 challenge: challenge.clone(),
                 kind,
                 until: Instant::now() + Duration::from_secs(300),
@@ -389,7 +460,7 @@ fn ended(name: &str) -> String {
 /// proved: the person has just shown a password, a passkey or a code of the second step. That counts as recent.
 fn session(app: &S, user: &str, h: &HeaderMap, proved: bool) -> R<String> {
     let t = token();
-    let recent = if proved { after(600) } else { now() };
+    let recent = if proved { after(RECENT) } else { now() };
     app.db.exec("INSERT INTO sessions(token_hash,user_id,created_at,expires_at,reauth_until,id,device,seen_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?3)", (sha(&t), user, now(), after(DAYS * 86400), recent, new_id(), device(h)))?;
     Ok(format!(
         "{COOKIE}={t}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}",
@@ -397,20 +468,31 @@ fn session(app: &S, user: &str, h: &HeaderMap, proved: bool) -> R<String> {
     ))
 }
 pub fn signed_in(app: &S, id: &str, how: &str, h: &HeaderMap) -> R<Response> {
-    enter(app, id, how, h, true)
+    enter(app, id, how, h, true, None)
 }
-fn enter(app: &S, id: &str, how: &str, h: &HeaderMap, proved: bool) -> R<Response> {
+fn enter(
+    app: &S,
+    id: &str,
+    how: &str,
+    h: &HeaderMap,
+    proved: bool,
+    codes: Option<Vec<String>>,
+) -> R<Response> {
     let u = app
         .db
         .row(&format!("SELECT {USER_COLS} FROM users WHERE id=?1"), [id])?
         .ok_or_else(|| ApiError::new(401, "Sign in first."))?;
     app.audit(id, how, None, None, None);
+    let mut seen = User::of(&u, None).seen_from(app, h);
+    if let Some(codes) = codes {
+        seen["recovery_codes"] = json!(codes);
+    }
     Ok((
         AppendHeaders([
             (header::SET_COOKIE, session(app, id, h, proved)?),
             (header::SET_COOKIE, ended(OLD_COOKIE)),
         ]),
-        Json(User::of(&u, None).seen_from(app, h)),
+        Json(seen),
     )
         .into_response())
 }
@@ -432,84 +514,63 @@ pub async fn me(State(app): State<S>, u: User, h: HeaderMap) -> Json<Value> {
     Json(u.seen_from(&app, &h))
 }
 
-pub async fn register(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {
-    let email = b.str("email").trim().to_lowercase();
-    if email.len() > 254
-        || !email.split_once('@').is_some_and(|(a, d)| {
-            !a.is_empty() && d.len() > 2 && !email.contains(char::is_whitespace)
-        })
+/// Adds an account, and returns its id, or nothing when the address is taken.
+/// At this computer it takes over the profile that has no address yet, with all that is in it. From afar it never does,
+/// and it never owns the installation: everyone who reaches the app can make an account.
+pub fn add_account(
+    t: &rusqlite::Transaction,
+    far: bool,
+    email: &str,
+    hash: &str,
+    fresh: &str,
+) -> R<Option<String>> {
+    if t.query_row("SELECT COUNT(*) FROM users WHERE email=?1", [email], |r| {
+        r.get::<_, i64>(0)
+    })? > 0
     {
-        return Err(bad("Enter an email address."));
+        return Ok(None);
     }
+    let first = if far { None } else { nameless(t)? };
+    if let Some(id) = first {
+        t.execute(
+            "UPDATE users SET email=?2, password_hash=?3, auth_mode='protected', email_set=1 WHERE id=?1",
+            (&id, email, hash),
+        )?;
+        return Ok(Some(id));
+    }
+    t.execute(
+        "INSERT INTO users(id,email,password_hash,is_admin,auth_mode,email_set,created_at) VALUES(?1,?2,?3,0,'protected',1,?4)",
+        (fresh, email, hash, now()),
+    )?;
+    Ok(Some(fresh.into()))
+}
+/// The profile of a fresh installation, while it is the open one and has no address.
+pub fn nameless(c: &rusqlite::Connection) -> R<Option<String>> {
+    Ok(c.query_row(
+        "SELECT u.id FROM users u JOIN machine_state m ON m.value=u.id WHERE m.key=?1 AND u.auth_mode='local_anon'",
+        [ACTIVE_USER_KEY],
+        |r| r.get(0),
+    )
+    .optional()?)
+}
+pub fn taken() -> ApiError {
+    ApiError::new(409, "There is already an account with this address.").code("email_exists")
+}
+pub async fn register(
+    State(app): State<S>,
+    h: HeaderMap,
+    ext: axum::http::Extensions,
+    b: Body,
+) -> R<Response> {
+    let email = valid_email(&b.str("email"))?;
     let password = b.str("password");
     check_new(&password)?;
-    if let Some(t) = &app.cfg.setup_token
-        && !same(t, &b.str("setup_token"))
-    {
-        return Err(ApiError::new(
-            403,
-            "This installation needs its setup_token for a new account.",
-        ));
-    }
-    let host = h
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    if app.cfg.setup_token.is_none()
-        && !crate::server::is_local(crate::server::host_only(&host.to_lowercase()))
-    {
-        return Err(ApiError::new(
-            403,
-            "New accounts can be made only on the computer where the app runs, at localhost.",
-        ));
-    }
+    let far = is_far(&ext, &h);
     let hash = slow(move || hash_password(&password)).await??;
-    let fresh_id = new_id();
-    let ts = now();
-    let id = app.db.tx(|t| {
-        if t.query_row("SELECT COUNT(*) FROM users WHERE email=?1", [&email], |r| r.get::<_, i64>(0))? > 0 {
-            return Ok(None);
-        }
-        // If only the initial anonymous local profile exists, upgrade it in-place so zero data is lost.
-        let non_anon: i64 = t.query_row(
-            "SELECT COUNT(*) FROM users WHERE auth_mode<>'local_anon'",
-            [],
-            |r| r.get(0),
-        )?;
-        let anon_id: Option<String> = if non_anon == 0 {
-            t.query_row(
-                "SELECT id FROM users WHERE auth_mode='local_anon' ORDER BY created_at LIMIT 1",
-                [],
-                |r| r.get(0),
-            )
-            .ok()
-        } else {
-            None
-        };
-        if let Some(existing) = anon_id {
-            t.execute(
-                "UPDATE users SET email=?2, password_hash=?3, is_admin=1, auth_mode='protected', email_set=1 WHERE id=?1",
-                (&existing, &email, &hash),
-            )?;
-            t.execute(
-                "INSERT OR REPLACE INTO machine_state(key,value,updated_at) VALUES(?1,?2,?3)",
-                (ACTIVE_USER_KEY, &existing, &ts),
-            )?;
-            Ok(Some(existing))
-        } else {
-            t.execute(
-                "INSERT INTO users(id,email,password_hash,is_admin,auth_mode,email_set,created_at) VALUES(?1,?2,?3,(SELECT COUNT(*)=0 FROM users),'protected',1,?4)",
-                (&fresh_id, &email, &hash, &ts),
-            )?;
-            Ok(Some(fresh_id.clone()))
-        }
-    })?;
-    let Some(id) = id else {
-        return Err(ApiError::new(
-            409,
-            "There is already an account with this address.",
-        ));
-    };
+    let id = app
+        .db
+        .tx(|t| add_account(t, far, &email, &hash, &new_id()))?
+        .ok_or_else(taken)?;
     let mut r = signed_in(&app, &id, "auth.register", &h)?;
     *r.status_mut() = StatusCode::CREATED;
     Ok(r)
@@ -582,7 +643,7 @@ pub async fn profiles_list(State(app): State<S>, Here(_): Here) -> R<Json<Value>
     )?;
     for r in &mut rows {
         r["active"] = json!(r["id"] == active_id);
-        r["has_password"] = json!(r["auth_mode"] == "protected");
+        r["locked"] = json!(r["auth_mode"] == "protected");
     }
     Ok(Json(json!({ "profiles": rows })))
 }
@@ -621,7 +682,7 @@ pub async fn profile_create(State(app): State<S>, Here(_): Here, b: Body) -> R<R
 
 pub async fn profile_switch(
     State(app): State<S>,
-    Here(_): Here,
+    Here(u): Here,
     Path(id): Path<String>,
 ) -> R<Response> {
     let row = app
@@ -630,11 +691,17 @@ pub async fn profile_switch(
         .ok_or_else(|| gone("profile"))?;
     if row["auth_mode"] == "protected" {
         return Err(
-            ApiError::new(403, "This profile is locked. Sign in with its password.")
+            ApiError::new(403, "This profile is locked. Sign in to open it.")
                 .code("password_required"),
         );
     }
     set_active_local_user(&app.db, &id)?;
+    // Not only the cookie goes: a session that nobody can see any more must not go on.
+    if let Some(s) = &u.session {
+        app.db
+            .exec("DELETE FROM sessions WHERE token_hash=?1", [s])?;
+    }
+    app.audit(&id, "profile.switch", None, None, None);
     Ok((
         AppendHeaders([
             (header::SET_COOKIE, ended(COOKIE)),
@@ -645,9 +712,23 @@ pub async fn profile_switch(
         .into_response())
 }
 
+/// Locks the profile that is open here, with a password or with a passkey that this address has already.
 pub async fn lock(State(app): State<S>, Here(u): Here, h: HeaderMap, b: Body) -> R<Response> {
+    if u.locked() {
+        // Else an open browser would be enough to replace the password.
+        return Err(
+            ApiError::new(409, "This profile is locked already. Change its password.")
+                .code("locked"),
+        );
+    }
     let password = b.str("password");
-    check_new(&password)?;
+    if !password.is_empty() {
+        check_new(&password)?;
+    } else if crate::passkeys::ids(&app, &u.id, &u.host)?.is_empty() {
+        return Err(bad(
+            "Choose a password, or add a passkey at this address first.",
+        ));
+    }
     let email = if b.has("email") && !b.str("email").trim().is_empty() {
         let e = valid_email(&b.str("email"))?;
         if app.db.int(
@@ -655,36 +736,39 @@ pub async fn lock(State(app): State<S>, Here(u): Here, h: HeaderMap, b: Body) ->
             (&e, &u.id),
         )? > 0
         {
-            return Err(ApiError::new(
-                409,
-                "There is already a profile with this email address.",
-            ));
+            return Err(taken());
         }
         Some(e)
     } else if !u.email_set {
-        return Err(bad(
-            "Enter your email address before adding a password lock.",
-        ));
+        return Err(bad("Enter your email address before adding a lock."));
     } else {
         None
     };
-    let hash = slow(move || hash_password(&password)).await??;
+    let hash = match password.is_empty() {
+        true => String::new(),
+        false => slow(move || hash_password(&password)).await??,
+    };
     app.db.exec(
         "UPDATE users SET email=COALESCE(?2,email), password_hash=?3, auth_mode='protected', email_set=1 WHERE id=?1",
         (&u.id, email, &hash),
     )?;
     set_active_local_user(&app.db, &u.id)?;
-    signed_in(&app, &u.id, "auth.lock", &h)
+    let codes = codes_for_step(&app, &u.id)?;
+    enter(&app, &u.id, "auth.lock", &h, true, codes)
 }
 
+/// Opens the profile to everyone at this computer. All devices are signed out, and what belonged to the password goes
+/// with it. Passkeys stay, because they still sign in from other addresses.
 pub async fn unlock(State(app): State<S>, Here(u): Here) -> R<Response> {
     u.recent(&app)?;
     app.db.tx(|t| {
         t.execute(
-            "UPDATE users SET password_hash='', auth_mode='email_local' WHERE id=?1",
+            "UPDATE users SET password_hash='', auth_mode='email_local', totp_secret=NULL, totp_on=0 WHERE id=?1",
             [&u.id],
         )?;
-        t.execute("DELETE FROM sessions WHERE user_id=?1", [&u.id])?;
+        for table in ["sessions", "recovery_codes", "pairing_codes", "reset_codes"] {
+            t.execute(&format!("DELETE FROM {table} WHERE user_id=?1"), [&u.id])?;
+        }
         Ok(())
     })?;
     set_active_local_user(&app.db, &u.id)?;
@@ -709,6 +793,7 @@ pub async fn unlock(State(app): State<S>, Here(u): Here) -> R<Response> {
 const PAIR_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 pub async fn pair_create(State(app): State<S>, Here(u): Here) -> R<Json<Value>> {
+    u.recent(&app)?; // the code signs in for 30 days, so an open browser alone is not enough
     let raw = random::<8>();
     let code: String = raw
         .iter()
@@ -716,8 +801,11 @@ pub async fn pair_create(State(app): State<S>, Here(u): Here) -> R<Json<Value>> 
         .collect();
     let pretty = format!("{}-{}", &code[..4], &code[4..]);
     let ts = now();
-    app.db
-        .exec("DELETE FROM pairing_codes WHERE expires_at<=?1", [&ts])?;
+    // Only the last code works.
+    app.db.exec(
+        "DELETE FROM pairing_codes WHERE expires_at<=?1 OR user_id=?2",
+        (&ts, &u.id),
+    )?;
     app.db.exec(
         "INSERT INTO pairing_codes(code_hash,user_id,created_at,expires_at) VALUES(?1,?2,?3,?4)",
         (sha(&code), &u.id, &ts, after(300)),
@@ -727,7 +815,7 @@ pub async fn pair_create(State(app): State<S>, Here(u): Here) -> R<Json<Value>> 
 }
 
 pub async fn pair_redeem(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {
-    app.limits.check("pair")?;
+    // The guard of the server counts the tries of each address. One count for all would let a stranger stop everybody.
     let code: String = b
         .str("code")
         .chars()
@@ -735,33 +823,25 @@ pub async fn pair_redeem(State(app): State<S>, h: HeaderMap, b: Body) -> R<Respo
         .collect::<String>()
         .to_uppercase();
     if code.len() != 8 {
-        app.limits.failed("pair");
         return Err(ApiError::new(401, "That pairing code is not valid."));
     }
     let hash = sha(&code);
     let user_id = app.db.tx(|t| {
-        let uid: Option<String> = t
-            .query_row(
-                "SELECT user_id FROM pairing_codes WHERE code_hash=?1 AND expires_at>?2",
-                (&hash, now()),
-                |r| r.get(0),
-            )
-            .ok();
-        if uid.is_some() {
-            t.execute("DELETE FROM pairing_codes WHERE code_hash=?1", [&hash])?;
-        }
-        Ok(uid)
+        Ok(t.query_row(
+            "DELETE FROM pairing_codes WHERE code_hash=?1 AND expires_at>?2 RETURNING user_id",
+            (&hash, now()),
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?)
     })?;
     let Some(user_id) = user_id else {
-        app.limits.failed("pair");
         return Err(ApiError::new(
             401,
             "That pairing code is expired or invalid.",
         ));
     };
-    app.limits.good("pair");
     // The code lets a phone in. It is no password, so a sensitive change still asks for that.
-    enter(&app, &user_id, "auth.pair_redeemed", &h, false)
+    enter(&app, &user_id, "auth.pair_redeemed", &h, false, None)
 }
 
 pub async fn login(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {
@@ -775,6 +855,7 @@ pub async fn login(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {
     let hash = row
         .as_ref()
         .map(|r| crate::llm::s(&r["password_hash"]))
+        .filter(|x| !x.is_empty()) // opened with a passkey only
         .unwrap_or_else(|| DECOY.clone());
     let ok = slow(move || verify(&password, &hash)).await?;
     let Some(row) = row.filter(|_| ok) else {
@@ -915,16 +996,22 @@ async fn check_password(app: &S, u: &User, password: String) -> R<()> {
 }
 pub async fn reauth(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     check_password(&app, &u, b.str("password")).await?;
-    app.db.exec(
-        "UPDATE sessions SET reauth_until=?2 WHERE token_hash=?1",
-        (u.session.clone().unwrap_or_default(), after(600)),
-    )?;
+    u.proved(&app)?;
     Ok(Json(json!({ "ok": true })))
 }
 pub async fn change_password(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     let new = b.str("new_password");
     check_new(&new)?;
-    check_password(&app, &u, b.str("current_password")).await?;
+    if !u.locked() {
+        return Err(bad(
+            "This profile has no lock. Add a password lock instead.",
+        ));
+    }
+    if u.password {
+        check_password(&app, &u, b.str("current_password")).await?;
+    } else {
+        u.recent(&app)?; // the first password of an account that a passkey opens
+    }
     let hash = slow(move || hash_password(&new)).await??;
     app.db.exec(
         "UPDATE users SET password_hash=?2 WHERE id=?1",
@@ -935,7 +1022,9 @@ pub async fn change_password(State(app): State<S>, u: User, b: Body) -> R<Json<V
         (&u.id, u.session.clone().unwrap_or_default()),
     )?;
     app.audit(&u.id, "auth.change_password", None, None, None);
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(
+        json!({ "ok": true, "recovery_codes": codes_for_step(&app, &u.id)? }),
+    ))
 }
 /// The owner of the machine makes a code with `eomara reset-code <email>`.
 /// With a mail server the page can also have a link sent.
@@ -980,8 +1069,13 @@ pub async fn forgot_how(State(app): State<S>, h: HeaderMap) -> Json<Value> {
 }
 pub fn reset_code(db: &crate::db::Db, email: &str) -> R<String> {
     let id = db
-        .text("SELECT id FROM users WHERE email=?1", [email.trim()])?
-        .ok_or_else(|| bad("There is no account with this address."))?;
+        .text(
+            "SELECT id FROM users WHERE email=?1 AND auth_mode='protected'",
+            [email.trim()],
+        )?
+        .ok_or_else(|| {
+            bad("There is no account with this address, or it has no lock and opens without a password.")
+        })?;
     let code = token();
     db.exec("DELETE FROM reset_codes WHERE user_id=?1", [&id])?;
     db.exec(
@@ -1009,6 +1103,12 @@ pub async fn reset(State(app): State<S>, b: Body) -> R<Json<Value>> {
     app.db.tx(|t| {
         t.execute("DELETE FROM reset_codes WHERE user_id=?1", [&id])?;
         t.execute("DELETE FROM sessions WHERE user_id=?1", [&id])?;
+        // Without a password, the lost passkey was the whole sign-in, and there are no recovery codes for it. As a second
+        // step it would keep its owner out for good.
+        t.execute(
+            "DELETE FROM passkeys WHERE user_id=(SELECT id FROM users WHERE id=?1 AND password_hash='')",
+            [&id],
+        )?;
         t.execute(
             "UPDATE users SET password_hash=?2 WHERE id=?1",
             (&id, &hash),
@@ -1127,6 +1227,11 @@ pub fn fresh_codes(app: &S, user: &str) -> R<Vec<String>> {
         Ok(())
     })?;
     Ok(codes)
+}
+/// Codes for someone whose password now has a second step, and who has none yet.
+pub fn codes_for_step(app: &S, user: &str) -> R<Option<Vec<String>>> {
+    let needs = app.db.int("SELECT COUNT(*) FROM users WHERE id=?1 AND password_hash<>'' AND (totp_on=1 OR EXISTS(SELECT 1 FROM passkeys WHERE user_id=?1)) AND NOT EXISTS(SELECT 1 FROM recovery_codes WHERE user_id=?1)", [user])? == 1;
+    needs.then(|| fresh_codes(app, user)).transpose()
 }
 pub async fn totp_enable(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     u.recent(&app)?;

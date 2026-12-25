@@ -44,10 +44,11 @@ if [ -z "$token" ]; then echo "That does not contain a tunnel token. It starts w
 mkdir -p "$data"
 printf '%s' "$token" > "$EOMARA_TUNNEL_TOKEN_FILE"
 key_set EOMARA_TUNNEL_URL "$url"
-need_setup_token
+drop_setup_token
 cat <<TEXT
 Saved. Before you start it, check in the Cloudflare dashboard:
   - Published application: ${url#https://} → http://host.docker.internal:${EOMARA_PORT:-5310}, and nothing else on this tunnel.
   - Access: an application for ${url#https://} that lets only your own email address in.
+    Without it, everyone on the internet can make an account here and use your models and keys.
 Then restart the app, and run: bash scripts/tunnel.sh start
 TEXT

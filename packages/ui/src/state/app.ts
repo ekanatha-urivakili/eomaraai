@@ -1,4 +1,4 @@
-import { ApiError, api, messageOf, whenSignedOut } from '../api/client';
+import { ApiError, actAs, api, messageOf, whenSignedOut } from '../api/client';
 import type { Conversation, ModelList, Plugin, Project, SearchHit, Skill, User } from '../api/types';
 import { readStored, store as keep } from '../lib/util';
 import { CALM, type Wellbeing } from '../lib/wellbeing';
@@ -59,6 +59,7 @@ interface AppState extends Docs {
   toast: string; ask: Ask | null; picture: Picture | null; shareId: string;
   posting: Picture | null; moving: Conversation | null; projectForm: ProjectForm | null;
   agentPreset: AgentPreset | null; reviewPreset: ReviewPreset | null;
+  signInAs: string; // the locked profile that somebody wants to open
   pilotGoal: string; // a request for Pilot that was written in a chat
   jobs: number; // pictures and videos being made, in any chat; a reload would end them
 }
@@ -67,7 +68,7 @@ export const app = createStore<AppState>({
   phase: 'starting', user: null, name: '', work: '', prefs: { ...DEFAULT_PREFS, ...readStored<Partial<Prefs>>('eai.prefs', {}) },
   settings: 'loading', ...DEFAULT_DOCS, models: null, skills: [], convs: null, unread: 0, projects: null, canPost: false,
   path: location.pathname, updateReady: false, toast: '', ask: null, picture: null, shareId: '', posting: null, moving: null, projectForm: null,
-  agentPreset: null, reviewPreset: null, pilotGoal: '', jobs: 0,
+  agentPreset: null, reviewPreset: null, pilotGoal: '', signInAs: '', jobs: 0,
 });
 
 // ---- Messages to the person ----
@@ -353,7 +354,8 @@ export async function refreshPlugins(): Promise<void> {
 // ---- Session ----
 
 export async function enter(user: User): Promise<void> {
-  app.set({ user, phase: 'ready' });
+  actAs(user.id);
+  app.set({ user, phase: 'ready', signInAs: '' });
   const quiet = () => null; // each part of the screen works without the others
   const [models, skills, notes] = await Promise.all([
     api<ModelList>('/api/models').catch(quiet),
@@ -380,6 +382,7 @@ const leaving = new Set<() => void>();
 /** Lets another store forget what belongs to the person who signs out. */
 export const beforeLeaving = (fn: () => void) => { leaving.add(fn); };
 export function leave(): void {
+  actAs('');
   clearTimeout(watchTimer);
   clearTimeout(saveTimer);
   lastPath.clear();
@@ -388,6 +391,16 @@ export function leave(): void {
   app.set({ phase: 'signed-out', user: null, name: '', work: '', settings: 'loading', ...DEFAULT_DOCS, convs: null, models: null, skills: [], unread: 0, projects: null, canPost: false, ask: null, picture: null, shareId: '', posting: null, moving: null, projectForm: null, agentPreset: null, reviewPreset: null, pilotGoal: '' });
 }
 whenSignedOut(leave);
+/** Opens another profile. Nothing of the one before stays on the page. */
+export async function enterAs(user: User): Promise<void> {
+  leave();
+  await enter(user);
+}
+/** Asks for the sign-in of a locked profile. The open one stays as it is until that is done. */
+export function signInAs(email: string): void {
+  leave();
+  app.set({ signInAs: email });
+}
 
 export async function signOut(): Promise<void> {
   try { await api('/api/auth/logout', 'POST'); } catch (err) { toast(messageOf(err)); return; }

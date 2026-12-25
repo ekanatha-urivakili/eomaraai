@@ -1,8 +1,31 @@
 # Architecture: Optional Authentication & Email-Keyed Local Profiles
 
-**Status:** Proposed Design (Pre-Implementation)  
+**Status:** Built, apart from what “As built” lists as open. Where this text and that section differ, that section counts.  
 **Scope:** `eomara-core` (engine & SQLite), Web App, PWA (Desktop & Mobile), Desktop App (Tauri v2), and CLI/TUI  
 **Design Principle:** *Zero-friction local-first by default; optional email identity; optional password/passkey lock; mandatory authentication on any network boundary.*
+
+---
+
+## As built (25 December 2026)
+
+**Differs from the design below**
+
+| Design | Built |
+|---|---|
+| Accounts from other devices | Need no setup token. They are never the administrator and never take over the open profile. At most ten in 15 minutes from one address |
+| `protected` means that there is a password | It means that there is a lock. It can be a password, a passkey, or both. `locked` and `has_password` are two fields of the person |
+| Passkeys only after a password | They work without one: for a new account (`/api/auth/register/passkey`), for the lock, and to confirm a sensitive change (`/api/auth/reauth/passkey`). ES256 and RS256, so Windows Hello works too. The last passkey of an account without a password cannot be removed |
+| `u.recent` for a profile without a lock | Passes only at this computer. A phone may add its own passkey in the ten minutes after pairing, when the account has no password |
+| Pairing code of 6 characters | 8 characters. Only the last one works, and with a lock it needs the password or a passkey first |
+| `/api/auth/lock` on a locked profile | Refused with 409. Else an open browser could replace the password |
+| Turning the lock off | Signs out every device and removes the password, the authenticator app and the recovery codes. Passkeys stay |
+| The profile without a lock and CSRF | Also refused to requests with `Sec-Fetch-Site: cross-site` or `same-site`, also for reading, and to requests with a header of a proxy |
+| Two windows with two profiles | The page sends `X-Eomara-User`. When another profile is open by now, the answer is 401 `other_profile`, and the page asks what to open |
+| Commands of agents | The sandbox on macOS closes the port of the engine, also for a command with network |
+| Deleting the last administrator | Makes a new, empty local profile. Before, the oldest account became the administrator |
+| `schema_10.sql` | It is `schema_11.sql`, because 10 was taken |
+
+**Not built:** merging two profiles (4.3, case B: the engine answers 409), provider keys for each person (`user_providers`, the keys are shared by all accounts), repositories in a folder for each profile, a QR code for pairing, the profile in the header of the terminal app, a warning of `eomara doctor` about a profile without a lock, and browser settings kept apart for each profile (they are replaced when the profile is loaded).
 
 ---
 

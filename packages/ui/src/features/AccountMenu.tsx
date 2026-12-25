@@ -1,4 +1,4 @@
-import { api, messageOf } from '../api/client';
+import { api } from '../api/client';
 import type { User } from '../api/types';
 import { Icon, type IconName } from '../shell/Icon';
 import { Pop } from '../shell/Pop';
@@ -16,6 +16,8 @@ const PLACES: [string, IconName, string, string?][] = [
   ['/app/computer', 'download', 'Editor and command line'],
   ['/app/models', 'cpu', 'Models and API keys'],
 ];
+/** At this computer a profile without a lock opens by itself again, so signing out would do nothing. A phone has a session to end. */
+export const canSignOut = (user: User | null) => user?.locked !== false || !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 export const askToSignOut = () =>
   ask({ title: 'Sign out?', text: 'Your chats stay on your Mac.', ok: 'Sign out', run: signOut });
 
@@ -27,7 +29,7 @@ export async function saveEmail(email: string, put: Secured = api) {
 export const askForEmail = (run: (email: string) => void | Promise<void> = (email) => saveEmail(email)) =>
   ask({
     title: 'Set your email',
-    text: 'All your chats, memory, settings, images, folders and GitHub access will be stored against this email profile on this computer.' + (app.get().user?.has_password === false ? ' No password required.' : ''),
+    text: 'All your chats, memory, settings, images, folders and GitHub access will be stored against this email profile on this computer.' + (app.get().user?.locked === false ? ' No password required.' : ''),
     ok: 'Save email',
     input: app.get().user?.email_set ? app.get().user?.email : '',
     run,
@@ -38,7 +40,7 @@ export function AccountMenu() {
   const user = useStore(app, (s) => s.user);
   const display = useStore(app, (s) => s.name);
   const emailSet = user?.email_set !== false;
-  const locked = user?.has_password !== false;
+  const leaves = canSignOut(user);
   const label = display || (emailSet ? user?.email.split('@')[0] : 'Local') || 'Local';
   const who = emailSet ? user?.email : 'Local profile (no email set)';
 
@@ -85,7 +87,7 @@ export function AccountMenu() {
             </button>
           ))}
           <hr />
-          {locked ? (
+          {leaves ? (
             <button
               type="button"
               role="menuitem"
@@ -115,5 +117,3 @@ export function AccountMenu() {
     />
   );
 }
-// Keep unused import check satisfied if toast/messageOf referenced in future extensions
-void messageOf;

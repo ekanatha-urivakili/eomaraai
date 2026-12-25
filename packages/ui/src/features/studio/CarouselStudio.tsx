@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { api, messageOf } from '../../api/client';
+import { api, asMe, messageOf } from '../../api/client';
 import { Icon } from '../../shell/Icon';
 import { app, toast } from '../../state/app';
 import { useStore } from '../../state/store';
@@ -228,7 +228,7 @@ export function CarouselStudio() {
     try {
       const resp = await fetch('/api/carousel', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { ...asMe(), 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         signal: controller.signal,
         body: JSON.stringify({

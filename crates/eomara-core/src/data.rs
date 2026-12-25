@@ -707,13 +707,7 @@ pub async fn export(State(app): State<S>, u: User) -> R<Response> {
 pub async fn account_delete(State(app): State<S>, u: User) -> J {
     u.recent(&app)?;
     app.db.exec("DELETE FROM users WHERE id=?1", [&u.id])?;
-    if app
-        .db
-        .int("SELECT COUNT(*) FROM users WHERE is_admin", [])?
-        == 0
-    {
-        app.db.exec("UPDATE users SET is_admin=1 WHERE id=(SELECT id FROM users ORDER BY created_at LIMIT 1)", [])?;
-    }
+    // The next owner is a new profile at this computer, and not whoever made an account first.
     crate::auth::ensure_local_profile(&app.db)?;
     Ok(ok())
 }

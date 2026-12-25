@@ -7,7 +7,8 @@ export interface User {
   is_admin: boolean;
   auth_mode?: 'local_anon' | 'email_local' | 'protected';
   email_set?: boolean;
-  has_password?: boolean;
+  has_password?: boolean; // an account can be opened with a passkey alone
+  locked?: boolean; // this computer asks for a sign-in too
   created_at: string;
   local_url?: string;
 } // local_url: only for the owner at another address than localhost
@@ -150,7 +151,7 @@ export interface Report {
 }
 export interface Desktop { shortcut: string; pilot_shortcut: string; tray: boolean; login: boolean; awake: boolean; ask_downloads: boolean; can_stay_awake: boolean }
 
-export interface Passkey { id: string; name: string; created_at: string; last_used_at: string | null }
+export interface Passkey { id: string; name: string; host: string; created_at: string; last_used_at: string | null }
 export interface Mfa { totp: boolean; totp_available: boolean; recovery_left: number; passkeys: Passkey[] }
 
 export interface JobSearch {

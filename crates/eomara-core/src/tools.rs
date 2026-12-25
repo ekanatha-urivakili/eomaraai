@@ -651,7 +651,7 @@ pub async fn git_with(
     }
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
-fn profile(root: &Path, data: &Path, network: bool) -> String {
+fn profile(root: &Path, data: &Path, network: bool, engine: u16) -> String {
     let q = |p: &Path| {
         format!(
             "\"{}\"",
@@ -677,10 +677,17 @@ fn profile(root: &Path, data: &Path, network: bool) -> String {
     ));
     if !network {
         out.push_str("(deny network*)");
+    } else {
+        // A profile without a lock is open to every program of this computer. Through it, a command could give itself
+        // more folders, or answer its own questions.
+        out.push_str(&format!(
+            "(deny network-outbound (remote ip \"localhost:{engine}\"))"
+        ));
     }
     out
 }
-pub async fn run_command(root: &Path, data: &Path, a: &Value) -> R<String> {
+/// `engine` is the port of this app, which a command never reaches.
+pub async fn run_command(root: &Path, data: &Path, engine: u16, a: &Value) -> R<String> {
     let program = a["program"]
         .as_str()
         .filter(|p| !p.trim().is_empty())
@@ -693,7 +700,7 @@ pub async fn run_command(root: &Path, data: &Path, a: &Value) -> R<String> {
     let mut c = if sandboxed() {
         let mut c = tokio::process::Command::new("/usr/bin/sandbox-exec");
         c.arg("-p")
-            .arg(profile(root, data, a["network"] == true))
+            .arg(profile(root, data, a["network"] == true, engine))
             .arg(program);
         c
     } else {
@@ -1087,7 +1094,7 @@ mod tests {
         let d = dir();
         let run = |v: Value| {
             let d = d.clone();
-            async move { run_command(&d, &d.join("none"), &v).await }
+            async move { run_command(&d, &d.join("none"), 9, &v).await }
         };
         assert!(
             run(if cfg!(windows) {
@@ -1124,6 +1131,16 @@ mod tests {
             let home = std::env::var("HOME").unwrap();
             let r = run(json!({ "program": "/usr/bin/touch", "args": [format!("{home}/eomara-should-not-exist")] })).await.unwrap();
             assert!(!r.contains("exit code: 0"), "{r}");
+            // With the network a command reaches other ports of this computer, but never this app.
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            let dial = json!({ "program": "/usr/bin/nc", "args": ["-z", "127.0.0.1", port.to_string()], "network": true });
+            for (engine, open) in [(port, false), (9, true)] {
+                let r = run_command(&d, &d.join("none"), engine, &dial)
+                    .await
+                    .unwrap();
+                assert_eq!(r.contains("exit code: 0"), open, "{r}");
+            }
         }
         std::fs::remove_dir_all(d).unwrap();
     }
