@@ -40,6 +40,8 @@ pub struct Config {
     pub setup_token: Option<String>,
     pub engine: Option<PathBuf>,
     pub whisper: PathBuf,
+    /// The model for speech. It lies beside the pictures' models, but works without the picture engine.
+    pub speech: PathBuf,
     pub engine_port: u16,
     /// An own `sd-server`, in place of the picture engine that this app starts.
     pub images_url: Option<String>,
@@ -74,6 +76,17 @@ pub fn default_data() -> PathBuf {
         Some(d) => PathBuf::from(d).join("EomaraAI").join("data"),
         None => home().join(".local/share/eomara"),
     }
+}
+/// Where the program for speech is: on the path, or where Homebrew puts it, which an app that starts by itself does not see.
+fn speech_program() -> PathBuf {
+    let name = format!("whisper-cli{}", std::env::consts::EXE_SUFFIX);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .filter(|d| d.is_absolute())
+        .chain(["/opt/homebrew/bin".into(), "/usr/local/bin".into()])
+        .map(|d| d.join(&name))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("/opt/homebrew/bin").join(&name))
 }
 impl Config {
     /// Whether the app may be opened under this name. Others are refused, which stops DNS rebinding.
@@ -134,6 +147,7 @@ impl Config {
                 .unwrap_or_default(),
             web: var("EOMARA_WEB").map(PathBuf::from),
             setup_token: var("EOMARA_SETUP_TOKEN"),
+            speech: engine.join("models/whisper/ggml-small-q5_1.bin"),
             engine: engine
                 .join(if cfg!(windows) {
                     "bin/sd-server.exe"
@@ -144,7 +158,7 @@ impl Config {
                 .then_some(engine),
             whisper: var("EOMARA_WHISPER")
                 .map(PathBuf::from)
-                .unwrap_or_else(|| "/opt/homebrew/bin/whisper-server".into()),
+                .unwrap_or_else(speech_program),
             engine_port: port.saturating_add(2),
             otlp: var("EOMARA_OTLP_URL"),
             buffer: var("EOMARA_BUFFER_URL")

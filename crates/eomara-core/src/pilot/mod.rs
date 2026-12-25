@@ -372,7 +372,15 @@ pub fn says(tool: &str, a: &Value) -> Option<String> {
             )
         }
         "type_text" => format!("Writes “{}” into {what}{on}", clip(&s(&a["text"]), 300)),
-        "press_key" => format!("Presses the keys {}{on}", clip(&s(&a["keys"]), 40)),
+        "press_key" => {
+            let k = clip(&s(&a["keys"]), 40);
+            let one = if k.contains(['+', ' ']) {
+                "keys"
+            } else {
+                "key"
+            };
+            format!("Presses the {one} {k}{on}")
+        }
         "scroll" => format!(
             "Scrolls {}{on}",
             if a["direction"] == "up" { "up" } else { "down" }
@@ -733,6 +741,25 @@ impl Session<'_> {
                 let (i, n) = self.element(a)?;
                 of(&n);
                 let (text, replace) = (s(&a["text"]), a["replace"] == true);
+                if !n.writes() {
+                    // Small models take the number of a button. The right numbers bring them back.
+                    let l: Vec<String> = self
+                        .view
+                        .iter()
+                        .flat_map(|v| v.seen.nodes.iter().enumerate())
+                        .filter(|(_, n)| n.writes() && n.enabled && !n.password)
+                        .take(8)
+                        .map(|(i, _)| (i + 1).to_string())
+                        .collect();
+                    return Err(No::Told(if l.is_empty() {
+                        "Nothing can be written there, and this view has no field for text.".into()
+                    } else {
+                        format!(
+                            "Nothing can be written there. Text goes into these elements: {}.",
+                            l.join(", ")
+                        )
+                    }));
+                }
                 (
                     Act::Write(i, text.clone(), replace),
                     rules::write(&n, &text, replace),

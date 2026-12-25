@@ -120,14 +120,14 @@ export async function dictate(take: (words: string) => void, hands: { pause?: bo
     if (listen) clearInterval(listen);
     release();
     recording = null;
-    if (mine === turn) void transcribe(new Blob(chunks, { type: recorder.mimeType }), mine, take, hands.none);
+    if (mine === turn) void transcribe(new Blob(chunks, { type: recorder.mimeType }), mine, take, hands);
   };
   recording = { stop };
   recorder.start();
   voice.set({ mic: 'recording' });
 }
 
-async function transcribe(blob: Blob, mine: number, take: (words: string) => void, none?: () => void): Promise<void> {
+async function transcribe(blob: Blob, mine: number, take: (words: string) => void, hands: { pause?: boolean; none?(): void }): Promise<void> {
   voice.set({ mic: 'busy' });
   let words = '';
   let problem = '';
@@ -135,13 +135,13 @@ async function transcribe(blob: Blob, mine: number, take: (words: string) => voi
     const { wav, silent } = await toWav(blob);
     if (silent) problem = 'No sound was recorded. Check the microphone.';
     else {
-      words = (await readReply<{ text: string }>(fetch('/api/voice/transcriptions', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'audio/wav' }, body: wav }))).text.trim();
+      words = (await readReply<{ text: string }>(fetch('/api/voice/transcriptions' + (hands.pause ? '?for=pilot' : ''), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'audio/wav' }, body: wav }))).text.trim();
       if (!words) problem = 'No speech was recognized.';
     }
   } catch (err) { problem = messageOf(err); }
   if (mine !== turn) return;
   voice.set({ mic: 'idle', seconds: 0 });
-  if (!problem) take(words); else if (none) none(); else toast(problem);
+  if (!problem) take(words); else if (hands.none) hands.none(); else toast(problem);
 }
 
 async function toWav(blob: Blob): Promise<{ wav: ArrayBuffer; silent: boolean }> {

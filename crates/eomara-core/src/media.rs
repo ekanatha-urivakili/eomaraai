@@ -10,14 +10,14 @@ use crate::{
 use axum::{
     Json,
     body::Bytes,
-    extract::State,
+    extract::{Query, State},
     http::header,
     response::{IntoResponse, Response},
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use std::{process::Stdio, time::Duration};
+use std::{collections::HashMap, process::Stdio, time::Duration};
 
 pub const EDIT_MATCH: &str = r"^\s*(?:(?:please|pls|kindly|hi|hey|ok|okay|now|then|and|also|just|(?:can|could|would|will) (?:you|u)|i (?:want|need) (?:you )?to|i(?:['’]d| would) like (?:you )?to|help me(?: to)?|try to)[\s,]+)*(?:(?:add|adding|put|remove|erase|replace|swap|blur|sharpen|brighten|darken|lighten|colou?ri[sz]e|recolou?r|retouch|restore|enhance|edit|modify)\s+\S|(?:change|make|turn|convert|transform|give|dress|paint|colou?r)\s+(?:the|this|that|it|her|him|them|his|their|its|my|everyone|everything)\b)";
 pub const EDIT_EXCEPT: &str = r"\b(?:add(?:ing)? up|sum|totals?|tables?|lists?|summary|summari[sz]e|captions?|titles?|descriptions?|describe|explain|tell me|why|text|words?|sentences?|paragraphs?|translat\w*|english|numbers?|prices?|amounts?|columns?|rows?|steps?|notes?|comments?|e-?mail|post|story|poem|recipe|formula|equation|code|json|csv|html|css|sql|markdown|latex|python|golang|javascript|typescript|functions?|loops?|variables?|methods?|class|query|bugs?|errors?|tests?|shorter|longer|simpler|clearer|faster)\b";
@@ -87,11 +87,10 @@ pub fn image_models(cfg: &Config) -> Vec<Value> {
         .collect()
 }
 fn whisper(cfg: &Config) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
-    let model = cfg
-        .engine
-        .as_ref()?
-        .join("models/whisper/ggml-small-q5_1.bin");
-    let program = cfg.whisper.with_file_name("whisper-cli");
+    let model = cfg.speech.clone();
+    let program = cfg
+        .whisper
+        .with_file_name(format!("whisper-cli{}", std::env::consts::EXE_SUFFIX));
     (model.is_file() && program.is_file()).then_some((program, model))
 }
 const FILM: [&str; 4] = [
@@ -882,8 +881,16 @@ impl Running {
     }
 }
 
+/// What requests sound like, for the speech model.
+const REQUESTS: &str = "Open Notes. Type hello and good morning. Press Save. Scroll down. Stop.";
 /// Turns a recording into text on this computer. The recording is deleted right after.
-pub async fn transcribe(State(app): State<S>, _u: User, data: Bytes) -> R<Json<Value>> {
+/// With `for=pilot` the words are expected to be a request. Then “type” is not heard as “typed by”, and a noise is heard as nothing.
+pub async fn transcribe(
+    State(app): State<S>,
+    _u: User,
+    Query(q): Query<HashMap<String, String>>,
+    data: Bytes,
+) -> R<Json<Value>> {
     let (program, model) = whisper(&app.cfg).ok_or_else(|| {
         ApiError::new(503, "Speech recognition is not installed on this computer.")
     })?;
@@ -898,7 +905,14 @@ pub async fn transcribe(State(app): State<S>, _u: User, data: Bytes) -> R<Json<V
     let run = tokio::process::Command::new(program)
         .arg("-m")
         .arg(model)
-        .args(["-l", "auto", "-nt", "-np", "-sns", "-f"])
+        .args(["-l", "auto", "-nt", "-np", "-sns"])
+        .args(
+            (q.get("for").map(String::as_str) == Some("pilot"))
+                .then_some(["--prompt", REQUESTS])
+                .into_iter()
+                .flatten(),
+        )
+        .arg("-f")
         .arg(&wav)
         .stdin(Stdio::null())
         .stderr(Stdio::null())

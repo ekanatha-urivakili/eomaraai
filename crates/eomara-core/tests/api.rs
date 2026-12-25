@@ -134,6 +134,7 @@ impl T {
             setup_token: None,
             engine: None,
             whisper: PathBuf::new(),
+            speech: PathBuf::new(),
             engine_port: 1,
             images_url: None,
             lan: None,
@@ -5929,4 +5930,33 @@ async fn the_screen_stays_here_until_the_owner_says_otherwise() {
     t.ok("PUT", "/api/pilot", json!({ "cloud": true })).await;
     let p = t.told_pilot(b).await;
     assert_eq!(t.reaches(&p, "done").await["final_answer"], "I am Claude.");
+}
+#[cfg(unix)]
+#[tokio::test]
+async fn speech_needs_no_picture_engine() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = repo();
+    let (program, model) = (d.0.join("whisper-cli"), d.0.join("speech.bin"));
+    std::fs::write(&model, "x").unwrap();
+    std::fs::write(
+        &program,
+        "#!/bin/sh\ncase \"$*\" in *--prompt*) echo ' Open Notes.';; *) echo ' Hello.';; esac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let t = T::with(|c| (c.whisper, c.speech) = (program, model)).await;
+    let m = t.ok("GET", "/api/models", json!(null)).await;
+    assert_eq!((&m["voice"], &m["images"]), (&json!(true), &json!(false)));
+    let mut wav = b"RIFF".to_vec();
+    wav.resize(200, 0);
+    for (q, words) in [("", "Hello."), ("?for=pilot", "Open Notes.")] {
+        let r = t
+            .http
+            .post(format!("{}/api/voice/transcriptions{q}", t.base))
+            .body(wav.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.json::<Value>().await.unwrap()["text"], words);
+    }
 }

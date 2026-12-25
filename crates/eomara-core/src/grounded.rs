@@ -33,7 +33,7 @@ static CITE: LazyLock<Regex> =
 static NUMBER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\d+(?:[.,:]\d+)*").expect("pattern"));
 static SAYS_NO: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(documents?|passages?|collections?|texts?|sources?|files?)\b.*\b(not|no|nothing|don'?t|doesn'?t|without)\b|\b(not|no|nothing)\b.*\b(documents?|passages?|collection|sources?)\b").expect("pattern")
+    Regex::new(r"(?i)\b(documents?|passages?|collections?|texts?|sources?|files?)\b.*\b(not|no|nothing|don'?t|doesn'?t|without)\b|\b(not|no|nothing)\b.*\b(documents?|passages?|collection|sources?)\b|\bthey\s+do(\s+not|n['’]t)\s+(\w+\s+)?(specify|state|mention|say|describe|explain|address)\b|\bno\s+information\s+(is|was|about|on|regarding)\b").expect("pattern")
 });
 
 /// The root of an English word, roughly: `flights` and `flight`, `cancelled` and `cancel` are the same.
@@ -336,7 +336,8 @@ fn sentences(answer: &str) -> Vec<String> {
                 .replace_all(part, "")
                 .trim_matches([' ', '.'])
                 .is_empty();
-            match out.last_mut().filter(|_| !*first) {
+            // Small models also put it on a line of its own below.
+            match out.last_mut().filter(|_| !*first || only_marks) {
                 Some(l) if only_marks => {
                     l.push(' ');
                     l.push_str(part);
@@ -536,6 +537,28 @@ mod tests {
         assert_eq!(numbers("1,200.00 pounds"), numbers("1200 pounds"));
         assert_eq!(numbers("fourteen days"), numbers("14 days"));
         assert!(numbers("one of them").is_empty());
+    }
+    #[test]
+    fn a_mark_on_its_own_line_and_a_word_about_the_sources_raise_no_alarm() {
+        let l = [
+            p("Trains leave at noon."),
+            p("The office opens at 9 in the morning."),
+        ];
+        let (v, used) = check("The office opens at 9.\n\n[2]", &l, &[]);
+        assert_eq!(
+            (&v["checked"], &v["covered"]),
+            (&json!(1), &json!(1)),
+            "{v}"
+        );
+        assert_eq!(used.into_iter().collect::<Vec<_>>(), [2]);
+        for t in [
+            "However, they do not specify who can open the office.",
+            "No information is available about weekends or holidays.",
+        ] {
+            assert_eq!(states(t, &l).0, 0, "{t}");
+        }
+        // What looks similar and is a claim is still checked.
+        assert_eq!(states("They do not refund tickets for museums.", &l).0, 1);
     }
     #[test]
     fn a_wrong_number_is_noticed() {
