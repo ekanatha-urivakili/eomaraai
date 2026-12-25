@@ -22,7 +22,7 @@ export function More() {
       <div className="group">
         <button className="cell" type="button" onClick={() => navigate('/app/dot')}><Icon name="dot" /><span className="cell-main"><b>Dot</b><small>Notes to yourself, and from the app</small></span>{unread > 0 && <b className="badge">{unread}</b>}<Icon name="chevron-r" size="sm" /></button>
         <Go page="knowledge" icon="book" label="Knowledge" hint="Answers from your own documents, with their sources" />
-        <Go page="pilot" icon="mic" label="Pilot" hint="Say what to do, and it operates the apps of your computer" />
+        <Go page="pilot" icon="mic" label="Pilot" hint="Control your computer by voice or text" />
         <Go page="code" icon="check" label="Code review" hint="Review git changes, apply fixes, and undo changes of agents" />
         <Go page="github" icon="branch" label="GitHub" hint="Repositories for a time you choose, pull requests, and tests" />
         <Go page="work" icon="folder" label="Project" hint="Changes to commit, files, and a terminal" />

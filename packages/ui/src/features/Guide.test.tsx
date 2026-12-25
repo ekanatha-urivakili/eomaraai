@@ -30,6 +30,14 @@ describe('Guide & FAQs coverage', () => {
     for (const word of ['docker', 'host/', '.start.sh ', ':5210', 'cmd/', 'internal/', 'mailpit']) expect(steps, word).not.toContain(word);
   });
 
+  it('answers what people look for first: voice commands, and pages that stay closed', () => {
+    const find = (id: string) => FAQ_ITEMS.find((f) => f.id === id)!;
+    expect(find('voice-control').q).toMatch(/voice commands/);
+    expect(find('voice-control').steps!.join(' ')).toMatch(/Practise first.*microphone.*Keep listening.*Accessibility/s);
+    expect(find('only-here').q).toContain('This works only on the computer where Eomara AI runs'); // the words of the engine
+    expect(find('only-here').code).toBe('http://localhost:5310/app/');
+  });
+
   it('gives every sidebar category content and clean ready-to-send chat prompts', () => {
     for (const cat of CATEGORIES) {
       if (cat.id === 'all' || cat.id === 'faq') continue;

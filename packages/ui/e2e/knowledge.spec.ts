@@ -100,6 +100,37 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   await page.getByRole('alert').getByRole('button', { name: 'No' }).click();
   await expect(page.getByText('The mail is not sent, because you said no.')).toBeVisible();
 
+  // By voice. The microphone hears a tone, and the words come from here in place of Whisper.
+  let words = '';
+  await page.route('**/api/voice/transcriptions?for=pilot', (r) => r.fulfill({ json: { text: words } }));
+  await page.evaluate(() => {
+    speechSynthesis.getVoices = () => []; // a test does not talk
+    navigator.mediaDevices.getUserMedia = async () => { // a microphone that hears a tone
+      const sound = new AudioContext(), tone = sound.createOscillator(), out = sound.createMediaStreamDestination();
+      tone.connect(out); tone.start(); await sound.resume();
+      return out.stream;
+    };
+  });
+  await page.route('**/api/models', async (r) => { const got = await r.fetch(); await r.fulfill({ json: { ...await got.json(), voice: true } }); }); // Whisper is not here
+  const tell = async (text: string) => {
+    words = text;
+    const done = page.getByRole('button', { name: 'I am done' });
+    if (!(await done.isVisible())) await page.getByRole('button', { name: 'Talk to Pilot' }).click();
+    await expect(page.getByText('Listening…')).toBeVisible();
+    await page.waitForTimeout(400); // something to hear
+    await done.click();
+  };
+  await page.getByRole('button', { name: 'Start fresh' }).click();
+  await tell('Send a mail to Ann.');
+  await expect(page.getByRole('alert')).toContainText('Opens Mail?');
+  await tell('Yes.');
+  await expect(page.getByRole('alert')).toContainText('Presses “Send” in Mail?');
+  await tell('Yes.');
+  await expect(page.getByText(/needs a press of the button|press the button/i).first()).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('Presses “Send” in Mail?'); // still waiting, nothing was sent
+  await tell('No.');
+  await expect(page.getByRole('group', { name: 'Request' }).getByText('The mail is not sent, because you said no.')).toBeVisible();
+
   await goal.fill('Open Mail');
   await page.getByRole('button', { name: 'Do it' }).click();
   await expect(page.getByRole('alert')).toContainText('Opens Mail?');
@@ -107,6 +138,20 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   await expect(page.getByText('Stopped', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Switch off' }).click();
   await expect(page.getByRole('button', { name: 'Practise first' })).toBeVisible();
+});
+
+test('the page of Pilot says how to use it by voice', async ({ page }, info) => {
+  await owner(page, info);
+  await page.goto('/app/pilot');
+  const how = page.getByText('How to control this computer by voice');
+  await expect(how).toBeVisible();
+  if (!(await page.getByRole('cell', { name: '“Stop”' }).isVisible())) await how.click(); // closed while Pilot is on
+  await expect(page.getByRole('cell', { name: '“Open Notes”' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  // The guide has it under the words that somebody would look for.
+  await page.goto('/app/guide');
+  await page.getByRole('searchbox').filter({ visible: true }).first().fill('voice commands');
+  await expect(page.getByText('How do I control my laptop with voice commands?')).toBeVisible();
 });
 
 test('somebody who does not own the computer cannot use Pilot', async ({ page }) => {

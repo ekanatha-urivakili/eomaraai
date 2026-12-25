@@ -7,7 +7,7 @@ import { Icon } from '../shell/Icon';
 import { app, ask, groupModels, labelOf, navigate, providerOf, toast } from '../state/app';
 import { useStore } from '../state/store';
 import { cancelDictation, dictate, say, stopSpeaking, voice } from '../state/voice';
-import { Failure, SubPage, Switch } from './parts';
+import { Failure, OnlyHere, SubPage, Switch, useElsewhere } from './parts';
 
 const isActive = (r?: AgentRun) => !!r && r.state !== 'done' && r.state !== 'halted';
 const EXAMPLES = ['Open Notes', 'Write “Buy milk” into my note and save it', 'What does this window say?', 'Scroll down'];
@@ -22,19 +22,47 @@ export function PilotPage() {
   const off = async () => { try { setPilot((await api<{ pilot: PilotState }>('/api/pilot', 'DELETE')).pilot); toast('Pilot is off'); } catch (err) { toast(messageOf(err)); } };
   const here = atThisComputer();
   return (
-    <SubPage title="Pilot" note="Say or write what to do, and it operates the apps of this computer, one step at a time."
+    <SubPage title="Pilot" note="Control this computer by voice or text. Say what to do, and it operates the apps, one step at a time."
       action={pilot?.on ? <button className="btn sm danger" type="button" onClick={() => void off()}>Switch off</button> : undefined}>
       {error && <Failure text={error} retry={() => void load()} />}
       {pilot && !pilot.on && <Begin here={here} start={(practice) => void save({ on: true, practice })} />}
       {pilot?.on && !pilot.ready && <div className="callout warn" role="status"><Icon name="shield" /><div className="stack-sm"><b>The system does not allow it yet</b><p className="small">{pilot.why}</p>
         <div className="row wrap"><button className="btn sm" type="button" onClick={() => void load()}>Check again</button><button className="btn sm" type="button" onClick={() => void save({ practice: true })}>Practise meanwhile</button></div></div></div>}
       {pilot?.on && <Talk pilot={pilot} here={here} save={save} />}
+      {pilot && here && <ByVoice key={String(pilot.on)} open={!pilot.on} />}
       {pilot?.on && <Choices pilot={pilot} here={here} save={save} />}
     </SubPage>
   );
 }
 
+/** What to say, and what happens then. The same words are in docs/KNOWLEDGE_AND_PILOT_GUIDE.md. */
+const SAY = [
+  ['“Open Notes”', 'Done at once, after it asked whether it may use Notes'],
+  ['“Yes” or “No”', 'Answers its question. Sending, deleting and paying need a press of the button'],
+  ['“Type buy milk”', 'Writes where the cursor is'],
+  ['“Press Save”, “Scroll down”', 'Done at once, without a model'],
+  ['“Open Notes, write a shopping list and save it”', 'A model works it out step by step. Choose a larger one for this'],
+  ['“What does this window say?”', 'A model reads the window and answers aloud'],
+  ['“Stop”', 'Ends the task, when it listens. The Stop button always works'],
+] as const;
+function ByVoice({ open }: { open: boolean }) {
+  const ready = useStore(app, (s) => !!s.models?.voice);
+  return (
+    <details className="card by-voice" open={open}>
+      <summary><b>How to control this computer by voice</b></summary>
+      <ol className="faq-steps">
+        <li>{ready ? 'Voice input is ready on this computer.' : <>Get voice input once, about 0.2 GB: run <code>bash scripts/engines.sh voice</code> in the folder of Eomara AI, and start it again.</>}</li>
+        <li>Press <b>Practise first</b> and try it on pretend apps. Later, switch <b>Practice computer</b> off for your real ones. A Mac then asks for the permission under Privacy &amp; Security → Accessibility.</li>
+        <li>Press the round microphone button, speak, and pause. It stops by itself when you are done. The browser asks for the microphone the first time.</li>
+        <li>Switch on <b>Keep listening</b> to go on without pressing again. It ends when you say “stop” or nothing for a while.</li>
+      </ol>
+      <table className="say"><thead><tr><th>You say</th><th>What happens</th></tr></thead><tbody>{SAY.map(([words, then]) => <tr key={words}><td>{words}</td><td>{then}</td></tr>)}</tbody></table>
+    </details>
+  );
+}
+
 function Begin({ here, start }: { here: boolean; start(practice: boolean): void }) {
+  const elsewhere = useElsewhere();
   return (
     <div className="card stack">
       <p>Pilot reads the names of the buttons, fields and texts in a window, as a screen reader does. It takes no pictures of your screen. A model on your Mac chooses the next step, and the engine decides whether it is allowed.</p>
@@ -46,7 +74,8 @@ function Begin({ here, start }: { here: boolean; start(practice: boolean): void 
       </ul>
       {here ? <div className="row wrap"><button className="btn primary" type="button" onClick={() => start(true)}>Practise first</button>
         <button className="btn" type="button" onClick={() => ask({ title: 'Let Pilot use this computer?', text: 'It can then see the text in the windows of your apps and use them when you ask it to. It asks before new apps and risky steps. You can switch it off at any time, from every device.', ok: 'Switch on', run: async () => start(false) })}>Switch on for this computer</button></div>
-        : <p className="muted small">It can be switched on only at the computer where Eomara AI runs, at its address with localhost.</p>}
+        : elsewhere ? <OnlyHere what="Pilot can be switched on only at the computer itself, because it uses the apps there." path="/app/pilot" />
+          : <p className="muted small">It can be switched on only at the computer where Eomara AI runs, at its address with localhost.</p>}
       <p className="muted small">The practice computer has pretend apps: Notes, Mail and News. Nothing real happens there.</p>
     </div>
   );
@@ -61,6 +90,7 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
   const [model, setModel] = useState(() => readStored<string>('eai.pilot.model', ''));
   const models = useStore(app, (s) => s.models);
   const preset = useStore(app, (s) => s.pilotGoal);
+  const elsewhere = useElsewhere();
   const { mic, speaking } = useStore(voice, (s) => s);
   const run = runs[0];
   const active = isActive(run);
@@ -148,7 +178,7 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
           <button className="btn primary" type="submit" disabled={busy || active || !goal.trim()}>Do it</button>
         </form>
         {!run && <div className="chips">{EXAMPLES.map((x) => <button key={x} className="chip" type="button" onClick={() => setGoal(x)}>{x}</button>)}</div>}
-      </> : <div className="row wrap space-between"><p className="muted small">Requests are given at the computer itself. Here you can answer its questions and stop it.</p>
+      </> : <div className="row wrap space-between"><p className="muted small">Requests are given at the computer itself{elsewhere && <>, at <a href={elsewhere + '/app/pilot'} target="_blank" rel="noopener noreferrer">{elsewhere.replace('http://', '')}/app/pilot</a></>}. Here you can answer its questions and stop it.</p>
         {active && <button className="btn sm danger" type="button" onClick={() => void stop()}><Icon name="stop" size="sm" />Stop</button>}</div>}
 
       {run && <div className="stack" aria-label="Request" role="group">

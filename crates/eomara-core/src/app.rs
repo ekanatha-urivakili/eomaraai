@@ -89,6 +89,10 @@ fn speech_program() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/opt/homebrew/bin").join(&name))
 }
 impl Config {
+    /// Where the app is on this very computer. Some things work only there.
+    pub fn local_url(&self) -> String {
+        format!("http://localhost:{}", self.port)
+    }
     /// Whether the app may be opened under this name. Others are refused, which stops DNS rebinding.
     pub fn knows(&self, host: &str) -> bool {
         self.hosts.iter().any(|h| h == host)

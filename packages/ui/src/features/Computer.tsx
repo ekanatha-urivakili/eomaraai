@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, messageOf } from '../api/client';
 import type { HostInfo } from '../api/types';
 import { toast } from '../state/app';
-import { Failure, SubPage } from './parts';
+import { Failure, OnlyHere, SubPage, useElsewhere } from './parts';
 
 /** What the app can set up on the computer that it runs on. */
 export function Computer() {
@@ -10,7 +10,8 @@ export function Computer() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const load = useCallback(async () => { try { setInfo(await api<HostInfo>('/api/host')); setError(''); } catch (err) { setError(messageOf(err)); } }, []);
-  useEffect(() => { void load(); }, [load]);
+  const elsewhere = useElsewhere();
+  useEffect(() => { if (!elsewhere) void load(); }, [load, elsewhere]);
   const act = async (id: string, path: string, body: object, said: string) => {
     setBusy(id);
     try { await api(path, 'POST', body); toast(said); await load(); } catch (err) { toast(messageOf(err)); } finally { setBusy(''); }
@@ -18,7 +19,8 @@ export function Computer() {
   return (
     <SubPage title="Editor and command line" note="Use the same agents, models and keys in VS Code and in your terminal.">
       {error && <Failure text={error} retry={() => void load()} />}
-      {!info && !error && <p className="muted" aria-busy="true"><span className="spinner" /> Looking for editors…</p>}
+      <OnlyHere what="Installing the extension and the command works only at the computer itself, because it starts programs there." path="/app/computer" />
+      {!info && !error && !elsewhere && <p className="muted" aria-busy="true"><span className="spinner" /> Looking for editors…</p>}
       {info && <>
         <h2>Editor extension</h2>
         <div className="group">

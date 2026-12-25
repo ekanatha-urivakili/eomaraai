@@ -270,7 +270,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
   {
     id: 'pilot',
     category: 'tools',
-    title: 'Pilot: say what to do, and it operates the apps of your computer',
+    title: 'Pilot: control your computer by voice or text',
     summary: 'Pilot opens apps, presses buttons and writes for you, one step at a time, from a typed or spoken request. It is off until you switch it on, and it asks before everything that cannot be taken back.',
     where: 'More → Pilot, at the computer where Eomara AI runs',
     steps: [
@@ -694,6 +694,27 @@ export const FAQ_ITEMS: FAQItem[] = [
     q: 'Why does it find nothing, although it is in my document?',
     a: 'Without a model for meaning, only words count. Use words of the document, or get embeddinggemma under More → Models and keys. A scanned PDF has no text in it. The field “Look into the documents” on the page of the collection shows what a question finds.',
     tags: ['knowledge', 'rag', 'search', 'embedding', 'pdf', 'scan'],
+  },
+  {
+    id: 'voice-control',
+    q: 'How do I control my laptop with voice commands?',
+    a: 'With Pilot, under More → Pilot, on the laptop itself at its address with localhost. Speech is turned into text on this computer, and simple requests need no model.',
+    steps: [
+      'Get voice input once with the command below, and start Eomara AI again.',
+      'Open More → Pilot and press Practise first. Nothing real happens there.',
+      'Press the round microphone button and say “Open Notes”. It asks whether it may use Notes. Say “yes”.',
+      'Switch on Keep listening to go on talking without pressing again. Say “stop” to end.',
+      'For your real apps, switch Practice computer off. On a Mac, allow the app that runs Eomara AI under System Settings → Privacy & Security → Accessibility, and start Eomara AI again.',
+    ],
+    code: 'bash scripts/engines.sh voice',
+    tags: ['voice', 'commands', 'laptop', 'control', 'pilot', 'speech', 'microphone', 'hands-free'],
+  },
+  {
+    id: 'only-here',
+    q: 'It says “This works only on the computer where Eomara AI runs”, but I am on that computer. Why?',
+    a: 'The address in your browser decides, not the computer. At the name for your phone or at a tunnel, such as https://my-mac.local:5343, everything that runs programs or hands out keys stays closed: connecting GitHub, the editor extension, the command line, the terminal and requests to Pilot. No AI model or key is missing. Open the local address below and sign in there once.',
+    code: 'http://localhost:5310/app/',
+    tags: ['localhost', 'github', 'editor', 'vs code', 'command line', 'pilot', 'phone', 'only on the computer', 'address'],
   },
   {
     id: 'pilot-permission',

@@ -6,7 +6,7 @@ import { useStore } from '../state/store';
 import { refreshWorkspace, workspace } from '../state/workspace';
 import { Changes } from './Changes';
 import { WorkspaceNotice } from './Folders';
-import { Failure, SubPage } from './parts';
+import { Failure, OnlyHere, SubPage, useElsewhere } from './parts';
 
 const VIEWS = [['changes', 'Changes'], ['files', 'Files'], ['terminal', 'Terminal']] as const;
 
@@ -73,6 +73,7 @@ function Files({ folder }: { folder: string }) {
 function Terminal({ folder, writable }: { folder: string; writable: boolean }) {
   const [line, setLine] = useState('');
   const [network, setNetwork] = useState(false);
+  const elsewhere = useElsewhere();
   const [past, setPast] = useState<{ line: string; output: string }[]>([]);
   const [stop, setStop] = useState<AbortController | null>(null);
   const run = async (e: FormEvent) => {
@@ -90,7 +91,7 @@ function Terminal({ folder, writable }: { folder: string; writable: boolean }) {
     <div className="stack">
       <p className="muted small">Each line runs by itself in this folder, for up to 10 minutes, and its output comes when it ends. On a Mac it can write only in this folder. It works only on the computer of the app.</p>
       {past.map((p, i) => <div key={i} className="stack-sm"><code className="small">$ {p.line}</code><pre className="code-mini tall" tabIndex={0}><code>{p.output}</code></pre></div>)}
-      {!writable ? <p className="muted">This folder is read only. Allow changes on the Code review page to run commands.</p> : <form className="stack-sm" onSubmit={run}>
+      {elsewhere ? <OnlyHere what="The terminal works only at the computer itself, because it runs commands there." path="/app/work" /> : !writable ? <p className="muted">This folder is read only. Allow changes on the Code review page to run commands.</p> : <form className="stack-sm" onSubmit={run}>
         <div className="row"><input className="input grow mono" aria-label="Command" placeholder="cargo test" autoCapitalize="none" autoComplete="off" spellCheck={false} value={line} onChange={(e) => setLine(e.target.value)} />
           {stop ? <button className="btn sm danger" type="button" onClick={() => stop.abort()}><Icon name="stop" size="sm" />Stop</button> : <button className="btn sm primary" type="submit" disabled={!line.trim()}>Run</button>}</div>
         <label className="small"><input type="checkbox" checked={network} onChange={(e) => setNetwork(e.target.checked)} /> Allow the network</label>

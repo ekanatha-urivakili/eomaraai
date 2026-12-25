@@ -162,7 +162,7 @@ bash scripts/engines.sh voice  # voice dictation only
 ./target/release/eomara knowledge ask Handbook "When do refunds arrive?"
 ```
 
-**Pilot:** operate the apps of this computer by text or voice under More, Pilot, or from the command line. Start with `--practice` to try it on pretend apps first:
+**Pilot:** operate the apps of this computer by voice or text at <http://localhost:5310/app/pilot>, or from the command line. The steps are in the [guide](KNOWLEDGE_AND_PILOT_GUIDE.md#control-your-computer-by-voice). Start with `--practice` to try it on pretend apps first:
 
 ```bash
 ./target/release/eomara pilot on --practice
@@ -204,6 +204,8 @@ bash scripts/engines.sh voice  # voice dictation only
 | Knowledge: search by meaning | Automated with a stand-in. No model for it is on this Mac |
 | Knowledge for other AI apps over MCP | By command, and with the real LangGraph 1.3 and `qwen3.5:4b` in a container |
 | Pilot on the practice computer, by typing and by voice, on the page and in the terminal | Automated, browser, real `qwen3.5:4b`. Recorded speech went through the real Whisper |
+| A whole spoken conversation with Pilot, with spoken answers, and “Keep listening” | Recorded in Chrome with voices of the system, the real Whisper and the practice computer. The steps of the model were prepared |
+| At another address than localhost, a link leads to the pages that work only at the computer | Automated, browser |
 | Pilot with real apps on Linux (X11) | By hand in a container. `qwen3.5:4b` calculated in Galculator and wrote in Mousepad. `gemma4:12b` also saved the text under a name, in one and a half to two minutes |
 | Pilot with real apps on macOS and Windows | **Not tried.** On this Mac the permission for accessibility was not given. The engine for Windows is only compiled and tested by GitHub |
 | Shorter output of commands for agents | Automated |

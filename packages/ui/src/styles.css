@@ -589,6 +589,8 @@ html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-
 .knows-menu .pop-btn { width: 44px; justify-content: center; } .knows-menu.on .pop-btn .ic { color: var(--accent); }
 @media (min-width: 861px) { .knows-menu .pop { left: 0; right: auto; } }
 .knowledge .group, .pilot .group { margin: 0; background: var(--hover); } .knowledge summary, .pilot summary { cursor: pointer; min-height: 32px; }
+.by-voice { margin-top: 14px; } .by-voice summary { cursor: pointer; min-height: 32px; } .by-voice .faq-steps { padding: 8px 0 14px 1.4em; }
+.say { width: 100%; border-collapse: collapse; font-size: .92rem; } .say th, .say td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-top: 1px solid var(--line-soft); overflow-wrap: anywhere; } .say th { color: var(--muted); font-weight: 600; } .say td:first-child { width: 42%; font-weight: 600; }
 .ticks { display: grid; gap: 10px; } .ticks li { display: flex; gap: 10px; } .ticks .ic { margin-top: 5px; color: var(--ok); }
 .talk { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; font-weight: 600; } .talk span[role="status"] { flex: 1; min-width: 150px; }
 .talk-btn { width: 72px; height: 72px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; flex: none; } .talk-btn .ic { width: 30px; height: 30px; } .talk-btn:disabled { opacity: .5; }

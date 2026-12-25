@@ -13,7 +13,7 @@ import { localVoices, speak } from '../state/voice';
 import { type Wellbeing } from '../lib/wellbeing';
 import { Diff } from './Agents';
 import { WORK } from './LocalModels';
-import { Failure, Pick, Switch } from './parts';
+import { Failure, OnlyHere, Pick, Switch, useElsewhere } from './parts';
 import { Devices } from './Security';
 
 const LOOK = { color_mode: 'system', theme: 'default', high_contrast: 'system', accent: 'default', bg_color: '', fg_color: '', font_size: 'medium', font_family: 'system',
@@ -440,6 +440,9 @@ export function shortcutOf(e: { key: string; code: string; metaKey: boolean; ctr
   return key && held.some((h) => h !== 'Shift') ? [...held, key].join('+') : '';
 }
 function DesktopSettings() {
+  return useElsewhere() ? <OnlyHere what="The settings of the desktop app can be changed only at the computer itself." path="/app/settings/desktop" /> : <DesktopHere />;
+}
+function DesktopHere() {
   const [got, error, again] = useRead<{ desktop: Desktop }>('/api/host/desktop');
   const [now, setNow] = useState<Desktop | null>(null);
   const [listening, setListening] = useState(false);

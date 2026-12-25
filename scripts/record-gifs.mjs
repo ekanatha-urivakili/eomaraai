@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // Records the GIFs of README.md into docs/assets, in light and dark: node scripts/record-gifs.mjs [name...]
 // It uses the real app, the real command line, the real page of the VS Code extension, and stand-ins for Ollama and Claude with prepared answers.
+// web-voice also makes docs/assets/voice-control.mp4, with sound: a voice of the system speaks into the page, and the real Whisper hears it.
 // The engine is a separate one with its own data and ports. Build first: cargo build --release, and npm run build in packages/ui.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -81,7 +83,7 @@ const demo = createServer(async (req, res) => {
     line({ content: JSON.stringify({ findings: !said.includes(WRONG.trim()) ? [] : [{ line: 3, end_line: 3, severity: 'high', category: 'correctness', title: 'The tax rate is added to the amount', explanation: 'The rate itself, such as 0.2, is added once more after the tax. Every total is too high.', original: WRONG, replacement: RIGHT }] }) });
   } else if (body.tools?.some((t) => t.function.name === 'open_app')) {
     const mail = /mail/i.test(said);
-    const steps = mail ? [['open_app', { name: 'Mail' }], ['type_text', { element: 1, text: 'ann@example.org' }], ['press', { element: 4 }]] : [['open_app', { name: 'Notes' }], ['type_text', { element: 3, text: 'Buy milk' }], ['press', { element: 4 }]];
+    const steps = mail ? [['open_app', { name: 'Mail' }], ['type_text', { element: 1, text: 'ann@example.org' }], ['press', { element: 4 }]] : [['open_app', { name: 'Notes' }], ['type_text', { element: 3, text: /bread/i.test(said) ? 'Milk and bread' : 'Buy milk' }], ['press', { element: 4 }]];
     const step = steps[body.messages.filter((m) => m.role === 'tool').length];
     await pause(300);
     if (step) line({ tool_calls: [{ function: { name: step[0], arguments: step[1] } }] });
@@ -108,9 +110,13 @@ for (const file of ['bin/sd-server', ...readFileSync(join(root, 'crates/eomara-c
   writeFileSync(join(media, file), '#!/bin/sh\n', { mode: 0o755 });
 }
 
+// The real model for speech, when this Mac has it: bash scripts/engines.sh voice
+const hears = ['Eomara AI', 'EminentAI'].map((app) => join(homedir(), 'Library/Application Support', app, 'models/whisper/ggml-small-q5_1.bin')).find(existsSync);
+if (hears) { mkdirSync(join(media, 'models/whisper'), { recursive: true }); symlinkSync(hears, join(media, 'models/whisper/ggml-small-q5_1.bin')); }
+
 const engine = spawn(join(root, 'target/release/eomarad'), {
   stdio: 'ignore',
-  env: { ...process.env, HOME: join(work, 'home'), EOMARA_DATA: join(work, 'data'), EOMARA_PORT: String(PORT), OLLAMA_URL: `http://127.0.0.1:${MODEL_PORT}`, EOMARA_MODEL: MODEL, EOMARA_ENGINE: media, EOMARA_WEB: join(root, 'packages/ui/dist'), ANTHROPIC_API_KEY: 'made-up-for-the-recording', ANTHROPIC_BASE_URL: `http://127.0.0.1:${MODEL_PORT}` },
+  env: { ...process.env, HOME: join(work, 'home'), EOMARA_DATA: join(work, 'data'), EOMARA_PORT: String(PORT), OLLAMA_URL: `http://127.0.0.1:${MODEL_PORT}`, EOMARA_MODEL: MODEL, EOMARA_HOSTS: 'mac.localhost', EOMARA_ENGINE: media, EOMARA_WEB: join(root, 'packages/ui/dist'), ANTHROPIC_API_KEY: 'made-up-for-the-recording', ANTHROPIC_BASE_URL: `http://127.0.0.1:${MODEL_PORT}` },
 });
 
 // ---- Helpers ----
@@ -143,6 +149,63 @@ const tidy = (page) => page.addInitScript((from) => {
     while (walk.nextNode()) if (walk.currentNode.data.includes(from)) walk.currentNode.data = walk.currentNode.data.replaceAll(from, '~/code');
   }).observe(document, { childList: true, subtree: true, characterData: true });
 }, work);
+
+// ---- Voice: a film with sound ----
+
+const PERSON = 'Daniel', APP = 'Samantha'; // voices of the system
+let clips = 0;
+/** Speaks into a file, and says how long it takes. */
+function speech(voice, text) {
+  const file = join(work, `said-${clips++}.wav`);
+  execFileSync('say', ['-v', voice, '-o', file, '--data-format=LEI16@24000', text]);
+  return { file, seconds: (readFileSync(file).length - 44) / 48_000 };
+}
+/** A page whose microphone hears what tell() says, and whose own voice goes into the film and not to the speakers. */
+async function voiceFilm(context, name, scenes) {
+  const page = await context.newPage(), dir = join(work, 'film'), frames = [], sounds = [];
+  mkdirSync(dir, { recursive: true });
+  const since = Date.now(), at = () => (Date.now() - since) / 1000;
+  const caption = (who, text) => page.evaluate(([who, text]) => window.demoCaption(who, text), [who, text]);
+  await page.exposeFunction('demoSpeaks', async (text) => { const clip = speech(APP, text); sounds.push({ file: clip.file, at: at() }); await caption('Eomara AI', text); await pause(clip.seconds * 1000); await caption('', ''); });
+  await page.addInitScript(() => {
+    let out = null, mic = null;
+    navigator.mediaDevices.getUserMedia = async () => { out ??= new AudioContext(); await out.resume(); mic = out.createMediaStreamDestination(); return mic.stream; };
+    window.demoHear = async (base64) => { const s = out.createBufferSource(); s.buffer = await out.decodeAudioData(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)).buffer); s.connect(mic); s.start(); };
+    window.demoCaption = (who, text) => {
+      const el = document.getElementById('demo-caption') ?? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'demo-caption' }));
+      el.style.cssText = `position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:9999;max-width:80%;padding:12px 22px;border-radius:14px;font:600 20px/1.35 -apple-system,sans-serif;color:#fff;background:${who === 'You' ? '#1d4ed8' : '#111827'};box-shadow:0 8px 30px rgba(0,0,0,.35);display:${text ? 'block' : 'none'}`;
+      el.textContent = who ? `${who}: “${text}”` : '';
+    };
+    const voice = { name: 'Demo', lang: 'en-US', localService: true, default: true, voiceURI: 'demo' };
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    let turn = 0, line = Promise.resolve();
+    Object.defineProperty(window, 'speechSynthesis', { value: { speaking: false, pending: false, getVoices: () => [voice], addEventListener() {}, removeEventListener() {}, cancel() { turn++; this.speaking = false; },
+      speak(u) { const mine = turn; this.speaking = true; line = line.then(async () => { if (mine !== turn) return; await window.demoSpeaks(u.text); if (mine === turn) { this.speaking = false; u.onend?.(); } }); } } });
+  });
+  let filming = true;
+  const camera = (async () => { while (filming) { const file = join(dir, `f${String(frames.length).padStart(5, '0')}.jpg`), when = at(); await page.screenshot({ path: file, type: 'jpeg', quality: 92 }).then(() => frames.push({ file, at: when }), () => {}); await pause(60); } })();
+  /** Waits until the app listens, and says something. */
+  const tell = async (text, snap) => {
+    await page.getByText('Listening…').waitFor({ timeout: 20_000 });
+    await pause(500);
+    const clip = speech(PERSON, text);
+    sounds.push({ file: clip.file, at: at() });
+    await caption('You', text);
+    await page.evaluate((b) => window.demoHear(b), readFileSync(clip.file).toString('base64'));
+    if (snap) await snap(page);
+    await pause(clip.seconds * 1000 + 300);
+    await caption('', '');
+  };
+  let from = 0;
+  try { await scenes(page, tell, () => { from = at(); }); await pause(1200); } finally { filming = false; await camera; }
+  const cut = (l) => l.filter((x) => x.at >= from).map((x) => ({ ...x, at: x.at - from }));
+  const film = { seconds: at() - from, frames: cut(frames), sounds: cut(sounds) };
+  film.frames[0].at = 0;
+  writeFileSync(join(work, 'film.json'), JSON.stringify(film));
+  execFileSync('swift', ['-suppress-warnings', join(root, 'scripts/frames-to-mp4.swift'), join(work, 'film.json'), join(outDir, `${name}.mp4`)], { stdio: 'inherit' });
+  console.log(`${name}.mp4: ${film.seconds.toFixed(1)} seconds, ${film.frames.length} pictures`);
+  await page.close();
+}
 
 // ---- The terminal: the real program in a terminal of its own, and a page that draws its screen ----
 
@@ -389,6 +452,38 @@ async function run() {
       await page.getByText('The mail is not sent, because you said no.').waitFor(); await pause(350); await snap(page);
     });
 
+    // Everything is said, and nothing is typed. Only the plan of the model is prepared.
+    await gif('web-voice', 2, async (snap) => {
+      if (!hears) throw new Error('This recording needs voice input: bash scripts/engines.sh voice');
+      await page.evaluate(() => fetch('/api/pilot', { method: 'DELETE' }));
+      await voiceFilm(web, 'voice-control', async (p, tell, action) => {
+        await go(p, '/app/pilot', 'Pilot'); await theme(p, 'light'); action(); await pause(1200); await snap(p);
+        await p.getByRole('button', { name: 'Practise first' }).click();
+        await p.getByText('Practice computer: nothing real happens').waitFor();
+        await p.getByRole('radio', { name: 'Ask for risky steps' }).click(); await pause(400);
+        await p.getByRole('switch', { name: 'Keep listening' }).check();
+        const asks = p.getByRole('alert'), wait = { timeout: 20_000 };
+        await tell('Open Notes.', snap);
+        await asks.filter({ hasText: 'Opens Notes?' }).waitFor(wait); await snap(p);
+        await tell('Yes.', snap);
+        await p.getByText('Done.', { exact: true }).waitFor(wait);
+        await tell('Write milk and bread into my note and save it.', snap);
+        const written = p.getByText('The note is written and saved.');
+        await asks.or(written).first().waitFor(wait);
+        if (await asks.isVisible()) await tell('Yes.');
+        await written.waitFor(wait); await snap(p);
+        await theme(p, 'dark');
+        await tell('Send a mail to Ann.', snap);
+        await asks.filter({ hasText: 'Opens Mail?' }).waitFor(wait);
+        await tell('Yes.');
+        await asks.filter({ hasText: 'Presses “Send” in Mail?' }).waitFor(wait); await snap(p);
+        await tell('No.', snap);
+        await p.getByText('The mail is not sent, because you said no.').waitFor(wait); await snap(p);
+        await tell('Stop.');
+        await p.getByText('Press and say what to do').waitFor(wait);
+      });
+    });
+
     await gif('web-agents', 1.7, async (snap) => {
       await go(page, '/app/agents', 'Agents'); await theme(page, 'light');
       await page.getByLabel('Agent role').selectOption('engineer');
@@ -441,8 +536,13 @@ async function run() {
 
     // The phone, with the edges of an iPhone: Chrome has none, so they are set here, and the clock and the line at the bottom are drawn.
     await gif('pwa-ios-nav', 1.5, async (snap) => {
-      const phone = await browser.newContext({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1.5, storageState: await web.storageState() });
+      const phone = await browser.newContext({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1.5 });
+      // Another name for this computer, as a real phone has one, so the app knows that it is not at the computer itself.
+      const away = base.replace('localhost', 'mac.localhost');
       const p = await phone.newPage();
+      await p.goto(`${away}/app/`);
+      await p.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'demo@example.com', password: 'made-up-for-the-recording' }) }));
+      const go = async (page, path, heading) => { await page.goto(away + path); await page.getByRole('heading', { name: heading }).filter({ visible: true }).first().waitFor(); await pause(400); };
       await tidy(p);
       await p.addInitScript(() => addEventListener('DOMContentLoaded', () => {
         document.documentElement.style.setProperty('--safe-t', '59px'); document.documentElement.style.setProperty('--safe-b', '34px');
@@ -456,7 +556,19 @@ async function run() {
       await go(p, chat, /./); await theme(p, 'light'); await pause(500); await snap(p);
       await level(p); await snap(p); await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
       await tab('Create'); await theme(p, 'dark'); await tab('Agents'); await tab('Space'); await tab('More');
-      await go(p, '/app/settings', 'Settings'); await theme(p, 'dark'); await snap(p);
+      // Pilot works at the Mac, and the phone answers its question.
+      await page.goto(`${base}/app/pilot`);
+      const mac = (method, path, body) => page.evaluate(([method, path, body]) => fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then((r) => r.json()), [method, path, body]);
+      await mac('PUT', '/api/pilot', { on: true, practice: true, mode: 'auto', apps: ['Notes', 'Mail'] });
+      await mac('POST', '/api/pilot/tasks', { goal: 'Send a mail to Ann' });
+      await go(p, '/app/pilot', 'Pilot'); await theme(p, 'dark');
+      const asks = p.getByRole('alert').filter({ hasText: 'Presses “Send” in Mail?' });
+      await asks.waitFor(); await pause(400); await snap(p);
+      await asks.getByRole('button', { name: 'No' }).click();
+      await p.getByRole('group', { name: 'Request' }).getByText('The mail is not sent, because you said no.').waitFor(); await pause(400); await snap(p);
+      await mac('DELETE', '/api/pilot');
+      await go(p, '/app/github', 'GitHub'); await theme(p, 'light'); await snap(p);
+      await go(p, '/app/settings', 'Settings'); await theme(p, 'light'); await snap(p);
       await phone.close();
     });
 
