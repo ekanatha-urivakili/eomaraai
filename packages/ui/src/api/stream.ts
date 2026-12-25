@@ -1,12 +1,14 @@
 import type { Fit } from './types';
 
-export interface Reply { text: string; thinking: string; error: string; fit: Fit | null; savedId: string; running: boolean }
+export interface Reply { text: string; thinking: string; error: string; fit: Fit | null; savedId: string; running: boolean; document: boolean; step: Step | null }
+/** Which part of a long document is being written. */
+export interface Step { label: string; at: number; of: number }
 export type Outcome = 'done' | 'cancelled' | 'error' | 'lost';
 export interface StreamHandlers { change(reply: Reply): void; end(outcome: Outcome, reply: Reply): void }
 
 /** Follows a reply. The browser reconnects by itself and names the last event it got. */
 export function followStream(url: string, on: StreamHandlers, open: (url: string) => EventSource = (u) => new EventSource(u)): () => void {
-  const reply: Reply = { text: '', thinking: '', error: '', fit: null, savedId: '', running: false };
+  const reply: Reply = { text: '', thinking: '', error: '', fit: null, savedId: '', running: false, document: false, step: null };
   const source = open(url);
   let live = true;
   const close = () => { live = false; source.close(); };
@@ -21,12 +23,22 @@ export function followStream(url: string, on: StreamHandlers, open: (url: string
   const inner = (e: Record<string, unknown>) => (e.data ?? {}) as Record<string, unknown>;
   const saved = (d: Record<string, unknown>) => { reply.savedId = text((d.saved as Record<string, unknown> | undefined)?.message_id); };
 
+  const step = (d?: Record<string, unknown>) => { if (d?.stage === 'writing') reply.step = { label: text(d.label), at: Number(d.at) || 0, of: Number(d.of) || 0 }; };
+
   // A snapshot replaces what came before. It has its fields at the top, unlike the other events.
   listen('snapshot', (e) => {
-    reply.text = text(e.content); reply.thinking = text(e.thinking); reply.running = e.status === 'running';
+    reply.text = text(e.content); reply.thinking = text(e.thinking); reply.running = e.status === 'running'; reply.document = e.document === true;
+    if (e.context) reply.fit = e.context as Fit;
+    step(e.progress as Record<string, unknown> | undefined);
     on.change(reply);
   });
-  listen('progress', () => { reply.running = true; on.change(reply); });
+  listen('progress', (e) => {
+    const d = inner(e);
+    reply.running = true;
+    step(d);
+    on.change(reply);
+  });
+  listen('document', () => { reply.document = true; on.change(reply); });
   listen('context', (e) => { reply.fit = inner(e) as Fit; });
   listen('thinking', (e) => { reply.thinking += text(inner(e).delta); on.change(reply); });
   listen('token', (e) => { reply.text += text(inner(e).delta); on.change(reply); });
@@ -59,5 +71,8 @@ export function describeFit(fit: Fit): string {
   if (fit.unread_files) parts.push(`${fit.unread_files.join(', ')} did not fit.`);
   if (fit.dropped_messages) parts.push(`${fit.dropped_messages} oldest message(s) did not fit${fit.recalled_messages ? `; parts of ${fit.recalled_messages} earlier message(s) were looked up for this answer` : ''}.`);
   if (fit.shortened_messages) parts.push(`A long earlier message was shortened${fit.recalled_messages && !fit.dropped_messages ? ', and the parts that match were looked up for this answer' : ''}.`);
+  const { memories = 0, past_chats: chats = [] } = fit;
+  if (memories) parts.push(`Used ${memories} saved ${memories === 1 ? 'memory' : 'memories'}.`);
+  if (chats.length) parts.push(`Looked at ${chats.map((c) => `“${c.title}”`).join(', ')}.`);
   return parts.join(' ');
 }

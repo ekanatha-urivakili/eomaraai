@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { basename, extname } from 'node:path';
 import * as vscode from 'vscode';
 import { Agent, type Mode } from './agent';
-import { api, apiRaw, events, model } from './engine';
+import { api, apiRaw, events, model, pdf } from './engine';
 import { page } from './page';
 import type { Reviews } from './review';
 
@@ -138,8 +138,38 @@ export class Chat implements vscode.WebviewViewProvider {
         const yes = await vscode.window.showWarningMessage('Delete this message for good?', { modal: true, detail: 'The rest of the chat stays.' }, 'Delete');
         if (yes) await this.remove(m.id!);
       });
+      if (m.type === 'document' && m.id) void this.guard(() => this.openDocument(m.id!));
+      if (m.type === 'pdf' && m.id) void this.guard(() => this.savePdf(m.id!));
       if (m.type === 'copy' && m.text) void vscode.env.clipboard.writeText(m.text);
     });
+  }
+
+  /** Opens an answer as a Markdown file that is not saved yet, with its preview beside it. */
+  async openDocument(id: string): Promise<void> {
+    const content = this.messages.find((m) => m.id === id)?.content;
+    if (!content) return;
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: 'markdown', content }), { preview: false });
+    await vscode.commands.executeCommand('markdown.showPreviewToSide');
+  }
+
+  async savePdf(id: string): Promise<void> {
+    const content = this.messages.find((m) => m.id === id)?.content;
+    if (!content) return;
+    let title = 'Document';
+    let inCode = false;
+    for (const line of content.replace(/\r\n?/g, '\n').split('\n')) {
+      if (/^ {0,3}(?:```|~~~)/.test(line)) inCode = !inCode;
+      else if (!inCode) {
+        const h = /^#{1,3}\s+(.+?)\s*#*$/.exec(line);
+        if (h?.[1]) { title = h[1].replace(/[*_`]/g, '').trim() || 'Document'; break; }
+      }
+    }
+    const name = (title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'document') + '.pdf';
+    const folder = vscode.workspace.workspaceFolders?.[0]?.uri;
+    const to = await vscode.window.showSaveDialog({ filters: { PDF: ['pdf'] }, ...(folder ? { defaultUri: vscode.Uri.joinPath(folder, name) } : {}) });
+    if (!to) return;
+    await vscode.workspace.fs.writeFile(to, await pdf(title, content));
+    void vscode.window.showInformationMessage(`Saved ${basename(to.fsPath)}.${/^```(mermaid|drawio)/m.test(content) ? ' Its diagrams are text. The app can save them as pictures.' : ''}`);
   }
 
   /** Loads installed & cloud models and voice capability from the local engine. */
@@ -222,6 +252,16 @@ export class Chat implements vscode.WebviewViewProvider {
         continue;
       }
       if (item.kind === 'image' && item.dataUrl) {
+        const m = /^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(item.dataUrl);
+        if (!m?.[2]) {
+          this.error = `Skipped ${item.name}: only PNG, JPEG, WebP and GIF images are supported.`;
+          continue;
+        }
+        const bytes = Math.floor((m[2].length * 3) / 4);
+        if (bytes > MAX_IMAGE_BYTES) {
+          this.error = `Skipped ${item.name}: images must be under 8 MB.`;
+          continue;
+        }
         const att: Attachment = { id: newId(), name: item.name, kind: 'image', dataUrl: item.dataUrl };
         this.attachments.push(att);
         added.push(att);
@@ -363,6 +403,16 @@ export class Chat implements vscode.WebviewViewProvider {
 
   async ask(text: string, withContext: boolean, think = false): Promise<string> {
     if (this.stop || this.agent.busy) return '';
+    const fact = /^\/remember\s+([^]+)/.exec(text)?.[1]?.trim();
+    if (fact) { // nothing to ask a model
+      this.error = '';
+      try {
+        await api('/api/memories', 'POST', { text: fact });
+        this.messages.push({ id: newId(), role: 'user', content: text, mode: 'chat' }, { id: newId(), role: 'assistant', content: 'I will remember that. The app lists it under More, Memory.' });
+      } catch (err) { this.error = err instanceof Error ? err.message : String(err); }
+      this.show();
+      return this.error ? '' : this.messages.at(-1)!.content;
+    }
     const stop = this.stop = new AbortController();
     const attachedFiles = this.attachments.filter((a) => a.kind === 'file' && a.text).map((a) => ({ name: a.name, text: a.text! }));
     const attachedImages = this.attachments.filter((a) => a.kind === 'image' && a.dataUrl);
@@ -392,10 +442,12 @@ export class Chat implements vscode.WebviewViewProvider {
       ({ id } = await api<{ id: string }>('/api/chat/generations', 'POST', {
         messages: payload,
         model: model(),
+        memory: true,
         ...(think ? { think: true } : {}),
       }));
       if (stop.signal.aborted) throw new Error('stopped'); // while the engine was asked
       this.messages.push(answer);
+      let step = '';
       for await (const e of events(`/api/generations/${id}/events`, stop.signal)) {
         if (e.name === 'snapshot') {
           answer.content = String(e.data.content ?? '');
@@ -403,8 +455,9 @@ export class Chat implements vscode.WebviewViewProvider {
         }
         if (e.name === 'thinking') answer.thinking = (answer.thinking ?? '') + String(e.data.delta ?? '');
         if (e.name === 'token') answer.content += String(e.data.delta ?? '');
+        if (e.name === 'progress' && e.data.stage === 'writing') step = `Writing part ${e.data.at} of ${e.data.of}: ${e.data.label}`;
         if (e.name === 'error') throw new Error(String(e.data.error ?? 'The model gave no answer.'));
-        this.post({ type: 'part', content: answer.content, thinking: answer.thinking });
+        this.post({ type: 'part', content: answer.content, thinking: answer.thinking, step });
         if (['done', 'cancelled'].includes(e.name)) break;
       }
     } catch (err) {

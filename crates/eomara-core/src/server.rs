@@ -1,7 +1,7 @@
 //! The routes, and the checks that every request passes.
 use crate::{
     agents, app::S, auth, buffer, carousel, chat, data, err::ApiError, github, host, import, jobs,
-    mail, mcp, mcp_auth, mcp_found, media, models, passkeys, review, schedules, work,
+    mail, mcp, mcp_auth, mcp_found, media, memory, models, passkeys, pdf, review, schedules, work,
 };
 use axum::{
     Router,
@@ -156,6 +156,18 @@ pub fn router(app: S) -> Router {
         .route("/models/local", get(models::local))
         .route("/models/pulls", post(models::pull))
         .route("/models/pulls/stop", post(models::stop))
+        .route("/models/switch", put(models::switch))
+        .route("/models/free", post(models::free))
+        .route(
+            "/memories",
+            get(memory::list).post(memory::add).delete(memory::clear),
+        )
+        .route(
+            "/memories/{id}",
+            patch(memory::change).delete(memory::remove),
+        )
+        .route("/documents/pdf", post(pdf::make))
+        .route("/messages/{id}/diagram", put(chat::redraw))
         .route("/models/local/{*name}", delete(models::delete))
         .route("/schedules", get(schedules::list).post(schedules::save))
         .route(

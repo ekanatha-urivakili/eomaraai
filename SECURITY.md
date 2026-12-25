@@ -32,6 +32,8 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 | Mail | Only to the address of an account of this app. A mail server needs an encrypted connection, unless it is on this Mac. Reading the mailbox asks for the password |
 | Desktop app | A window around the web app without access to the system. Its shortcut only shows and hides the window. Other websites open in your browser |
 | VS Code extension | Talks to 127.0.0.1 with the token file `cli.token`, which only you can read. It asks before the engine may read or change a folder, and leaves files with secrets out of the chat. A change that waits is shown as a diff, and is written only by the engine after you approve it |
+| Memory | Kept on this computer, for each person alone. Seen, changed and deleted under More, Memory. Text that looks like a password, a key or a personal number is refused. Cloud models get none of it until you switch that on. Temporary chats neither read nor write it |
+| Diagram editor | The drawing surface of draw.io in a frame without an origin, a session or a network. It gives back a file, and the engine accepts only a draw.io file in place of a diagram that is in the message |
 | Cloud models | Used only when a `provider/model` name is chosen, and blocked for folders that are locked to local models |
 
 ## OWASP Top 10 for Agentic Applications (2026)
@@ -43,7 +45,7 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 | ASI03 Identity and privilege abuse | Folder permission is read again for every call, so taking it back, or the end of its time, stops a running agent |
 | ASI04 Supply chain | `Cargo.lock` and `package-lock.json`, npm scripts off, MCP servers need trust, and a changed MCP tool asks again |
 | ASI05 Unexpected code execution | No shell strings, approval for each command, sandbox, time limit |
-| ASI06 Memory and context poisoning | No memory shared between chats. Recalled text is marked as untrusted |
+| ASI06 Memory and context poisoning | Only words of the person become a memory, never those of a model, a file or a page. A learned fact must be in the message that it came from, and goes when that message is deleted. Memories and parts of earlier chats are marked as untrusted, and the reply says which chats were used. Agents get neither |
 | ASI07 Communication between agents | Agents do not talk to each other |
 | ASI08 Cascading failures | Step, time and output limits. The same call three times ends the run |
 | ASI09 Misplaced trust | The exact change is shown before approval, and AI output is labelled |
@@ -70,7 +72,8 @@ Provider keys come from the environment, from `~/.local/share/eomara/keys.env`, 
 - The descriptions of single arguments reach the model without the mark for untrusted text, because they are part of the format for tools. A change in them makes the tool ask again.
 - Agents read the resources of a server without asking when you have allowed it, or when the server is set to reading only and you have looked at its tools. When text from outside is in the run, they ask. A prompt of a server only fills in the form for agents. You read it before you start.
 - Traces leave the engine only when `EOMARA_OTLP_URL` is set, and hold names, times and counts.
-- Chats are not encrypted on disk. Use FileVault.
+- The check for passwords in memories looks at known forms and at the words around them. It can miss one, so do not tell the app a password.
+- Chats and memories are not encrypted on disk. Use FileVault.
 - The numbers for the search by meaning are stored in the database. They can reveal roughly what a text was about.
 - Plain http is safe only on this Mac. For other devices use https, as `docs/STATUS.md` describes.
 

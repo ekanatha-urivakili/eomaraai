@@ -65,6 +65,8 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 - **Local-First by Default** — Runs on Ollama + SQLite with zero external infrastructure. Single-lane GPU/memory scheduling (`Llm::take_lane`) keeps chat, agents, reviews, and media generation smooth on a 16 GB Mac.
 - **Autonomous Coding Agents** — Role-scoped agents with step limits, tree-sitter symbol awareness (Rust, TypeScript, JavaScript, Python, Go), exact diff approval before any write, macOS `sandbox-exec` command sandboxing, and one-click Undo checkpoints.
 - **Five Ways to Work** — **Ask first**, **Accept edits**, **Plan first**, **Auto** (autonomous edits + safe sandboxed commands), and **Turbo** (fastest direct autonomous execution). Tasks run side by side, in a separate git worktree if you like, on a schedule, in VS Code, or from the CLI.
+- **Architecture Documents** — Ask for the architecture of a system and get HLD, LLD with numbered sequence diagrams, data model, APIs and detailed phases, in a live preview beside the chat. Save it as **Markdown** or **PDF**, and change any diagram with the drawing surface of **draw.io**.
+- **Memory You Control** — Facts you tell it (`/remember`) and matching parts of earlier chats help in new ones. Everything is listed, editable and local, and cloud models get none of it unless you say so.
 - **Models for Each Kind of Work** — Download Ollama models in the app, and choose one each for coding, code review, thinking and architecture.
 - **Line-Pinned AI Code Review** — Reviews git diffs against real changed lines, applies verified fixes with undo checkpoints, and exports SARIF.
 - **Create Studio** — Local image generation, style transfer, remixing, looping GIFs, short videos, readable text cards, and **Carousel Studio** for Instagram slides (with optional Buffer publishing).
@@ -127,6 +129,7 @@ A quiet sidebar inside VS Code, with one message box and three dropdowns:
 - **Model dropdown** — models on this computer, and cloud models (`anthropic/`, `openai/`, `gemini/`) under a heading that says your code is sent there
 - **`+` menu** — upload files or images, mention a workspace file, send the open file along, and **Think longer**. Drag-and-drop, paste and `@` work too (secret files like `.env` and `*.pem` are blocked)
 - **Copy or delete each message** — a deleted message is gone for good, and the rest of the chat stays
+- **Documents and memory** — `/design-doc` writes an architecture document that opens as a Markdown file or is saved as PDF, and `/remember` keeps a fact for later
 - **Inline Code Review** — line-pinned findings, Problems panel diagnostics, one-click suggested fix, and side-by-side proposed diffs
 
 VS Code gives no sidebar access to the microphone, so voice dictation works in the web app and the PWA, not here.
@@ -213,9 +216,17 @@ eomara review --base main --strict
 eomara undo --list
 eomara undo
 
-# Manage project folders, models, MCP tool servers, and diagnostics
+# Manage project folders and models
 eomara folder add /path/to/project --write
 eomara models
+eomara models off gemma4:12b        # keep it on the disk, use it nowhere
+eomara models free                  # take models out of memory now
+
+# Architecture document as Markdown or PDF, and what the app remembers
+eomara design "an e-commerce platform" --save design.md
+eomara memory list
+
+# MCP tool servers and diagnostics
 eomara mcp list
 eomara doctor
 ```
@@ -232,6 +243,7 @@ eomara doctor
 | **Desktop App (Tauri)** | `sh apps/desktop/build.sh && open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"` |
 | **VS Code Extension** | `code --install-extension apps/vscode/eomara.vsix` |
 | **Installers (`.dmg` on a Mac, setup `.exe` on Windows)** | [Download](#-download), or build them with `sh apps/desktop/build.sh` |
+| **Architecture document** | `eomara design "a booking system" --save design.pdf` |
 | **Folder for two hours** | `eomara folder add --hours 2 .` |
 | **Agent in the Terminal (Auto / Turbo / Plan)** | `eomara ask --agent engineer --mode auto "Add a dark theme"` |
 | **Local Picture & Voice Engines (Whisper)** | `bash scripts/engines.sh` |

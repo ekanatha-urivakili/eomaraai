@@ -112,6 +112,18 @@ async function all() {
   assert.doesNotMatch(html, /\$\('ic\w+'\)\.hidden/, 'an SVG has no property “hidden”, so the stop button kept its arrow');
   for (const id of ['add', 'mode', 'model', 'more']) assert.match(html, new RegExp(`<button id="${id}"[^>]*aria-haspopup="menu"`));
 
+  // Memory and documents: a fact reaches a later question, and a long answer opens as Markdown or becomes a PDF.
+  assert.match(await chat.ask('/remember I work with Rust', false), /remember/);
+  assert.match(await chat.ask('what do you know about my work with Rust?', false), /I work with Rust/);
+  const doc = await chat.ask('/design-doc a small shop', false);
+  assert.match(doc, /^# Shop platform[^]*autonumber[^]*Phase 2: Launch/, chat.error);
+  const target = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, 'shop.pdf');
+  vscode.window.showSaveDialog = async () => target;
+  await chat.savePdf(chat.messages.at(-1).id);
+  assert.equal(readFileSync(target.fsPath).subarray(0, 5).toString(), '%PDF-');
+  await chat.openDocument(chat.messages.at(-1).id);
+  assert.ok(vscode.workspace.textDocuments.some((d) => d.isUntitled && d.languageId === 'markdown' && d.getText() === doc), 'the document is open');
+
   await vscode.commands.executeCommand('eomara.app');
   const tabs = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs).map((t) => t.label);
   for (let i = 0; i < 100 && !tabs().some((t) => /Eomara AI/.test(t)); i++) await new Promise((r) => setTimeout(r, 100));

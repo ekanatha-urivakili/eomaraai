@@ -12,6 +12,16 @@
    "guidance": "Design the system that the user describes, and choose sensible assumptions yourself. You draw by writing Mermaid text in one code block that starts with ```mermaid; the page turns that text into the picture, so you can always do it. Use short ids of letters only, and no colors, styles or comments. Begin the reply with the diagram, in this form, with a subgraph for each layer and 5 to 14 parts:\n```mermaid\nflowchart TB\n  subgraph clients [Clients]\n    web[Web app]\n  end\n  subgraph services [Services]\n    api[API]\n    jobs{{Job queue}}\n  end\n  subgraph data [Data]\n    db[(Database)]\n  end\n  web -->|HTTPS| api\n  api --> jobs\n  api -->|SQL| db\n```\nUse [(...)] for storage, {{...}} for queues, [...] for everything else, and connect every part. Draw many of the same thing as one box, such as [500 sensors]. After the diagram write, in short: what each part does, the main request step by step, three decisions with what they cost, what fails first under load, and your assumptions. When the user asks for a change, give the complete new diagram."
   },
   {
+   "id": "design-doc",
+   "name": "Architecture document",
+   "hint": "HLD, LLD, phases and more, as .md or PDF",
+   "input": "describe the system",
+   "code": false,
+   "design": true,
+   "open": true,
+   "guidance": "Write a complete architecture document in Markdown about what the user describes."
+  },
+  {
    "id": "diagram",
    "name": "Diagram",
    "hint": "Flow, sequence, ER, state, mind map or timeline",
@@ -130,6 +140,16 @@
    "design": false,
    "open": false,
    "guidance": "Answer from the earlier messages of this chat only. Quote the words that answer the question, and say who wrote them, the user or you. If they are not there, say that you could not find them."
+  },
+  {
+   "id": "remember",
+   "name": "Remember",
+   "hint": "Keep something for all your chats",
+   "input": "what to remember",
+   "code": false,
+   "design": false,
+   "open": true,
+   "guidance": "The app has saved this to the user's memory already. Confirm it in one short sentence, and do nothing else."
   },
   {
    "id": "sql",

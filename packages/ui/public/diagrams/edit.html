@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Diagram editor</title>
+  <style>
+    html, body { height: 100%; margin: 0; background: #fff; }
+    #stage { position: absolute; inset: 0; overflow: auto; outline: none; touch-action: none;
+      background-image: radial-gradient(#d9dde3 1px, transparent 1px); background-size: 20px 20px; }
+    .mxCellEditor { position: absolute; display: inline-block; overflow: visible; border: 0; outline: 2px solid #2563eb; outline-offset: 3px; border-radius: 2px;
+      background: #fff; line-height: 1.2; min-width: 1em; white-space: normal; }
+    div.mxRubberband { position: absolute; overflow: hidden; border: 1px solid #2563eb; background: #2563eb; opacity: .15; }
+  </style>
+  <script src="viewer-static.min.js"></script>
+  <script src="drawio-mermaid.min.js"></script>
+  <script src="drawio-elk.min.js"></script>
+  <script src="frame.js"></script>
+</head>
+<body><div id="stage" tabindex="0" role="application" aria-label="Diagram. Double-click a shape to change its text."></div><script src="edit.js"></script></body>
+</html>

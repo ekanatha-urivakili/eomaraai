@@ -148,6 +148,15 @@ pub struct Fit {
     pub dropped_messages: usize,
     pub recalled_messages: usize,
     pub shortened_messages: usize,
+    /// How many remembered facts were sent along.
+    #[serde(skip_serializing_if = "is_none")]
+    pub memories: usize,
+    /// The other chats that parts were taken from.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub past_chats: Vec<serde_json::Value>,
+}
+fn is_none(n: &usize) -> bool {
+    *n == 0
 }
 #[derive(Clone, Debug)]
 pub struct Turn {
@@ -157,10 +166,12 @@ pub struct Turn {
 }
 
 /// Fits a chat into `budget` tokens. The newest message always goes in, then its files, then older messages from new to old.
+/// `extra` is text about the person that goes along with the newest message.
 pub fn fit(
     system: &str,
     turns: &[Turn],
     guidance: Option<&str>,
+    extra: &str,
     budget: usize,
     near: &Near,
 ) -> (Vec<Turn>, Fit) {
@@ -169,7 +180,7 @@ pub fn fit(
         return (vec![], fit);
     };
     let mut room = budget
-        .saturating_sub(tokens(system) + guidance.map_or(0, tokens))
+        .saturating_sub(tokens(system) + tokens(extra) + guidance.map_or(0, tokens))
         .max(300);
     let question = last.content.clone();
     let mut newest = last.content.clone();
@@ -264,6 +275,7 @@ pub fn fit(
         content.push_str("\n\nParts of earlier messages of this chat that did not fit:");
         content.push_str(&recalled);
     }
+    content.push_str(extra);
     if let Some(g) = guidance {
         content.push_str(&format!("\n\n[Guidance: {g}]"));
     }
@@ -291,6 +303,7 @@ mod tests {
             "rules",
             &[t("user", "a"), t("assistant", "b"), t("user", "c")],
             None,
+            "",
             4000,
             &Near::new(),
         );
@@ -308,7 +321,7 @@ mod tests {
             chat.push(t("assistant", &"ships sail ".repeat(40)));
         }
         chat.push(t("user", "What was the password of the garden gate?"));
-        let (out, fit) = fit("rules", &chat, None, 2000, &Near::new());
+        let (out, fit) = fit("rules", &chat, None, "", 2000, &Near::new());
         assert!(fit.dropped_messages > 0 && fit.recalled_messages > 0);
         assert!(out.last().unwrap().content.contains("marigold"));
         assert!(out.iter().map(|t| tokens(&t.content)).sum::<usize>() <= 2100);
@@ -326,7 +339,7 @@ mod tests {
             content: "How long is the warranty?".into(),
             files: vec![("deal.txt".into(), text)],
         };
-        let (out, fit) = fit("", &[turn], None, 2500, &Near::new());
+        let (out, fit) = fit("", &[turn], None, "", 2500, &Near::new());
         assert_eq!(fit.excerpts.len(), 1);
         assert!(out[0].content.contains("nine years"));
     }

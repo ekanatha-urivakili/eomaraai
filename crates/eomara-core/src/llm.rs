@@ -96,6 +96,9 @@ pub struct Installed {
     pub context: usize,
     #[serde(skip)]
     pub thinks: &'static str,
+    /// Bytes on disk, which is about what it takes in memory. 0 for a cloud model.
+    #[serde(skip)]
+    pub size: u64,
 }
 
 pub const CLOUD: [&str; 3] = ["anthropic", "openai", "gemini"];
@@ -319,6 +322,7 @@ impl Llm {
             .await?;
         let mut out = vec![];
         let mut embedder = None;
+        let chosen = self.switches();
         for m in v["models"].as_array().into_iter().flatten() {
             let key = format!("{}@{}", s(&m["name"]), s(&m["digest"]));
             let known = self.shown.lock().unwrap().get(&key).cloned();
@@ -353,14 +357,20 @@ impl Llm {
                         provider: None,
                         context: 0,
                         thinks,
+                        size: m["size"].as_u64().unwrap_or(0),
                     };
                     self.shown.lock().unwrap().insert(key, i.clone());
                     i
                 }
             };
             if item.capabilities.iter().any(|c| c == "completion") {
-                out.push(item);
-            } else if embedder.is_none() && item.capabilities.iter().any(|c| c == "embedding") {
+                if self.is_on(&item.name, item.size, &chosen) {
+                    out.push(item);
+                }
+            } else if embedder.is_none()
+                && item.capabilities.iter().any(|c| c == "embedding")
+                && self.is_on(&item.name, item.size, &chosen)
+            {
                 embedder = Some(item.name);
             }
         }
@@ -394,6 +404,44 @@ impl Llm {
             ));
         }
         Ok(list)
+    }
+    /// The local models that were switched on or off by hand.
+    pub fn switches(&self) -> HashMap<String, bool> {
+        self.db
+            .rows("SELECT name,enabled AS \"enabled!b\" FROM local_models", [])
+            .unwrap_or_default()
+            .iter()
+            .map(|r| (s(&r["name"]), r["enabled"] == true))
+            .collect()
+    }
+    /// A model that does not fit into the memory stays off until somebody switches it on. The default one was chosen already.
+    pub fn is_on(&self, name: &str, size: u64, chosen: &HashMap<String, bool>) -> bool {
+        chosen.get(name).copied().unwrap_or_else(|| {
+            name == self.default_model || crate::models::fits(size, crate::models::memory())
+        })
+    }
+    pub fn switch(&self, name: &str, on: bool) -> R<()> {
+        self.db.exec(
+            "INSERT INTO local_models(name,enabled,updated_at) VALUES(?1,?2,?3) ON CONFLICT(name) DO UPDATE SET enabled=?2, updated_at=?3",
+            (name, on, now()),
+        )?;
+        self.forget_lists();
+        Ok(())
+    }
+    /// The models that are in memory now, with their size in bytes.
+    pub async fn loaded(&self) -> Vec<(String, u64)> {
+        self.get(
+            &format!("{}/api/ps", self.ollama),
+            "ollama",
+            Duration::from_secs(3),
+        )
+        .await
+        .ok()
+        .and_then(|v| v["models"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .map(|m| (s(&m["name"]), m["size"].as_u64().unwrap_or(0)))
+        .collect()
     }
     pub fn forget_lists(&self) {
         self.lists.lock().unwrap().clear();
@@ -489,6 +537,7 @@ impl Llm {
                     provider: Some("anthropic"),
                     context: m["max_input_tokens"].as_u64().unwrap_or(200_000) as usize,
                     thinks,
+                    size: 0,
                 }
             })
             .collect())
@@ -536,6 +585,7 @@ impl Llm {
                 provider: Some(p),
                 context: 128_000,
                 thinks: "",
+                size: 0,
             })
             .collect();
         out.sort_by(|a, b| b.name.cmp(&a.name));
@@ -581,12 +631,31 @@ impl Llm {
     pub async fn info(&self, model: &str) -> R<Installed> {
         let p = split(model).0;
         let list = self.list(p).await?;
-        list.into_iter().find(|m| m.name == model).ok_or_else(|| {
-            if p != "ollama" && self.key(p).is_none() {
-                bad(format!("Add a key for {} in Settings first.", label(p)))
+        if let Some(m) = list.into_iter().find(|m| m.name == model) {
+            return Ok(m);
+        }
+        if p == "ollama"
+            && let Some(m) = self.sizes().await?.into_iter().find(|m| m["name"] == model)
+            && let (size, memory) = (m["size"].as_u64().unwrap_or(0), crate::models::memory())
+            && !self.is_on(model, size, &self.switches())
+        {
+            let why = if crate::models::fits(size, memory) {
+                String::new()
             } else {
-                bad(format!("The model {model} is not available.")).code("model_missing")
-            }
+                format!(
+                    " It has {:.0} GB, and this computer has {memory} GB of memory, so it can make the whole computer slow.",
+                    size as f64 / 1e9
+                )
+            };
+            return Err(bad(format!(
+                "The model {model} is switched off.{why} You can switch it on under More, Models and keys."
+            ))
+            .code("model_off"));
+        }
+        Err(if p != "ollama" && self.key(p).is_none() {
+            bad(format!("Add a key for {} in Settings first.", label(p)))
+        } else {
+            bad(format!("The model {model} is not available.")).code("model_missing")
         })
     }
     pub async fn pick(&self, wanted: Option<&str>) -> R<Installed> {
@@ -604,7 +673,7 @@ impl Llm {
             .ok_or_else(|| {
                 ApiError::new(
                     503,
-                    "There is no local model yet. Start Ollama and pull one, or choose a cloud model explicitly.",
+                    "There is no local model to use. Start Ollama and pull one, switch one on, or choose a cloud model explicitly.",
                 )
             })
     }
@@ -626,6 +695,9 @@ impl Llm {
             .await
             .expect("the lane is never closed")
     }
+    pub fn try_take_lane(&self) -> Option<OwnedSemaphorePermit> {
+        self.lane.clone().try_acquire_owned().ok()
+    }
     pub fn lane_busy(&self) -> bool {
         self.lane.available_permits() == 0
     }
@@ -636,6 +708,11 @@ impl Llm {
         }
         for load in [false, true] {
             if load {
+                // Two large models at once would push everything else on this computer out of memory.
+                let others: u64 = self.loaded().await.iter().map(|m| m.1).sum();
+                if others > 0 && !crate::models::fits(others + m.size, crate::models::memory()) {
+                    self.unload().await;
+                }
                 let _ = self
                     .http
                     .post(format!("{}/api/generate", self.ollama))
@@ -663,26 +740,20 @@ impl Llm {
         }
         4096
     }
-    /// Frees the memory of every loaded chat model, for the picture engine.
+    /// Frees the memory of one loaded Ollama model.
+    pub async fn unload_one(&self, name: &str) {
+        let _ = self
+            .http
+            .post(format!("{}/api/generate", self.ollama))
+            .json(&json!({ "model": name, "keep_alive": 0 }))
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await;
+    }
+    /// Frees the memory of every loaded chat model, for the picture engine or another model.
     pub async fn unload(&self) {
-        let Ok(v) = self
-            .get(
-                &format!("{}/api/ps", self.ollama),
-                "ollama",
-                Duration::from_secs(3),
-            )
-            .await
-        else {
-            return;
-        };
-        for m in v["models"].as_array().into_iter().flatten() {
-            let _ = self
-                .http
-                .post(format!("{}/api/generate", self.ollama))
-                .json(&json!({ "model": m["name"], "keep_alive": 0 }))
-                .timeout(Duration::from_secs(20))
-                .send()
-                .await;
+        for (name, _) in self.loaded().await {
+            self.unload_one(&name).await;
         }
     }
 
@@ -710,7 +781,7 @@ impl Llm {
     async fn answer(&self, req: &Req, on: OnDelta<'_>) -> R<Reply> {
         let info = self.info(&req.model).await?;
         let (p, id) = split(&req.model);
-        let (url, body) = match p {
+        let (url, mut body) = match p {
             "anthropic" => (
                 format!("{}/v1/messages", self.base(p)),
                 claude_body(id, req, info.thinks),
@@ -724,6 +795,10 @@ impl Llm {
                 ollama_body(id, req, info.thinks),
             ),
         };
+        if p == "ollama" && crate::models::heavy(info.size, crate::models::memory()) {
+            // Ollama keeps a model for five minutes. A large one gives the memory back sooner.
+            body["keep_alive"] = json!("2m");
+        }
         let mut tries = 0;
         let resp = loop {
             let sent = self.auth(self.http.post(&url), p)?.json(&body).send().await;

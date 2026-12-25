@@ -1,10 +1,11 @@
 import { ApiError, api, messageOf, newKey } from '../api/client';
-import { describeFit, followStream, type Outcome, type Reply } from '../api/stream';
+import { describeFit, followStream, type Outcome, type Reply, type Step } from '../api/stream';
 import type { Conversation, FileRef, Message, Started, Thread } from '../api/types';
 import {
   altOf, drawTextPage, imageModel, isMediaRequest, linksIn, photoForEngine, photoToChange, progressText, readJob, readLines, remixCount, remixText, requestText, resultText, titleOf,
   type Job, type Line, type Pic, type Plan,
 } from '../lib/media';
+import { withDiagram } from '../lib/document';
 import { forModel } from '../lib/temporary';
 import { picturesIn, preparePicture, readAsDataURL, readPicture } from '../lib/util';
 import { afterChange, afterDelete, app, ask, beforeLeaving, currentModel, modelCan, navigate, patchConv, refreshConvs, refreshModels, refreshPlugins, refreshProjects, toast } from './app';
@@ -28,10 +29,14 @@ const EMPTY = { id: '', project: '', temporary: false, conv: null, messages: [],
 export const chat = createStore<ChatState>({ ...EMPTY, notices: {}, draft: '', attachments: [], think: false });
 
 /** The reply that is being written. Apart from the rest, so that a token repaints only one message. */
-interface Live { on: boolean; text: string; thinking: string; hint: string; job: JobState | null }
+interface Live { on: boolean; text: string; thinking: string; hint: string; job: JobState | null; document: boolean; step: Step | null }
 export interface JobState { label: string; percent: number; detail: string; since: number }
-const QUIET: Live = { on: false, text: '', thinking: '', hint: '', job: null };
+const QUIET: Live = { on: false, text: '', thinking: '', hint: '', job: null, document: false, step: null };
 export const live = createStore<Live>(QUIET);
+
+/** The document beside the chat: the id of its message, 'live' while it is written, or nothing. */
+export const panel = createStore<{ open: string }>({ open: '' });
+const besideFits = () => matchMedia('(min-width: 1101px)').matches;
 
 let visit = 0; // changes whenever another chat opens, so that late answers can tell they are late
 let closeStream = () => {};
@@ -43,6 +48,7 @@ function letGo(): void {
   closeStream();
   closeStream = () => {};
   live.set(QUIET);
+  panel.set({ open: '' });
 }
 beforeLeaving(() => { for (const job of making.values()) job.stop.abort(); letGo(); chat.set({ ...EMPTY, notices: {}, draft: '', attachments: [], think: false }); });
 
@@ -103,13 +109,18 @@ function watch(started: { id: string; events_url: string }, ended: (outcome: Out
   let frame = 0;
   let hintTimer = 0;
   let running = false;
+  let opened = false;
   const wait = (reply?: Reply) => {
     clearTimeout(hintTimer);
     if (reply?.text || reply?.thinking) return;
     hintTimer = window.setTimeout(() => live.set({ hint: running ? 'Preparing the model…' : 'Waiting for another reply to finish…' }), running ? 5000 : 800);
   };
   wait();
-  const paint = (reply: Reply) => { frame = 0; live.set({ text: reply.text, thinking: reply.thinking, ...(reply.text || reply.thinking ? { hint: '' } : {}) }); };
+  const paint = (reply: Reply) => {
+    frame = 0;
+    if (reply.document && !opened) { opened = true; if (besideFits()) panel.set({ open: 'live' }); }
+    live.set({ document: reply.document, step: reply.step, text: reply.text, thinking: reply.thinking, ...(reply.text || reply.thinking ? { hint: '' } : {}) });
+  };
   const stop = followStream(started.events_url, {
     change(reply) {
       if (reply.running !== running || reply.text || reply.thinking) { running = reply.running; wait(reply); }
@@ -137,6 +148,8 @@ function follow(conv: Conversation, started: { id: string; events_url: string },
     if (mine !== visit) return;
     if (thread?.generation_id && thread.messages?.at(-1)?.role === 'user' && losses < 5) { applyThread(thread); follow(conv, eventsOf(thread.generation_id), losses + 1); return; }
     if (thread) applyThread(thread);
+    const last = thread?.messages?.at(-1);
+    stayOpen(reply.savedId || (last?.role === 'assistant' ? last.id : ''));
     const unanswered = chat.get().messages.at(-1)?.role === 'user';
     chat.set({ busy: false, replyId: '', error: reply.error || (outcome === 'lost' && unanswered ? 'The connection was lost.' : '') });
     live.set(QUIET);
@@ -144,6 +157,11 @@ function follow(conv: Conversation, started: { id: string; events_url: string },
     tellReply(outcome);
     void refreshConvs();
   });
+}
+
+/** The panel goes on with the saved message once the document is written. */
+function stayOpen(id: string): void {
+  if (panel.get().open === 'live') panel.set({ open: id });
 }
 
 // ---- Temporary chats ----
@@ -187,7 +205,8 @@ function followTemporary(started: { id: string; events_url: string }, model: str
       const answer = messageHere('assistant', reply.text, { thinking: reply.thinking || undefined, model, status });
       const fit = { ...reply.fit, dropped_messages: (reply.fit?.dropped_messages ?? 0) + left };
       chat.set((s) => ({ messages: [...s.messages, answer], notices: { ...s.notices, [answer.id]: describeFit(fit) } }));
-    }
+      stayOpen(answer.id);
+    } else stayOpen('');
     chat.set({ busy: false, replyId: '', error: reply.error || (outcome === 'lost' ? 'The connection was lost.' : '') });
     live.set(QUIET);
     tellReply(outcome);
@@ -323,6 +342,16 @@ export async function showVersion(messageId: string): Promise<void> {
   if (mine === visit) chat.set({ busy: false });
 }
 
+/** Puts a diagram that was changed in place of the old one. */
+export async function saveDiagram(id: string, before: string, after: string): Promise<void> {
+  const put = (content: string) => chat.set((s) => ({ messages: s.messages.map((x) => (x.id === id ? { ...x, content } : x)) }));
+  if (chat.get().temporary) { put(withDiagram(chat.get().messages.find((x) => x.id === id)?.content ?? '', before, after)); return; }
+  const saved = await api<{ content: string; revision: number }>(`/api/messages/${id}/diagram`, 'PUT', { before, after });
+  if (!chat.get().messages.some((x) => x.id === id)) return; // another chat is open
+  put(saved.content);
+  chat.set({ revision: saved.revision });
+}
+
 export async function rate(m: Message, value: number): Promise<void> {
   const next = m.feedback === value ? 0 : value;
   try {
@@ -336,6 +365,7 @@ export function deleteMessage(m: Message): void {
   const answering = busy && messages.at(-1)?.id === m.id; // its reply is being written now
   if (temporary) {
     if (answering) { letGo(); chat.set({ busy: false, replyId: '' }); }
+    if (panel.get().open === m.id) panel.set({ open: '' });
     chat.set((s) => ({ messages: s.messages.filter((x) => x.id !== m.id), error: '' }));
     return;
   }
@@ -348,7 +378,11 @@ export function deleteMessage(m: Message): void {
       if (chat.get().messages.at(-1)?.id === m.id) making.get(conv.id)?.drop();
       await api(`/api/messages/${m.id}`, 'DELETE'); // the server stops the reply to it
       const thread = await threadOf(conv); // the server picks what shows next, such as another version
-      if (mine === visit) { applyThread(thread); chat.set({ error: '' }); }
+      if (mine === visit) {
+        if (panel.get().open === m.id) panel.set({ open: '' });
+        applyThread(thread);
+        chat.set({ error: '' });
+      }
       void refreshConvs(); // the chat may have been named after it
     },
   });

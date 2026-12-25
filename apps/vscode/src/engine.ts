@@ -45,6 +45,11 @@ export async function apiRaw<T>(path: string, method: string, bytes: Uint8Array,
   return (await send(path, method, undefined, undefined, { bytes, contentType })).json() as Promise<T>;
 }
 
+/** Lets the engine make a PDF of a text. */
+export async function pdf(title: string, markdown: string): Promise<Uint8Array> {
+  return new Uint8Array(await (await send('/api/documents/pdf', 'POST', { title, markdown, pictures: [] })).arrayBuffer());
+}
+
 /** Reads a stream of server-sent events until it ends. */
 export async function* events(path: string, signal: AbortSignal): AsyncGenerator<{ name: string; data: Record<string, unknown> }> {
   const answer = await send(path, 'GET', undefined, signal);
