@@ -7049,3 +7049,145 @@ async fn a_picture_is_taken_only_when_allowed_and_each_guess_asks() {
         "it is not kept"
     );
 }
+
+#[tokio::test]
+async fn studio_carousels_and_brand_kits_are_scoped_per_user() {
+    let t = T::new().await;
+    let kit = t
+        .ok(
+            "POST",
+            "/api/studio/brand-kits",
+            json!({
+                "name": "Personal Brand",
+                "is_default": true,
+                "config": { "author": "Alice", "handle": "@alice", "accent": "#2563eb" }
+            }),
+        )
+        .await["brand_kit"]
+        .clone();
+    let kit_id = kit["id"].as_str().unwrap().to_string();
+    assert_eq!(kit["is_default"], true);
+    assert_eq!(kit["config"]["handle"], "@alice");
+
+    // Duplicate kit name returns 409
+    assert_eq!(
+        t.call(
+            "POST",
+            "/api/studio/brand-kits",
+            json!({ "name": "personal brand", "config": {} }),
+        )
+        .await
+        .0,
+        409
+    );
+
+    let car = t
+        .ok(
+            "POST",
+            "/api/studio/carousels",
+            json!({
+                "title": "Rust Performance Tips",
+                "format": "portrait",
+                "theme_id": "dark-tech",
+                "density": "balanced",
+                "brand_kit_id": kit_id,
+                "raw_text": "# Rust Tips\n\n## Tip 1\nUse zero-copy slices.",
+                "slides": [
+                    { "id": "s1", "layout": "cover_hook", "title": "Rust Tips", "lines": ["Fast by default"] },
+                    { "id": "s2", "layout": "standard_body", "title": "Tip 1", "lines": ["Use zero-copy slices."] }
+                ],
+                "caption": "Save this for later!"
+            }),
+        )
+        .await["carousel"]
+        .clone();
+    let car_id = car["id"].as_str().unwrap().to_string();
+    assert_eq!(car["theme_id"], "dark-tech");
+    assert_eq!(car["slides"].as_array().unwrap().len(), 2);
+
+    // Patch carousel
+    let patched = t
+        .ok(
+            "PATCH",
+            &format!("/api/studio/carousels/{car_id}"),
+            json!({ "format": "square", "theme_id": "swiss" }),
+        )
+        .await["carousel"]
+        .clone();
+    assert_eq!(patched["format"], "square");
+    assert_eq!(patched["theme_id"], "swiss");
+
+    // Another user sees empty lists and 404 on direct access
+    let b = client();
+    assert_eq!(
+        t.as_(
+            &b,
+            "POST",
+            "/api/auth/register",
+            json!({ "email": "b@example.test", "password": "test-password-2" })
+        )
+        .await
+        .0,
+        201
+    );
+    assert_eq!(
+        t.as_(&b, "GET", "/api/studio/carousels", Value::Null)
+            .await
+            .1["carousels"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        t.as_(
+            &b,
+            "GET",
+            &format!("/api/studio/carousels/{car_id}"),
+            Value::Null
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        t.as_(
+            &b,
+            "DELETE",
+            &format!("/api/studio/brand-kits/{kit_id}"),
+            Value::Null
+        )
+        .await
+        .0,
+        404
+    );
+
+    // Export includes studio carousels & brand kits
+    let exported = t.ok("GET", "/api/export", Value::Null).await;
+    assert_eq!(exported["studio_carousels"].as_array().unwrap().len(), 1);
+    assert_eq!(exported["studio_brand_kits"].as_array().unwrap().len(), 1);
+
+    // Delete carousel & kit
+    t.ok(
+        "DELETE",
+        &format!("/api/studio/carousels/{car_id}"),
+        Value::Null,
+    )
+    .await;
+    t.ok(
+        "DELETE",
+        &format!("/api/studio/brand-kits/{kit_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        t.call(
+            "GET",
+            &format!("/api/studio/carousels/{car_id}"),
+            Value::Null
+        )
+        .await
+        .0,
+        404
+    );
+}
