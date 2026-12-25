@@ -70,7 +70,7 @@ Switching **on** stays at the computer itself and needs the owner to be signed i
 
 Each phase is one pull request with tests, and is useful without the next one. Size **S** is less than the last pull request (apps and websites by name), **M** is about the same, and **L** is two or three times as much.
 
-### 0. Try it inside real Mac apps (S, with you): tried in part
+### 0. Try it inside real Mac apps (S, with you): done
 
 You allow the terminal or the desktop app under **Privacy & Security → Accessibility**. Then: write a note, move between tabs, search on a website. What fails there is repaired first, because everything below builds on it.
 
@@ -83,7 +83,7 @@ You allow the terminal or the desktop app under **Privacy & Security → Accessi
 - Second round, in Safari: tabs work. A search on Wikipedia did not, because the text was written without the cursor in the field, and because the next page was not waited for. Both are repaired, and the search then opened the article by one request
 - `gemma4:12b` found and pressed the button in the picture of a real window once. Then it failed: the picture is a part of the screen, and the window of another app lay there. That app was in the picture, and the click was refused or missed. Repaired: the window comes to the front first, and a picture with another app in front is thrown away
 - With a real mouse and a real keyboard, in Safari: Pilot waited while the mouse moved and did nothing on the page, and Esc twice ended the task. Right after a yes it does not wait, because the yes itself uses the mouse
-- Still to try: the picture of a real window with that repair
+- The picture with that repair, with another window laid over it before each step: the right button was pressed twice out of two
 - For whoever tries it: Pilot opens browsers by their name, so a second copy of a browser with an empty profile does not keep it away from the windows of the owner. Say no to every step that opens something, and use a browser without private tabs
 
 ### 1. Switches and settings everywhere (M): built

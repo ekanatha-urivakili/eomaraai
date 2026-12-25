@@ -84,7 +84,7 @@ Provider keys come from the environment, from `~/.local/share/eomara/keys.env`, 
 - Local tool servers that you add run with your rights, without the sandbox.
 - The comparison of an answer with its sources looks at words and numbers. It can miss a wrong statement, and it can mark a right one.
 - Pilot works with your rights in the apps that you allow, and cannot take back what an app has done. Its list of risky words is English, and an app can give a button a harmless name. The choice “Ask each step” is the safe one.
-- The picture of a window is a part of the screen. Something that floats above all windows, such as a notification or a small video, can still be in it.
+- The picture of a window is a part of the screen. Something that floats above all windows, such as a notification or a small video, can still be in it, and what lies behind shows in the few dots outside its round corners.
 - Text in a picture of a window that gives orders is not noticed at all. That is one more reason why each step from a picture asks.
 - Text in a window that gives orders is noticed only in known forms. Do not let Pilot work by itself where strangers can write, such as an inbox or a website.
 - From macOS 26 on, reading the names in windows also needs the permission to record the screen. With it, macOS would let the engine take pictures at any time, so only the setting of Pilot keeps it from that. It is off at first.

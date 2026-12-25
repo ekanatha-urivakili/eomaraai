@@ -240,4 +240,4 @@ Branch `feat/desktop-updates`, from `main`. The owner asked for the newest insta
 - [x] Second round in Safari: “Go to the tab …” works. Repaired: the cursor goes into a field before writing, a page is waited for, and the frame of Pilot does not stop its own click
 - [x] “Stop listening” right after other words left the microphone on, and stopped the task instead (`joined` in `lib/pilot.ts`)
 - [x] Third round: “Search this website for …” on Wikipedia works by one request. A picture could show another app that lay on the window; repaired in `desk::shot`
-- [ ] With the build after that: a picture of a real window again. It needs both permissions of macOS again
+- [x] With the build after that: a picture of a real window with another one laid over it, twice out of two. Phase 0 is done
