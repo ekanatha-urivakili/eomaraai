@@ -1,0 +1,200 @@
+# Command line and terminal app
+== cli-call | How a command reaches the engine | cli, tui
+what: The command line speaks the same API as the web app. It proves who it is with a file that only this user can read.
+code: crates/eomara-daemon/src/main.rs (Api)
+with: owner, cli, folder, guard, engine
+owner > cli: `eomara …`
+cli > folder: Read `cli.token`
+alt there is none
+cli >> owner: The engine was never started
+else it is there
+cli > guard: Request to 127.0.0.1 with the token
+guard > guard: Compare it. It stands for the first administrator
+guard > engine: The feature runs
+engine >> cli: Answer
+cli > cli: Remove control codes of the terminal
+cli >> owner: Text, or JSON
+end
+
+== cli-setup | Set up, check and start | cli
+what: `setup` puts the command in place, `doctor` looks at everything, `serve` starts the engine.
+code: crates/eomara-daemon/src/main.rs (setup_cli), doctor.rs, serve.rs
+with: owner, cli, folder, engine, ollama
+owner > cli: `eomara setup [folder]`
+cli > folder: Link in `~/.local/bin`
+cli > engine: Is it there? Which model?
+opt a folder was named
+cli > engine: Allow it, to read or with `--write`
+end
+owner > cli: `eomara doctor`
+cli > folder: Is the data private? Is there space?
+cli > engine: Does it answer?
+cli > ollama: Which models are there?
+cli > folder: Pictures, voice, certificate for the phone
+cli >> owner: Good, to do, or wrong, with what helps
+owner > cli: `eomara status`
+cli > engine: `GET /api/health`
+cli >> owner: Model, version and state
+
+== cli-ask | Give an agent a task | cli
+what: The steps are shown as they happen. A step that needs a yes asks in the terminal.
+code: crates/eomara-daemon/src/main.rs (ask, new_stage, ask_yes)
+with: owner, cli, agents, folder
+owner > cli: `eomara ask --agent engineer --mode edits "…"`
+cli > agents: May agents use this folder? If not: `eomara folder add`
+cli > agents: `POST /api/agent/runs`
+loop until it is done
+cli > agents: `GET /api/agent/runs/{id}`
+agents > folder: Steps
+agents >> cli: New steps and the stage
+cli >> owner: Shows them
+opt a step waits
+cli >> owner: The action and its change. “Allow this once?”
+owner > cli: y or n
+cli > agents: Answer with the digest
+end
+end
+cli >> owner: The answer
+note: `eomara agents` lists the roles, `eomara undo` takes back the last change.
+
+== cli-review | Review in the terminal or in a build | cli
+what: With `--standalone` it needs no running engine and keeps nothing. With `--strict` serious findings fail a build.
+code: crates/eomara-daemon/src/main.rs (review, standalone)
+with: owner, cli, engine, review, model
+owner > cli: `eomara review --base main --format sarif`
+alt `--standalone`
+cli > engine: Start one inside this command, with a database in memory
+cli > engine: Allow this folder to read
+else the usual way
+cli > engine: May agents use this folder? If not, it says how to allow it
+end
+cli > review: `POST /api/reviews`
+review > model: Each part of the change
+loop every half second
+cli > review: `GET /api/reviews/{id}`
+end
+review >> cli: Findings
+cli >> owner: Text, JSON or SARIF
+opt strict, and a finding is high or critical
+cli >> owner: Ends with 1
+end
+
+== cli-knowledge | Knowledge in the terminal | cli
+what: Collections can be made, filled, searched and asked without opening the web app.
+code: crates/eomara-daemon/src/knowledge.rs
+with: owner, cli, know, chat, model
+owner > cli: `eomara knowledge create Handbook`
+cli > know: `POST /api/knowledge`
+owner > cli: `eomara knowledge add Handbook FILE FOLDER`
+loop for each file or folder
+cli > know: Upload the file. A folder must be allowed already
+cli > know: `POST /api/knowledge/{id}/sources`
+end
+cli > know: Wait until it was read
+cli >> owner: Documents, passages, and what was left out
+owner > cli: `eomara knowledge find Handbook "…"`
+cli > know: Search
+cli >> owner: Passages
+owner > cli: `eomara knowledge ask Handbook "…"`
+cli > chat: `POST /api/chat/generations` with this collection. Nothing is saved as a chat
+chat > model: Question and passages
+chat >> cli: Words, then the sources
+cli >> owner: Answer, sources, and what is not covered
+
+== cli-pilot | Pilot in the terminal | cli
+what: The same rules as in the web app. A step that needs a yes asks here.
+code: crates/eomara-daemon/src/pilot.rs
+with: owner, cli, pilot, agents, apps
+owner > cli: `eomara pilot on --practice`
+cli > pilot: `PUT /api/pilot`
+owner > cli: `eomara pilot do "Open Notes"`
+cli > pilot: `POST /api/pilot/tasks`
+loop until it is done
+cli > agents: `GET /api/agent/runs/{id}`
+pilot > apps: Steps
+opt a step waits
+cli >> owner: “Send the mail? Allow this once?”
+owner > cli: y or n
+cli > agents: Answer with the digest
+end
+end
+cli >> owner: Result
+owner > cli: Ctrl-C
+cli > agents: Cancel the task
+note: `eomara pilot allow` names an app that need not ask first, `off` and `stop` end everything.
+
+== cli-chat | Chat in the terminal app | tui
+what: `eomara chat` is a full-screen app with the same chats, agents, reviews, Knowledge and Pilot.
+code: crates/eomara-daemon/src/tui.rs (run, chat, agent, review, follow)
+with: owner, tui, chat, agents, model
+owner > tui: `eomara chat`
+owner > tui: Writes a question
+opt this is the first one
+tui > chat: `POST /api/conversations`
+end
+tui > chat: `POST /api/branches/{id}/generations`
+tui > chat: Follow the events
+chat > model: Question
+chat >> tui: Words
+tui >> owner: Text as it comes. Esc stops it
+alt `/agent engineer` and a task
+owner > tui: A task
+tui > agents: `POST /api/agent/runs`
+agents >> tui: Steps, and questions
+owner > tui: y or n
+else `/review`, `/pilot`, `/design`
+tui > agents: The same routes as the commands
+else `/knowledge`, `/model`, `/effort`, `/mode`, `/attach`, `/remember`
+tui > tui: Counts for what is asked next
+end
+note: `/attach` refuses files that hold keys or passwords. Control codes in an answer never reach the terminal.
+
+== cli-design | Write a document or a memory | cli
+what: `eomara design` writes an architecture document into a file. `eomara memory` shows and changes what is remembered.
+code: crates/eomara-daemon/src/design.rs, main.rs (memory)
+with: owner, cli, chat, model, folder
+owner > cli: `eomara design "…" --save plan.pdf`
+cli > folder: Is this name free? Nothing is ever replaced
+cli > chat: New chat, with `/design-doc`
+chat > model: Plan, then part after part
+chat >> cli: Words, and which part is being written
+cli > chat: Make a PDF of it
+cli > folder: Save it
+cli >> owner: Where it is, and that the chat is in the app too
+owner > cli: `eomara memory add "…"`, `list`, `remove`, `import`
+cli > chat: `/api/memories`
+
+== cli-manage | Models, keys, usage and data | cli
+what: Everything that an owner looks after can be done here too.
+code: crates/eomara-daemon/src/main.rs
+with: owner, cli, engine, ollama, seal
+owner > cli: `eomara pull gemma3`
+cli > engine: `POST /api/models/pulls`
+engine > ollama: Download
+loop until it is there
+cli > engine: How far is it?
+cli >> owner: “3.1 of 5.2 GB”
+end
+owner > cli: `eomara key anthropic`
+cli > cli: Read the key from the input, never from the command itself
+cli > seal: Keep it sealed
+owner > cli: `eomara keychain`
+cli > seal: Move the key that seals into the keychain of macOS
+owner > cli: `eomara effort`, `usage`, `export`, `import`
+cli > engine: Setting, report, or one file with everything
+engine >> cli: Answer
+cli >> owner: Shows or saves it
+
+== cli-mcp | Tool servers in the terminal | cli
+what: `eomara mcp` lists, adds, tests and removes the tool servers of this engine.
+code: crates/eomara-daemon/src/main.rs (Mcp)
+with: owner, cli, hub, toolserver
+owner > cli: `eomara mcp add NAME …`
+cli > hub: `POST /api/plugins`
+hub >> cli: Saved
+owner > cli: `eomara mcp test NAME`
+cli > hub: `POST /api/plugins/{id}/test`
+hub > toolserver: Which tools are there?
+toolserver >> hub: Tools
+hub >> cli: Tools, and what each may do now
+cli >> owner: List

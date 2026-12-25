@@ -106,6 +106,7 @@ Migration 8 adds:
 | --- | --- |
 | `knowledge` | A collection: owner, name, `strict`, `cloud_allowed` |
 | `knowledge_sources` | One document: a file of Space, a text, or a file of a folder, with its hash |
+| `knowledge_folders` | Which folders a collection has. It keeps them also while no document is left in one |
 | `knowledge_pieces` | A piece: place, heading, text, vector and the model that made the vector |
 | `knowledge_fts` | The search by words (FTS5), kept up to date by triggers |
 | `conversations.knowledge_id` | The collection that a chat answers from |

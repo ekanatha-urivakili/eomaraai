@@ -1,0 +1,375 @@
+# Agents, code and connections
+== folder-allow | Allow a folder | web, desktop, cli, vscode
+what: Agents see only folders that the administrator allowed: to read or to write, for a time, with or without cloud models.
+code: crates/eomara-core/src/agents.rs (folder_new), host.rs (pick), access.rs (sweep)
+with: owner, web, host, agents, db
+owner > web: Add a folder
+opt at this computer
+web > host: `POST /api/host/pick-folder`
+host >> web: The folder chosen in a window of the system
+end
+web > agents: `POST /api/workspace/folders`: read or write, and for how long
+agents > agents: Not the home folder itself, no system folder, no keys, not the data of this app
+agents > agents: Which licence does the project have?
+agents > db: Save it, closed to cloud models
+agents >> web: The folder
+loop every 30 seconds
+agents > db: Has the time of a folder ended?
+agents > db: Close it, and tell the person
+end
+
+== agent-run | Give an agent a task | web, phone, desktop, cli, tui, vscode
+what: An agent works in steps: the model picks a tool, the engine checks it, and the result goes back to the model.
+code: crates/eomara-core/src/agents.rs (launch, steps, act), tools.rs, catalog.rs
+with: person, web, agents, model, tools, folder, db
+person > web: Role, folder, mode and goal
+web > agents: `POST /api/agent/runs`
+agents > agents: At most 4 at once. Folder valid? May this model see it?
+agents > db: Save the run
+agents >> web: 202 with the run
+loop until the answer, or until the steps are used up
+agents > model: Goal, rules, tools and results so far
+model >> agents: One or more tool calls
+agents > tools: Is the tool part of this role? Is the path inside the folder?
+opt it needs a yes
+agents > web: The exact action, with the change it makes
+person > web: Allows it once
+web > agents: Yes, with the digest
+end
+tools > folder: Read, search, edit or run
+folder >> tools: Result
+tools >> agents: Result, as untrusted data
+agents > db: Save the step
+end
+agents > model: Check your work against the goal
+model >> agents: The answer
+agents > db: Save it, and tell the person
+web >> person: Answer, steps and changes
+note: The page asks for the state of the run again and again. The run does not need the page and goes on without it.
+note: After a page, a tool of a server or a pull request was read, the run counts as tainted: nothing changes automatically any more.
+
+== agent-modes | How much an agent asks | web, phone, desktop, cli, tui, vscode
+what: The mode decides which steps need a yes. The rules are in the engine, not in the prompt.
+code: crates/eomara-core/src/agents.rs (act), tools.rs (sandboxed, starts_programs), repo.rs
+with: person, agents, tools, folder
+agents > agents: The model wants to change a file or run a program
+alt plan
+agents > agents: Only tools that read are offered
+else ask
+agents > person: Every change and every program
+else edits
+agents > tools: Changes to files go on. Programs ask
+else auto or turbo
+agents > tools: Changes and programs go on, in the sandbox and without network
+opt git, network, lists of packages, no sandbox, or a tainted run
+agents > person: Asks all the same
+end
+end
+person >> agents: Yes or no
+agents > folder: Do it
+note: Turbo also changes lists of packages and files that start programs without asking, and then tells the person about the packages.
+note: Commits, pushes and pull requests ask in every mode.
+
+== agent-command | Run a program for an agent | web, phone, desktop, cli, tui, vscode
+what: On macOS a sandbox lets the program write only in the folder and keeps it off the network.
+code: crates/eomara-core/src/tools.rs (run_command, profile), compact.rs
+with: agents, tools, folder, model
+agents > tools: Program, arguments and time limit
+tools > tools: Make a sandbox: write only here, no network, no data of this app
+tools > tools: Empty environment, with only a few harmless names
+tools > folder: Start it as a group of its own
+alt it ends in time
+folder >> tools: Code and output
+else it takes too long, or the person stops
+tools > tools: End the whole group
+end
+tools >> agents: The end of the output
+agents > agents: Make long output shorter, and count what that saved
+agents > model: Result, as untrusted data
+note: Windows and Linux have no such sandbox here, so a program always asks first there.
+
+== agent-workflow | Plan, work, check | web, phone, desktop, cli, tui, vscode
+what: For a large task: one agent plans, one works, and one checks before the answer is given.
+code: crates/eomara-core/src/agents.rs (steps, stage)
+with: person, agents, model, folder, db
+person > agents: Task with “Plan, work, check”
+agents > db: Stage “planning”
+agents > model: Make a plan with tools that only read
+model >> agents: Plan
+agents > db: Stage “working”
+loop steps
+agents > model: Goal, plan and results
+opt parts can be looked at separately
+agents > model: `ask_agents`: helpers that only read
+model >> agents: What they found
+end
+agents > folder: Changes, by the rules of the mode
+end
+agents > db: Stage “checking”
+agents > model: Do the changes fulfil the goal?
+alt something is missing
+model >> agents: What to put right
+agents > folder: Put it right
+else fine
+model >> agents: Nothing
+end
+agents >> person: Answer
+
+== agent-copy | Work in an isolated copy | web, phone, desktop, cli
+what: The agent works in a git worktree of its own. The person brings the change over or throws it away.
+code: crates/eomara-core/src/work.rs (bring, discard), agents.rs (launch)
+with: person, web, agents, work, folder, db
+person > web: Task in a copy of its own
+web > agents: `POST /api/agent/runs`
+agents > folder: `git worktree add` on a new branch
+agents > folder: All steps happen in the copy
+agents > db: Done
+person > web: Reads the change
+alt bring it over
+web > work: `POST /api/agent/runs/{id}/bring`
+work > folder: Make a patch of the copy
+work > folder: Does it fit? Then apply it to the folder
+work > db: Note that it was brought over
+else throw it away
+web > work: `DELETE /api/agent/runs/{id}/worktree`
+work > folder: Remove the copy and its branch
+end
+work >> web: The run as it is now
+
+== agent-undo | Take back a change | web, phone, desktop, cli, vscode
+what: Before each change the engine keeps the old text. An undo works only if nobody changed the file since.
+code: crates/eomara-core/src/tools.rs (write, undo); crates/eomara-daemon/src/main.rs (Undo)
+with: person, web, agents, tools, folder, db
+agents > tools: Change a file
+tools > db: Keep the text before
+tools > folder: Write the new text
+person > web: Undo
+web > agents: `POST /api/checkpoints/{id}/undo`
+agents > tools: Undo
+tools > folder: Is the file still as the agent left it?
+alt it is
+tools > folder: Write the old text, or remove a new file
+tools >> web: The path
+else it was changed since
+tools >> web: Refused, and nothing is lost
+end
+
+== code-changes | See, stage and commit changes | web, phone, desktop
+what: The person reads the difference, chooses files, and commits with their own name.
+code: crates/eomara-core/src/work.rs (changes, stage, commit); packages/ui/src/features/Changes.tsx
+with: person, web, work, folder
+person > web: Opens Changes
+web > work: `GET /api/changes?folder=…`
+work > folder: `git status` and `git diff`
+work > work: Leave out files with secrets
+work >> web: Files and difference
+person > web: Ticks files
+web > work: `POST /api/changes/stage`
+work > folder: `git add` or `git restore --staged`
+person > web: Writes a message
+web > work: `POST /api/changes/commit`
+work > folder: Is a secret file among them? Who is the author?
+work > folder: `git commit`
+work >> web: Number of the commit
+
+== code-files | Browse and edit files, run a command | web, desktop
+what: The page Work shows the files of an allowed folder. A command can be run only at this very computer.
+code: crates/eomara-core/src/work.rs (files), host.rs (file, save, command); packages/ui/src/features/Work.tsx
+with: owner, web, work, host, folder
+owner > web: Opens a folder
+web > work: `GET /api/workspace/files`
+work >> web: Names of files
+web > host: `GET /api/workspace/file`
+host > folder: Read it: text, up to 1 MB, inside the folder
+host >> web: Text and its hash
+owner > web: Changes and saves
+web > host: `PUT /api/workspace/file` with the hash
+alt somebody changed the file
+host >> web: 409, load it again
+else unchanged
+host > folder: Keep the old text, then write the new one
+end
+owner > web: Types a command
+web > host: `POST /api/host/command`
+host > host: Only the owner, only here, and only in a folder that may be written
+host > folder: Run it with the same limits as a program of an agent
+host >> web: Output
+
+== review-run | Review a change of code | web, phone, desktop, cli, tui, vscode
+what: The model reads the difference file by file. The engine drops findings on lines that are not part of the change.
+code: crates/eomara-core/src/review.rs (start, work, accept), symbols.rs
+with: person, web, review, folder, llm, model, db
+person > web: Working changes, staged, a branch, or a pull request
+web > review: `POST /api/reviews`
+review > folder: `git diff`
+review > review: Cut it into files and changed lines
+review > db: Save the review as running
+review >> web: 202
+loop for each file and part
+review > folder: Find code that belongs to the change
+review > llm: Take the lane
+review > model: Rules, the part, and that code as data
+model >> review: Findings as JSON
+review > review: Is each line in the change? Does the old text match?
+review > db: Save the findings, and count the dropped ones
+end
+review > db: Done, and tell the person
+web > review: `GET /api/reviews/{id}`
+review >> web: Findings by severity
+note: An answer that cannot be read is asked for once more. After that, the summary says which parts were not reviewed.
+
+== review-act | Apply, dismiss or send findings | web, phone, desktop, vscode
+what: A suggested change is applied only if the file still holds the text that it replaces.
+code: crates/eomara-core/src/review.rs (apply, dismiss, post, sarif)
+with: person, web, review, tools, folder, gh
+alt apply
+person > web: Apply
+web > review: `POST …/findings/{id}/apply`
+review > tools: Is the old text there exactly once?
+tools > folder: Keep the old text, then write
+review >> web: Applied, with an undo
+else dismiss
+person > web: Dismiss
+web > review: `POST …/findings/{id}/dismiss`
+else send to the pull request
+person > web: Send as comments
+web > review: `POST /api/reviews/{id}/post`
+review > gh: One review with a comment for each open finding
+gh >> review: Address
+review >> web: Address. It is sent once only
+else use it in another tool
+web > review: `GET /api/reviews/{id}/sarif`
+review >> web: SARIF file
+end
+
+== github-connect | Connect GitHub | web, desktop
+what: The connection always has an end. A token is kept sealed. With the program gh nothing is kept.
+code: crates/eomara-core/src/github.rs (connect, add, download)
+with: owner, web, github, gh, seal, db
+owner > web: Connect for 8 hours, with a token or with `gh`
+web > github: `POST /api/github/connect`
+github > github: Is this the owner at this computer?
+github > gh: Who is this?
+gh >> github: Name, rights, and the end of the token
+opt a token of their own
+github > seal: Seal the token
+end
+github > db: Save name and end
+owner > web: Opens a repository
+web > github: `POST /api/github/repos`
+github > gh: Does it exist? How large is it?
+github > gh: `git clone` into the folder for repositories
+github > github: Read its licence
+github > db: A folder with its own access and end
+github >> web: Folder, and a word about the licence
+
+== github-agent | Let an agent commit, push and open a pull request | web, phone, desktop, cli
+what: Each of the three waits for the person, who sees the exact commit first. The main branch is closed to agents.
+code: crates/eomara-core/src/repo.rs (plan, carry_out), github.rs (push, open_request)
+with: person, agents, repo, folder, github, gh
+agents > repo: `git_commit` with files and message
+repo > folder: The difference. Are there keys in it?
+repo > agents: Plan: branch, files, difference
+agents > person: Commit this?
+person >> agents: Yes
+repo > repo: Is everything as it was shown?
+repo > folder: Commit on a branch, never on the main one
+agents > repo: `git_push`
+agents > person: These commits go to this branch?
+person >> agents: Yes
+repo > github: Send exactly this commit
+github > gh: `git push`, never forced
+agents > repo: `github_open_pr`
+agents > person: This title and text?
+person >> agents: Yes
+repo > github: Open it
+github > gh: `POST /repos/…/pulls`
+gh >> agents: Address of the pull request
+
+== schedule | Plan a task for later | web, phone, desktop
+what: A task can start by itself on chosen days at a time. It passes the same checks as one that a person starts.
+code: crates/eomara-core/src/schedules.rs (save, tick, start)
+with: person, web, plans, agents, db
+person > web: Task, folder, days and time
+web > plans: `POST /api/schedules`
+plans > plans: Check role, folder, days and time zone. At most 50
+plans > db: Save it
+loop every 30 seconds
+plans > db: Which tasks are due today and have not run?
+plans > db: Mark this day as done
+plans > agents: Start the run
+alt it starts
+agents > db: The run goes on as always
+else it cannot start
+plans > db: Tell the person why
+end
+end
+person > web: Answers what the run asks
+note: Whatever asks first still waits for the person, for 30 minutes.
+
+== toolserver-add | Add a tool server | web, desktop
+what: A tool server (MCP) is off until the owner switches it on. Its tools ask before each use, unless the owner decided otherwise.
+code: crates/eomara-core/src/mcp.rs (create, test, permit), mcp_found.rs; packages/ui/src/features/Plugins.tsx
+with: owner, web, hub, toolserver, seal, db
+owner > web: Add a server, or one that another app here uses
+opt look at other apps
+web > hub: `GET /api/plugins/found`
+hub >> web: Names and commands, without any secret
+end
+web > hub: `POST /api/plugins`
+hub > hub: Administrator, and password in the last 10 minutes?
+hub > seal: Seal keys and tokens
+hub > db: Save it, off
+owner > web: Test
+web > hub: `POST /api/plugins/{id}/test`
+hub > toolserver: Start or connect. Which tools are there?
+toolserver >> hub: Tools with descriptions
+hub >> web: Each tool: new, same or changed
+owner > web: Allow, ask or block each tool
+web > hub: `PUT /api/plugins/{id}/tools`
+hub > db: Save the choice with a digest of what was seen
+note: If a tool changes its description or arguments later, the permission no longer holds and it asks again.
+
+== toolserver-signin | Sign in to a tool server | web, desktop
+what: OAuth 2.1 with PKCE. The addresses that a server names must be on the public internet.
+code: crates/eomara-core/src/mcp_auth.rs (start, discover, register, complete, fresh)
+with: owner, web, signin, toolserver, idp, seal
+owner > web: Sign in
+web > signin: `POST /api/plugins/{id}/sign-in`
+signin > toolserver: Where does one sign in?
+toolserver >> signin: Address of the sign-in service
+signin > idp: Read its description. Is PKCE there?
+opt the owner entered no client ID
+signin > idp: Register this app
+end
+signin >> web: Address, with state and challenge
+owner > idp: Signs in and agrees
+idp >> web: Back to `/app/connect/server` with a code
+web > signin: `POST /api/plugins/sign-in/complete`
+signin > signin: Is the state known, and is it the same service?
+signin > idp: Code and verifier for a token
+signin > seal: Keep the tokens, sealed
+signin >> web: Connected
+note: A token that is about to end is renewed before the next use, once, even if several tasks need it.
+
+== toolserver-use | Use a tool of a server in a task | web, phone, desktop, cli, tui, vscode
+what: The tools join those of the agent. What they return is untrusted and taints the run.
+code: crates/eomara-core/src/mcp.rs (Hub, rule, call), agents.rs (act)
+with: person, agents, hub, toolserver, model
+agents > hub: Connect to the servers that are on
+hub > toolserver: List the tools
+hub >> agents: Tools that are not blocked
+agents > model: Goal and tools
+model >> agents: Use `mcp__server__tool`
+agents > hub: Allow, ask, block or never seen?
+alt block
+agents >> model: Refused
+else ask or never seen, or the run is tainted
+agents > person: Tool, arguments and server
+person >> agents: Yes
+end
+hub > toolserver: Call it, for at most 2 minutes
+toolserver >> hub: Result
+hub >> agents: Text
+agents > agents: The run is tainted from now on
+agents > model: Result, as untrusted data

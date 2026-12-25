@@ -1,0 +1,63 @@
+# Who takes part in the sequence diagrams: id | name | kind | where it is
+person | Person | person |
+owner | Owner | person | at this computer
+web | Web app | app | packages/ui
+sw | Service worker | app | packages/ui/src/sw.ts
+browser | Browser | app | on the device
+phone | Phone | app | the web app, installed
+desktop | Desktop app | app | apps/desktop
+cli | Command line | app | eomara (main.rs)
+tui | Terminal app | app | eomara chat (tui.rs)
+vscode | VS Code extension | app | apps/vscode
+other | Other AI app | app | an editor or a script
+serve | eomara mcp-serve | app | mcp_serve.rs
+client | Any client | app | web, CLI, VS Code
+guard | Request guard | guard | server.rs
+engine | Engine | engine | eomarad
+auth | Sign-in | engine | auth.rs
+passkeys | Passkeys | engine | passkeys.rs
+chat | Chat | engine | chat.rs
+prompt | Prompt | engine | prompt.rs, meaning.rs
+memory | Memory | engine | memory.rs
+data | Data | engine | data.rs
+know | Knowledge | engine | knowledge.rs
+ground | Grounded answers | engine | grounded.rs
+pilot | Pilot | engine | pilot/mod.rs
+rules | Pilot rules | guard | pilot/rules.rs
+desk | Desk | engine | pilot/desk.rs
+agents | Agents | engine | agents.rs
+tools | Tools | engine | tools.rs
+work | Changes | engine | work.rs
+repo | Git actions | engine | repo.rs
+review | Reviews | engine | review.rs
+hub | Tool servers | engine | mcp.rs
+signin | Server sign-in | engine | mcp_auth.rs
+github | GitHub access | engine | github.rs
+plans | Planned tasks | engine | schedules.rs
+llm | Model access | engine | llm.rs
+models | Local models | engine | models.rs
+media | Media | engine | media.rs
+design | Documents | engine | design.rs
+buffer | Buffer posts | engine | buffer.rs
+carousel | Carousel text | engine | carousel.rs
+jobs | Job search | engine | jobs.rs
+mail | Mail | engine | mail.rs
+host | This computer | engine | host.rs
+lan | LAN https | guard | lan.rs
+folder | Folder | store | files and git
+db | SQLite | store | eomara.db
+seal | Sealed secrets | store | keys.rs
+ollama | Ollama | outside | on this computer
+model | Model | outside | Ollama or a cloud
+cloud | Cloud provider | outside | Claude, OpenAI, Gemini
+toolserver | Tool server | outside | MCP
+idp | Sign-in page | outside | of the service
+gh | GitHub | outside | api.github.com
+sd | Picture engine | outside | sd-server
+whisper | Whisper | outside | whisper-cli
+bufferapp | Buffer | outside | MCP and upload
+reed | Reed | outside | job postings
+smtp | Mail server | outside | SMTP
+apps | Apps | outside | of this computer
+internet | Website | outside | public internet
+tunnel | Tunnel | outside | Cloudflare

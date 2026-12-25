@@ -8,6 +8,8 @@
 | Decision | Go 1.27 backend with a direct Ollama adapter, existing React/TypeScript UI, PostgreSQL 17 + Redis 8.x + Mailpit in Docker, native Ollama on macOS, Tauri desktop shell, official MCP Go SDK. Validate Eino for Plan/Agent. |
 | Scope | Migrate working non-extension behaviors and inventory partial and advertised options. Keep local inference as the default. |
 
+> The app as it is built today is drawn in [docs/architecture](docs/architecture/README.md): the high-level design on one page, and a numbered sequence diagram for each use case.
+
 ## Contents
 
 0. [As built](#0-as-built)

@@ -1,0 +1,148 @@
+# Phone and desktop app
+== pwa-install | Install the web app and open it without the Mac | web, phone
+what: The service worker keeps the files of one version. It never keeps an answer of the API.
+code: packages/ui/src/sw.ts, pwa.ts; packages/ui/vite.config.ts
+with: person, browser, sw, engine
+person > browser: Opens /app/ and adds it to the Home Screen
+browser > engine: Page and `sw.js`
+browser > sw: Install
+sw > engine: Load all files of this version
+sw > sw: Keep them under the number of the version
+person > browser: Opens the app later
+browser > sw: The page
+sw > engine: Network first
+alt the engine answers
+engine >> browser: The page
+else it cannot be reached, or the tunnel answers with 5xx
+sw >> browser: The page that was kept
+browser >> person: The app opens and says that the Mac cannot be reached
+end
+browser > engine: `/api/…` goes past the service worker
+
+== pwa-update | Get a new version | web, phone, desktop
+what: A new version waits until the person agrees, and until pictures that are being made are finished.
+code: packages/ui/src/pwa.ts (registerWorker, applyUpdate), sw.ts
+with: person, web, sw, engine
+web > engine: Is there a new `sw.js`? Each time the app comes to the front
+engine >> web: A new one
+web > sw: Install the new version beside the old one
+sw >> web: Installed, waiting
+web >> person: A new version is ready
+person > web: Update
+web > sw: Activate
+sw > sw: Remove the files of the old version
+sw >> web: It is in charge now
+web > web: Finish pictures, then load again
+
+== phone-lan | Reach the Mac from a phone at home | phone, engine
+what: A script makes a certificate authority for one name only. The phone trusts it once.
+code: scripts/https.sh; crates/eomara-core/src/lan.rs
+with: owner, engine, folder, lan, phone
+owner > folder: `bash scripts/https.sh`
+folder > folder: Authority for `name.local` only, and a certificate for 397 days
+owner > phone: `ca.crt` by AirDrop. Install and trust it
+owner > engine: `./start.sh`
+engine > lan: Open the https port with the certificate
+phone > lan: `https://name.local:5343/app/`
+opt the phone used plain http
+lan >> phone: Go to the https address
+end
+lan > lan: TLS, at most 64 greetings at once and 10 seconds each
+lan > engine: Request, marked as coming from outside
+engine > engine: Same checks. What needs the owner at this computer is refused
+engine >> phone: The app
+
+== phone-tunnel | Reach the Mac from anywhere | phone, engine
+what: A Cloudflare Tunnel or a private network such as Tailscale brings the phone to the same engine.
+code: scripts/tunnel.sh; crates/eomara-core/src/server.rs (check, caller); docs/PHONE.md
+with: owner, engine, tunnel, phone
+owner > engine: `bash scripts/tunnel.sh https://chat.example.com`
+engine > engine: This host name is allowed now
+owner > tunnel: Start the connector, which connects outwards
+phone > tunnel: `https://chat.example.com/app/`
+opt Cloudflare Access is set up
+tunnel > phone: Sign in there first
+end
+tunnel > engine: Request, with the address of the phone
+engine > engine: Host allowed? Too many failed tries from this address?
+engine >> phone: The sign-in page of the app
+note: No port of the router is opened. The setup token is needed to register from outside.
+
+== desktop-start | Start the desktop app | desktop
+what: The window uses an engine that runs already, or starts the one inside the app.
+code: apps/desktop/src-tauri/src/main.rs (ready, start, window)
+with: owner, desktop, engine, web
+owner > desktop: Opens the app
+desktop > engine: `GET /readyz`
+alt an engine is there
+engine >> desktop: 200
+else there is none
+desktop > engine: Start the one in the app, with its log in `engine.log`
+loop up to 20 seconds
+desktop > engine: `GET /readyz`
+end
+end
+desktop > web: Window at `http://localhost:5310/app/`
+web >> owner: Sign-in or start page
+desktop > desktop: Icon in the menu bar, shortcut, start at login
+owner > desktop: Closes the window
+desktop > desktop: Hide it, if the icon is on
+owner > desktop: Quit
+desktop > engine: Close the pipe. An engine that was there before stays
+note: Links to other places open in the browser. The window itself never leaves the address of the app.
+
+== desktop-shortcut | Open with a shortcut, save downloads | desktop
+what: The choices are made in the settings of the web app and read from a small file.
+code: apps/desktop/src-tauri/src/main.rs (apply, listen, place, free)
+with: owner, desktop, web, folder
+loop every 2 seconds
+desktop > folder: Has `desktop.json` changed?
+desktop > desktop: Set shortcut, icon and start at login
+end
+owner > desktop: Presses the shortcut (Control Option E)
+alt the window is in front
+desktop > desktop: Hide it
+else it is not
+desktop > web: Show it, in front
+end
+owner > web: Downloads a file
+web > desktop: Download
+alt ask where to save
+desktop > owner: Where?
+owner >> desktop: Place
+desktop > folder: Move it there
+else do not ask
+desktop > folder: Downloads, under a name that is free
+end
+
+== desktop-install | Build and publish the installers | desktop
+what: GitHub builds the installers on macOS and Windows, starts what was installed, and only then publishes.
+code: .github/workflows/installers.yml; apps/desktop/build.sh
+with: owner, gh, desktop, engine
+owner > gh: Push, or a tag for a version
+gh > gh: Build the web app, the engine and the window
+gh > desktop: Install it on a clean machine
+desktop > engine: Start
+gh > engine: Does it answer?
+alt it does
+gh > gh: Keep the installers. For a version: publish them
+gh >> owner: Downloads
+else it does not
+gh >> owner: The build fails, and nothing is published
+end
+
+== desktop-setup | Install the extension and the command line | desktop, web
+what: One press each on the page This computer. Both work only at the computer itself.
+code: crates/eomara-core/src/host.rs (info, install_extension, install_cli); packages/ui/src/features/Computer.tsx
+with: owner, web, host, folder
+owner > web: Opens This computer
+web > host: `GET /api/host`
+host > host: Which editors are here? Is the extension there?
+host >> web: Editors and command line
+owner > web: Install the extension
+web > host: `POST /api/host/extension`
+host > folder: The program of the editor installs the file that comes with the app
+owner > web: Install the command line
+web > host: `POST /api/host/cli`
+host > folder: A link to `eomara`, unless something else has that name
+host >> web: Done

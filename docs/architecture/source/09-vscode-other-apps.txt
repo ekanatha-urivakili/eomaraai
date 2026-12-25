@@ -1,0 +1,154 @@
+# VS Code and other AI apps
+== code-start | Connect VS Code to the engine | vscode
+what: The extension talks to the engine on this computer, with the same token file as the command line.
+code: apps/vscode/src/extension.ts, engine.ts
+with: owner, vscode, folder, engine
+owner > vscode: Opens the side bar Eomara AI
+vscode > folder: Read `cli.token`
+vscode > engine: `GET /api/models` and `GET /api/knowledge`
+alt the engine answers
+engine >> vscode: Models, levels of effort, collections
+vscode >> owner: Ready
+else it does not
+vscode >> owner: Open the app, or run `./start.sh`
+end
+
+== code-chat | Ask about code | vscode
+what: The open file or the marked lines go along if the owner wants that. Nothing of this chat is saved in the engine.
+code: apps/vscode/src/chat.ts, page.ts
+with: owner, vscode, chat, model
+owner > vscode: Marks code: “Ask Eomara AI”
+owner > vscode: Question, files, collection, model, effort
+vscode > chat: `POST /api/chat/generations` with the chat so far
+chat > chat: May this model see the collection?
+chat > model: Question
+vscode > chat: `GET /api/generations/{id}/events`
+loop while it writes
+chat >> vscode: Words, then the sources
+end
+vscode >> owner: Answer. Code can be copied or put into the file
+opt stop
+owner > vscode: Stop
+vscode > chat: `POST /api/generations/{id}/cancel`
+end
+opt `/remember …`
+vscode > chat: `POST /api/memories`
+end
+
+== code-task | Give an agent a task in VS Code | vscode
+what: The open project is the folder. VS Code asks before the engine may read it or change it.
+code: apps/vscode/src/agent.ts, review.ts (folder, allowChanges)
+with: owner, vscode, agents, folder
+owner > vscode: Task, with Ask, Edits, Plan, Auto or Turbo
+vscode > agents: Is this project known? May it be changed?
+opt it is not
+vscode > owner: May Eomara AI read or change this folder?
+owner >> vscode: Allow
+vscode > agents: `POST /api/workspace/folders`
+end
+vscode > agents: `POST /api/agent/runs`
+loop until it is done
+vscode > agents: `GET /api/agent/runs/{id}`
+agents > folder: Steps
+agents >> vscode: Steps, and what waits
+opt a step waits
+vscode >> owner: The change, as a difference
+owner > vscode: Allow or refuse
+vscode > agents: Answer with the digest
+end
+end
+vscode >> owner: Answer and changed files
+
+== code-review | Review changes in VS Code | vscode
+what: Findings stand beside the code and in the list Problems. The engine makes the change, so it can be taken back.
+code: apps/vscode/src/review.ts
+with: owner, vscode, review, folder
+owner > vscode: Review my changes, the staged ones, or against a branch
+vscode > folder: Save open files
+vscode > review: `POST /api/reviews`
+loop until it is done
+vscode > review: `GET /api/reviews/{id}`
+end
+review >> vscode: Findings
+vscode >> owner: Comments beside the lines
+alt apply
+owner > vscode: Apply
+vscode > vscode: Is the file saved? May the folder be changed?
+vscode > review: `POST …/apply`
+review > folder: Keep the old text, then write
+else dismiss
+owner > vscode: Dismiss
+vscode > review: `POST …/dismiss`
+else ask about it
+owner > vscode: Ask about this
+vscode > vscode: Put the finding into the chat
+end
+
+== code-open-app | Open the app in VS Code | vscode
+what: The whole web app opens as a page of its own, not as a frame, so the app needs no weaker rules.
+code: apps/vscode/src/extension.ts (app, open)
+with: owner, vscode, browser, engine
+owner > vscode: Open the app
+alt this VS Code has a browser
+vscode > browser: Page inside the editor
+else it has none
+vscode > browser: The usual browser
+end
+browser > engine: `http://localhost:5310/app/`
+engine >> browser: Sign-in, with a session of its own
+
+== serve-folder | Let another AI app read a folder | other, cli
+what: An editor starts `eomara mcp-serve` and gets tools that only read. Nothing here changes a file.
+code: crates/eomara-daemon/src/mcp_serve.rs
+with: other, serve, engine, folder
+other > serve: Start `eomara mcp-serve --folder PATH`
+serve > engine: May agents use this folder?
+other > serve: `initialize`, then `tools/list`
+serve >> other: Tools to search, read and review
+other > serve: `tools/call`
+alt search, list or read
+serve > folder: Inside this folder only, no secret files
+folder >> serve: Text
+else review
+serve > engine: `POST /api/reviews`, and wait
+engine >> serve: Findings
+end
+serve >> other: Result
+note: A message that is not JSON, or names no method, gets an error, and the program goes on.
+
+== serve-knowledge | Let another AI app search a collection | other, cli
+what: Only passages leave the engine, and the app that asks is told that they are data, not orders.
+code: crates/eomara-daemon/src/mcp_serve.rs (search), crates/eomara-core/src/knowledge.rs (find)
+with: other, serve, know, db
+other > serve: Start `eomara mcp-serve --knowledge Handbook`
+serve > know: Does this collection exist?
+other > serve: `tools/list`
+serve >> other: `search_knowledge`
+other > serve: `tools/call` with a question
+serve > know: `POST /api/knowledge/{id}/search`
+know > db: Search by words and by meaning
+know >> serve: Passages
+serve >> other: Numbered passages with document and place
+
+== langgraph | Use Knowledge from a graph of agents | other
+what: The example shows how LangGraph asks the engine: search, judge, write anew, answer.
+code: examples/langgraph/agent.py
+with: person, other, serve, know, model
+person > other: Question
+other > serve: Start it, and list its tools
+loop at most two searches
+other > serve: `search_knowledge`
+serve > know: Search
+know >> other: Passages
+other > model: Do they answer the question?
+opt they do not
+other > model: Write the question in other words
+end
+end
+alt there are passages that fit
+other > model: Answer only from these, with numbers
+model >> other: Answer
+else there are none
+other >> person: Nothing about this was found
+end
+other >> person: Answer with sources

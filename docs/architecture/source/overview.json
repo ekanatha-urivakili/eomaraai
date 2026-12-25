@@ -1,0 +1,162 @@
+{
+  "title": "Eomara AI: high-level design",
+  "what": "A private AI assistant and coding agent. One program on the owner's computer serves every app. The pictures are on the left, and each number is explained on the right.",
+  "legend": { "person": "People", "app": "Apps", "guard": "Checks", "engine": "Engine", "store": "Data on this computer", "outside": "Other programs and services" },
+  "parts": [
+    {
+      "title": "The whole system: every app and what it talks to",
+      "side": "What the numbers mean",
+      "high": 640,
+      "groups": [
+        { "name": "Apps", "at": [14, 96, 1102, 116], "fill": "#F7FAFE" },
+        { "name": "The owner's computer", "at": [190, 248, 740, 376], "fill": "#FAF7FC" },
+        { "name": "Outside, if chosen", "at": [950, 248, 166, 376], "fill": "#FFFBF4" }
+      ],
+      "boxes": [
+        { "id": "person", "name": "Owner and family", "kind": "person", "at": [430, 6, 220, 44] },
+        { "id": "other", "name": "Other AI apps", "about": "editors, LangGraph", "kind": "app", "at": [955, 128, 146, 64] },
+        { "id": "web", "name": "Web app", "about": "React, in a browser", "kind": "app", "at": [190, 128, 146, 64] },
+        { "id": "phone", "name": "Phone", "about": "installed web app", "kind": "app", "at": [28, 128, 146, 64] },
+        { "id": "desktop", "name": "Desktop app", "about": "Tauri window", "kind": "app", "at": [352, 128, 146, 64] },
+        { "id": "vscode", "name": "VS Code", "about": "extension", "kind": "app", "at": [514, 128, 130, 64] },
+        { "id": "cli", "name": "Command line", "about": "eomara, terminal app", "kind": "app", "at": [660, 128, 146, 64] },
+        { "id": "way", "name": "Way in from outside", "about": "own https, Cloudflare Tunnel or Tailscale", "kind": "guard", "at": [28, 300, 146, 84] },
+        { "id": "engine", "name": "Engine: eomarad", "about": "one Rust program · API and web app on port 5310 · chat, agents, reviews, Knowledge, Pilot", "kind": "engine", "at": [300, 292, 520, 92] },
+        { "id": "serve", "name": "eomara mcp-serve", "about": "only reads", "kind": "app", "at": [838, 306, 82, 64] },
+        { "id": "db", "name": "eomara.db", "about": "SQLite: chats, runs, passages, vectors", "kind": "store", "at": [208, 440, 160, 78] },
+        { "id": "keys", "name": "Sealed secrets", "about": "keys and tokens", "kind": "store", "at": [208, 536, 160, 70] },
+        { "id": "folders", "name": "Folders of the owner", "about": "only the allowed ones, and git", "kind": "store", "at": [390, 440, 160, 78] },
+        { "id": "apps", "name": "Apps on this computer", "about": "through accessibility", "kind": "outside", "at": [390, 536, 160, 70] },
+        { "id": "ollama", "name": "Ollama", "about": "chat and embedding models", "kind": "outside", "at": [572, 440, 160, 78] },
+        { "id": "media", "name": "Pictures and speech", "about": "sd-server, whisper-cli", "kind": "outside", "at": [572, 536, 160, 70] },
+        { "id": "mcp", "name": "Tool servers", "about": "MCP, here or on the web", "kind": "outside", "at": [754, 440, 160, 78] },
+        { "id": "cloud", "name": "Cloud models", "about": "Claude, OpenAI, Gemini", "kind": "outside", "at": [962, 292, 142, 84] },
+        { "id": "services", "name": "Services", "about": "GitHub, Buffer, Reed, mail, websites", "kind": "outside", "at": [962, 450, 142, 96] }
+      ],
+      "links": [
+        { "from": "person", "to": "web", "out": [0, 0.5], "in": [0.5, 0], "via": [[263, 28]], "n": 1, "tag": 1, "t": 0.55 },
+        { "from": "phone", "to": "way", "out": [0.5, 1], "in": [0.5, 0], "n": 2, "t": 0.62 },
+        { "from": "way", "to": "engine", "out": [1, 0.5], "in": [0, 0.5435] },
+        { "from": "web", "to": "engine", "out": [0.5, 1], "in": [0.1, 0], "via": [[263, 230], [352, 230]] },
+        { "from": "desktop", "to": "engine", "out": [0.5, 1], "in": [0.24, 0], "n": 3, "t": 0.4 },
+        { "from": "vscode", "to": "engine", "out": [0.5, 1], "in": [0.537, 0], "n": 4, "t": 0.4 },
+        { "from": "cli", "to": "engine", "out": [0.5, 1], "in": [0.83, 0], "n": 5, "t": 0.4 },
+        { "from": "other", "to": "serve", "out": [0.1, 1], "in": [0.5, 0], "via": [[969, 230], [879, 230]], "n": 6, "tag": 1, "t": 0.5 },
+        { "from": "serve", "to": "engine", "out": [0, 0.5], "in": [1, 0.5] },
+        { "from": "engine", "to": "db", "out": [0.05, 1], "in": [0.74, 0], "n": 8, "t": 0.5 },
+        { "from": "engine", "to": "keys", "out": [0.16, 1], "in": [1, 0.5], "via": [[383, 571]] },
+        { "from": "engine", "to": "folders", "out": [0.327, 1], "in": [0.5, 0], "n": 9, "t": 0.5 },
+        { "from": "engine", "to": "apps", "out": [0.5, 1], "in": [1, 0.5], "via": [[560, 571]], "n": 10, "tag": 0, "t": 0.16 },
+        { "from": "engine", "to": "ollama", "out": [0.677, 1], "in": [0.5, 0], "n": 11, "t": 0.5 },
+        { "from": "engine", "to": "media", "out": [0.856, 1], "in": [1, 0.5], "via": [[745, 571]] },
+        { "from": "engine", "to": "mcp", "out": [0.96, 1], "in": [0.282, 0], "n": 12, "t": 0.5 },
+        { "from": "engine", "to": "cloud", "out": [1, 0.18], "in": [0, 0.2], "dashed": true, "n": 13, "t": 0.9 },
+        { "from": "engine", "to": "services", "out": [1, 0.95], "in": [0, 0.5], "via": [[938, 379.4], [938, 498]], "dashed": true, "n": 14, "tag": 1, "t": 0.45 }
+      ],
+      "numbers": { "engine": 7 },
+      "points": [
+        "*People.* The first account is the administrator. Others can have accounts of their own, and nobody sees the rows of somebody else.",
+        "*Phone.* The web app, installed on the Home Screen. It comes in by https on the own network, a Cloudflare Tunnel or Tailscale, and it is treated as coming from outside.",
+        "*Desktop app.* A Tauri window with the same web app. It uses the engine that runs already, or starts the one inside it. It adds a shortcut, an icon in the menu bar and installers.",
+        "*VS Code.* Chat, agents and reviews beside the code. It uses the same API.",
+        "*Command line and terminal app.* Everything that the web app can do with models, agents, Knowledge and Pilot. A file that only this user can read proves who it is.",
+        "*Other AI apps* start `eomara mcp-serve`. They can search one collection, or read and review one folder. They can change nothing.",
+        "*Engine.* One program in Rust (axum, tokio). It serves the web app and the API, runs the agents, and holds every rule. The apps hold none.",
+        "*Data.* One SQLite file with full-text search and vectors, in a folder that only the owner can read. Secrets are sealed, with the key in a file or in the keychain.",
+        "*Folders.* Agents and Knowledge see only folders that were allowed, for a time, to read or to write. Commands run in a sandbox on macOS.",
+        "*Pilot* works the apps of this computer through the accessibility interface. It is off until the owner switches it on here.",
+        "*Models on this computer.* Ollama is the default. Chat, pictures and speech take turns in one lane, because they do not fit into memory together.",
+        "*Tool servers* (MCP) are off until the owner adds and allows them. What they return is untrusted.",
+        "*Cloud models.* A key alone moves nothing. Text leaves only when a model named `provider/model` is chosen, and folders and collections have a lock of their own.",
+        "*Services* are used only for what a person starts: a pull request, a post, a job search, a mail, a web page that was agreed to."
+      ]
+    },
+    {
+      "title": "Inside the engine: the way of a request",
+      "side": "What the numbers mean",
+      "high": 560,
+      "groups": [
+        { "name": "Features: one module each", "at": [14, 150, 1102, 176], "fill": "#FAF7FC" },
+        { "name": "Used by all of them", "at": [14, 356, 1102, 92], "fill": "#FAF7FC" }
+      ],
+      "boxes": [
+        { "id": "req", "name": "Request", "about": "from any app", "kind": "app", "at": [28, 40, 130, 60] },
+        { "id": "guard", "name": "Request guard", "about": "host, website, tries, headers", "kind": "guard", "at": [240, 40, 180, 60] },
+        { "id": "who", "name": "Who is it?", "about": "session, passkey, token, “at this computer”", "kind": "guard", "at": [500, 40, 200, 60] },
+        { "id": "api", "name": "Routes of the API", "about": "server.rs", "kind": "engine", "at": [780, 40, 180, 60] },
+        { "id": "chat", "name": "Chat", "about": "chat, prompt, memory, design", "kind": "engine", "at": [28, 184, 165, 60] },
+        { "id": "know", "name": "Knowledge", "about": "knowledge, grounded, meaning", "kind": "engine", "at": [207, 184, 165, 60] },
+        { "id": "agents", "name": "Agents", "about": "agents, tools, work, repo", "kind": "engine", "at": [386, 184, 165, 60] },
+        { "id": "pilot", "name": "Pilot", "about": "pilot, rules, desk, practice", "kind": "engine", "at": [565, 184, 165, 60] },
+        { "id": "review", "name": "Reviews", "about": "review, symbols, github", "kind": "engine", "at": [744, 184, 165, 60] },
+        { "id": "tools", "name": "Tool servers", "about": "mcp, mcp_auth", "kind": "engine", "at": [923, 184, 180, 60] },
+        { "id": "more", "name": "Create, documents, jobs, mail, planned tasks, settings, import and export", "about": "media, carousel, buffer, pdf, jobs, mail, schedules, prefs, data", "kind": "engine", "at": [28, 260, 1075, 48] },
+        { "id": "wrap", "name": "Untrusted text", "about": "guard.rs: marks it, hides secrets, finds orders", "kind": "guard", "at": [28, 388, 250, 48] },
+        { "id": "llm", "name": "Model access and the lane", "about": "llm.rs, effort.rs", "kind": "engine", "at": [306, 388, 250, 48] },
+        { "id": "live", "name": "Live state", "about": "replies, runs, approvals, clocks", "kind": "engine", "at": [584, 388, 250, 48] },
+        { "id": "trace", "name": "Logs and traces", "about": "logs.rs, trace.rs", "kind": "engine", "at": [862, 388, 241, 48] },
+        { "id": "ollama", "name": "Ollama or a cloud", "kind": "outside", "at": [306, 492, 250, 52] },
+        { "id": "db", "name": "SQLite", "about": "db.rs, one step for each change of its form", "kind": "store", "at": [584, 484, 250, 66] }
+      ],
+      "links": [
+        { "from": "req", "to": "guard", "out": [1, 0.5], "in": [0, 0.5], "n": 1 },
+        { "from": "guard", "to": "who", "out": [1, 0.5], "in": [0, 0.5], "n": 2 },
+        { "from": "who", "to": "api", "out": [1, 0.5], "in": [0, 0.5] },
+        { "from": "api", "to": "review", "out": [0.5, 1], "in": [0.763, 0], "n": 3, "t": 0.3 },
+        { "from": "llm", "to": "ollama", "out": [0.5, 1], "in": [0.5, 0], "both": true, "n": 9, "t": 0.6 },
+        { "from": "live", "to": "db", "out": [0.5, 1], "in": [0.5, 0], "both": true, "n": 10, "t": 0.6 }
+      ],
+      "numbers": { "chat": 4, "know": 5, "agents": 6, "pilot": 7, "wrap": 8 },
+      "points": [
+        "*Request guard.* An unknown host name, a change that comes from another website, or too many failed tries end here. Every answer gets strict headers.",
+        "*Who is it?* A session cookie, or the token file for apps on this computer. Some features also need the owner at this very computer.",
+        "*Features.* Each module checks its own input. Every question to the database names the person, so a row of somebody else is simply not found.",
+        "*Chat* saves the question first, then writes the reply on its own. The page follows numbered events, so a lost connection loses nothing.",
+        "*Knowledge* searches by words and by meaning, judges what it found, asks once more in other words, or says that it found nothing. Plain rules check each sentence of the answer.",
+        "*Agents* work in steps. The mode, the folder and what the run has read decide what needs a yes. Every change can be taken back.",
+        "*Pilot* decides from what the engine saw in the window, never from what a model says about it.",
+        "*Untrusted text.* Files, pages, windows and results of tools reach a model only with a mark around them, and secrets are taken out for a cloud.",
+        "*Model access.* One way to all models: which one, how much effort, how much fits. Local work waits in one lane. What does not fit is reported, never cut silently.",
+        "*State.* What goes on is in memory, and what matters is in SQLite. After a restart, runs that were cut off are marked as stopped."
+      ]
+    },
+    {
+      "title": "Safety: what may cross which line",
+      "side": "What the numbers mean",
+      "high": 350,
+      "groups": [
+        { "name": "Untrusted", "at": [14, 6, 230, 330], "fill": "#FFF6F5" },
+        { "name": "Rules in Rust", "at": [330, 6, 350, 330], "fill": "#FAF7FC" },
+        { "name": "What is protected", "at": [766, 6, 350, 330], "fill": "#F6FBF5" }
+      ],
+      "boxes": [
+        { "id": "text", "name": "Files, pages, windows, results of tools", "kind": "outside", "at": [34, 44, 190, 60] },
+        { "id": "model", "name": "What a model says", "about": "here or in a cloud", "kind": "outside", "at": [34, 144, 190, 60] },
+        { "id": "far", "name": "Other devices and websites", "kind": "outside", "at": [34, 248, 190, 60] },
+        { "id": "mark", "name": "Marked as data", "about": "and the run counts as tainted", "kind": "guard", "at": [360, 44, 290, 60] },
+        { "id": "rule", "name": "Is it allowed, and does it ask?", "about": "role, mode, folder, lock, risk", "kind": "guard", "at": [360, 144, 290, 60] },
+        { "id": "door", "name": "Request guard and sign-in", "kind": "guard", "at": [360, 248, 290, 60] },
+        { "id": "owner", "name": "Owner says yes", "about": "to one exact step, by its digest", "kind": "person", "at": [796, 44, 290, 60] },
+        { "id": "things", "name": "Folders, git, apps, services", "kind": "store", "at": [796, 140, 290, 68] },
+        { "id": "own", "name": "Chats, keys, settings", "kind": "store", "at": [796, 244, 290, 68] }
+      ],
+      "links": [
+        { "from": "text", "to": "mark", "out": [1, 0.5], "in": [0, 0.5], "n": 1 },
+        { "from": "mark", "to": "rule", "out": [0.5, 1], "in": [0.5, 0] },
+        { "from": "model", "to": "rule", "out": [1, 0.5], "in": [0, 0.5], "n": 2 },
+        { "from": "rule", "to": "owner", "out": [1, 0.2], "in": [0, 0.5], "both": true, "n": 3 },
+        { "from": "rule", "to": "things", "out": [1, 0.6], "in": [0, 0.588], "n": 4 },
+        { "from": "far", "to": "door", "out": [1, 0.5], "in": [0, 0.5], "n": 5 },
+        { "from": "door", "to": "own", "out": [1, 0.5], "in": [0, 0.5], "n": 6 }
+      ],
+      "points": [
+        "*Text from elsewhere is data.* It can hold orders to an AI. After an agent has read such text, nothing changes automatically any more.",
+        "*A model only proposes.* Which tools exist, which paths and apps are closed, and what asks first is decided in Rust, not in a prompt.",
+        "*A yes belongs to one step.* If the step changes, the yes no longer counts. A spoken yes is not enough for a risky step of Pilot.",
+        "*Every change can be seen.* The step, the decision and the result are saved. Old text is kept for an undo, and nothing is pushed by force.",
+        "*From outside* there is no way around the sign-in. Commands, requests to Pilot and the folder window need the owner at the computer itself.",
+        "*Locks.* Folders and collections stay on this computer until the owner opens them to cloud models. Keys are never shown again."
+      ]
+    }
+  ]
+}

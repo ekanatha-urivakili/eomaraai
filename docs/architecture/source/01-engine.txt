@@ -1,0 +1,106 @@
+# Engine
+== engine-start | Start the engine | engine, desktop, cli
+what: One program serves the web app, the API and the agents. It starts once and puts right what a stop left behind.
+code: crates/eomara-daemon/src/eomarad.rs, serve.rs; crates/eomara-core/src/app.rs, db.rs, keys.rs
+with: owner, engine, db, seal, ollama, lan
+owner > engine: Starts `eomarad`, `eomara serve` or the desktop app
+engine > engine: Read `keys.env`, only if nobody else can read it
+engine > engine: Listen on 127.0.0.1, port 5310
+engine > db: Open `eomara.db` and run the new migrations
+engine > seal: Open the key that seals secrets (a private file, or the keychain)
+engine > engine: Make or read `cli.token`, readable by this user only
+engine > db: Mark runs and reviews that were cut off as stopped
+engine > db: Remove sessions, GitHub access and request keys that ran out
+engine > engine: Start the clocks for job search and planned tasks
+engine > ollama: Is it there?
+opt an address for the own network was set up
+engine > lan: Open https with the certificates in `tls`
+end
+engine >> owner: Ready at /app/
+note: If Ollama is not running, the engine starts all the same and says so. Cloud models and everything without a model still work.
+note: A port that is in use stops the start before the data is opened, so two engines never share one database.
+
+== engine-guard | Check every request | engine, web, phone, desktop, cli, tui, vscode, other
+what: Each request passes the same checks before any feature sees it.
+code: crates/eomara-core/src/server.rs, auth.rs (User), host.rs (Here)
+with: client, guard, auth, engine, db
+client > guard: Request with a session cookie or the token of the command line
+guard > guard: Is the host name this computer or one that was allowed?
+alt it is not
+guard >> client: 421, not allowed
+else it is
+guard > guard: For changes: does it come from this same website?
+opt sign-in, register, forgot or reset, from outside this computer
+guard > guard: Too many failed tries from this address?
+end
+guard > auth: Who is it?
+auth > db: Look up the hash of the session, or compare the token
+auth >> guard: The person, or 401
+guard > engine: The feature runs
+engine > db: Every query names the `user_id`
+engine >> guard: Answer
+guard >> client: Answer with strict headers (CSP, no framing, no-store)
+end
+note: A row of another person is answered with 404, not 403, so nobody learns that it exists.
+note: Some features (Pilot requests, commands, the folder window) also need the owner at this very computer. The extractor `Here` refuses everything else with `only_here`.
+
+== engine-stop | Stop the engine | engine, desktop
+what: A stop saves what was written so far and ends the programs that agents started.
+code: crates/eomara-daemon/src/serve.rs
+with: owner, engine, agents, db
+owner > engine: Ctrl-C, a stop signal, or the desktop app closes its pipe
+engine > engine: Take no new requests
+engine > agents: Cancel all replies, runs and reviews
+agents > db: Save the part of each reply that exists
+agents > db: Mark each run as stopped
+engine > engine: Send the last traces, if they are on
+engine >> owner: Ended, after 5 seconds at the latest
+
+== engine-lane | Share one computer between models | engine
+what: Local models, pictures and speech use one lane, because they do not fit into memory together. Cloud models do not wait.
+code: crates/eomara-core/src/llm.rs (take_lane, unload), media.rs
+with: chat, agents, media, llm, ollama
+chat > llm: Take the lane
+llm >> chat: It is yours
+chat > ollama: Write a reply
+agents > llm: Take the lane
+note: The page shows “queued” while something else has the lane.
+ollama >> chat: The reply is complete
+chat > llm: Give the lane back
+llm >> agents: It is yours, for one step
+agents > ollama: Choose the next step
+agents > llm: Give it back after the step
+media > llm: Take the lane
+media > ollama: Unload the chat model
+media > media: Start the picture engine, use it, end it
+media > llm: Give the lane back
+note: An agent holds the lane for one step at a time, so a chat gets its turn between two steps.
+note: `num_ctx` is never sent to Ollama, because it would load the model again.
+
+== engine-notify | Tell a person that something is done | engine, web, phone, desktop
+what: Long work ends with a note in the app, and with a banner of the system if the person allowed it.
+code: crates/eomara-core/src/app.rs (notify), data.rs; packages/ui/src/state/alerts.ts, sw.ts
+with: agents, db, web, sw, person
+agents > db: Add a note: title, text and what it is about
+loop while the app is open
+web > db: `GET /api/notifications`
+db >> web: New notes
+end
+web > sw: Show a banner, if they are allowed and the window is not in front
+sw >> person: Banner
+person > sw: Presses it
+sw > web: Open the run, review or search in the window that is there
+web > db: `PATCH /api/notifications/{id}/read`
+note: Reviews, agents and planned tasks each have a switch under Settings.
+
+== engine-trace | Measure models and tools | engine
+what: Times and token counts can go to an OpenTelemetry collector. This is off unless `EOMARA_OTLP_URL` is set.
+code: crates/eomara-core/src/trace.rs, logs.rs
+with: agents, llm, engine, internet
+agents > engine: Begin a span for the run
+llm > engine: Begin a span for the model call
+llm > engine: End it with tokens and time
+agents > engine: End the span with success or failure
+engine > internet: Send the spans to the collector that the owner named
+note: A span never holds a prompt, an answer, arguments, a path or the text of an error.
+note: The page Logs shows the newest log lines of this engine to its administrator, without a collector.
