@@ -6351,6 +6351,59 @@ async fn what_the_trial_in_real_apps_found_stays_repaired() {
     assert!(!practice.log().join(" ").contains("made-up"));
 }
 #[tokio::test]
+async fn the_frame_of_pilot_does_not_stop_its_own_click() {
+    let t = T::new().await;
+    t.f.sees.store(true, std::sync::atomic::Ordering::Relaxed);
+    t.pilot(json!({ "mode": "auto", "apps": ["Paint"], "pictures": "local" }))
+        .await;
+    t.replies([
+        call("open_app", json!({ "name": "Paint" })),
+        call(
+            "press_at",
+            json!({ "x": 500, "y": 500, "what": "the red button" }),
+        ),
+        json!({ "content": "Pressed." }),
+        json!({ "content": "Pressed." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Press the red button in Paint" }))
+        .await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    // It is still on the screen when the next pictures are taken.
+    t.app.pilot.practice().framed(2);
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(t.done(), ["open Paint", "click at 500,380"], "{r}");
+}
+#[tokio::test]
+async fn a_search_on_a_page_reaches_its_results() {
+    let t = T::new().await;
+    t.pilot(json!({ "mode": "auto", "apps": ["Browser"] }))
+        .await;
+    let p = t.told_pilot(json!({ "goal": "Open example.org" })).await;
+    t.reaches(&p, "done").await;
+    t.replies([
+        call("look", json!({})),
+        call("type_text", json!({ "element": 3, "text": "tea" })),
+        call("press_key", json!({ "keys": "enter" })),
+        json!({ "content": "Here are the results." }),
+        json!({ "content": "Here are the results." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Search this website for tea" }))
+        .await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert_eq!(
+        r["pending_approval"]["says"],
+        "Presses the key enter in Browser"
+    );
+    t.says_to(&p, &r, json!({ "approved": true })).await;
+    let r = t.reaches(&p, "done").await;
+    // The cursor was in the field, and the view after Enter is the new page, not the old one.
+    let after = r["steps"][2]["result"].as_str().unwrap();
+    assert!(after.contains("Results for tea"), "{r}");
+}
+#[tokio::test]
 async fn typed_words_go_to_the_cursor_or_nowhere() {
     let t = T::new().await;
     t.pilot(json!({ "mode": "auto", "apps": ["Mail", "Notes"] }))

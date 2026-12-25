@@ -21,6 +21,10 @@ struct State {
     search: String,
     /// The names of the tabs of the pretend browser, for the tests.
     tabs: Vec<String>,
+    /// A page that is still loading: how many looks it takes, and its name.
+    loads: Option<(u32, String)>,
+    /// In how many pictures the frame of Pilot is still seen, for the tests.
+    framed: u32,
     /// The place in `nodes` that has the keyboard.
     focus: Option<usize>,
     /// Everything that was done, for the tests.
@@ -178,6 +182,9 @@ impl Practice {
     pub fn tabs(&self, names: &[&str]) {
         self.state.lock().unwrap().tabs = names.iter().map(|n| n.to_string()).collect();
     }
+    pub fn framed(&self, pictures: u32) {
+        self.state.lock().unwrap().framed = pictures;
+    }
     pub fn repaint(&self) {
         self.state.lock().unwrap().shade ^= 90;
     }
@@ -200,6 +207,14 @@ impl Desk for Practice {
                 s.soon = Some((n - 1, note));
             } else {
                 s.note = note;
+            }
+        }
+        if let Some((n, page)) = s.loads.take() {
+            if n > 1 {
+                s.loads = Some((n - 1, page));
+            } else {
+                s.site = page;
+                s.focus = None;
             }
         }
         let app = &self.apps[s.front];
@@ -310,7 +325,10 @@ impl Desk for Practice {
             field.clear();
         }
         field.push_str(text);
-        s.focus = Some(at);
+        Ok(())
+    }
+    fn focus(&self, at: usize) -> Did<()> {
+        self.state.lock().unwrap().focus = Some(at);
         Ok(())
     }
     fn key(&self, k: &Combo) -> Did<()> {
@@ -321,6 +339,13 @@ impl Desk for Practice {
             if k.shift { "shift+" } else { "" },
             k.key
         ));
+        // As on a real page: Enter searches only when the cursor is in the field, and the results take a moment.
+        let in_search = s
+            .focus
+            .and_then(|i| self.seen(&s).get(i).map(|n| n.name == "Search"));
+        if k.key == "enter" && in_search == Some(true) && !s.search.is_empty() {
+            s.loads = Some((3, format!("Results for {}", s.search)));
+        }
         if k.cmd && k.key == "s" {
             s.said = "The note is saved.".into();
         }
@@ -383,14 +408,21 @@ impl Desk for Practice {
         Ok(())
     }
     fn picture(&self, _: u32) -> Did<Picture> {
-        let shade = self.state.lock().unwrap().shade;
+        let (shade, framed) = {
+            let mut s = self.state.lock().unwrap();
+            let f = s.framed > 0;
+            s.framed = s.framed.saturating_sub(1);
+            (if f { !s.shade } else { s.shade }, f)
+        };
         let (w, h) = (400u32, 300u32);
         let mut rgba = Vec::with_capacity((w * h * 4) as usize);
         for y in 0..h {
             for x in 0..w {
                 // A red button in the middle of a light window.
                 let button = (150..250).contains(&x) && (130..170).contains(&y);
-                rgba.extend(if button {
+                rgba.extend(if button && framed {
+                    [20, shade, 220, 255]
+                } else if button {
                     [200, shade, 40, 255]
                 } else {
                     [235, 235, 240, 255]

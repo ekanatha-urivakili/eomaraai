@@ -194,6 +194,8 @@ pub trait Desk: Send + Sync {
     /// Brings an app to the front, and fails when another one stays there.
     fn front(&self, pid: u32) -> Did<()>;
     fn press(&self, at: usize) -> Did<()>;
+    /// Puts the cursor into a field, and nothing more.
+    fn focus(&self, at: usize) -> Did<()>;
     fn write(&self, at: usize, text: &str, replace: bool) -> Did<()>;
     fn key(&self, k: &Combo) -> Did<()>;
     fn scroll(&self, at: Option<usize>, down: bool) -> Did<()>;
@@ -686,6 +688,9 @@ impl Desk for Real {
             .map_err(told),
             r => r.map_err(told),
         }
+    }
+    fn focus(&self, at: usize) -> Did<()> {
+        self.at(at)?.focus().map_err(told)
     }
     fn write(&self, at: usize, text: &str, replace: bool) -> Did<()> {
         let e = self.at(at)?;

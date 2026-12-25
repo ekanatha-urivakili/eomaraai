@@ -1309,7 +1309,12 @@ impl Session<'_> {
                 .await?
                 .ok_or_else(|| No::Told(no_browser(named.as_deref())))?;
             let verdict = rules::site(&url, &self.asked);
-            if self.seq == 1 && matches!(verdict, Verdict::Ask(_)) && about_this(&self.asked) {
+            let here = about_this(&self.asked)
+                || matches!(
+                    simple(&self.asked, false),
+                    Some(Wish::Press(_) | Wish::Tab(_) | Wish::Type(_))
+                );
+            if self.seq == 1 && matches!(verdict, Verdict::Ask(_)) && here {
                 return Err(No::Told("The person means what is open now, and did not name this address. Look at the window first.".into()));
             }
             let args =
@@ -1647,6 +1652,8 @@ impl Session<'_> {
             }
         }
         let decision = if asked { "approved" } else { "auto" };
+        // The frame would be in the picture that this step is compared with. The question has shown the place already.
+        let mark = mark.filter(|_| !matches!(act, Act::At(..)));
         // What the person asked for in so many words is done at once. Everything else keeps away from their hands.
         if !plainly && !matches!(act, Act::Look | Act::Menus(_) | Act::Point(..)) {
             self.hands_off().await?;
@@ -1795,6 +1802,33 @@ impl Session<'_> {
             Err(No::End(h)) => Err(h),
         }
     }
+    /// The practice computer needs no time.
+    async fn moment(&self, ms: u64) {
+        tokio::time::sleep(Duration::from_millis(if self.practice { 5 } else { ms })).await;
+    }
+    /// Puts the cursor into a field before something is written there, or Enter would go to another place. Some pages take another
+    /// field for it at that moment, as Wikipedia does, so it is looked for again.
+    async fn with_cursor(&mut self, now: &Seen, i: usize) -> Result<usize, No> {
+        let Some(field) = now.nodes.get(i).filter(|n| !n.focused) else {
+            return Ok(i);
+        };
+        match self.on(move |d| d.focus(i)).await {
+            Ok(()) => {}
+            Err(No::Told(_)) => return Ok(i), // it can be written to all the same
+            Err(e) => return Err(e),
+        }
+        self.moment(400).await;
+        let calm = !self.wary;
+        let new = self.look().await?;
+        if calm && self.wary {
+            return Err(No::Told(
+                "The window now holds text that reads like orders to an AI, so nothing was written.".into(),
+            ));
+        }
+        the_cursor(field, now, &new)
+            .map_or_else(|| again(now, &new, i), Ok)
+            .map_err(No::Told)
+    }
     /// Looks again, finds the same element, and only then acts. Afterwards it looks once more, for the next step.
     /// `asked` says that the person agreed to exactly this step.
     async fn carry_out(
@@ -1804,6 +1838,12 @@ impl Session<'_> {
         asked: bool,
     ) -> Result<(String, Seen), No> {
         let calm = !self.wary;
+        let leads = match &act {
+            Act::Press(_, how) => *how == Click::One,
+            Act::At(..) => true,
+            Act::Key(k) => k.key == "enter",
+            _ => false,
+        };
         let mut opened_app: Option<String> = None;
         match act {
             Act::Look => {}
@@ -1865,8 +1905,17 @@ impl Session<'_> {
                         self.on(move |d| d.choose(pid, &path)).await?;
                     }
                     Act::At(x, y, was) => {
-                        let is = self.on(move |d| d.picture(pid)).await?;
-                        if now.window != old.window || was.differs(&is, x, y) > 12 {
+                        // The frame that Pilot drew for the question takes a moment to go away.
+                        let mut same = false;
+                        for _ in 0..6 {
+                            let is = self.on(move |d| d.picture(pid)).await?;
+                            same = was.differs(&is, x, y) <= 12;
+                            if same {
+                                break;
+                            }
+                            self.moment(300).await;
+                        }
+                        if now.window != old.window || !same {
                             return Err(No::Told(
                                 "The window looks different at this place now, so nothing was pressed. Look again.".into(),
                             ));
@@ -1886,6 +1935,7 @@ impl Session<'_> {
                     }
                     Act::Write(i, text, replace) => {
                         let i = same(i)?;
+                        let i = self.with_cursor(&now, i).await?;
                         self.on(move |d| d.write(i, &text, replace)).await?;
                     }
                     Act::Scroll(i, down) => {
@@ -1925,7 +1975,25 @@ impl Session<'_> {
             };
             tokio::time::sleep(Duration::from_millis(settle)).await;
         }
-        let seen = self.look().await?;
+        let mut seen = self.look().await?;
+        // A page needs a moment. Without this wait the model sees the old one, and presses something else.
+        if leads && said::is_browser(&seen.app) {
+            let sign = |s: &Seen| (s.window.clone(), s.nodes.len());
+            let was = self.before.as_ref().map(sign);
+            let begun = Instant::now();
+            for _ in 0..7 {
+                if begun.elapsed() > Duration::from_secs(3) {
+                    break;
+                }
+                self.moment(400).await;
+                let next = self.look().await?;
+                let (still, new) = (sign(&next) == sign(&seen), Some(sign(&next)) != was);
+                seen = next;
+                if still && new {
+                    break;
+                }
+            }
+        }
         *self.app.pilot.last.lock().unwrap() = Some((seen.pid, Instant::now()));
         if let Some(why) = rules::closed(&seen.app, &seen.window) {
             self.view = None;
@@ -2005,6 +2073,15 @@ fn for_person(e: &str) -> String {
     .replace(" Open the app that you need with open_app.", "")
 }
 /// The place of an element in a newer view of the same window, or why it cannot be the same.
+/// The field that has the cursor now, when it is the one that was meant.
+fn the_cursor(meant: &Node, old: &Seen, new: &Seen) -> Option<usize> {
+    if (&old.app, &old.window) != (&new.app, &new.window) {
+        return None;
+    }
+    new.nodes.iter().position(|n| {
+        n.focused && n.enabled && n.writes() && !n.password && plain(&n.name) == plain(&meant.name)
+    })
+}
 fn again(old: &Seen, now: &Seen, i: usize) -> Did<usize> {
     let changed =
         || "The window changed in the meantime, so nothing was done. Look again.".to_string();
@@ -2750,6 +2827,36 @@ mod tests {
         for t in ["example", "News", "e", ""] {
             assert_eq!(tab(&l, t), None, "{t}");
         }
+    }
+    #[test]
+    fn a_field_that_a_page_exchanged_is_found_by_its_cursor() {
+        let n = |role: &str, name: &str, focused: bool| Node {
+            role: role.into(),
+            name: name.into(),
+            enabled: true,
+            focused,
+            ..Default::default()
+        };
+        let s = |nodes: Vec<Node>| Seen {
+            app: "Safari".into(),
+            window: "Wikipedia".into(),
+            nodes,
+            ..Default::default()
+        };
+        let old = s(vec![n("text field", "Search Wikipedia", false)]);
+        let new = s(vec![
+            n("link", "Main page", false),
+            n("combo box", "Search Wikipedia", true),
+        ]);
+        assert_eq!(the_cursor(&old.nodes[0], &old, &new), Some(1));
+        // Another field got the cursor, or another window came.
+        let other = s(vec![n("text field", "Password hint", true)]);
+        assert_eq!(the_cursor(&old.nodes[0], &old, &other), None);
+        let moved = Seen {
+            window: "Mail".into(),
+            ..new
+        };
+        assert_eq!(the_cursor(&old.nodes[0], &old, &moved), None);
     }
     #[test]
     fn what_is_open_now_is_told_from_a_website_somewhere() {

@@ -1,6 +1,6 @@
 # Pilot next to Skydive: what is missing, and a plan
 
-As of 25 December 2026. Skydive is described from [its documentation](https://learn.chatgpt.com/docs/features/skydive). It was not tried. **Phases 1 to 6 are built.** Phase 0, working inside real Mac apps, was tried in TextEdit and Firefox, and what failed is repaired. Some of it still has to be tried again. The table below shows Pilot before phase 1, and is kept as the reason for the plan. What was tried and how is in [STATUS.md](STATUS.md).
+As of 25 December 2026. Skydive is described from [its documentation](https://learn.chatgpt.com/docs/features/skydive). It was not tried. **Phases 1 to 6 are built.** Phase 0, working inside real Mac apps, was tried in TextEdit, Firefox and Safari, and what failed is repaired. Some of it still has to be tried again. The table below shows Pilot before phase 1, and is kept as the reason for the plan. What was tried and how is in [STATUS.md](STATUS.md).
 
 ## Comparison
 
@@ -80,7 +80,9 @@ You allow the terminal or the desktop app under **Privacy & Security → Accessi
 - Works in TextEdit: reading the window, “Type buy milk”, “Save it”, and an entry of a menu
 - Failed in Firefox, and is repaired: Firefox says yes when it is asked to choose a tab, and stays where it is, so tabs are clicked with the mouse now. “Go to the tab Wikipedia” needs no model any more. A press without an effect is not called done
 - Failed with a small model, and is repaired: it said that a refused step had worked, so the engine names the refused steps first. It opened an invented address for “search this website”, so it has to look at the window first
-- Still to try, with a new build: tabs and a search on a website again, a real mouse during a task, Esc twice, and a picture of a window
+- Second round, in Safari: tabs work. A search on Wikipedia did not, because the text was written without the cursor in the field, and because the next page was not waited for. Both are repaired
+- A picture of a real window works with `gemma4:12b`. With its own frame on the screen Pilot refused the click, which is repaired
+- Still to try, with a new build: the search on Wikipedia by one request, the picture with the frame, a real mouse during a task, and Esc twice
 - For whoever tries it: Pilot opens browsers by their name, so a second copy of a browser with an empty profile does not keep it away from the windows of the owner. Say no to every step that opens something, and use a browser without private tabs
 
 ### 1. Switches and settings everywhere (M): built

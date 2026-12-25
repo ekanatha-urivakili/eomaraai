@@ -221,7 +221,7 @@ Branch `feat/pilot-steer-see-speed`, from `main`. The owner asked for all phases
 - [x] Phase 5: a frame of the desktop app around what is used next, “show me where”
 - [x] Phase 6: pictures of windows that say nothing about themselves, off at first, each step with a press
 - [x] Found with the real `gemma4:12b`: it pressed “New note” until it was stopped. A step that changed nothing is now refused once, and the practice app says that the note is open. With pictures it pressed on after it was done, until the request and the steps stood beside each new picture
-- [ ] Of phase 0: a real Esc key, a real mouse during a task and a picture of a real window
+- [ ] Of phase 0: a real Esc key and a real mouse during a task
 - [ ] `eomara pilot listen` with a real microphone
 - [ ] Waiting for the person and Esc on Windows and Linux
 
@@ -237,4 +237,6 @@ Branch `feat/desktop-updates`, from `main`. The owner asked for the newest insta
 - [ ] After the merge and a passing build of `main`: push the tag 1.1.0 (`docs/STATUS.md`, “A new release”). Only then do the links in the README give the new version
 - [x] Phase 0, first find: on macOS 26 and later Pilot needs a second permission, to record the screen, and blamed accessibility for it (`pilot/desk.rs`, `denied`)
 - [x] Phase 0, the trial in TextEdit and Firefox, and the repairs: tabs are clicked, refused steps are named by the engine, a key asks once, no invented address for “this website” (`what_the_trial_in_real_apps_found_stays_repaired`)
-- [ ] The repairs again in a real Firefox: “Go to the tab …”, and a search in the field of a page. The new build needs both permissions of macOS again
+- [x] Second round in Safari: “Go to the tab …” works. Repaired: the cursor goes into a field before writing, a page is waited for, and the frame of Pilot does not stop its own click
+- [x] “Stop listening” right after other words left the microphone on, and stopped the task instead (`joined` in `lib/pilot.ts`)
+- [ ] With the build after that: “Search this website for …” on Wikipedia, and a picture of a window with the frame. It needs both permissions of macOS again

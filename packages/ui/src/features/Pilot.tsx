@@ -184,12 +184,13 @@ function Talk({ pilot, here, save, small }: { pilot: PilotState; here: boolean; 
     if (now.current.gone || echo(words, over)) return;
     stopSpeaking(); // somebody interrupts it
     clearTimeout(more.current);
-    waiting.current = joined(waiting.current, words);
+    const before = waiting.current;
+    waiting.current = joined(before, words);
     const all = waiting.current;
     const r = now.current.run;
     const what = answerOf(all);
     const done = () => { waiting.current = ''; };
-    if (enough(all)) { done(); setHands(false); endAttending(); return; }
+    if (enough(all)) { done(); setHands(false); endAttending(); if (before) void add(before, 'voice'); return; } // what came before it was still a request
     if (what === 'stop' && (isActive(r) || clear)) { done(); if (isActive(r)) void stop(false); else { setHands(false); endAttending(); } return; }
     if (r?.pending_approval && isActive(r) && what) { done(); void decide(what === 'yes', 'voice'); return; }
     if (clear) flush(); else more.current = setTimeout(flush, 900);
