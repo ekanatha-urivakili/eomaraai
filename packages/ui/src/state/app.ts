@@ -200,7 +200,10 @@ export function saveDoc<K extends keyof Docs>(name: K, value: Docs[K]): Promise<
   app.set({ [name]: value });
   const run = (docQueue.get(name) ?? Promise.resolve()).catch(() => {}).then(async () => {
     try {
-      await api('/api/settings', 'PUT', { [name]: value });
+      const saved = await api<{ settings?: Partial<{ [P in keyof Docs]: Partial<Docs[P]> }> }>('/api/settings', 'PUT', { [name]: value });
+      if (saved?.settings?.[name] && app.get()[name] === value) {
+        app.set({ [name]: { ...DEFAULT_DOCS[name], ...saved.settings[name] } });
+      }
     } catch (err) {
       if (app.get()[name] === value) app.set({ [name]: prev });
       throw err;
