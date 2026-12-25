@@ -224,3 +224,14 @@ Branch `feat/pilot-steer-see-speed`, from `main`. The owner asked for all phases
 - [ ] Phase 0, and with it real menus, a real Esc key, a real mouse during a task and a picture of a real window
 - [ ] `eomara pilot listen` with a real microphone
 - [ ] Waiting for the person and Esc on Windows and Linux
+
+## Seventeenth part: an app for iPhone, iPad and Android
+
+The design, all diagrams and the phases are in `docs/MOBILE_APP_ARCHITECTURE.md`. Of the app only the document exists.
+
+- [x] Design: a native shell around the web app from the Mac, paired by QR code, installed by hand
+- [x] Tried on the simulator with iOS 27.3: the web view trusts the authority of the Mac without a profile, with live replies. A wrong authority is refused. Native requests to the `.local` name need the Local Network permission
+- [x] Phase 0.1, also without the app: a phone paired with a profile without a password no longer passes `User::recent`. Programs as tool servers are added, changed and switched on only at this computer, a pairing code no longer counts as the password, and a new email address asks for it. The pages say what works only at the computer. Section 7.1
+- [ ] Found on the way: the browser test “a picture goes on while another chat is open” fails, also without this change. It looks for the tile Picture, which the new Create Studio does not show at first
+- [ ] Phase 0: the same proofs on Android and on a real iPhone. This Mac has no Android tools and no signing identity yet
+- [ ] Open for the owner: Apple Developer Program, a private network away from home, a version for a second Mac

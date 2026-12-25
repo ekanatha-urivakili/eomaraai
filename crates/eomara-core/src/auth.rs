@@ -119,6 +119,8 @@ pub struct User {
     pub email_set: bool,
     pub created_at: String,
     session: Option<String>,
+    /// The request came from another device, or through the network or a tunnel.
+    far: bool,
 }
 impl User {
     pub fn json(&self) -> Value {
@@ -157,9 +159,21 @@ fn named(h: &HeaderMap, name: &str) -> Option<String> {
                 .map(str::to_string)
         })
 }
+/// Whether a request came from elsewhere: through the listener for the network, or with another address than localhost.
+fn is_far(ext: &axum::http::Extensions, h: &HeaderMap) -> bool {
+    ext.get::<ConnectInfo<crate::lan::Peer>>().is_some() || !crate::server::from_here(h)
+}
 impl FromRequestParts<S> for User {
     type Rejection = ApiError;
     async fn from_request_parts(parts: &mut Parts, app: &S) -> R<Self> {
+        let far = is_far(&parts.extensions, &parts.headers);
+        let mut u = Self::who(parts, app, far)?;
+        u.far = far;
+        Ok(u)
+    }
+}
+impl User {
+    fn who(parts: &Parts, app: &S, far: bool) -> R<Self> {
         let out = || ApiError::new(401, "Sign in first.");
         // The command line proves with a file that only the owner of this machine can read that it may act for a local profile.
         if let Some(t) = parts
@@ -206,12 +220,7 @@ impl FromRequestParts<S> for User {
             }
         }
         // Passwordless auto-access is strictly restricted to loopback requests on this machine.
-        let local_req = parts
-            .extensions
-            .get::<ConnectInfo<crate::lan::Peer>>()
-            .is_none()
-            && crate::server::from_here(&parts.headers);
-        if local_req
+        if !far
             && let Some(u) = active_local_user(&app.db)?
             && u["auth_mode"] != "protected"
         {
@@ -219,8 +228,6 @@ impl FromRequestParts<S> for User {
         }
         Err(out())
     }
-}
-impl User {
     fn of(u: &Value, session: Option<String>) -> Self {
         Self {
             id: crate::llm::s(&u["id"]),
@@ -230,12 +237,28 @@ impl User {
             email_set: u["email_set"] != false,
             created_at: crate::llm::s(&u["created_at"]),
             session,
+            far: false,
         }
     }
-    /// Sensitive changes need the password within the last ten minutes when a password lock is enabled.
+    /// Passes only on the computer of the engine. A phone and a tunnel never pass.
+    pub fn here(&self, app: &S) -> R<()> {
+        if !self.far {
+            return Ok(());
+        }
+        let no = "This works only on the computer where Eomara AI runs.";
+        if !self.is_admin {
+            return Err(ApiError::new(403, no).code("only_here"));
+        }
+        let at = app.cfg.local_url();
+        Err(ApiError::new(403, format!("{no} Open {at}/app/ there."))
+            .code("only_here")
+            .extra(json!({ "local_url": at })))
+    }
+    /// Sensitive changes need the password within the last ten minutes. A profile without one has nothing to ask for,
+    /// so they work only at this computer: whoever holds a paired phone is not yet its owner.
     pub fn recent(&self, app: &S) -> R<()> {
         if self.auth_mode != "protected" {
-            return Ok(());
+            return self.here(app);
         }
         let Some(h) = &self.session else {
             return Ok(());
@@ -363,15 +386,20 @@ fn late() -> ApiError {
 fn ended(name: &str) -> String {
     format!("{name}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
 }
-fn session(app: &S, user: &str, h: &HeaderMap) -> R<String> {
+/// proved: the person has just shown a password, a passkey or a code of the second step. That counts as recent.
+fn session(app: &S, user: &str, h: &HeaderMap, proved: bool) -> R<String> {
     let t = token();
-    app.db.exec("INSERT INTO sessions(token_hash,user_id,created_at,expires_at,reauth_until,id,device,seen_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?3)", (sha(&t), user, now(), after(DAYS * 86400), after(600), new_id(), device(h)))?;
+    let recent = if proved { after(600) } else { now() };
+    app.db.exec("INSERT INTO sessions(token_hash,user_id,created_at,expires_at,reauth_until,id,device,seen_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?3)", (sha(&t), user, now(), after(DAYS * 86400), recent, new_id(), device(h)))?;
     Ok(format!(
         "{COOKIE}={t}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}",
         DAYS * 86400
     ))
 }
 pub fn signed_in(app: &S, id: &str, how: &str, h: &HeaderMap) -> R<Response> {
+    enter(app, id, how, h, true)
+}
+fn enter(app: &S, id: &str, how: &str, h: &HeaderMap, proved: bool) -> R<Response> {
     let u = app
         .db
         .row(&format!("SELECT {USER_COLS} FROM users WHERE id=?1"), [id])?
@@ -379,7 +407,7 @@ pub fn signed_in(app: &S, id: &str, how: &str, h: &HeaderMap) -> R<Response> {
     app.audit(id, how, None, None, None);
     Ok((
         AppendHeaders([
-            (header::SET_COOKIE, session(app, id, h)?),
+            (header::SET_COOKIE, session(app, id, h, proved)?),
             (header::SET_COOKIE, ended(OLD_COOKIE)),
         ]),
         Json(User::of(&u, None).seen_from(app, h)),
@@ -492,8 +520,7 @@ pub async fn status(
     h: HeaderMap,
     ext: axum::http::Extensions,
 ) -> R<Json<Value>> {
-    let is_local =
-        ext.get::<ConnectInfo<crate::lan::Peer>>().is_none() && crate::server::from_here(&h);
+    let is_local = !is_far(&ext, &h);
     let active = active_local_user(&app.db)?;
     let local_open = is_local
         && active
@@ -512,7 +539,13 @@ pub async fn status(
     })))
 }
 
-pub async fn profile_set_email(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
+pub async fn profile_set_email(
+    State(app): State<S>,
+    u: User,
+    h: HeaderMap,
+    b: Body,
+) -> R<Json<Value>> {
+    u.recent(&app)?; // a link for a new password goes to this address
     let email = valid_email(&b.str("email"))?;
     let conflict = app.db.int(
         "SELECT COUNT(*) FROM users WHERE email=?1 AND id<>?2",
@@ -536,7 +569,7 @@ pub async fn profile_set_email(State(app): State<S>, u: User, b: Body) -> R<Json
             [&u.id],
         )?
         .ok_or_else(|| gone("profile"))?;
-    Ok(Json(User::of(&updated, None).json()))
+    Ok(Json(User::of(&updated, None).seen_from(&app, &h)))
 }
 
 pub async fn profiles_list(State(app): State<S>, Here(_): Here) -> R<Json<Value>> {
@@ -727,7 +760,8 @@ pub async fn pair_redeem(State(app): State<S>, h: HeaderMap, b: Body) -> R<Respo
         ));
     };
     app.limits.good("pair");
-    signed_in(&app, &user_id, "auth.pair_redeemed", &h)
+    // The code lets a phone in. It is no password, so a sensitive change still asks for that.
+    enter(&app, &user_id, "auth.pair_redeemed", &h, false)
 }
 
 pub async fn login(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {

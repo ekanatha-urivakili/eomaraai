@@ -8,7 +8,7 @@ import { Icon } from '../shell/Icon';
 import { SecretField } from '../shell/SecretField';
 import { app, ask, enter, toast } from '../state/app';
 import { useStore } from '../state/store';
-import { askForEmail } from './AccountMenu';
+import { askForEmail, saveEmail } from './AccountMenu';
 import { Failure, SubPage } from './parts';
 
 /** Runs a change. When the gateway wants the password again, it asks for it and then tries once more. */
@@ -134,7 +134,7 @@ export function Security() {
               <b>Profile email</b>
               <small>{user?.email_set === false ? 'No email set yet — add one to organize your local data.' : user?.email}</small>
             </span>
-            <button className="btn sm" type="button" disabled={busy} onClick={askForEmail}>{user?.email_set === false ? 'Set email' : 'Change'}</button>
+            <button className="btn sm" type="button" disabled={busy} onClick={() => askForEmail(locked ? (email) => later(() => saveEmail(email, secured))() : undefined)}>{user?.email_set === false ? 'Set email' : 'Change'}</button>
           </div>
           <div className="cell">
             <span className="cell-main">

@@ -125,6 +125,21 @@ impl T {
         Self::with(|_| {}).await
     }
     async fn with(change: impl FnOnce(&mut Config)) -> Self {
+        let t = Self::fresh(change).await;
+        assert_eq!(
+            t.call(
+                "POST",
+                "/api/auth/register",
+                json!({ "email": "a@example.test", "password": "test-password-1" })
+            )
+            .await
+            .0,
+            201
+        );
+        t
+    }
+    /// As after the installation: one profile without a password, and nobody has signed in.
+    async fn fresh(change: impl FnOnce(&mut Config)) -> Self {
         let (f, model_url, so) = fake().await;
         let mut cfg = Config {
             port: 0,
@@ -156,25 +171,14 @@ impl T {
         let base = format!("http://{}", l.local_addr().unwrap());
         let r = server::router(app.clone());
         tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
-        let t = Self {
+        Self {
             f,
             so,
             model_url,
             base,
             http: client(),
             app,
-        };
-        assert_eq!(
-            t.call(
-                "POST",
-                "/api/auth/register",
-                json!({ "email": "a@example.test", "password": "test-password-1" })
-            )
-            .await
-            .0,
-            201
-        );
-        t
+        }
     }
     async fn as_(&self, c: &reqwest::Client, m: &str, p: &str, b: Value) -> (u16, Value) {
         let mut r = c.request(m.parse().unwrap(), format!("{}{p}", self.base));
@@ -7414,4 +7418,165 @@ async fn optional_auth_works_on_localhost_isolates_email_profiles_and_guards_rem
             .as_u16(),
         200
     );
+}
+
+/// What a paired phone sends: the same engine under another name, with the cookie of the phone.
+async fn from_phone(t: &T, c: &reqwest::Client, m: &str, p: &str, b: Value) -> (u16, Value) {
+    let r = c
+        .request(m.parse().unwrap(), format!("{}{p}", t.base))
+        .header("host", "phone.example.test")
+        .json(&b)
+        .send()
+        .await
+        .unwrap();
+    let s = r.status().as_u16();
+    let text = r.text().await.unwrap();
+    (s, serde_json::from_str(&text).unwrap_or(json!(text)))
+}
+/// Makes a code at the computer and redeems it on a new phone.
+async fn paired(t: &T) -> reqwest::Client {
+    let code = t.ok("POST", "/api/auth/pair", json!({})).await["code"].clone();
+    let phone = client();
+    let (s, b) = from_phone(
+        t,
+        &phone,
+        "POST",
+        "/api/auth/pair/redeem",
+        json!({ "code": code }),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    phone
+}
+fn phone_host(c: &mut Config) {
+    c.port = 5999;
+    c.hosts = vec!["phone.example.test".into()];
+}
+fn program(name: &str) -> Value {
+    json!({ "name": name, "transport": "stdio", "config": { "command": "python3", "args": ["s.py"] } })
+}
+/// Every route that asks for the password when there is one.
+const SENSITIVE: [(&str, &str); 14] = [
+    ("POST", "/api/auth/passkeys/options"),
+    ("POST", "/api/auth/passkeys"),
+    ("DELETE", "/api/auth/passkeys/x"),
+    ("POST", "/api/auth/mfa/totp/setup"),
+    ("POST", "/api/auth/mfa/totp/enable"),
+    ("DELETE", "/api/auth/mfa/totp"),
+    ("POST", "/api/auth/mfa/recovery-codes"),
+    ("PUT", "/api/profile/email"),
+    ("GET", "/api/inbox/x"),
+    ("DELETE", "/api/inbox/x"),
+    ("PUT", "/api/providers/openai"),
+    ("POST", "/api/import/first-app"),
+    ("POST", "/api/plugins"),
+    ("DELETE", "/api/account"),
+];
+#[tokio::test]
+async fn a_paired_phone_changes_nothing_sensitive_without_a_password() {
+    let t = T::fresh(phone_host).await;
+    let web = t
+        .ok(
+            "POST",
+            "/api/plugins",
+            json!({ "name": "Web", "transport": "streamable_http", "config": { "endpoint": "https://mcp.example.test/mcp" } }),
+        )
+        .await["plugin"]["id"]
+        .clone();
+    let web = format!("/api/plugins/{}", web.as_str().unwrap());
+    let phone = paired(&t).await;
+    // The phone is signed in, and chats work.
+    let (s, me) = from_phone(&t, &phone, "GET", "/api/auth/me", Value::Null).await;
+    assert_eq!((s, &me["has_password"]), (200, &json!(false)));
+    let chat = json!({ "title": "From the phone" });
+    let (s, _) = from_phone(&t, &phone, "POST", "/api/conversations", chat).await;
+    assert_eq!(s, 201);
+    // Right after pairing too, when a sign-in with a password would still count as recent.
+    let body = json!({
+        "name": "X", "transport": "streamable_http", "config": { "endpoint": "https://x.example.test/mcp" },
+        "key": "test-key", "email": "thief@example.test",
+    });
+    for (m, p) in SENSITIVE {
+        let (s, b) = from_phone(&t, &phone, m, p, body.clone()).await;
+        assert_eq!((s, &b["code"]), (403, &json!("only_here")), "{m} {p}: {b}");
+        assert_eq!(b["local_url"], "http://localhost:5999", "{m} {p}");
+    }
+    for change in [
+        json!({ "config": { "endpoint": "https://x.example.test/mcp" } }),
+        json!({ "secrets": { "token": "x" } }),
+    ] {
+        let (s, b) = from_phone(&t, &phone, "PATCH", &web, change).await;
+        assert_eq!((s, &b["code"]), (403, &json!("only_here")));
+    }
+    // There is no password that could open it.
+    let empty = json!({ "password": "" });
+    let (s, _) = from_phone(&t, &phone, "POST", "/api/auth/reauth", empty).await;
+    assert_eq!(s, 400);
+    // Nothing has happened: the account, its address, and the list of servers are as before.
+    let me = t.ok("GET", "/api/auth/me", Value::Null).await;
+    assert_eq!(me["email_set"], false);
+    let l = t.ok("GET", "/api/plugins", Value::Null).await;
+    let names: Vec<_> = l["plugins"].as_array().unwrap().iter().collect();
+    assert!(names.iter().all(|p| p["name"] != "X"));
+    // At the computer itself the same goes on without a password.
+    t.ok("POST", "/api/plugins", program("Calc")).await;
+}
+#[tokio::test]
+async fn programs_become_tool_servers_only_at_this_computer() {
+    let t = T::with(phone_host).await;
+    let id = t.ok("POST", "/api/plugins", program("Calc")).await["plugin"]["id"].clone();
+    let path = format!("/api/plugins/{}", id.as_str().unwrap());
+    let phone = client();
+    let sign_in = json!({ "email": "a@example.test", "password": "test-password-1" });
+    let (s, _) = from_phone(&t, &phone, "POST", "/api/auth/login", sign_in).await;
+    assert_eq!(s, 200);
+    // The password was given a moment ago, and that is still not enough for a program.
+    let tool =
+        json!({ "tools": [{ "name": "add", "digest": "0".repeat(64), "permission": "allow" }] });
+    for (m, p, b) in [
+        ("POST", "/api/plugins".to_string(), program("Other")),
+        ("PATCH", path.clone(), json!({ "enabled": true })),
+        ("PATCH", path.clone(), json!({ "policy_profile": "allow" })),
+        (
+            "PATCH",
+            path.clone(),
+            json!({ "config": { "command": "sh" } }),
+        ),
+        ("PATCH", path.clone(), json!({ "secrets": { "A": "b" } })),
+        (
+            "PATCH",
+            path.clone(),
+            json!({ "enabled": false, "name": "Z" }),
+        ),
+        ("PUT", format!("{path}/tools"), tool.clone()),
+    ] {
+        let (s, r) = from_phone(&t, &phone, m, &p, b.clone()).await;
+        assert_eq!((s, &r["code"]), (403, &json!("only_here")), "{m} {p} {b}");
+    }
+    // Here it works. From afar it can be switched off, and servers on the web can be added.
+    t.ok("PATCH", &path, json!({ "enabled": true })).await;
+    t.ok("PUT", &format!("{path}/tools"), tool).await;
+    let (s, r) = from_phone(&t, &phone, "PATCH", &path, json!({ "enabled": false })).await;
+    assert_eq!((s, &r["plugin"]["enabled"]), (200, &json!(false)));
+    let web = json!({ "name": "Web", "transport": "streamable_http", "config": { "endpoint": "https://mcp.example.test/mcp" } });
+    let (s, r) = from_phone(&t, &phone, "POST", "/api/plugins", web).await;
+    assert_eq!(s, 201, "{r}");
+}
+#[tokio::test]
+async fn a_pairing_code_does_not_stand_in_for_the_password() {
+    let t = T::with(phone_host).await;
+    let phone = paired(&t).await;
+    let key = json!({ "key": "", "email": "thief@example.test" });
+    for (m, p) in [
+        ("PUT", "/api/providers/openai"),
+        ("PUT", "/api/profile/email"),
+    ] {
+        let (s, b) = from_phone(&t, &phone, m, p, key.clone()).await;
+        assert_eq!((s, &b["code"]), (403, &json!("reauth")), "{p}: {b}");
+    }
+    let password = json!({ "password": "test-password-1" });
+    let (s, _) = from_phone(&t, &phone, "POST", "/api/auth/reauth", password).await;
+    assert_eq!(s, 200);
+    let (s, b) = from_phone(&t, &phone, "PUT", "/api/providers/openai", key).await;
+    assert_eq!(s, 200, "{b}");
 }

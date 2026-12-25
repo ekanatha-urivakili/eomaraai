@@ -200,10 +200,10 @@ flowchart TD
 
 Currently, `u.recent(&app)` checks `sessions.reauth_until > now()` and returns `403 code: "reauth"` if expired.
 
-- **If `u.auth_mode == 'protected'`:** Behavior is **100% unchanged** — password re-entry within 10 minutes is required for provider keys, local MCP servers, TOTP/passkeys, mail reading, and account deletion.
+- **If `u.auth_mode == 'protected'`:** Behavior is **100% unchanged** — password re-entry within 10 minutes is required for provider keys, MCP servers on the web, TOTP/passkeys, mail reading, the email address, and account deletion. Local MCP servers (`stdio`) are added, changed and switched on only on this computer. Redeeming a pairing code does not count as entering the password.
 - **If `u.auth_mode != 'protected'` (passwordless):**
   - `u.recent(&app)` MUST **never** ask for a password that doesn't exist.
-  - Instead, `u.recent(&app)` verifies the request is local (`from_here` or CLI token) and succeeds. The UI shows a clear confirmation dialog for destructive/high-privilege actions (e.g., adding a local MCP binary or deleting profile data).
+  - Instead, `u.recent(&app)` verifies the request is local (`User::here`) and succeeds. From a paired phone or a tunnel it answers `403 only_here`. The UI shows a clear confirmation dialog for destructive/high-privilege actions (e.g., adding a local MCP binary or deleting profile data).
 - **`u.admin()`:**
   - The default local profile is created with `is_admin = 1`.
   - If a user creates additional email profiles on their own personal Mac (`from_here`), a toggle *"Allow this profile to manage folders, models, and GitHub"* (default `true` for the owner's own profiles on localhost, `false` for guest/shared accounts) controls `is_admin`.
