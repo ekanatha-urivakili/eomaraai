@@ -16,6 +16,11 @@
     { "role": "test-writer", "title": "Write a test for it", "detail": "Write a test that fails without the repair of task 2 and passes with it.\n\nThe problem:\n{goal}", "needs": [2] }
   ]
 }, {
+  "id": "feature",
+  "name": "Feature",
+  "about": "A model splits the goal into 2 to 6 tasks. You look at them before anything starts.",
+  "tasks": []
+}, {
   "id": "own",
   "name": "My own tasks",
   "about": "Each line is a task.",

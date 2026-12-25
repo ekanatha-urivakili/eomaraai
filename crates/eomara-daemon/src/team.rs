@@ -50,6 +50,12 @@ struct With {
     /// The team pauses after this time, such as 90m or 2h
     #[arg(long, value_parser = minutes)]
     until: Option<u32>,
+    /// The command of the tests, such as "npm test". Each result has to pass it
+    #[arg(long)]
+    check: Option<String>,
+    /// No second agent reads the changes
+    #[arg(long)]
+    no_second_look: bool,
     /// You look at each task before it is put together with the others
     #[arg(long)]
     look: bool,
@@ -70,6 +76,24 @@ struct With {
 enum TeamCmd {
     /// The ready-made teams
     Kinds,
+    /// Whether this folder is ready for a team, and what is missing
+    Ready {
+        #[arg(long, default_value = ".")]
+        folder: PathBuf,
+    },
+    /// Let the model make the plan again. Say what should be different
+    Plan {
+        text: Option<String>,
+        #[arg(long)]
+        id: Option<String>,
+    },
+    /// Write a note to the agent of a task. It reads it at its next step
+    Tell {
+        card: u64,
+        text: String,
+        #[arg(long)]
+        id: Option<String>,
+    },
     /// The teams of this folder, or all with --all
     List {
         #[arg(long)]
@@ -143,6 +167,37 @@ enum TeamCmd {
         id: Option<String>,
         #[arg(long)]
         card: Option<u64>,
+    },
+    /// Review a change with several agents that only read. Without a base, what is not committed yet
+    Review {
+        /// What to compare with, such as main
+        base: Option<String>,
+        /// Review the result of this team instead
+        #[arg(long, conflicts_with = "base")]
+        id: Option<String>,
+        #[arg(long, default_value = ".")]
+        folder: PathBuf,
+        #[arg(long, value_parser = ["quick", "recommended", "all"], default_value = "recommended")]
+        preset: String,
+        /// Only these passes, such as code,security. `eomara team passes` lists them
+        #[arg(long, value_delimiter = ',')]
+        pass: Vec<String>,
+        #[arg(long)]
+        model: Option<String>,
+    },
+    /// The passes of a review
+    Passes,
+    /// The report of the newest review of a team
+    Report {
+        id: Option<String>,
+        #[arg(long)]
+        json: bool,
+        /// Run a pass again that failed
+        #[arg(long)]
+        retry: Option<String>,
+        /// Make tasks of these findings, by their numbers in the report
+        #[arg(long, value_delimiter = ',')]
+        task: Vec<usize>,
     },
     /// Put the result into the folder. Nothing is committed
     Take { id: Option<String> },
@@ -236,7 +291,10 @@ fn plan(v: &Value) -> String {
             }
         ));
     }
-    for e in list(&v["events"]).filter(|e| e["kind"] == "plan") {
+    for p in list(&v["options"]["points"]) {
+        o.push_str(&format!("  The goal is reached when: {}\n", t(p)));
+    }
+    for e in list(&v["events"]).filter(|e| e["kind"] == "plan" || e["kind"] == "chain") {
         o.push_str(&format!("  Note: {}\n", t(&e["text"])));
     }
     let may = match t(&v["options"]["mode"]) {
@@ -314,6 +372,63 @@ pub async fn run(api: &Api, data: &Path, a: TeamArgs) -> Res<()> {
                     t(&k["about"])
                 ));
             }
+        }
+        TeamCmd::Ready { folder } => {
+            let f = api.folder(&folder).await?;
+            let v = api
+                .get(&format!("/api/teams/ready?folder={}", t(&f["id"])))
+                .await?;
+            for x in list(&v["findings"]) {
+                out(&format!(
+                    "{} {}",
+                    if x["stops"] == true { "✗" } else { "·" },
+                    t(&x["text"])
+                ));
+            }
+            if v["ready"] == true {
+                out("✓ Ready");
+            }
+            if let Some(c) = v["tests"].as_str() {
+                out(&format!("Tests of this project: --check \"{c}\""));
+            }
+            let git =
+                list(&v["findings"]).any(|x| x["code"] == "no_git" || x["code"] == "no_commit");
+            if git {
+                for p in list(&v["files"]["some"]) {
+                    out(&format!("    {}", t(p)));
+                }
+                let q = format!(
+                    "Set up git here, with a first version of {} files? Files with secrets stay out.",
+                    v["files"]["count"]
+                );
+                if std::io::stdin().is_terminal() && ask_yes(&q)? {
+                    api.post("/api/teams/setup", json!({ "folder": f["id"] }))
+                        .await?;
+                    out("Git is set up. The folder is ready.");
+                    return Ok(());
+                }
+            }
+            if v["ready"] != true {
+                std::process::exit(1);
+            }
+        }
+        TeamCmd::Plan { text, id } => {
+            let id = find(api, id.as_deref()).await?;
+            api.post(
+                &format!("{}/plan", path(&id)),
+                json!({ "text": text.unwrap_or_default() }),
+            )
+            .await?;
+            let v = planned(api, &id).await?;
+            confirm(api, &id, &v, false, false).await?;
+        }
+        TeamCmd::Tell { card, text, id } => {
+            let p = format!(
+                "{}/cards/{card}/tell",
+                path(&find(api, id.as_deref()).await?)
+            );
+            api.post(&p, json!({ "text": text })).await?;
+            out("The agent reads it at its next step.");
         }
         TeamCmd::List { all } => {
             let here = eomara_core::tools::real(".").map_err(|e| e.to_string())?;
@@ -411,6 +526,91 @@ pub async fn run(api: &Api, data: &Path, a: TeamArgs) -> Res<()> {
             files(&v);
             out(t(&v["diff"]));
         }
+        TeamCmd::Passes => {
+            for p in list(&api.get("/api/teams/passes").await?["passes"]) {
+                out(&format!(
+                    "{:13} {}. {}",
+                    t(&p["id"]),
+                    t(&p["name"]),
+                    t(&p["about"])
+                ));
+            }
+        }
+        TeamCmd::Review {
+            base,
+            id,
+            folder,
+            preset,
+            pass,
+            model,
+        } => {
+            let preset = if pass.is_empty() {
+                preset
+            } else {
+                "custom".into()
+            };
+            let (team, batch) = match id {
+                Some(id) => {
+                    let id = find(api, Some(&id)).await?;
+                    let r = api
+                        .post(
+                            &format!("{}/reviews", path(&id)),
+                            json!({ "preset": preset, "passes": pass }),
+                        )
+                        .await?;
+                    (id, t(&r["id"]).to_string())
+                }
+                None => {
+                    let f = api.folder(&folder).await?;
+                    let v = api.post("/api/teams", json!({ "kind": "review", "folder": f["id"], "base": base, "preset": preset, "passes": pass, "options": { "model": model } })).await?;
+                    (
+                        t(&v["id"]).to_string(),
+                        t(&v["reviews"][0]["id"]).to_string(),
+                    )
+                }
+            };
+            follow_review(api, &team, &batch).await?;
+        }
+        TeamCmd::Report {
+            id,
+            json,
+            retry,
+            task,
+        } => {
+            let id = find(api, id.as_deref()).await?;
+            let v = api.get(&path(&id)).await?;
+            let batch = t(&v["reviews"][0]["id"]).to_string();
+            if batch.is_empty() {
+                return Err(
+                    "This team has no review. Begin one with: eomara team review --id".into(),
+                );
+            }
+            let at = format!("{}/reviews/{batch}", path(&id));
+            if let Some(p) = retry {
+                api.post(&format!("{at}/passes/{p}/retry"), json!({}))
+                    .await?;
+                return follow_review(api, &id, &batch).await;
+            }
+            let r = api.get(&at).await?;
+            if task.is_empty() {
+                out(&if json { format!("{r:#}") } else { report(&r) });
+            }
+            let l: Vec<&Value> = list(&r["found"])
+                .filter(|f| f["same_as"].is_null())
+                .collect();
+            for n in task {
+                let f = n
+                    .checked_sub(1)
+                    .and_then(|i| l.get(i))
+                    .ok_or_else(|| format!("There is no finding {n}."))?;
+                api.post(&format!("{at}/findings/{}/task", t(&f["id"])), json!({}))
+                    .await?;
+                out(&format!(
+                    "Finding {n} is a task for the next round now. Begin it with: eomara team next {}",
+                    short(&id)
+                ));
+            }
+        }
         TeamCmd::Take { id } => take(api, &find(api, id.as_deref()).await?).await?,
         TeamCmd::Clean { left: true, .. } => clean_left(data)?,
         TeamCmd::Clean { id, .. } => {
@@ -488,7 +688,7 @@ async fn begin(api: &Api, goal: Option<String>, w: With) -> Res<()> {
         (Some(_), _) => Some("own".into()),
         (None, k) => k,
     };
-    let mut o = json!({ "look": w.look, "strict": w.strict });
+    let mut o = json!({ "look": w.look, "strict": w.strict, "second": !w.no_second_look, "tests": w.check });
     for (k, v) in [
         ("model", w.model.map(Value::from)),
         ("effort", w.effort.map(|e| e.name().into())),
@@ -508,6 +708,11 @@ async fn begin(api: &Api, goal: Option<String>, w: With) -> Res<()> {
         )
         .await?;
     let id = t(&v["id"]).to_string();
+    let v = if v["state"] == "planning" {
+        planned(api, &id).await?
+    } else {
+        v
+    };
     if w.plan_only {
         out(&if w.json { format!("{v:#}") } else { plan(&v) });
         note(&format!(
@@ -517,6 +722,23 @@ async fn begin(api: &Api, goal: Option<String>, w: With) -> Res<()> {
         return Ok(());
     }
     confirm(api, &id, &v, w.yes, w.json).await
+}
+/// Waits until a model has made the plan.
+async fn planned(api: &Api, id: &str) -> Res<Value> {
+    note("A model looks at the project and makes the plan …");
+    loop {
+        let v = api.get(&format!("/api/teams/{id}")).await?;
+        match t(&v["state"]) {
+            "planning" => tokio::time::sleep(Duration::from_millis(700)).await,
+            "failed" => {
+                return Err(format!(
+                    "{}\nTry again: eomara team plan   Or write a task yourself: eomara team add \"TASK\"",
+                    t(&v["why"])
+                ));
+            }
+            _ => return Ok(v),
+        }
+    }
 }
 /// Shows the tasks, asks, starts the team and follows it.
 async fn confirm(api: &Api, id: &str, v: &Value, yes: bool, json_: bool) -> Res<()> {
@@ -633,6 +855,15 @@ async fn result(api: &Api, id: &str, v: &Value) -> Res<()> {
         v["all"]
     ));
     files(&c);
+    for _ in list(&v["reviews"])
+        .take(1)
+        .filter(|r| r["state"] == "running")
+    {
+        out(&format!(
+            "The goal as a whole is still checked. See it later with: eomara team report {}",
+            short(id)
+        ));
+    }
     if v["changed"] == true {
         out(&format!(
             "Look at it:  eomara team diff {0}\nTake it:     eomara team take {0}",
@@ -649,6 +880,86 @@ async fn result(api: &Api, id: &str, v: &Value) -> Res<()> {
         }
     }
     Ok(())
+}
+async fn follow_review(api: &Api, team: &str, batch: &str) -> Res<()> {
+    note("Agents read the change. Ctrl-C ends only the watching.");
+    let mut seen: Vec<String> = vec![];
+    loop {
+        let r = api
+            .get(&format!("/api/teams/{team}/reviews/{batch}"))
+            .await?;
+        for p in list(&r["passes"]) {
+            let line = format!("{:16} {}", t(&p["name"]), t(&p["state"]));
+            if !["queued", "running"].contains(&t(&p["state"])) && !seen.contains(&line) {
+                note(&line);
+                seen.push(line);
+            }
+        }
+        if r["state"] != "running" {
+            out(&format!("\n{}", report(&r)));
+            out(&format!(
+                "Make a task of a finding: eomara team report {} --task 1",
+                short(team)
+            ));
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+}
+/// A report: first the goal, then what needs attention, then what was not looked at.
+fn report(r: &Value) -> String {
+    let mut o = format!("{}\n", t(&r["name"]));
+    if r["stale"] == true {
+        o.push_str("The result has changed since this review.\n");
+    }
+    for p in list(&r["passes"]) {
+        for x in list(&p["points"]) {
+            o.push_str(&format!("  {:8} {}\n", t(&x["state"]), t(&x["text"])));
+            if x["state"] != "met" && !t(&x["why"]).is_empty() {
+                o.push_str(&format!("           {} {}\n", t(&x["place"]), t(&x["why"])));
+            }
+        }
+    }
+    let l: Vec<&Value> = list(&r["found"])
+        .filter(|f| f["same_as"].is_null())
+        .collect();
+    for (i, f) in l.iter().enumerate() {
+        o.push_str(&format!(
+            "\n{}. {}: {}\n   {}:{}   {}\n   {}\n",
+            i + 1,
+            t(&f["severity"]),
+            t(&f["title"]),
+            t(&f["path"]),
+            f["line"],
+            t(&f["quote"]),
+            t(&f["claim"])
+        ));
+        if !t(&f["remedy"]).is_empty() {
+            o.push_str(&format!("   Repair: {}\n", t(&f["remedy"])));
+        }
+    }
+    if l.is_empty() {
+        o.push_str("No findings.\n");
+    }
+    o.push('\n');
+    for p in list(&r["passes"]) {
+        let read = list(&p["coverage"]["read"]).count();
+        o.push_str(&format!(
+            "{:16} {:10} {}{}\n",
+            t(&p["name"]),
+            t(&p["state"]),
+            if read > 0 {
+                format!("{read} files read. ")
+            } else {
+                String::new()
+            },
+            t(&p["why"])
+        ));
+        for x in list(&p["facts"]) {
+            o.push_str(&format!("                 {}\n", t(x)));
+        }
+    }
+    o
 }
 async fn take(api: &Api, id: &str) -> Res<()> {
     let v = api.get(&format!("/api/teams/{id}/changes")).await?;
@@ -935,6 +1246,25 @@ mod tests {
                 ..
             })
         ));
+        assert!(matches!(
+            read(&["tell", "2", "Use small letters"]).unwrap().cmd,
+            Some(TeamCmd::Tell { card: 2, .. })
+        ));
+        assert_eq!(
+            read(&["g", "--check", "npm test"])
+                .unwrap()
+                .with
+                .check
+                .as_deref(),
+            Some("npm test")
+        );
+        assert!(
+            matches!(read(&["review", "main", "--pass", "code,tests"]).unwrap().cmd, Some(TeamCmd::Review { base: Some(_), pass, .. }) if pass.len() == 2)
+        );
+        assert!(
+            read(&["review", "--preset", "none"]).is_none()
+                && read(&["report", "--task", "1,2"]).is_some()
+        );
         assert!(read(&["g", "--until", "soon"]).is_none());
         assert!(read(&["g", "--until", "0m"]).is_none());
         // An answer for the person, or a copy that nothing names, has no switch.

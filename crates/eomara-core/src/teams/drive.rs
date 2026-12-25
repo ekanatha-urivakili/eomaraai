@@ -1,8 +1,9 @@
 //! What moves a team on. For each team at work there is one loop here. It asks `rules.rs` what comes next, gives tasks to
 //! agents, and puts together what they made. It is no model, so it costs nothing and does the same thing every time.
 use super::{
-    Card, Team, cards, drop_copy, join, model_of, place_of, plan,
+    Card, Team, cards, check, drop_copy, join, model_of, place_of, plan, ready,
     rules::{self, At, Limits, Move, Place},
+    shared::Shared,
     team, tell, tidy_up,
 };
 use crate::{
@@ -40,6 +41,15 @@ pub struct Live {
     /// What the person was told about already.
     told: Mutex<HashSet<String>>,
 }
+impl Live {
+    /// Ends with the next stop of the team.
+    pub fn halting(&self) -> CancellationToken {
+        self.halt.lock().unwrap().clone()
+    }
+    pub fn stop_checks(&self) {
+        std::mem::take(&mut *self.halt.lock().unwrap()).cancel();
+    }
+}
 /// A provider that has too much to do is left alone for a while.
 struct Rest {
     until: Instant,
@@ -48,6 +58,10 @@ struct Rest {
 #[derive(Default)]
 pub struct Teams {
     all: Mutex<HashMap<String, Arc<Live>>>,
+    /// Ports and other things that commands of teams share.
+    pub shared: Arc<Shared>,
+    /// What a check does right now, by its task.
+    stages: Mutex<HashMap<String, &'static str>>,
     rest: Mutex<HashMap<String, Rest>>,
 }
 impl Teams {
@@ -72,6 +86,12 @@ impl Teams {
         for l in self.all.lock().unwrap().values() {
             l.bell.notify_one();
         }
+    }
+    pub fn stage(&self, card: &str, what: &'static str) {
+        self.stages.lock().unwrap().insert(card.into(), what);
+    }
+    pub fn stage_of(&self, card: &str) -> Option<&'static str> {
+        self.stages.lock().unwrap().get(card).copied()
     }
     fn resting(&self, provider: &str) -> bool {
         self.rest
@@ -169,7 +189,7 @@ pub async fn stop(app: &S, t: &Team, state: &str, why: Option<&str>, code: Optio
         (&t.id, state, why, code, now()),
     )?;
     let live = app.teams.of(&t.id);
-    std::mem::take(&mut *live.halt.lock().unwrap()).cancel();
+    live.stop_checks();
     let runs: Vec<String> = cards(app, &t.id)?
         .into_iter()
         .filter(|c| At::read(&c.state) == At::Working)
@@ -304,6 +324,10 @@ async fn turn(app: &S, id: &str, live: &Arc<Live>) -> R<bool> {
         Err(e) => return halted(app, &t, &e.msg, e.code.unwrap_or("folder")).await,
     };
     let t = prepared(app, t, &f.root).await?;
+    if !t.options.tests.is_empty() && t.options.tests_at_start.is_none() {
+        test_first(app, &t, live);
+        return Ok(true);
+    }
 
     let now_: Vec<&Card> = l
         .iter()
@@ -412,6 +436,57 @@ async fn prepared(app: &S, mut t: Team, root: &Path) -> R<Team> {
     }
     Ok(t)
 }
+const FIRST: &str = "the tests before the first task";
+/// Runs the tests once before anybody changed something. When they fail, the person decides whether to go on.
+fn test_first(app: &S, t: &Team, live: &Arc<Live>) {
+    if !live.busy.lock().unwrap().insert(FIRST.into()) {
+        return;
+    }
+    let halt = live.halting();
+    let (app, t, live) = (app.clone(), t.clone(), live.clone());
+    tokio::spawn(async move {
+        let root = PathBuf::from(&t.folder);
+        let r = tokio::select! {
+            biased;
+            () = halt.cancelled() => Ok(true),
+            r = async {
+                let _one = live.join.lock().await;
+                let copy = team_copy(&app, &t, &root).await?;
+                check::at_start(&app, &t, &copy).await
+            } => r,
+        };
+        live.busy.lock().unwrap().remove(FIRST);
+        let done = match r {
+            Ok(true) => Ok(()),
+            Ok(false) => pause(
+                &app,
+                &t,
+                Some(
+                    "The tests fail already, before the team changed anything. Repair them first, or go on: then failed tests stop nobody.",
+                ),
+                Some("tests_before"),
+            ),
+            Err(e) => pause(&app, &t, Some(&e.msg), e.code),
+        };
+        if let Err(e) = done {
+            tracing::warn!(event = "team_trouble", "{}", e.msg);
+        }
+        live.bell.notify_one();
+    });
+}
+/// What git ignores and the tests need, such as installed packages.
+async fn bring(app: &S, t: &Team, root: &Path, copy: &Path) {
+    let failed = ready::bring(root, copy, &t.options.bring).await;
+    if !failed.is_empty() {
+        tell(
+            app,
+            &t.id,
+            None,
+            "bring",
+            &format!("Could not be brought along: {}", failed.join(", ")),
+        );
+    }
+}
 async fn team_copy(app: &S, t: &Team, root: &Path) -> R<PathBuf> {
     if let Some(w) = t
         .worktree
@@ -423,6 +498,7 @@ async fn team_copy(app: &S, t: &Team, root: &Path) -> R<PathBuf> {
     }
     let (base, tree) = states(t)?;
     let at = join::copy(app, root, &format!("{}-team", tail(&t.id)), base, tree).await?;
+    bring(app, t, root, &at).await;
     app.db.exec(
         "UPDATE teams SET worktree=?2 WHERE id=?1",
         (&t.id, at.display().to_string()),
@@ -487,6 +563,7 @@ async fn launched(app: &S, t: &Team, c: &Card, all: &[Card], f: &tools::Folder) 
                 tree,
             )
             .await?;
+            bring(app, t, &f.root, &at).await;
             join::keep(&f.root, &t.id, &format!("{}-start", c.n), tree).await?;
             app.db.exec(
                 "UPDATE cards SET worktree=?2, start_tree=?3, result_tree=NULL WHERE id=?1",
@@ -516,6 +593,8 @@ async fn launched(app: &S, t: &Team, c: &Card, all: &[Card], f: &tools::Folder) 
         copy,
         more,
         tainted: c.tainted,
+        // With one place, a finished task passes its answer on anyway, and every tool takes room.
+        talks: is_cloud(&model) && t.options.at_once > 1,
     };
     agents::launch_for(app, &t.user_id, &body, Some(m)).await
 }
@@ -622,8 +701,26 @@ async fn told(
             &clip(&old, if cloud { 20_000 } else { 5000 }),
         ));
     }
+    let found = check::found(c);
+    if c.fixes > 0 && !found.is_empty() {
+        o.push_str("\n\nYour work was checked, and this was found. Look at each point yourself. Repair only these points. No new features, no new libraries, and leave everything else as it is.\n");
+        o.push_str(&wrap_untrusted(
+            "the check",
+            &clip(&found, if cloud { 12_000 } else { 5000 }),
+        ));
+    }
     if let Some(r) = &c.remark {
         o.push_str(&format!("\n\nThis has to be different now:\n{r}"));
+    }
+    for n in super::unread(app, &c.id)? {
+        o.push_str("\n\n");
+        o.push_str(&n);
+    }
+    if !t.options.tests.is_empty() && tools::sandboxed() {
+        o.push_str(&format!(
+            "\n\nThe tests of the project run with: {}",
+            t.options.tests.join(" ")
+        ));
     }
     o.push_str("\n\nOther agents work on the other tasks. Do only yours. When a test fails in a file that you did not change, do not repair it: name it in your answer.");
     Ok(o)
@@ -717,7 +814,7 @@ fn check(app: &S, t: &Team, c: &Card, live: &Arc<Live>) {
     if !live.busy.lock().unwrap().insert(c.id.clone()) {
         return;
     }
-    let halt = live.halt.lock().unwrap().clone();
+    let halt = live.halting();
     let (app, t, c, live) = (app.clone(), t.clone(), c.clone(), live.clone());
     tokio::spawn(async move {
         // Only fixed words, never the title of a task.
@@ -733,6 +830,7 @@ fn check(app: &S, t: &Team, c: &Card, live: &Arc<Live>) {
             tracing::warn!(event = "team_check_failed", "{}", e.msg);
             let _ = to(&app, &t, &c, "stuck", &e.msg, "failed");
         }
+        app.teams.stages.lock().unwrap().remove(&c.id);
         live.busy.lock().unwrap().remove(&c.id);
         live.bell.notify_one();
     });
@@ -803,10 +901,42 @@ async fn put_together(app: &S, t: &Team, c: &Card, live: &Live) -> R<()> {
     };
     let files = join::changed(&root, &from, &to_).await?;
     join::keep(&root, &t.id, &c.n.to_string(), &to_).await?;
+    if c.fixes > 0 && c.result_tree.is_some() && !c.accepted {
+        // A correction should stay small. When it reaches further, the card says so.
+        let more: Vec<&str> = files
+            .iter()
+            .map(|f| f.path.as_str())
+            .filter(|p| !c.files.iter().any(|f| f.path == *p))
+            .take(5)
+            .collect();
+        if !more.is_empty() {
+            tell(
+                app,
+                &t.id,
+                Some(&c.id),
+                "wide",
+                &format!("The correction also changed {}", more.join(", ")),
+            );
+        }
+    }
     app.db.exec(
         "UPDATE cards SET result_tree=?2, files=?3 WHERE id=?1",
         (&c.id, &to_, serde_json::to_string(&files)?),
     )?;
+    let copy = c.worktree.as_ref().map(PathBuf::from);
+    if !c.accepted && !files.is_empty() {
+        let copy = copy.as_deref().filter(|w| w.exists());
+        match check::work(app, t, c, &root, copy, &from, &to_).await? {
+            check::Next::Good => {}
+            check::Next::Look(why, code) => return to(app, t, c, "review", &why, code),
+            check::Next::Again(why) => {
+                app.db
+                    .exec("UPDATE cards SET fixes=fixes+1 WHERE id=?1", [&c.id])?;
+                return to(app, t, c, "todo", &why, "fix");
+            }
+        }
+        app.teams.stage(&c.id, "Is put together with the others");
+    }
     if !c.accepted
         && let Some((why, code)) = look_first(t, c, &files)
     {
@@ -824,6 +954,28 @@ async fn put_together(app: &S, t: &Team, c: &Card, live: &Live) -> R<()> {
         match join::join(app, &copy, head, (&from, &to_), whole).await? {
             join::Joined::Yes(tree) => new = tree,
             join::Joined::Conflict(l) => return conflict(app, t, c, &l).await,
+        }
+        // Two changes can be right alone and wrong together. When nothing else came in, the tests ran on this very state.
+        if new != to_
+            && !t.options.tests.is_empty()
+            && t.options.tests_at_start.as_deref() != Some("failing")
+        {
+            app.teams
+                .stage(&c.id, "Runs the tests together with the others");
+            let (ok, text) = check::tests(app, t, Some(c), &copy).await?;
+            join::reset(&copy, if ok || c.accepted { &new } else { head }).await?;
+            if !ok && !c.accepted {
+                return together(app, t, c, &text).await;
+            }
+            if !ok {
+                tell(
+                    app,
+                    &t.id,
+                    Some(&c.id),
+                    "tests",
+                    "The tests fail together with the others. You accepted this change",
+                );
+            }
         }
     }
     let n = app.db.exec(
@@ -888,6 +1040,36 @@ async fn conflict(app: &S, t: &Team, c: &Card, files: &[String]) -> R<()> {
         "conflict",
     )
 }
+/// It was right alone, and is wrong together with what others did in the meantime.
+async fn together(app: &S, t: &Team, c: &Card, text: &str) -> R<()> {
+    let mut checks = c.checks.clone();
+    checks.retain(|x| x["kind"] != "tests");
+    checks.push(json!({ "kind": "tests", "ok": false, "known": false, "together": true, "text": t.options.tests.join(" "), "output": clip(text, 4000) }));
+    app.db.exec(
+        "UPDATE cards SET checks=?2, fixes=fixes+1, conflicts=conflicts+1 WHERE id=?1",
+        (&c.id, json!(checks).to_string()),
+    )?;
+    if c.fixes >= check::FIXES || c.conflicts > 0 {
+        return to(
+            app,
+            t,
+            c,
+            "review",
+            "The tests fail together with the work of the others.",
+            "tests",
+        );
+    }
+    let root = Path::new(&t.folder);
+    drop_copy(app, root, "cards", &c.id, c.worktree.as_deref()).await?;
+    to(
+        app,
+        t,
+        c,
+        "todo",
+        "The tests fail together with the work of the others. It is done again on the new state.",
+        "fix",
+    )
+}
 async fn finish(app: &S, t: &Team, l: &[Card]) -> R<()> {
     let of: Vec<&Card> = l.iter().filter(|c| c.round == Some(t.round)).collect();
     let done = of.iter().filter(|c| c.state == "done").count();
@@ -920,6 +1102,23 @@ async fn finish(app: &S, t: &Team, l: &[Card]) -> R<()> {
         Some("finished"),
         None,
     );
+    // Each task can be right while the goal is missed, so with several results someone looks at the whole.
+    let wrote = of
+        .iter()
+        .filter(|c| c.state == "done" && !c.files.is_empty())
+        .count();
+    if t.options.second
+        && wrote > 1
+        && let Err(e) = super::report::of_the_goal(app, t).await
+    {
+        tell(
+            app,
+            &t.id,
+            None,
+            "review",
+            &format!("The goal could not be checked. {}", e.msg),
+        );
+    }
     note(
         app,
         t,

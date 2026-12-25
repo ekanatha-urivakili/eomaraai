@@ -216,3 +216,49 @@ async fn a_copy_that_nothing_names_is_left_over() {
     );
     assert!(l[0].path.ends_with("lost") && l[0].bytes == 5 && l[0].age.as_secs() > 7000);
 }
+
+#[tokio::test]
+async fn reading_again_after_a_change_is_no_loop() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let read = || call("read_file", json!({ "path": "a.txt" }));
+    let write = |x: &str| call("write_file", json!({ "path": "a.txt", "content": x }));
+    let l = [
+        read(),
+        read(),
+        write("1\n"),
+        read(),
+        read(),
+        write("2\n"),
+        read(),
+        json!({ "content": "Done." }),
+    ];
+    t.f.replies.lock().unwrap().extend(l);
+    let b = json!({ "agent": "engineer", "goal": "Try", "folder": f, "mode": "edits" });
+    let id = t.ok("POST", "/api/agent/runs", b).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = t
+        .until(&format!("/api/agent/runs/{id}"), |r| {
+            ["done", "halted"].contains(&r["state"].as_str().unwrap())
+        })
+        .await;
+    assert_eq!(
+        (r["state"].as_str(), r["final_answer"].as_str()),
+        (Some("done"), Some("Done.")),
+        "{r:#}"
+    );
+    // The same question without anything in between still ends it.
+    t.f.replies.lock().unwrap().extend([read(), read(), read()]);
+    let b = json!({ "agent": "engineer", "goal": "Try", "folder": f, "mode": "edits" });
+    let id = t.ok("POST", "/api/agent/runs", b).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = t
+        .until(&format!("/api/agent/runs/{id}"), |r| r["state"] == "halted")
+        .await;
+    assert!(r["halt_reason"].as_str().unwrap().contains("three times"));
+}

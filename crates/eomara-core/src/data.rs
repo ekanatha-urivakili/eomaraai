@@ -721,6 +721,18 @@ pub async fn export(State(app): State<S>, u: User) -> R<Response> {
             "SELECT e.* FROM team_events e JOIN teams t ON t.id=e.team_id WHERE t.user_id=?1",
         ),
         (
+            "team_reviews",
+            "SELECT b.* FROM review_batches b JOIN teams t ON t.id=b.team_id WHERE t.user_id=?1",
+        ),
+        (
+            "team_review_passes",
+            "SELECT p.* FROM review_passes p JOIN review_batches b ON b.id=p.batch_id JOIN teams t ON t.id=b.team_id WHERE t.user_id=?1",
+        ),
+        (
+            "team_review_findings",
+            "SELECT f.* FROM review_findings f JOIN review_batches b ON b.id=f.batch_id JOIN teams t ON t.id=b.team_id WHERE t.user_id=?1",
+        ),
+        (
             "team_rounds",
             "SELECT r.* FROM team_rounds r JOIN teams t ON t.id=r.team_id WHERE t.user_id=?1",
         ),

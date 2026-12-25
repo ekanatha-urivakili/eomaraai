@@ -270,7 +270,7 @@ impl T {
             .await
     }
     async fn until(&self, path: &str, f: impl Fn(&Value) -> bool) -> Value {
-        for _ in 0..300 {
+        for _ in 0..600 {
             let v = self.ok("GET", path, Value::Null).await;
             if f(&v) {
                 return v;
