@@ -1,5 +1,6 @@
 import { isInstalled, isIOS } from '../pwa';
 import { app, navigate, setPrefs, showTranscript, transcriptOf } from '../state/app';
+import { pilotStore } from '../state/pilot';
 import { useStore } from '../state/store';
 import { Icon, type IconName } from '../shell/Icon';
 import { imageModel } from '../lib/media';
@@ -12,6 +13,7 @@ export function More() {
   const prefs = useStore(app, (s) => s.prefs);
   const unread = useStore(app, (s) => s.unread);
   const models = useStore(app, (s) => s.models);
+  const pilotOn = useStore(pilotStore, (s) => !!s.pilot?.on);
   const pictureModels = models?.image_models;
   return (
     <div className="page" data-scroller="1">
@@ -22,7 +24,7 @@ export function More() {
       <div className="group">
         <button className="cell" type="button" onClick={() => navigate('/app/dot')}><Icon name="dot" /><span className="cell-main"><b>Dot</b><small>Notes to yourself, and from the app</small></span>{unread > 0 && <b className="badge">{unread}</b>}<Icon name="chevron-r" size="sm" /></button>
         <Go page="knowledge" icon="book" label="Knowledge" hint="Answers from your own documents, with their sources" />
-        <Go page="pilot" icon="mic" label="Pilot" hint="Control your computer by voice or text" />
+        <Go page="pilot" icon="mic" label="Pilot" hint={(pilotOn ? 'On. ' : '') + 'Control your computer by voice or text'} />
         <Go page="code" icon="check" label="Code review" hint="Review git changes, apply fixes, and undo changes of agents" />
         <Go page="github" icon="branch" label="GitHub" hint="Repositories for a time you choose, pull requests, and tests" />
         <Go page="work" icon="folder" label="Project" hint="Changes to commit, files, and a terminal" />

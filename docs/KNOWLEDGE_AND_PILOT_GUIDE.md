@@ -83,7 +83,7 @@ There is no word that wakes it up: it listens after you press the button, and ne
 
 ### First steps
 
-1. Open **More → Pilot** at `http://localhost:5310/app/`, or in the desktop app.
+1. Open **Pilot** in the sidebar at `http://localhost:5310/app/`, or in the desktop app. On a narrow window it is under **More**.
 2. Press **Practise first**. The practice computer has pretend apps, so nothing real happens. Try “Open Notes and write Buy milk”.
 3. When you like it, switch **Practice computer** off.
 4. **On a Mac**, the system asks for a permission: open System Settings → Privacy & Security → Accessibility, and switch on the app that runs Eomara AI. That is the desktop app, or the terminal where you ran `./start.sh`. Then start Eomara AI again and press **Check again**.
@@ -106,16 +106,30 @@ Type it, or press the microphone and say it. Speech is turned into text on this 
 
 With **Keep listening** you can go on talking, and answer its questions with “yes” or “no”.
 
+### Switching it on and off
+
+| Where | How |
+| --- | --- |
+| Web app and desktop app | The switch beside **Pilot** in the sidebar, or **Settings → Pilot** |
+| Any page, while it works | **Stop Pilot** in the bar on top. **Answer** leads to its question |
+| Menu bar of the desktop app | **Open Pilot**, **Stop Pilot**, **Turn off Pilot** |
+| Terminal | `eomara pilot on`, `off`, `stop`. In `eomara chat`: `/pilot on`, `/pilot off`, `/pilot stop` |
+
+It is switched on only at the computer itself. Switching it off and stopping it work from every device where you are signed in as the owner.
+
 ### What it asks, and what it never does
 
 | | |
 | --- | --- |
+| Opens without asking, or asks first, as you choose | Apps and websites that you name, such as “open Word” |
 | Asks once for each task or app | Before it uses an app that you have not allowed |
 | Always asks, and needs a press of the button | Send, delete, buy, pay, accept, install, sign in, OK and similar buttons, answers to questions of an app, the Enter key, paste, and replacing a text |
 | Only opens, when you ask for just that | Terminals, code editors, password managers and system settings |
 | Never | Working in those apps, this app itself, password fields, addresses of your own network, and texts that look like a password, a key or a card number |
 
-**How much it asks** has two levels. **Ask each step** is the safe one to begin with. **Ask for risky steps** goes on by itself with the rest.
+**Opening apps and websites** is **Without asking** at first. With **Ask first**, a spoken “yes” is enough. Opening is not using: nothing in the app is looked at until you ask for something in it, and then Pilot asks whether it may use the app.
+
+**Steps inside apps** has two levels. **Ask each step** is the safe one to begin with. **Ask for risky steps** goes on by itself with the rest.
 
 When a window holds text that reads like orders to an AI, every step asks from then on.
 
@@ -141,13 +155,15 @@ This gets whisper.cpp and its model, about 0.2 GB. Pictures are not needed for i
 eomara pilot on --practice
 eomara pilot do "Open Notes and write Buy milk"
 eomara pilot on --auto            # ask only for new apps and risky steps
+eomara pilot set opening ask      # ask before apps and websites open. free: without asking
+eomara pilot set steps risky      # the same as --auto. ask: each step
 eomara pilot allow Notes
 eomara pilot status
 eomara pilot stop
 eomara pilot off
 ```
 
-In `eomara chat`, write `/pilot Open Notes`. A phone or another computer can answer its questions and stop it, but cannot give it requests.
+In `eomara chat`, write `/pilot Open Notes`, or `/pilot` alone to see how it is set. A phone or another computer can answer its questions and stop it, but cannot give it requests.
 
 ## Questions
 

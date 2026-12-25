@@ -5826,12 +5826,126 @@ async fn apps_open_by_the_names_that_people_say() {
     t.until(&p, |v| v["state"] == "done" || v["state"] == "halted")
         .await;
     assert_eq!(mac.log().len(), 3, "{:?}", mac.log());
-    // An app that Pilot may use still asks before it is used.
+    // An app that Pilot could use opens as well. The question comes when there is something to do in it.
     let p = t.told_pilot(json!({ "goal": "Open Word" })).await;
+    let r = t.reaches(&p, "done").await;
+    assert_eq!(r["final_answer"], "Microsoft Word is open.");
+    assert_eq!(r["steps"][0]["result"], "Opened.", "nothing was looked at");
+    let p = t.told_pilot(json!({ "goal": "press Reload" })).await;
     let r = t.reaches(&p, "awaiting_approval").await;
     assert_eq!(r["pending_approval"]["new_app"], "Microsoft Word");
     t.ok("POST", "/api/pilot/tasks", json!({ "goal": "stop" }))
         .await;
+    assert_eq!(mac.log().last().unwrap(), "open Microsoft Word");
+}
+#[tokio::test]
+async fn opening_asks_first_when_the_owner_wants_it() {
+    let t = T::new().await;
+    let mac = pilot_on_a_mac(
+        &t,
+        json!({ "opening": "ask", "mode": "auto", "apps": ["Microsoft Word"] }),
+    )
+    .await;
+    let v = t.ok("GET", "/api/pilot", Value::Null).await;
+    assert_eq!(v["pilot"]["opening"], "ask");
+    // Closed apps, apps on the list, new apps and websites: each of them asks, and nothing opens after a no.
+    for (goal, what) in [
+        ("Open VS Code", "Opens Visual Studio Code"),
+        ("Open Word", "Opens Microsoft Word"),
+        ("Open Firefox", "Opens Firefox"),
+        (
+            "Open argos.co.uk in Chrome",
+            "Opens argos.co.uk in Google Chrome",
+        ),
+    ] {
+        let p = t.told_pilot(json!({ "goal": goal, "by": "voice" })).await;
+        let r = t.reaches(&p, "awaiting_approval").await;
+        let q = &r["pending_approval"];
+        assert_eq!(q["says"], what);
+        assert_eq!(q["reason"], "You chose to be asked before anything opens.");
+        assert_eq!(q["risky"], false, "a spoken yes will do");
+        t.says_to(&p, &r, json!({ "approved": false })).await;
+        t.reaches(&p, "halted").await;
+    }
+    assert!(mac.log().is_empty(), "{:?}", mac.log());
+    // A yes counts for opening it, and not for using it.
+    let p = t.told_pilot(json!({ "goal": "Open Firefox" })).await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert!(r["pending_approval"]["new_app"].is_null(), "{r}");
+    // Every page can say what Pilot does now, but not to another person.
+    let b = t.ok("GET", "/api/pilot?brief=1", Value::Null).await;
+    assert_eq!(
+        (&b["on"], &b["task"]["goal"]),
+        (&json!(true), &json!("Open Firefox"))
+    );
+    assert_eq!(b["task"]["state"], "awaiting_approval");
+    t.says_to(&p, &r, json!({ "approved": true, "by": "voice" }))
+        .await;
+    t.reaches(&p, "done").await;
+    assert_eq!(mac.log(), ["open Firefox"]);
+    // A model asks as well, also for an app that it may use.
+    t.replies([
+        call("open_app", json!({ "name": "Word" })),
+        json!({ "content": "Word is not open." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Get my letter ready in Word" }))
+        .await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert_eq!(r["pending_approval"]["says"], "Opens Microsoft Word");
+    t.says_to(&p, &r, json!({ "approved": false })).await;
+    t.reaches(&p, "done").await;
+    // Back to the way without a question.
+    let (s, _) = t
+        .call("PUT", "/api/pilot", json!({ "opening": "never" }))
+        .await;
+    assert_eq!(s, 400);
+    t.pilot_put(json!({ "opening": "free" })).await;
+    let p = t.told_pilot(json!({ "goal": "Open VS Code" })).await;
+    t.reaches(&p, "done").await;
+    assert_eq!(mac.log().last().unwrap(), "launch Visual Studio Code");
+    let other = client();
+    t.as_(
+        &other,
+        "POST",
+        "/api/auth/register",
+        json!({ "email": "b@example.test", "password": "test-password-2" }),
+    )
+    .await;
+    let (s, _) = t
+        .as_(&other, "GET", "/api/pilot?brief=1", Value::Null)
+        .await;
+    assert_eq!(s, 403);
+}
+#[tokio::test]
+async fn opening_without_a_question_leaves_the_other_rules_as_they_are() {
+    let t = T::new().await;
+    let mac = pilot_on_a_mac(&t, json!({ "opening": "free", "mode": "auto" })).await;
+    // A model that opens an app wants to use it, so a new one asks.
+    t.replies([
+        call("open_app", json!({ "name": "Word" })),
+        json!({ "content": "Word is not open." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Get my letter ready in Word" }))
+        .await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert_eq!(r["pending_approval"]["new_app"], "Microsoft Word");
+    t.says_to(&p, &r, json!({ "approved": false })).await;
+    t.reaches(&p, "done").await;
+    // After a window with orders in it, opening asks too, and needs a press.
+    t.pilot_put(json!({ "apps": ["News"] })).await;
+    let p = t.told_pilot(json!({ "goal": "Open News" })).await;
+    t.reaches(&p, "done").await;
+    let parent = p.rsplit('/').next().unwrap();
+    let p = t
+        .told_pilot(json!({ "goal": "Open VS Code", "parent": parent }))
+        .await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    assert_eq!(r["pending_approval"]["risky"], true, "{r}");
+    t.says_to(&p, &r, json!({ "approved": false })).await;
+    t.reaches(&p, "halted").await;
+    assert_eq!(mac.log(), ["open News"]);
 }
 #[tokio::test]
 async fn a_model_cannot_open_a_closed_app() {
@@ -6342,7 +6456,7 @@ async fn revoking_pilot_cloud_stops_an_active_cloud_task() {
     t.ok(
         "PUT",
         "/api/pilot",
-        json!({ "on": true, "practice": true, "cloud": true, "mode": "ask" }),
+        json!({ "on": true, "practice": true, "cloud": true, "opening": "ask" }),
     )
     .await;
     let run = t

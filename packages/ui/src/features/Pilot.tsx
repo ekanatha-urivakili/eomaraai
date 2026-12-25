@@ -4,25 +4,22 @@ import type { AgentRun, PilotState } from '../api/types';
 import { answerOf, atThisComputer, goesOn } from '../lib/pilot';
 import { readStored, store as keep } from '../lib/util';
 import { Icon } from '../shell/Icon';
-import { app, ask, groupModels, labelOf, navigate, providerOf, toast } from '../state/app';
+import { app, groupModels, labelOf, navigate, providerOf, toast } from '../state/app';
+import { loadPilot, pilotOff, pilotStore, savePilot, useReal } from '../state/pilot';
 import { useStore } from '../state/store';
 import { cancelDictation, dictate, say, stopSpeaking, voice } from '../state/voice';
 import { Failure, OnlyHere, SubPage, Switch, useElsewhere } from './parts';
+import { PilotChoices } from './PilotParts';
 
 const isActive = (r?: AgentRun) => !!r && r.state !== 'done' && r.state !== 'halted';
 const PRACTICE = ['Open Notes', 'Write “Buy milk” into my note and save it', 'What does this window say?', 'Scroll down'];
 const REAL = ['Open VS Code', 'Open example.org in Chrome', 'Search Google for red kettles', 'Open Notes'];
-/** Real apps are switched on only with a clear yes, wherever the button stands. */
-const useReal = (run: () => Promise<void>) => ask({ title: 'Let Pilot use this computer?', text: 'It can then see the text in the windows of your apps and use them when you ask it to. It asks before new apps and risky steps. You can switch it off at any time, from every device.', ok: 'Switch on', run });
-
 /** Says what to do, and Pilot does it in the apps of this computer. */
 export function PilotPage() {
-  const [pilot, setPilot] = useState<PilotState | null>(null);
-  const [error, setError] = useState('');
-  const load = useCallback(async () => { try { setPilot((await api<{ pilot: PilotState }>('/api/pilot')).pilot); setError(''); } catch (err) { setError(messageOf(err)); } }, []);
+  const pilot = useStore(pilotStore, (s) => s.pilot);
+  const error = useStore(pilotStore, (s) => s.error);
+  const [load, save, off] = [loadPilot, savePilot, pilotOff];
   useEffect(() => { void load(); }, [load]);
-  const save = async (b: Partial<PilotState>): Promise<boolean> => { try { setPilot((await api<{ pilot: PilotState }>('/api/pilot', 'PUT', b)).pilot); return true; } catch (err) { toast(messageOf(err)); return false; } };
-  const off = async () => { try { setPilot((await api<{ pilot: PilotState }>('/api/pilot', 'DELETE')).pilot); toast('Pilot is off'); } catch (err) { toast(messageOf(err)); } };
   const here = atThisComputer();
   return (
     <SubPage title="Pilot" note="Control this computer by voice or text. Say what to do, and it operates the apps, one step at a time."
@@ -33,14 +30,14 @@ export function PilotPage() {
         <div className="row wrap"><button className="btn sm" type="button" onClick={() => void load()}>Check again</button><button className="btn sm" type="button" onClick={() => void save({ practice: true })}>Practise meanwhile</button></div></div></div>}
       {pilot?.on && <Talk pilot={pilot} here={here} save={save} />}
       {pilot && here && <ByVoice key={String(pilot.on)} open={!pilot.on} />}
-      {pilot?.on && <Choices pilot={pilot} here={here} save={save} />}
+      {pilot?.on && <PilotChoices pilot={pilot} />}
     </SubPage>
   );
 }
 
 /** What to say, and what happens then. The same words are in docs/KNOWLEDGE_AND_PILOT_GUIDE.md. */
 const SAY = [
-  ['“Open Notes”', 'Done at once, after it asked whether it may use Notes'],
+  ['“Open Notes”', 'Opens it at once. It asks when it has something to do in Notes for the first time'],
   ['“Open VS Code”', 'Opens it for you. Pilot never works in editors, terminals, password managers and settings'],
   ['“Open example.org in Chrome”', 'Opens the website at once. Without a browser it takes your usual one'],
   ['“Search Google for red kettles”', 'Opens the results in your browser'],
@@ -214,27 +211,6 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
       </div>}
 
       {runs.length > 1 && <details><summary>Earlier requests</summary><ul className="plain">{runs.slice(1, 12).map((r) => <li key={r.id} className="small"><b>{r.goal}</b> <span className="muted">{r.final_answer || r.halt_reason}</span></li>)}</ul></details>}
-    </section>
-  );
-}
-
-function Choices({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b: Partial<PilotState>): Promise<boolean> }) {
-  const [name, setName] = useState('');
-  if (!here) return null;
-  const add = (e: FormEvent) => { e.preventDefault(); if (name.trim()) void save({ apps: [...pilot.apps, name.trim()] }).then((ok) => { if (ok) setName(''); }); };
-  return (
-    <section aria-label="What Pilot may do"><h2>What it may do</h2>
-      <div className="group">
-        <div className="segments" role="radiogroup" aria-label="How much it asks">{([['ask', 'Ask each step'], ['auto', 'Ask for risky steps']] as const).map(([id, label]) => <label key={id}><input type="radio" name="pilot-mode" checked={pilot.mode === id} onChange={() => void save({ mode: id })} /><span>{label}</span></label>)}</div>
-        <Switch label="Practice computer" hint="Pretend apps to try it on. Off: the apps of this computer" on={pilot.practice} change={(practice) => void save({ practice })} />
-        <Switch label="Cloud models may see the window" hint="Off: only models on this Mac. On: the text of the window goes to the provider of the model that you choose" on={pilot.cloud} change={(cloud) => void save({ cloud })} />
-      </div>
-      <h2>Apps it may use without asking first</h2>
-      <div className="card stack-sm">
-        {pilot.apps.length ? <div className="chips">{pilot.apps.map((a) => <span key={a} className="chip app-chip">{a}<button type="button" aria-label={'Ask again for ' + a} onClick={() => void save({ apps: pilot.apps.filter((x) => x !== a) })}><Icon name="x" size="xs" /></button></span>)}</div> : <p className="small muted">None yet. It asks when it needs one.</p>}
-        <form className="row" onSubmit={add}><input className="input grow" aria-label="Name of an app" placeholder="Name of an app" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} /><button className="btn" type="submit" disabled={!name.trim()}>Add</button></form>
-        <p className="small muted">Risky steps in these apps still ask. Terminals, editors, password managers and settings cannot be added.</p>
-      </div>
     </section>
   );
 }

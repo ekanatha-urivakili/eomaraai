@@ -40,7 +40,7 @@ export interface Collection {
 }
 
 /** What the owner chose for Pilot. ready: whether the system lets it see and use the windows. */
-export interface PilotState { on: boolean; practice: boolean; mode: 'ask' | 'auto'; cloud: boolean; apps: string[]; ready: boolean; why: string | null; running: string | null; steps: number }
+export interface PilotState { on: boolean; practice: boolean; mode: 'ask' | 'auto'; opening: 'free' | 'ask'; cloud: boolean; apps: string[]; ready: boolean; why: string | null; running: string | null; steps: number }
 
 export interface Thread { messages: Message[]; revision: number; generation_id?: string }
 

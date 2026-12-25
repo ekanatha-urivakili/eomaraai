@@ -73,20 +73,20 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   if (narrow(page)) { await page.getByRole('button', { name: 'Switch off' }).click(); await expect(page.getByRole('button', { name: 'Practise first' })).toBeVisible(); return; } // one request at a time, so only one browser goes on
 
   const goal = page.getByLabel('What to do');
+  // An app that was named opens at once. The question comes when there is something to do in it.
   await goal.fill('Open Notes');
   await page.getByRole('button', { name: 'Do it' }).click();
-  // It asks for a new app, and the person can allow it for good.
-  await expect(page.getByRole('alert')).toContainText('Opens Notes?');
-  await page.getByRole('button', { name: 'Yes, and always allow Notes' }).click();
-  await expect(page.getByText('Done.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Ask again for Notes' })).toBeVisible();
+  await expect(page.getByText('Notes is open. This is the practice computer, so nothing real was opened.')).toBeVisible();
 
-  const risky = page.getByRole('radio', { name: 'Ask for risky steps' });
-  await risky.click(); // the engine keeps the choice, so it shows a moment later
-  await expect(risky).toBeChecked();
+  const steps = page.getByLabel('Steps inside apps');
+  await steps.selectOption({ label: 'Ask for risky steps' }); // the engine keeps the choice, so it shows a moment later
+  await expect(steps).toHaveValue('auto');
   await goal.fill('Write Buy milk into my note and save it');
   await page.getByRole('button', { name: 'Do it' }).click();
+  await expect(page.getByRole('alert')).toContainText('Opens Notes?');
+  await page.getByRole('button', { name: 'Yes, and always allow Notes' }).click();
   await expect(page.getByText('The note is written and saved.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ask again for Notes' })).toBeVisible();
   await page.getByText(/^Steps \(/).click();
   await expect(page.getByRole('listitem').filter({ hasText: 'Presses “Save” in Notes' })).toContainText('allowed');
 
@@ -140,11 +140,45 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   await tell('No.');
   await expect(page.getByRole('group', { name: 'Request' }).getByText('The mail is not sent, because you said no.')).toBeVisible();
 
+  // Opening asks too, when it was set that way.
+  await page.getByLabel('Opening apps and websites').selectOption({ label: 'Ask first' });
+  await expect(page.getByLabel('Opening apps and websites')).toHaveValue('ask');
+  await goal.fill('Open Mail');
+  await page.getByRole('button', { name: 'Do it' }).click();
+  await expect(page.getByRole('alert')).toContainText('You chose to be asked before anything opens.');
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(page.getByText('Stopped', { exact: true })).toBeVisible();
+
+  // Another page says that Pilot waits, and can stop it.
   await goal.fill('Open Mail');
   await page.getByRole('button', { name: 'Do it' }).click();
   await expect(page.getByRole('alert')).toContainText('Opens Mail?');
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await expect(page.getByText('Stopped', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Create' }).click();
+  const bar = page.getByRole('status').filter({ hasText: 'Pilot needs your answer: Open Mail' });
+  await expect(bar).toBeVisible();
+  await bar.getByRole('button', { name: 'Answer' }).click();
+  await expect(page.getByRole('alert')).toContainText('Opens Mail?');
+  await page.getByRole('link', { name: 'Create' }).click();
+  await bar.getByRole('button', { name: 'Stop Pilot' }).click();
+  await expect(bar).toBeHidden();
+
+  // The settings and the sidebar show the same, and switch it.
+  await page.goto('/app/settings/pilot');
+  await expect(page.getByLabel('Opening apps and websites')).toHaveValue('ask');
+  await page.getByLabel('Opening apps and websites').selectOption({ label: 'Without asking' });
+  await expect(page.getByLabel('Opening apps and websites')).toHaveValue('free');
+  const side = page.getByRole('switch', { name: 'Pilot on or off' });
+  const set = page.getByRole('switch', { name: 'Pilot', exact: true });
+  await expect(side).toBeChecked();
+  await side.click();
+  await expect(set).not.toBeChecked();
+  await set.click(); // it was on the practice computer, so no real app is at stake
+  await expect(side).toBeChecked();
+  await page.getByRole('switch', { name: 'Practice computer' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Let Pilot use this computer?');
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('switch', { name: 'Practice computer' })).toBeChecked();
+  await page.getByRole('link', { name: 'Pilot', exact: true }).first().click();
   await page.getByRole('button', { name: 'Switch off' }).click();
   await expect(page.getByRole('button', { name: 'Practise first' })).toBeVisible();
 });

@@ -125,6 +125,10 @@ html[data-keyboard] .app { top: var(--app-top, 0px); bottom: auto; height: var(-
 .sidebar nav a:hover { background: var(--hover); }
 .sidebar nav a[aria-current] { background: var(--active); font-weight: 600; }
 .sidebar .badge { margin-left: auto; }
+.pilot-row { flex: none; margin: 0 10px 8px; border-radius: 10px; display: flex; align-items: center; padding-right: 10px; }
+.pilot-row a { flex: 1; min-width: 0; min-height: 40px; padding: 0 12px; border-radius: 10px; display: flex; align-items: center; gap: 12px; color: var(--text); text-decoration: none; }
+.pilot-row a:hover { background: var(--hover); } .pilot-row a[aria-current] { background: var(--active); font-weight: 600; }
+.pilot-bar .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pilot-bar .btn { flex: none; }
 
 @media (max-width: 860px) {
   .app { grid-template-columns: minmax(0, 1fr); --bar: calc(66px + max(var(--safe-b) - 18px, 8px)); }
@@ -197,6 +201,7 @@ html[data-contrast="on"] .tabbar { background: var(--surface); -webkit-backdrop-
 .toggle { -webkit-appearance: none; appearance: none; width: 51px; height: 31px; margin: 0; border-radius: 16px; background: var(--muted); position: relative; flex: none; cursor: pointer; transition: background .2s; }
 .toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .3); transition: transform .2s; }
 .toggle:checked { background: var(--accent); } .toggle:checked::after { transform: translateX(20px); }
+.toggle.small { width: 41px; height: 25px; margin-left: 8px; } .toggle.small::after { width: 21px; height: 21px; } .toggle.small:checked::after { transform: translateX(16px); }
 
 /* ---- Chat ---- */
 .chat { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }

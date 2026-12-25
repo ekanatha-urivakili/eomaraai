@@ -1427,6 +1427,11 @@ mod tests {
                 auto: false
             }))
         ));
+        assert!(matches!(
+            read(&["pilot", "set", "opening", "ask"]),
+            Ok(Cmd::Pilot(pilot::PilotCmd::Set { what: pilot::Setting::Opening, to })) if to == "ask"
+        ));
+        assert!(read(&["pilot", "set", "volume", "low"]).is_err());
         // Words without “do” must not start anything on the computer.
         assert!(read(&["pilot", "open Notes"]).is_err());
         // A collection is offered alone, never together with a folder.
