@@ -85,7 +85,7 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 - **Create Studio** — Local image generation, style transfer, remixing, looping GIFs, short videos, readable text cards, and **Carousel Studio** for Instagram slides (with optional Buffer publishing).
 - **MCP Client & Server** — Connect external Model Context Protocol servers (a searchable list of 44 common apps, OAuth 2.1 + PKCE sign-in, your own local or web servers, and allow, ask or block for each tool) or expose Eomara AI's own workspace tools to other editors via `eomara mcp-serve`.
 - **iOS-Style Mobile PWA** — Installable on iPhone/iPad and Mac Dock with an **iOS floating Liquid Glass bottom navigation bar** that shrinks smoothly on scroll, respects safe areas, hides cleanly for the virtual keyboard, and opens offline without caching private data.
-- **Hardened Security** — Passkeys (WebAuthn / Touch ID), TOTP 2FA + recovery codes, per-user row isolation, prompt-injection fencing (`guard::wrap_untrusted`), SSRF-pinned `web_fetch`, secret redaction in diffs/URLs/logs, and optional macOS Keychain secret storage.
+- **Hardened Security** — Passkeys (WebAuthn: Touch ID, Face ID, Windows Hello, security keys), an optional lock, TOTP 2FA + recovery codes, per-user row isolation, prompt-injection fencing (`guard::wrap_untrusted`), SSRF-pinned `web_fetch`, secret redaction in diffs/URLs/logs, and optional macOS Keychain secret storage.
 
 ---
 
@@ -309,7 +309,7 @@ cd eomaraai
 ./start.sh
 ```
 
-Open **[http://localhost:5310/app/](http://localhost:5310/app/)** — the first account you register becomes the administrator. All local data lives in `~/.local/share/eomara`.
+Open **[http://localhost:5310/app/](http://localhost:5310/app/)** — it opens without a sign-in on this computer. Under **More → Security** you can add your email address, a lock with Touch ID, Windows Hello or a password, and pair a phone. Other devices always sign in. All local data lives in `~/.local/share/eomara`.
 
 ### CLI Setup & Usage (Full VS Code Extension Parity)
 

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ApiError, api, messageOf, readReply } from '../api/client';
+import { ApiError, api, asMe, messageOf, readReply } from '../api/client';
 import { Icon } from '../shell/Icon';
 import { ask, toast } from '../state/app';
 import { useStore } from '../state/store';
@@ -82,7 +82,7 @@ function Terminal({ folder, writable }: { folder: string; writable: boolean }) {
     const c = new AbortController(), said = line;
     setStop(c); setLine('');
     let output: string;
-    try { output = (await readReply<{ output: string }>(fetch('/api/host/command', { method: 'POST', credentials: 'same-origin', signal: c.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folder, command: said, network }) }))).output; }
+    try { output = (await readReply<{ output: string }>(fetch('/api/host/command', { method: 'POST', credentials: 'same-origin', signal: c.signal, headers: { ...asMe(), 'Content-Type': 'application/json' }, body: JSON.stringify({ folder, command: said, network }) }))).output; }
     catch (err) { output = c.signal.aborted ? 'Stopped.' : messageOf(err); if (err instanceof ApiError && err.code === 'read_only') void refreshWorkspace(); }
     setPast((p) => [...p.slice(-19), { line: said, output }]);
     setStop(null);

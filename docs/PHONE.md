@@ -30,11 +30,12 @@ When **Pilot** is switched on at the Mac, your phone can also answer its approva
 
    A certificate from before December 2026 is called **EminentAI Rust CA**. It still works. `bash scripts/https.sh phone` prints the name that yours has.
 5. On the same Wi-Fi, open the address in Safari. Tap **Share → Add to Home Screen**, keep **Open as Web App** on, and tap **Add**.
-6. Open the new icon and sign in. The installed app has its own session.
+6. Open the new icon and sign in. The installed app has its own session. Without a password, use a pairing code: on the Mac, open **More → Security → Pair a phone or tablet → Get code**, and on the phone tap **Use pairing code**.
+7. Let the phone use Face ID, Touch ID or its fingerprint from then on. After a pairing code the app offers it at once. Otherwise open **More → Security → Passkeys → Add** on the phone.
 
 The authority can only sign certificates for this one Mac's name. A certificate for any other site, or for an IP address, is refused, even if someone copies the key. The server certificate lasts 397 days, and `./start.sh` replaces it in the last 30.
 
-Every device on your Wi-Fi can now open the sign-in page. New accounts therefore need the `EOMARA_SETUP_TOKEN` from `~/.local/share/eomara/keys.env`, which the script creates. Existing accounts sign in as before.
+Every device on your Wi-Fi can now open the sign-in page. They can also make an account of their own. It never sees your data and is never the administrator, but it uses the models of your Mac and the provider keys that you stored. Do this only on a network of people that you trust.
 
 To stop, run `bash scripts/https.sh off` and then `./start.sh`, and remove the profile from the iPhone.
 
@@ -46,7 +47,7 @@ The tunnel connects from your Mac to Cloudflare, so no port is opened on your ro
 
 You need a Cloudflare account and a domain that it manages. The steps use `chat.example.com`; put your own address there. Use one level below the domain: `chat.home.example.com` needs an extra certificate. Cloudflare moves its menus from time to time; the names here are from December 2026.
 
-1. **Protect the address first**, so that strangers never reach the sign-in page. In the [Cloudflare dashboard](https://dash.cloudflare.com), open **Zero Trust → Access controls → Applications → Create new application → Self-hosted and private**. Add the public hostname `chat.example.com`, and an **Allow** policy that includes only your own email address.
+1. **Protect the address first**, so that strangers never reach the sign-in page. Everyone who reaches it can make an account and use your models and provider keys. In the [Cloudflare dashboard](https://dash.cloudflare.com), open **Zero Trust → Access controls → Applications → Create new application → Self-hosted and private**. Add the public hostname `chat.example.com`, and an **Allow** policy that includes only your own email address.
 2. Open **Networking → Tunnels → Create Tunnel** and give it a name. Cloudflare shows an install command. Copy it, but do not run it: the app brings its own connector.
 3. On the Mac, run this and paste the command when it asks. It keeps only the token:
 
@@ -67,7 +68,7 @@ To stop, run `bash scripts/tunnel.sh off` and delete the tunnel in the dashboard
 
 ## Good to know
 
-- **Each address is separate.** You sign in on each one, and a passkey works only on the address where you created it.
+- **Each address is separate.** You sign in on each one, and a passkey works only on the address where you created it. Add one on each.
 - **Links in reset emails** lead to `localhost`, so open them on the Mac.
 - **Chatting needs the Mac.** Without a connection the app opens and says so. Nothing private is stored for offline use.
 - **Agents and project folders work from the phone too.** Approving each change works there as on the Mac.
@@ -90,6 +91,8 @@ To stop, run `bash scripts/tunnel.sh off` and delete the tunnel in the dashboard
 | Something else about the tunnel | Run `docker compose --profile tunnel logs cloudflared`. "Provided Tunnel token is not valid" means that you should run `scripts/tunnel.sh` again. |
 | "host not allowed" | The address in Cloudflare and the one you gave to `scripts/tunnel.sh` differ. Run the script again with the right one. |
 | Cloudflare asks for a code, but no email arrives | It shows the same message for an address that is not allowed, so compare yours with the Allow policy. If codes are not offered, add **One-time PIN** under **Zero Trust → Integrations → Identity providers**. |
-| "This installation needs its setup_token" | It is `EOMARA_SETUP_TOKEN` in `~/.local/share/eomara/keys.env` on the Mac. |
+| "This installation needs its setup_token" | The engine is an old one. Run `./start.sh`. New accounts need no token any more. |
+| No button for Face ID or a passkey | Browsers allow passkeys only at `https` and at a name, not at an IP address. |
+| Security says that something works only on the computer | A profile without a lock can be changed only there. Add a lock on the Mac, and the phone can confirm changes too. |
 
 **The Mac has another name:** the certificate is for the old one. Delete `~/.local/share/eomara/tls`, run `bash scripts/https.sh` again, and install the new `ca.crt` on the phone in place of the old profile.

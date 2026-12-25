@@ -1,21 +1,22 @@
 # Sign-in and account
-== register | Create the first account | web, phone, desktop
-what: The first person to register becomes the administrator. From another device this needs the setup token.
+== register | Create an account | web, phone, desktop
+what: At the computer itself the first account takes over the open profile and is the administrator. Everyone else gets an account of their own, without a token.
 code: packages/ui/src/features/Auth.tsx; crates/eomara-core/src/auth.rs (register)
 with: person, web, guard, auth, db
 person > web: Email and password
 web > guard: `POST /api/auth/register`
 guard > auth: Passed on
 auth > auth: Check the address and the length of the password
-alt a setup token is set and this one is wrong, or none is set and the address is not localhost
-auth >> web: 403
+alt more than 10 new accounts in 15 minutes from this address
+auth >> web: 429
 else allowed
 auth > auth: Hash the password with Argon2, off the main threads
-auth > db: Insert the person. The first one is the administrator
+auth > db: Insert the person. From another device never as the administrator
 auth > db: Insert a session. Only the hash of its token is kept
 auth >> web: 201 and the session cookie
 web >> person: The start page
 end
+note: With a passkey in place of a password, the same steps go through `/api/auth/register/passkey`.
 
 == login | Sign in with a password | web, phone, desktop
 what: The password comes first. With an authenticator app or a passkey a second step follows.
@@ -60,7 +61,7 @@ passkeys > db: New session
 passkeys >> web: Session cookie
 
 == second-step | Add an authenticator app or a passkey | web, phone, desktop
-what: Security settings ask for the password again, and what they allow lasts ten minutes.
+what: Security settings ask for the password or a passkey again, and what they allow lasts ten minutes.
 code: packages/ui/src/features/Security.tsx; crates/eomara-core/src/auth.rs, passkeys.rs
 with: person, web, auth, passkeys, db
 person > web: Add a second step
@@ -136,7 +137,7 @@ web > data: `DELETE /api/account`
 data > data: Was the password entered in the last 10 minutes?
 data > db: Delete the person. Their chats, files, runs and keys go with them
 opt no administrator is left
-data > db: The person who has been here longest becomes one
+data > db: A new, empty profile at this computer
 end
 data >> web: Done
 web >> person: The sign-in page

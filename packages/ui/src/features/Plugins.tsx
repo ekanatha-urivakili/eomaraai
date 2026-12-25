@@ -5,7 +5,7 @@ import { Modal } from '../shell/Dialogs';
 import { Icon } from '../shell/Icon';
 import { app, ask, navigate, refreshPlugins, toast } from '../state/app';
 import { useStore } from '../state/store';
-import { Failure, SubPage } from './parts';
+import { Failure, SubPage, useElsewhere } from './parts';
 import { saysNothing, useSecured } from './Security';
 import { Catalog, Connect, POLICIES, ServerForm, ToolRules, type Found, type Offer, type Prompt, type Suggested } from './Connectors';
 
@@ -13,6 +13,7 @@ import { Catalog, Connect, POLICIES, ServerForm, ToolRules, type Found, type Off
 export function Plugins() {
   const admin = useStore(app, (s) => s.user?.is_admin);
   const { secured, prompt } = useSecured();
+  const elsewhere = useElsewhere();
   const [plugins, setPlugins] = useState<Plugin[] | null>(null);
   const [tools, setTools] = useState<Record<string, Offer | string>>({});
   const [picked, setPicked] = useState<{ server: Plugin; prompt: Prompt } | null>(null);
@@ -84,20 +85,21 @@ export function Plugins() {
       <div className="callout warn"><Icon name="shield" /><p className="small">Add only servers that you trust. A local program runs with your rights on this computer. What a server returns is treated as untrusted text, and after it an agent asks before every step that could send or change something.</p></div>
       {!plugins && !error && <p className="muted" aria-busy="true">Loading…</p>}
       {others && !others.length && <div className="card"><p className="muted">No server yet. Agents work with their built-in tools.</p></div>}
-      {others?.map((p) => { const seen = tools[p.id]; return (
+      {others?.map((p) => { const seen = tools[p.id], fixed = p.transport === 'stdio' && !!elsewhere; return ( // a program changes only at the computer itself
         <article key={p.id} id={'server-' + p.id} className="card stack" aria-label={p.name}>
           <div className="row space-between wrap"><div><h2 className="card-title">{p.name}</h2><p className="muted small">{p.config.description || (p.transport === 'stdio' ? 'Local program' : 'Web address')}</p></div>
-            <input className="toggle" type="checkbox" role="switch" disabled={!admin} aria-label={'Use ' + p.name} checked={p.enabled} onChange={(e) => void change(p, { enabled: e.target.checked })} /></div>
+            <input className="toggle" type="checkbox" role="switch" disabled={!admin || (fixed && !p.enabled)} aria-label={'Use ' + p.name} checked={p.enabled} onChange={(e) => void change(p, { enabled: e.target.checked })} /></div>
           <pre className="code-mini"><code>{p.config.endpoint}</code></pre>
+          {admin && fixed && <p className="small">This program runs on your computer, so it can be changed and switched on only there, at {elsewhere.replace(/^https?:\/\//, '')}/app/plugins. Here you can switch it off or remove it.</p>}
           {admin && <div className="row wrap">
-            <select className="input access" aria-label={'Policy of ' + p.name} value={p.policy_profile} onChange={(e) => void change(p, { policy_profile: e.target.value })}>{POLICIES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
+            <select className="input access" disabled={fixed} aria-label={'Policy of ' + p.name} value={p.policy_profile} onChange={(e) => void change(p, { policy_profile: e.target.value })}>{POLICIES.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
             <button className="btn sm" type="button" onClick={() => void show(p.id)}>Tools and permissions</button>
             {p.transport === 'streamable_http' && <button className="btn sm" type="button" disabled={busy} onClick={() => p.connected ? signOut(p) : void signIn(p)}>{p.connected ? 'Sign out' : 'Sign in'}</button>}
-            <button className="btn sm" type="button" onClick={() => setForm({ edit: p })}>Edit</button>
+            {!fixed && <button className="btn sm" type="button" onClick={() => setForm({ edit: p })}>Edit</button>}
             <button className="btn sm danger" type="button" onClick={() => ask({ title: 'Remove server?', text: `Agents can no longer use “${p.name}”.`, ok: 'Remove', danger: true, run: async () => { await api('/api/plugins/' + p.id, 'DELETE'); await load(); } })}>Remove</button>
           </div>}
           {typeof seen === 'string' ? seen && <p className="small" role="status">{seen}</p> : seen && <>
-            <ToolRules key={JSON.stringify([seen.tools, seen.reading])} server={p} offer={seen} onSaved={(on) => saved(p, on)} />
+            <ToolRules key={JSON.stringify([seen.tools, seen.reading])} server={p} offer={seen} fixed={fixed} onSaved={(on) => saved(p, on)} />
             {seen.resources.length > 0 && <><h3 className="card-title">Resources that agents can read</h3>
               <ul className="plain">{seen.resources.map((r) => <li key={r.uri}><code>{r.uri}</code> <span className="muted small">{r.name}</span></li>)}</ul></>}
             {seen.prompts.length > 0 && <><h3 className="card-title">Prompts</h3>

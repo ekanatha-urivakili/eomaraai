@@ -1,4 +1,4 @@
-import { ApiError, api, messageOf, newKey } from '../api/client';
+import { ApiError, api, asMe, messageOf, newKey } from '../api/client';
 import { describeFit, followStream, type Outcome, type Reply, type Step } from '../api/stream';
 import type { Conversation, FileRef, Message, Sources, Started, Thread } from '../api/types';
 import {
@@ -436,7 +436,7 @@ function objection(job: Job): string {
 const upload = async (data: string) => (await api<{ url: string }>('/api/uploads', 'POST', { data })).url;
 
 async function pictureFrom(link: string): Promise<Pic> {
-  const resp = await fetch('/api/images/import', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: link }) });
+  const resp = await fetch('/api/images/import', { method: 'POST', credentials: 'same-origin', headers: { ...asMe(), 'Content-Type': 'application/json' }, body: JSON.stringify({ url: link }) });
   if (!resp.ok) throw new Error(((await resp.json().catch(() => null)) as { error?: string } | null)?.error ?? 'The link could not be opened.');
   return { name: new URL(link).hostname, src: await upload(await readAsDataURL(await resp.blob())) };
 }
@@ -506,7 +506,7 @@ async function make(asked: Job, again = false): Promise<boolean> {
   let clip = '';
   try {
     const { path, body } = await requestFor(job);
-    const resp = await fetch(path, { method: 'POST', credentials: 'same-origin', signal: stop.signal, headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' }, body: JSON.stringify(body) });
+    const resp = await fetch(path, { method: 'POST', credentials: 'same-origin', signal: stop.signal, headers: { ...asMe(), 'Content-Type': 'application/json', Accept: 'application/x-ndjson' }, body: JSON.stringify(body) });
     if (!resp.ok) throw new Error(((await resp.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${resp.status}`);
     let ended = false;
     await readLines(resp, async (line: Line) => {

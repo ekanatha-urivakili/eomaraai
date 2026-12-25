@@ -19,11 +19,32 @@ const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 pub fn router(app: S) -> Router {
     let api = Router::new()
         .route("/auth/me", get(auth::me))
+        .route("/auth/status", get(auth::status))
         .route("/auth/register", post(auth::register))
         .route("/auth/login", post(auth::login))
         .route("/auth/login/code", post(auth::login_code))
+        .route("/auth/lock", post(auth::lock))
+        .route("/auth/unlock", post(auth::unlock))
+        .route("/auth/pair", post(auth::pair_create))
+        .route("/auth/pair/redeem", post(auth::pair_redeem))
+        .route("/profile/email", put(auth::profile_set_email))
+        .route(
+            "/profiles",
+            get(auth::profiles_list).post(auth::profile_create),
+        )
+        .route("/profiles/{id}/switch", post(auth::profile_switch))
         .route("/auth/login/passkey", post(passkeys::login))
         .route("/auth/login/passkey/options", post(passkeys::login_options))
+        .route("/auth/register/passkey", post(passkeys::account))
+        .route(
+            "/auth/register/passkey/options",
+            post(passkeys::account_options),
+        )
+        .route("/auth/reauth/passkey", post(passkeys::again))
+        .route(
+            "/auth/reauth/passkey/options",
+            post(passkeys::again_options),
+        )
         .route("/auth/passkeys", post(passkeys::create))
         .route("/auth/passkeys/options", post(passkeys::options))
         .route("/auth/passkeys/{id}", delete(passkeys::remove))
@@ -330,11 +351,28 @@ async fn guard(State(app): State<S>, req: Request, next: Next) -> Response {
     {
         return e.into_response();
     }
+    // Everyone who reaches the app can make an account, but nobody hundreds of them.
+    let new = from
+        .as_ref()
+        .filter(|_| {
+            ["/api/auth/register", "/api/auth/register/passkey"].contains(&req.uri().path())
+        })
+        .map(|f| format!("new {f}"));
+    if let Some(n) = &new
+        && let Err(e) = app.limits.check(n)
+    {
+        return e.into_response();
+    }
     let mut r = next.run(req).await;
     if let Some(f) = &from
         && r.status().is_client_error()
     {
         app.limits.failed(f);
+    }
+    if let Some(n) = &new
+        && r.status().is_success()
+    {
+        app.limits.failed(n);
     }
     let h = r.headers_mut();
     if https {
@@ -398,15 +436,17 @@ async fn guard(State(app): State<S>, req: Request, next: Next) -> Response {
     }
     r
 }
-/// The requests with which someone could guess a password, a code or the setup token.
+/// The requests with which someone could guess a password or a code, and those that make an account.
 fn guessing(req: &Request) -> bool {
     req.method() == Method::POST
-        && ["login", "register", "forgot", "reset"].iter().any(|p| {
-            req.uri()
-                .path()
-                .strip_prefix("/api/auth/")
-                .is_some_and(|x| x.starts_with(p))
-        })
+        && ["login", "register", "forgot", "reset", "pair"]
+            .iter()
+            .any(|p| {
+                req.uri()
+                    .path()
+                    .strip_prefix("/api/auth/")
+                    .is_some_and(|x| x.starts_with(p))
+            })
 }
 /// Who asks, when it is not this computer. The limits count per address, so one stranger cannot use up the tries of all.
 fn caller(app: &S, req: &Request) -> Option<String> {
@@ -431,9 +471,18 @@ pub fn from_here(h: &axum::http::HeaderMap) -> bool {
     h.get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .is_some_and(|h| is_local(host_only(&h.to_lowercase())))
-        && !h.contains_key("cf-connecting-ip")
-        && !h.contains_key("x-forwarded-for")
+        && !PROXY.iter().any(|k| h.contains_key(*k))
 }
+/// What a program in between adds. Such a request can come from anywhere, whatever its address says.
+const PROXY: [&str; 7] = [
+    "cf-connecting-ip",
+    "forwarded",
+    "via",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+];
 pub fn is_local(name: &str) -> bool {
     ["localhost", "127.0.0.1", "::1"].contains(&name)
 }

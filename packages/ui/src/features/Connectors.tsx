@@ -84,9 +84,10 @@ export function Connect({ from, secured, onClose, onAdded }: { from: Suggested; 
 
 /** Adds a server of your own, or changes one. */
 export function ServerForm({ from, found, edit, secured, onClose, onSaved }: { from?: Suggested; found?: Found; edit?: Plugin; secured: Secured; onClose(): void; onSaved(): Promise<void> }) {
+  const elsewhere = useElsewhere();
   const start = edit?.config ?? from ?? found;
   const [form, setForm] = useState({
-    name: edit?.name ?? from?.name ?? found?.name ?? '', transport: edit?.transport ?? from?.transport ?? found?.transport ?? 'stdio', target: start?.endpoint ?? '',
+    name: edit?.name ?? from?.name ?? found?.name ?? '', transport: edit?.transport ?? from?.transport ?? found?.transport ?? (elsewhere ? 'streamable_http' : 'stdio'), target: start?.endpoint ?? '',
     description: edit?.config.description ?? from?.description ?? '', client_id: edit?.config.client_id ?? '', client_secret: '', scope: edit?.config.scope ?? '', token: '',
   });
   const [vars, setVars] = useState((from?.secret_name ? [from.secret_name] : found?.transport === 'stdio' && found.secrets.length ? found.secrets : ['']).map((name) => ({ name, value: '' })));
@@ -125,7 +126,7 @@ export function ServerForm({ from, found, edit, secured, onClose, onSaved }: { f
         {found && <p className="muted small">{found.app} uses this server. Its settings there stay as they are.{found.secrets.length > 0 && ` It has secrets there, which were not read: ${found.secrets.join(', ')}.`}</p>}
         {found?.hidden && <p className="small">A part that may be a secret was left out. {target.includes('…') ? 'Fill in what stands as …, or remove it.' : 'Add it here if the server needs it.'}</p>}
         <label className="field">Name<input className="input" value={form.name} maxLength={80} required autoFocus onChange={(e) => set({ name: e.target.value })} /></label>
-        {!edit && <label className="field">Kind<select className="input" value={form.transport} onChange={(e) => set({ transport: e.target.value })}><option value="stdio">Program on this computer</option><option value="streamable_http">Web address</option></select></label>}
+        {!edit && <label className="field">Kind<select className="input" value={form.transport} onChange={(e) => set({ transport: e.target.value })}><option value="stdio" disabled={!!elsewhere}>{elsewhere ? 'Program (only at the computer itself)' : 'Program on this computer'}</option><option value="streamable_http">Web address</option></select></label>}
         <label className="field">{local ? 'Command' : 'Address'}<input className="input" value={form.target} required maxLength={2000} autoCapitalize="none" spellCheck={false} placeholder={local ? '/path/to/server --option' : 'https://'} onChange={(e) => set({ target: e.target.value })} /></label>
         {local && <p className="muted small">The program runs with your rights, without a sandbox. It starts when you look at its tools, and for each task while the server is on.</p>}
         <label className="field">Description<input className="input" value={form.description} maxLength={300} onChange={(e) => set({ description: e.target.value })} /></label>
@@ -149,7 +150,7 @@ export function ServerForm({ from, found, edit, secured, onClose, onSaved }: { f
 }
 
 /** The tools of a server with a permission for each. What is saved holds only for the tools as they are shown here. */
-export function ToolRules({ server, offer, onSaved }: { server: Plugin; offer: Offer; onSaved(on: boolean): Promise<void> }) {
+export function ToolRules({ server, offer, fixed, onSaved }: { server: Plugin; offer: Offer; fixed: boolean; onSaved(on: boolean): Promise<void> }) {
   const all = [...offer.tools, ...(offer.reading ? [offer.reading] : [])];
   const [own, setOwn] = useState<Record<string, string>>(() => Object.fromEntries(all.map((t) => [t.name, t.permission ?? ''])));
   const [find, setFind] = useState('');
@@ -177,14 +178,14 @@ export function ToolRules({ server, offer, onSaved }: { server: Plugin; offer: O
         return <li key={t.name} className="tool-rule">
           <div><code>{name}</code> {t.state !== 'same' && <span className="pill medium">{t.state === 'new' ? 'New' : 'Changed'}</span>}{t !== offer.reading && t.read_only && <span className="muted small"> (says it only reads)</span>}{t.destructive && <span className="muted small"> (says it can delete or overwrite)</span>}
             {t.description && <p className="muted small lines">{t.description}</p>}</div>
-          <select className="input access" aria-label={'Permission of ' + name} value={own[t.name]} onChange={(e) => setOwn({ ...own, [t.name]: e.target.value })}>
+          <select className="input access" disabled={fixed} aria-label={'Permission of ' + name} value={own[t.name]} onChange={(e) => setOwn({ ...own, [t.name]: e.target.value })}>
             <option value="">As the server: {byServer(server.policy_profile, t.read_only)}</option><option value="allow">Allow</option><option value="ask">Ask</option><option value="block">Block</option></select>
         </li>; })}</ul>
       {!all.length && <p className="muted small">This server has no tools.</p>}
-      <div className="row wrap">
+      {!fixed && <div className="row wrap">
         {!server.enabled && <button className="btn sm primary" type="button" disabled={busy} onClick={() => void save(true)}>Save and switch on</button>}
         <button className="btn sm" type="button" disabled={busy || !changed} onClick={() => void save(false)}>Save permissions</button>
-      </div>
+      </div>}
       <p className="muted small">Allowed tools still ask when text from outside is in a task. If the server changes a tool, it asks again until you look at it here.</p>
     </section>
   );
@@ -212,7 +213,7 @@ export function Catalog({ list, admin, pick, pickFound }: { list: Suggested[]; a
       <input className="input catalog-find" type="search" aria-label="Find an app" placeholder={`Search ${list.length} apps and servers`} value={find} onChange={(e) => setFind(e.target.value)} />
       {shown.map((c) => <article key={c.id} className="card row space-between" aria-label={c.name}>
         <div><h3 className="card-title">{c.name}</h3><p className="muted small">{c.category} · {c.description}{c.needs && ` Needs ${c.needs}.`}</p></div>
-        {c.transport === 'builtin' ? <span className="pill done">Built in</span> : admin && <button className="btn sm" type="button" aria-label={(c.transport === 'stdio' ? 'Add ' : 'Connect ') + c.name} onClick={() => pick(c)}>{c.transport === 'stdio' ? 'Add' : 'Connect'}</button>}
+        {c.transport === 'builtin' ? <span className="pill done">Built in</span> : c.transport === 'stdio' && elsewhere ? admin && <span className="pill">Only at the computer</span> : admin && <button className="btn sm" type="button" aria-label={(c.transport === 'stdio' ? 'Add ' : 'Connect ') + c.name} onClick={() => pick(c)}>{c.transport === 'stdio' ? 'Add' : 'Connect'}</button>}
       </article>)}
       {!shown.length && <div className="card"><p className="muted">No app with this name. {admin && 'If it has an MCP server, press Add at the top and enter its address.'}</p></div>}
       <div className="row wrap">

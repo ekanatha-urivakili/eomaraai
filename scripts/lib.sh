@@ -8,9 +8,5 @@ key_set() {
   { [ ! -f "$keys" ] || grep -v "^$1=" "$keys" || true; [ -z "$2" ] || printf '%s=%s\n' "$1" "$2"; } > "$keys.new"
   mv "$keys.new" "$keys"
 }
-# Other devices can open the sign-in page, so a new account needs a token that only you know.
-need_setup_token() {
-  [ -z "$(key_get EOMARA_SETUP_TOKEN)" ] || return 0
-  key_set EOMARA_SETUP_TOKEN "$(openssl rand -hex 16)"
-  echo "New accounts now need the EOMARA_SETUP_TOKEN from $keys. Accounts that exist sign in as before."
-}
+# Earlier versions kept a token for new accounts here. Nothing reads it any more.
+drop_setup_token() { [ -z "$(key_get EOMARA_SETUP_TOKEN)" ] || key_set EOMARA_SETUP_TOKEN ""; }

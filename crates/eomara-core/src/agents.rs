@@ -1417,7 +1417,7 @@ async fn act(
                     let wanted = args["timeout_seconds"].as_i64().unwrap_or(120);
                     args["timeout_seconds"] = json!(wanted.min(left).max(1));
                 }
-                tools::run_command(&f.root, &app.cfg.data, &args).await
+                tools::run_command(&f.root, &app.cfg.data, app.cfg.port, &args).await
             }
             t if crate::repo::acts(t) => {
                 let (f, seen) = (f.expect("known"), sending.as_ref().expect("planned"));

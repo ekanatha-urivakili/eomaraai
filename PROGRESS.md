@@ -241,3 +241,25 @@ Branch `feat/desktop-updates`, from `main`. The owner asked for the newest insta
 - [x] “Stop listening” right after other words left the microphone on, and stopped the task instead (`joined` in `lib/pilot.ts`)
 - [x] Third round: “Search this website for …” on Wikipedia works by one request. A picture could show another app that lay on the window; repaired in `desk::shot`
 - [x] With the build after that: a picture of a real window with another one laid over it, twice out of two. Phase 0 is done
+
+## Seventeenth part: an app for iPhone, iPad and Android
+
+The design, all diagrams and the phases are in `docs/MOBILE_APP_ARCHITECTURE.md`. Of the app only the document exists.
+
+- [x] Design: a native shell around the web app from the Mac, paired by QR code, installed by hand
+- [x] Tried on the simulator with iOS 27.3: the web view trusts the authority of the Mac without a profile, with live replies. A wrong authority is refused. Native requests to the `.local` name need the Local Network permission
+- [x] Phase 0.1, also without the app: a phone paired with a profile without a password no longer passes `User::recent`. Programs as tool servers are added, changed and switched on only at this computer, a pairing code no longer counts as the password, and a new email address asks for it. The pages say what works only at the computer. Section 7.1
+- [x] Found on the way: the browser test “a picture goes on while another chat is open” failed, also without this change. It now opens the tab “Image & Motion Lab” first
+- [ ] Phase 0: the same proofs on Android and on a real iPhone. This Mac has no Android tools and no signing identity yet
+- [ ] Open for the owner: Apple Developer Program, a private network away from home, a version for a second Mac
+
+## Eighteenth part: review of the optional sign-in, and passkeys for everyone
+
+Branch `feat/optional-auth-profiles`, pull request 25. The owner asked for a full review with all findings fixed, sign-up without the setup token, and passkeys with Touch ID, Face ID and Windows Hello. What was built differently from the design is under “As built” in `docs/OPTIONAL_AUTH_ARCHITECTURE.md`.
+
+- [x] Sign-up from any device without a token, never as the administrator, and with a limit for each address
+- [x] Passkeys for a new account, for the lock and to confirm a change, also without any password. RS256 for Windows Hello
+- [x] Found and fixed: an open browser could replace the password through `/api/auth/lock`, deleting the last administrator made the oldest account one, commands in the sandbox could call an engine without a lock, a proxy or another website could reach the open profile, one limit for all pairing codes let a stranger stop everybody, and a second window wrote into the wrong profile
+- [x] Web tests in `e2e/profiles.spec.ts`, with a new installation for each browser
+- [ ] A real Touch ID, Face ID and Windows Hello. Only a virtual device was used
+- [ ] Merging two profiles, provider keys for each person, and a QR code for pairing

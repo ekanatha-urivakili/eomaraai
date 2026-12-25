@@ -495,10 +495,13 @@ fn unique(e: ApiError, app: &S, user: &str, name: &str) -> ApiError {
 }
 pub async fn create(State(app): State<S>, u: User, b: Body) -> R<Response> {
     u.admin()?;
-    u.recent(&app)?; // a local server is a program that runs as the owner
+    let transport = b.str("transport");
+    if transport == "stdio" {
+        u.here(&app)?; // a program that runs as the owner. No password opens this from afar.
+    }
+    u.recent(&app)?;
     check(&b)?;
     let name = named(&b.str("name"), 80, "The name")?;
-    let transport = b.str("transport");
     if !["stdio", "streamable_http"].contains(&transport.as_str()) {
         return Err(bad("The kind must be stdio or streamable_http."));
     }
@@ -540,6 +543,14 @@ pub async fn patch(
         }
     } else {
         u.admin()?;
+    }
+    // From afar a program can only be switched off.
+    let off = b.0["enabled"] == false
+        && !["name", "config", "secrets", "policy_profile"]
+            .iter()
+            .any(|k| b.has(k));
+    if old["transport"] == "stdio" && !off {
+        u.here(&app)?;
     }
     check(&b)?;
     if b.has("config") || b.has("secrets") {
@@ -660,6 +671,9 @@ pub async fn permit(
     let p = plugin(&app, &u.id, &id)?;
     if p["transport"] == "builtin" {
         return Err(bad("Buffer is no tool server for agents."));
+    }
+    if p["transport"] == "stdio" {
+        u.here(&app)?;
     }
     let list = b.0["tools"]
         .as_array()

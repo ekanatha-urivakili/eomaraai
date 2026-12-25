@@ -24,11 +24,21 @@ use std::{
     about = "Eomara AI: a private AI agent for this computer"
 )]
 struct Cli {
+    /// Use a specific local email profile (or set EOMARA_EMAIL)
+    #[arg(long = "email", id = "profile_email", global = true)]
+    email: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
 #[derive(Subcommand)]
 enum Cmd {
+    /// Show or manage local email profiles on this computer
+    Profile {
+        #[command(subcommand)]
+        cmd: Option<ProfileCmd>,
+    },
+    /// Generate a one-time 8-character code to sign in from a phone or tablet
+    Pair,
     /// Set up the `eomara` CLI on your PATH, check the engine, and optionally authorize a project folder
     Setup {
         /// Authorize a project folder for agents (e.g. `.`)
@@ -333,20 +343,36 @@ enum McpCmd {
     },
 }
 
+#[derive(Subcommand)]
+enum ProfileCmd {
+    /// Show the active local profile
+    Show,
+    /// Set or update the email address of the active local profile
+    SetEmail { email: String },
+    /// List all local email profiles on this computer
+    List,
+    /// Create a new passwordless local email profile
+    New { email: String },
+    /// Switch the active default local profile to this email
+    Use { email: String },
+}
+
 struct Api {
     http: reqwest::Client,
     base: String,
     token: String,
+    email: Option<String>,
 }
 type Res<T> = Result<T, String>;
 impl Api {
-    fn new(cfg: &Config) -> Res<Self> {
+    fn new(cfg: &Config, email: Option<String>) -> Res<Self> {
         let token = std::fs::read_to_string(cfg.data.join("cli.token"))
             .map_err(|_| "The engine was never started here. Run `eomara serve` first.")?;
         Ok(Self {
             http: reqwest::Client::new(),
             base: format!("http://127.0.0.1:{}", cfg.port),
             token: token.trim().into(),
+            email: email.filter(|e| !e.trim().is_empty()),
         })
     }
     async fn call(&self, m: Method, path: &str, body: Option<Value>) -> Res<Value> {
@@ -354,6 +380,9 @@ impl Api {
             .http
             .request(m, format!("{}{path}", self.base))
             .bearer_auth(&self.token);
+        if let Some(ref e) = self.email {
+            r = r.header("x-eomara-email", e.trim());
+        }
         if let Some(b) = body {
             r = r.json(&b);
         }
@@ -426,12 +455,13 @@ fn t(v: &Value) -> &str {
 fn main() {
     let cli = Cli::parse();
     let cfg = Config::from_env();
+    let email = cli.email.or_else(|| std::env::var("EOMARA_EMAIL").ok());
     let done = match cli.cmd {
         Cmd::Serve => serve::run(),
         cmd => {
             serve::load_keys(&cfg);
             let rt = tokio::runtime::Runtime::new().expect("runtime");
-            let done = rt.block_on(run(cmd, cfg));
+            let done = rt.block_on(run(cmd, cfg, email));
             // A question that waits for a key would otherwise hold the program after Ctrl-C.
             rt.shutdown_background();
             done
@@ -442,7 +472,7 @@ fn main() {
         std::process::exit(1);
     }
 }
-async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
+async fn run(cmd: Cmd, cfg: Config, email: Option<String>) -> Res<()> {
     if let Cmd::Setup { folder, write } = cmd {
         return setup_cli(&cfg, folder, write).await;
     }
@@ -488,10 +518,19 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
         let api = standalone(cfg, &folder, cloud).await?;
         return review(&api, folder, staged, base, model, effort, format, strict).await;
     }
-    let api = Api::new(&cfg)?;
+    let api = Api::new(&cfg, email)?;
     match cmd {
         Cmd::Serve | Cmd::Setup { .. } | Cmd::ResetCode { .. } | Cmd::Keychain { .. } => {
             unreachable!()
+        }
+        Cmd::Profile { cmd } => profile(&api, cmd.unwrap_or(ProfileCmd::Show)).await?,
+        Cmd::Pair => {
+            let v = api.post("/api/auth/pair", json!({})).await?;
+            println!(
+                "Pairing code: {} (valid for {} seconds)\nOpen the app on your phone, tap \"Use pairing code\", and enter this code.",
+                t(&v["code"]),
+                v["expires_in"].as_i64().unwrap_or(300)
+            );
         }
         Cmd::Chat {
             folder,
@@ -879,6 +918,67 @@ async fn run(cmd: Cmd, cfg: Config) -> Res<()> {
     }
     Ok(())
 }
+async fn profile(api: &Api, cmd: ProfileCmd) -> Res<()> {
+    match cmd {
+        ProfileCmd::Show => {
+            let u = api.get("/api/auth/me").await?;
+            let email = if u["email_set"] == false {
+                "local (no email set)"
+            } else {
+                t(&u["email"])
+            };
+            println!(
+                "email: {email}\nmode: {}\nadmin: {}",
+                t(&u["auth_mode"]),
+                u["is_admin"] == true
+            );
+        }
+        ProfileCmd::SetEmail { email } => {
+            let u = api
+                .call(
+                    Method::PUT,
+                    "/api/profile/email",
+                    Some(json!({ "email": email })),
+                )
+                .await?;
+            println!("Active profile linked to {}", t(&u["email"]));
+        }
+        ProfileCmd::List => {
+            let v = api.get("/api/profiles").await?;
+            for p in v["profiles"].as_array().into_iter().flatten() {
+                let mark = if p["active"] == true { "*" } else { " " };
+                let label = if p["email_set"] == false {
+                    "local (no email)"
+                } else {
+                    t(&p["email"])
+                };
+                println!("{mark} {:<32} [{}]", label, t(&p["auth_mode"]));
+            }
+        }
+        ProfileCmd::New { email } => {
+            let v = api.post("/api/profiles", json!({ "email": email })).await?;
+            println!("Created local profile {}", t(&v["profile"]["email"]));
+        }
+        ProfileCmd::Use { email } => {
+            let target = email.trim().to_lowercase();
+            let v = api.get("/api/profiles").await?;
+            let id = v["profiles"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|p| t(&p["email"]).eq_ignore_ascii_case(&target))
+                .and_then(|p| p["id"].as_str())
+                .ok_or_else(|| format!("No local profile found for {target}."))?
+                .to_string();
+            let u = api
+                .post(&format!("/api/profiles/{id}/switch"), json!({}))
+                .await?;
+            println!("Switched active local profile to {}", t(&u["email"]));
+        }
+    }
+    Ok(())
+}
+
 /// An engine inside this process, for one review. It keeps nothing, and needs no account and no running engine.
 async fn standalone(cfg: Config, folder: &PathBuf, cloud: bool) -> Res<Api> {
     let app = eomara_core::app::App::in_memory(cfg).map_err(|e| e.msg)?;
@@ -889,10 +989,8 @@ async fn standalone(cfg: Config, folder: &PathBuf, cloud: bool) -> Res<Api> {
         http: reqwest::Client::new(),
         base: format!("http://{}", l.local_addr().map_err(|e| e.to_string())?),
         token: app.cli_token.clone(),
+        email: None,
     };
-    app.db
-        .exec("INSERT INTO users(id,email,password_hash,is_admin,created_at) VALUES('one','standalone','',1,?1)", [eomara_core::db::now()])
-        .map_err(|e| e.msg)?;
     tokio::spawn(async move { axum::serve(l, eomara_core::server::router(app)).await });
     let p = eomara_core::tools::real(folder).map_err(|_| "There is no such folder.")?;
     api.post(
@@ -1339,7 +1437,7 @@ async fn setup_cli(cfg: &Config, folder: Option<PathBuf>, write: bool) -> Res<()
             );
         }
     }
-    match Api::new(cfg) {
+    match Api::new(cfg, None) {
         Ok(api) => match api.get("/api/health").await {
             Ok(h) => {
                 println!(

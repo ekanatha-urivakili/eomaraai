@@ -5,12 +5,11 @@ use crate::{
     auth::User,
     err::{ApiError, R, bad},
     http::Body,
-    lan::Peer,
     tools,
 };
 use axum::{
     Json,
-    extract::{ConnectInfo, FromRequestParts, Query, State},
+    extract::{FromRequestParts, Query, State},
     http::request::Parts,
 };
 use serde_json::{Value, json};
@@ -26,21 +25,9 @@ pub struct Here(pub User);
 impl FromRequestParts<S> for Here {
     type Rejection = ApiError;
     async fn from_request_parts(p: &mut Parts, app: &S) -> R<Self> {
-        let far = p.extensions.get::<ConnectInfo<Peer>>().is_some()
-            || !crate::server::from_here(&p.headers);
         let u = User::from_request_parts(p, app).await?;
         u.admin()?;
-        if far {
-            let at = app.cfg.local_url();
-            return Err(ApiError::new(
-                403,
-                format!(
-                    "This works only on the computer where Eomara AI runs. Open {at}/app/ there."
-                ),
-            )
-            .code("only_here")
-            .extra(json!({ "local_url": at })));
-        }
+        u.here(app)?;
         Ok(Self(u))
     }
 }
@@ -300,7 +287,7 @@ pub async fn command(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Val
     };
     let args: Vec<&str> = first.into_iter().chain([line.as_str()]).collect();
     app.audit(&u.id, "terminal.run", None, None, None);
-    let out = tools::run_command(&f.root, &app.cfg.data, &json!({ "program": program, "args": args, "network": b.0["network"] == true, "timeout_seconds": 600 })).await?;
+    let out = tools::run_command(&f.root, &app.cfg.data, app.cfg.port, &json!({ "program": program, "args": args, "network": b.0["network"] == true, "timeout_seconds": 600 })).await?;
     Ok(Json(json!({ "output": out })))
 }
 pub async fn file(

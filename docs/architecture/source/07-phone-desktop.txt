@@ -66,7 +66,7 @@ end
 tunnel > engine: Request, with the address of the phone
 engine > engine: Host allowed? Too many failed tries from this address?
 engine >> phone: The sign-in page of the app
-note: No port of the router is opened. The setup token is needed to register from outside.
+note: No port of the router is opened. Whoever reaches the page can make an account, so set up Cloudflare Access.
 
 == desktop-start | Start the desktop app | desktop
 what: The window uses an engine that runs already, or starts the one inside the app.

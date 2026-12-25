@@ -5,7 +5,7 @@ import { useStore } from '../state/store';
 import { Icon, type IconName } from '../shell/Icon';
 import { imageModel } from '../lib/media';
 import { chooseMode, MODES } from '../lib/look';
-import { askToSignOut } from './AccountMenu';
+import { askToSignOut, canSignOut } from './AccountMenu';
 
 export function More() {
   const user = useStore(app, (s) => s.user);
@@ -19,7 +19,7 @@ export function More() {
     <div className="page" data-scroller="1">
       <h1>More</h1>
       <div className="group">
-        <div className="cell"><span className="avatar">{(name || user?.email || 'U').slice(0, 2).toUpperCase()}</span><span className="cell-main"><b>{name || user?.email.split('@')[0]}</b><small>{user?.email}</small></span></div>
+        <div className="cell"><span className="avatar">{(name || (user?.email_set === false ? 'Local' : user?.email) || 'U').slice(0, 2).toUpperCase()}</span><span className="cell-main"><b>{name || (user?.email_set === false ? 'Local profile' : user?.email.split('@')[0])}</b><small>{user?.email_set === false ? 'No email set' : user?.email}</small></span></div>
       </div>
       <div className="group">
         <button className="cell" type="button" onClick={() => navigate('/app/dot')}><Icon name="dot" /><span className="cell-main"><b>Dot</b><small>Notes to yourself, and from the app</small></span>{unread > 0 && <b className="badge">{unread}</b>}<Icon name="chevron-r" size="sm" /></button>
@@ -51,7 +51,7 @@ export function More() {
       <div className="group">
         <Go page="settings" icon="gear" label="Settings" hint="Account, look, effort, alerts, wellbeing, desktop app" />
         <Go page="memory" icon="bulb" label="Memory" hint="What the app remembers about you, and your earlier chats" />
-        <Go page="security" icon="shield" label="Security" hint="Password, two-step verification, devices" />
+        <Go page="security" icon="shield" label="Security" hint="Touch ID, Face ID or Windows Hello, password, profiles, devices" />
         <Go page="data" icon="archive" label="Your data" hint="Usage, files, export and delete" />
         <Go page="models" icon="cpu" label="Models and keys" hint="Ollama, Claude, OpenAI and Gemini" />
         <Go page="computer" icon="download" label="Editor and command line" hint="The VS Code extension and the eomara command" />
@@ -59,9 +59,9 @@ export function More() {
         <Go page="inbox" icon="mail" label="Mail" hint="What the app sent to your address" />
         <Go page="logs" icon="logs" label="Logs" hint="Problems, state, and your sign-ins" />
       </div>
-      <div className="group">
+      {canSignOut(user) && <div className="group">
         <button className="cell danger" type="button" onClick={askToSignOut}><Icon name="logout" /><span className="cell-main"><b>Sign out</b></span></button>
-      </div>
+      </div>}
     </div>
   );
 }

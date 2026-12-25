@@ -225,7 +225,8 @@ bash scripts/engines.sh voice  # voice dictation only
 | Blocked websites, memory from a list | Automated, browser |
 | Banners of the system, sound | Automated for when they appear. A real banner was not looked at |
 | Models that are switched off, or taken out of memory | Automated, browser, by command, with a stand-in for Ollama |
-| Passkeys, alone or as the second step | Automated, Chrome with a virtual passkey device. Not with a real Touch ID |
+| Passkeys: sign in, the second step, a new account without a password, the lock, and to confirm a change | Automated, Chrome with a virtual passkey device. The keys of Windows Hello (RS256) are checked with a made-up key. Not with a real Touch ID, Face ID or Windows Hello |
+| No sign-in at the own computer, profiles by email address, the lock, pairing a phone | Automated, browser at the width of a desktop and of a phone. Not with a real phone |
 | Carousel Studio | Browser with a fake model, real `qwen3.5:4b` for a brief. Google Trends and X were not called |
 | Hints for the form of an answer to code, design and photo questions | Automated, real `qwen3.5:4b` |
 | Web addresses with a key, a card number, a phone number or an email address are refused before an agent asks for them | Automated |
@@ -238,7 +239,7 @@ bash scripts/engines.sh voice  # voice dictation only
 | Cloudflare Tunnel | The script with a made-up token, and that a container reaches the app. It was never connected to Cloudflare |
 | Installer for the engines | Checksums compared with the publisher's for nine of eleven files, a wrong download is refused, and files that are here are kept. No file was downloaded |
 | Own picture server | Automated with a stand-in |
-| Sign-in from other devices: a limit for each address, and new accounts only at localhost or with `EOMARA_SETUP_TOKEN` | Automated |
+| Sign-in from other devices: a limit for each address. Everyone can make an account, without a token, and never as the administrator | Automated, browser |
 | Import of chats from the earlier app | Automated, browser, with made-up chats |
 | Mail in the app, digests of the job search, SMTP | Automated with a stand-in mail server |
 | Posting to Buffer | Automated, browser, with a stand-in. The real Buffer was not called, so the first connection is the real test |

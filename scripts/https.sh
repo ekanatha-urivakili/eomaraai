@@ -113,7 +113,7 @@ fi
 
 port="${EOMARA_LAN_PORT:-5343}"
 key_set EOMARA_LAN_URL "https://$name:$port"
-need_setup_token
+drop_setup_token
 
 if [ "$(uname -s)" = Darwin ] && ! security verify-cert -c "$DIR/server.crt" -p ssl -n "$name" >/dev/null 2>&1; then
   echo "macOS now asks for your password, to trust the authority for your user on this Mac."

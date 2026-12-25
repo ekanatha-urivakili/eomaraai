@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../../.."
 [ -d /opt/homebrew/opt/rustup/bin ] && PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 if ! command -v node >/dev/null && command -v fnm >/dev/null; then eval "$(fnm env --shell bash)"; fi
 [ -n "${SKIP_BUILD:-}" ] || { cargo build --release; (cd packages/ui && npm run build); }
-port="${E2E_PORT:-5410}"; model=$((port + 1)) hub=$((port + 3)) # and the picture engine is on port + 2
+port="${E2E_PORT:-5410}"; model=$((port + 1)) hub=$((port + 3)) # and the picture engine is on port + 2, the new installations on port + 4 and + 5
 work="$(cd "$(mktemp -d)" && pwd -P)"
 pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "${work:?}"' EXIT
@@ -33,9 +33,18 @@ for f in $(grep -oE '"[a-z_0-9]+/[^" ]+\.(gguf|safetensors)"' crates/eomara-core
 node packages/ui/e2e/fake-ollama.mjs "$model" & pids+=($!)
 node packages/ui/e2e/fake-github.mjs "$hub" "$work/hub" & pids+=($!)
 HOME="$E2E_HOME" EOMARA_DATA="$work/data" EOMARA_PORT="$port" OLLAMA_URL="$E2E_MODEL" EOMARA_MODEL=fake:1b EOMARA_HOSTS=mac.localhost EOMARA_BUFFER_URL="$E2E_MODEL/buffer" EOMARA_GITHUB_URL="http://127.0.0.1:$hub" EOMARA_GH="$work/no-gh" EOMARA_REPOS="$work/repos" EOMARA_UPDATES_URL=off EOMARA_ENGINE="$engine" EOMARA_WEB="$PWD/packages/ui/dist" ./target/release/eomarad > "$work/log" 2>&1 & pids+=($!)
+# An installation that nobody has used yet, for each browser: it opens without a sign-in.
+at=$((port + 4))
+for project in phone desktop; do
+  mkdir -p "$work/new-home-$project"
+  HOME="$work/new-home-$project" EOMARA_DATA="$work/new-$project" EOMARA_PORT="$at" OLLAMA_URL="$E2E_MODEL" EOMARA_MODEL=fake:1b EOMARA_HOSTS=mac.localhost EOMARA_UPDATES_URL=off EOMARA_WEB="$PWD/packages/ui/dist" ./target/release/eomarad > "$work/new-log-$project" 2>&1 & pids+=($!)
+  export "NEW_URL_$project=http://localhost:$at"
+  for _ in $(seq 1 50); do curl -fs "http://localhost:$at/readyz" >/dev/null && break; sleep 0.1; done
+  at=$((at + 1))
+done
 for _ in $(seq 1 50); do curl -fs "$BASE_URL/readyz" >/dev/null && break; sleep 0.1; done
 for project in phone desktop; do curl -fs -o /dev/null -H 'content-type: application/json' "$BASE_URL/api/auth/register" -d "{\"email\":\"admin-$project@example.com\",\"password\":\"password1\"}"; done
 sqlite3 "$work/data/eomara.db" "UPDATE users SET is_admin=1 WHERE email LIKE 'admin-%'"
 code=0; (cd packages/ui && npx playwright test "$@") || code=$?
-grep -E 'ERROR|panicked' "$work/log" | head -20 || true
+grep -hE 'ERROR|panicked' "$work"/log "$work"/new-log-* | head -20 || true
 exit $code

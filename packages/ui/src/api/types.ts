@@ -1,7 +1,21 @@
 // The replies of the gateway that this app reads. samples.json holds one real reply of each kind:
 // a Go test compares it with the gateway, and samples.test.ts compares it with these types.
 
-export interface User { id: string; email: string; is_admin: boolean; created_at: string; local_url?: string } // local_url: only for the owner at another address than localhost
+export interface User {
+  id: string;
+  email: string;
+  is_admin: boolean;
+  auth_mode?: 'local_anon' | 'email_local' | 'protected';
+  email_set?: boolean;
+  has_password?: boolean; // an account can be opened with a passkey alone
+  locked?: boolean; // this computer asks for a sign-in too
+  created_at: string;
+  local_url?: string;
+} // local_url: only for the owner at another address than localhost
+
+export interface ProfileSummary extends User {
+  active: boolean;
+}
 
 export interface SecondStep {
   ticket: string; totp: boolean; recovery: boolean; passkey: boolean; passkey_usable: boolean;
@@ -139,7 +153,7 @@ export interface Desktop { shortcut: string; pilot_shortcut: string; tray: boole
 /** install: `yes` when the desktop app can replace itself, `fixed` when it lies where it cannot, `no` for an engine without it. */
 export interface UpdateState { current: string; latest: string | null; newer: boolean; page: string | null; install: 'yes' | 'fixed' | 'no'; size: number | null; auto: boolean; possible: boolean; checked_at: string | null; error: string; step: 'idle' | 'loading' | 'waiting' | 'installing'; percent: number }
 
-export interface Passkey { id: string; name: string; created_at: string; last_used_at: string | null }
+export interface Passkey { id: string; name: string; host: string; created_at: string; last_used_at: string | null }
 export interface Mfa { totp: boolean; totp_available: boolean; recovery_left: number; passkeys: Passkey[] }
 
 export interface JobSearch {

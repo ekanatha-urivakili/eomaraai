@@ -317,11 +317,11 @@ fn phone(r: &mut Report, cfg: &Config) {
             );
         }
     }
-    if (cfg.lan.is_some() || cfg.tunnel.is_some()) && cfg.setup_token.is_none() {
+    if cfg.tunnel.is_some() {
         r.say(
             Is::Off,
-            "Setup token",
-            "is not set, so new accounts can be made only on this computer",
+            "New accounts",
+            "can be made by everyone who reaches the tunnel, and they use your models and keys. Let only your own address in, with Cloudflare Access",
         );
     }
 }

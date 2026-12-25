@@ -37,7 +37,6 @@ pub struct Config {
     pub model: String,
     pub hosts: Vec<String>,
     pub web: Option<PathBuf>,
-    pub setup_token: Option<String>,
     pub engine: Option<PathBuf>,
     pub whisper: PathBuf,
     /// The model for speech. It lies beside the pictures' models, but works without the picture engine.
@@ -154,7 +153,6 @@ impl Config {
                 })
                 .unwrap_or_default(),
             web: var("EOMARA_WEB").map(PathBuf::from),
-            setup_token: var("EOMARA_SETUP_TOKEN"),
             speech: engine.join("models/whisper/ggml-small-q5_1.bin"),
             engine: engine
                 .join(if cfg!(windows) {
@@ -249,6 +247,8 @@ impl App {
         db.exec("UPDATE runs SET state='halted', halt_reason='The engine was restarted.', pending=NULL WHERE state NOT IN ('done','halted')", [])?;
         db.exec("UPDATE reviews SET status='failed', error='The engine was restarted.', finished_at=?1 WHERE status='running'", [now()])?;
         db.exec("DELETE FROM sessions WHERE expires_at < ?1", [now()])?;
+        db.exec("DELETE FROM pairing_codes WHERE expires_at < ?1", [now()])?;
+        crate::auth::ensure_local_profile(&db)?;
         db.exec(
             "DELETE FROM idempotency WHERE created_at < ?1",
             [crate::db::after(-86400)],
