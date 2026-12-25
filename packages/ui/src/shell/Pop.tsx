@@ -22,7 +22,7 @@ export function Pop({ label, face, className = '', panels, onKey, onClose, opene
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
     if (e.key === 'Tab') { close(false); return; }
     const menu = (e.target as HTMLElement).closest('[role="menu"]');
-    const items = [...(menu ?? wrap.current!.querySelector('[role="menu"]')!).querySelectorAll<HTMLElement>(ITEMS)].filter((el) => el.offsetParent !== null);
+    const items = [...(menu ?? wrap.current!.querySelector('[role="menu"]')!).querySelectorAll<HTMLElement>(ITEMS)];
     const at = items.indexOf(document.activeElement as HTMLElement);
     const next = { ArrowDown: at + 1, ArrowUp: at - 1 + (at < 0 ? 1 : 0), Home: 0, End: items.length - 1 }[e.key];
     if (next !== undefined) { e.preventDefault(); items[(next + items.length) % items.length]?.focus(); return; }

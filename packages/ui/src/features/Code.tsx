@@ -59,7 +59,7 @@ export function Code() {
     e.preventDefault();
     if (busy || !folder) return;
     setBusy(true);
-    try { setActive(await api<Review>('/api/reviews', 'POST', { folder_id: folder, mode: form.mode, base: form.mode === 'branch' ? form.base.trim() : undefined, number: form.mode === 'pr' ? Number(form.number) : undefined, model: form.model || undefined, effort: providerOf(reviewer) ? (form.effort || undefined) : undefined })); await load(); }
+    try { setActive(await api<Review>('/api/reviews', 'POST', { folder_id: folder, mode: form.mode, base: form.mode === 'branch' ? form.base.trim() : undefined, number: form.mode === 'pr' ? Number(form.number) : undefined, model: form.model || undefined, effort: form.effort || undefined })); await load(); }
     catch (err) { toast(messageOf(err)); }
     finally { setBusy(false); }
   };

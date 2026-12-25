@@ -2,7 +2,7 @@
 //! and it gets no access to Tauri, so it can do nothing here that it could not do in a browser.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     fs::OpenOptions,
     io::{Read, Write},
     net::TcpStream,
@@ -155,34 +155,20 @@ fn window(app: &AppHandle, works: bool, seen: bool) -> tauri::Result<()> {
                             let wait = &app.state::<Downloads>().0;
                             wait.lock()
                                 .unwrap()
-                                .entry(url.to_string())
-                                .or_default()
-                                .push_back(destination.clone());
+                                .insert(url.to_string(), destination.clone());
                         }
                     }
                 }
                 // macOS does not say here where the file is.
-                DownloadEvent::Finished { url, path, success } => {
-                    let cache = app.path().app_cache_dir().ok().map(|d| d.join("downloads"));
-                    let state = app.state::<Downloads>();
-                    let mut map = state.0.lock().unwrap();
-                    let mut from = map.get_mut(url.as_str()).and_then(VecDeque::pop_front);
-                    if map.get(url.as_str()).is_some_and(VecDeque::is_empty) {
-                        map.remove(url.as_str());
-                    }
-                    if from.is_none()
-                        && let (Some(p), Some(dir)) = (path, cache)
-                        && p.starts_with(&dir)
-                    {
-                        from = Some(p);
-                    }
-                    drop(map);
-                    if let Some(from) = from {
-                        if success {
-                            place(app, from);
-                        } else {
-                            let _ = std::fs::remove_file(&from);
-                        }
+                DownloadEvent::Finished { url, success, .. } => {
+                    let from = app
+                        .state::<Downloads>()
+                        .0
+                        .lock()
+                        .unwrap()
+                        .remove(url.as_str());
+                    if let Some(from) = from.filter(|_| success) {
+                        place(app, from);
                     }
                 }
                 _ => {}
@@ -249,7 +235,11 @@ struct Choices {
 fn choices(json: &str, older: Option<String>) -> Choices {
     let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
     Choices {
-        shortcut: v["shortcut"].as_str().map(String::from).or(older),
+        shortcut: v["shortcut"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .or(older),
         tray: v["tray"] != false,
         login: v["login"].as_bool(),
         ask_downloads: v["ask_downloads"] == true,
@@ -268,7 +258,7 @@ fn chosen(app: &AppHandle) -> Choices {
 }
 /// The choices that are in force now, and where each download that is still running goes.
 struct Now(Mutex<Option<Choices>>);
-struct Downloads(Mutex<HashMap<String, VecDeque<PathBuf>>>);
+struct Downloads(Mutex<HashMap<String, PathBuf>>);
 
 /// Takes over what changed since the last look.
 fn apply(app: &AppHandle) {
@@ -280,28 +270,17 @@ fn apply(app: &AppHandle) {
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_visible(new.tray);
     }
-    if !new.tray
-        && app
-            .get_webview_window("main")
-            .is_some_and(|w| !w.is_visible().unwrap_or(true))
-    {
-        show(app);
-    }
     if let Some(wanted) = new.login {
         let login = app.autolaunch();
-        match login.is_enabled() {
-            Ok(on) if on != wanted => {
-                let done = if wanted {
-                    login.enable()
-                } else {
-                    login.disable()
-                };
-                if let Err(e) = done {
-                    eprintln!("Open at login was not changed: {e}");
-                }
+        if login.is_enabled().is_ok_and(|on| on != wanted) {
+            let done = if wanted {
+                login.enable()
+            } else {
+                login.disable()
+            };
+            if let Err(e) = done {
+                eprintln!("Open at login was not changed: {e}");
             }
-            Ok(_) => {}
-            Err(e) => eprintln!("Open at login could not be checked: {e}"),
         }
     }
 }
@@ -501,21 +480,7 @@ mod tests {
             (c.tray, c.login, c.ask_downloads),
             (false, Some(true), true)
         );
-        // "Usual" in the settings is an empty text, which overrides an older desktop.shortcut file.
-        assert_eq!(
-            choices(r#"{"shortcut":""}"#, Some("off".into()))
-                .shortcut
-                .as_deref(),
-            Some("")
-        );
-        assert!(
-            shortcut(
-                choices(r#"{"shortcut":""}"#, Some("off".into()))
-                    .shortcut
-                    .as_deref()
-            )
-            .unwrap()
-            .is_some()
-        );
+        // "Usual" in the settings is an empty text, and the older file still counts then.
+        assert_eq!(choices(r#"{"shortcut":""}"#, None).shortcut, None);
     }
 }

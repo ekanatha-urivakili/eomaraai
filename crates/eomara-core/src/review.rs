@@ -319,24 +319,14 @@ async fn work(
                     wrap_untrusted("other places", &near)
                 ));
             }
-            let level = at_level(model, effort);
-            let mut system = PROMPT.to_string();
-            let told = model.told(level);
-            if !told.is_empty() {
-                system.push_str("\n\n");
-                system.push_str(told);
-            }
             let req = Req {
                 model: model.name.clone(),
-                system,
+                system: PROMPT.into(),
                 messages: vec![Msg::user(ask)],
                 schema: Some(schema()),
-                effort: level,
+                effort: at_level(model, effort),
                 max_tokens: Some(
-                    if level > Some(crate::effort::Effort::High)
-                        && model.effort_by == crate::effort::By::Model
-                        && model.provider.is_some()
-                    {
+                    if effort > Some(crate::effort::Effort::High) && model.provider.is_some() {
                         48_000
                     } else if model.provider.is_some() {
                         16_000

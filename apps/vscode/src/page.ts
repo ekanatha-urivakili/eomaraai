@@ -216,11 +216,8 @@ $('model').onclick=()=>{
   openMenu($('model'),[{label:'Default model',hint:defaultModel,on:!model,run:()=>post('model',{model:''})},
     ...(here.length?[{title:'On this computer'},...here.map(row)]:[]),...(there.length?[{title:'Cloud: your code is sent there'},...there.map(row)]:[])]);
 };
-$('effort').onclick=()=>{
-  const active=effort?(levels.filter((l)=>LEVELS.indexOf(l[0])<=LEVELS.indexOf(effort)).pop()||levels[0])?.[0]||'':'';
-  openMenu($('effort'),[{title:'Effort: higher is more thorough, and takes longer'},{label:'Automatic',hint:'As set in the app',on:!effort,run:()=>post('effort',{effort:''})},
-    ...levels.map(([id,label,hint])=>({label,hint,on:id===active,run:()=>post('effort',{effort:id})}))]);
-};
+$('effort').onclick=()=>openMenu($('effort'),[{title:'Effort: higher is more thorough, and takes longer'},{label:'Automatic',hint:'As set in the app',on:!effort,run:()=>post('effort',{effort:''})},
+  ...levels.map(([id,label,hint])=>({label,hint,on:id===effort,run:()=>post('effort',{effort:id})}))]);
 $('add').onclick=()=>openMenu($('add'),[
   {label:'Upload files or images',icon:'clip',run:()=>post('pickFiles')},
   {label:'Mention a file of this project',icon:'file',run:()=>post('mention')},

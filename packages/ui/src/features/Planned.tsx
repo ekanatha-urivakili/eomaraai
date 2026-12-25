@@ -23,9 +23,6 @@ const EMPTY = { name: '', agent: 'code-reviewer', model: '', effort: '', folder_
 export function Planned() {
   const folders = useStore(workspace, (s) => s.info?.folders);
   const models = useStore(app, (s) => s.models);
-  const usual = useStore(app, (s) => s.prefs.effort);
-  const workEfforts = useStore(app, (s) => s.prefs.work_efforts);
-  const perWork = useStore(app, (s) => s.prefs.work_models) as Record<string, string> | undefined;
   const [list, setList] = useState<PlannedTask[] | null>(null);
   const [agents, setAgents] = useState<AgentDef[]>([]);
   const [form, setForm] = useState(EMPTY);
@@ -34,8 +31,6 @@ export function Planned() {
     try { setList((await api<{ schedules: PlannedTask[] }>('/api/schedules')).schedules); setError(''); } catch (err) { setError(messageOf(err)); }
   }, []);
   useEffect(() => { void load(); void refreshWorkspace(); void api<{ agents: AgentDef[] }>('/api/agents').then((r) => setAgents(r.agents), () => undefined); }, [load]);
-  const work = agents.find((a) => a.id === form.agent)?.work ?? '';
-  const effectiveModel = form.model || (work ? perWork?.[work] : '') || currentModel();
   const folder = form.folder_id || folders?.[0]?.id || '';
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const set = (patch: Partial<typeof EMPTY>) => setForm({ ...form, ...patch });
@@ -57,7 +52,7 @@ export function Planned() {
           <label className="field">Agent<select className="input" value={form.agent} onChange={(e) => set({ agent: e.target.value })}>{agents.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
           <label className="field">Folder<select className="input" value={folder} onChange={(e) => set({ folder_id: e.target.value })}>{folders?.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
           <label className="field">Model<select className="input" value={form.model} onChange={(e) => set({ model: e.target.value })}><option value="">Automatic</option>{models?.models.map((m) => <option key={m} value={m}>{m}</option>)}</select></label>
-          <EffortField model={effectiveModel} value={form.effort} automatic={(work ? workEfforts[work] : '') || usual} change={(effort) => set({ effort })} />
+          <EffortField model={form.model || currentModel()} value={form.effort} automatic={app.get().prefs.effort} change={(effort) => set({ effort })} />
           <label className="field">Time<input className="input" type="time" required value={form.at} onChange={(e) => set({ at: e.target.value })} /></label>
         </div>
         <fieldset className="chips days" aria-label="Days">{DAYS.map((d, i) => <label key={d} className="chip"><input type="checkbox" checked={form.days.includes(i + 1)} onChange={(e) => set({ days: e.target.checked ? [...form.days, i + 1] : form.days.filter((x) => x !== i + 1) })} /> {d}</label>)}</fieldset>

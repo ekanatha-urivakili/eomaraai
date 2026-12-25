@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 import { counter, isQuiet } from '../lib/wellbeing';
-import { app, beforeLeaving, navigate } from '../state/app';
+import { app, navigate } from '../state/app';
 import { useStore } from '../state/store';
 
 const time = counter(); // of this page, however often the banner is drawn
 let calm = 0; // the quiet hours are not shown again before this time
-beforeLeaving(() => { time.rest(); calm = 0; });
 
 /** Says that it is time for a break, or that the quiet hours have begun. It blocks nothing. */
 export function Reminder() {
@@ -14,25 +13,16 @@ export function Reminder() {
   const [quiet, setQuiet] = useState(false);
   useEffect(() => {
     let last = Date.now();
-    let prev = Date.now();
     const seen = () => { last = Date.now(); };
     for (const kind of ['pointerdown', 'keydown', 'wheel'] as const) addEventListener(kind, seen, { passive: true });
-    const tick = () => {
-      const now = Date.now();
-      const by = Math.max(0, Math.round((now - prev) / 1000));
-      prev = now;
-      const minutes = time.tick(!document.hidden && now - last < 120_000, by);
+    const tick = (by: number) => {
+      const minutes = time.tick(!document.hidden && Date.now() - last < 120_000, by);
       setDue(w.break_after && minutes >= w.break_after ? Math.floor(minutes) : 0);
-      setQuiet(isQuiet(w, new Date()) && now > calm);
+      setQuiet(isQuiet(w, new Date()) && Date.now() > calm);
     };
-    tick();
-    const timer = setInterval(tick, 30_000);
-    document.addEventListener('visibilitychange', tick);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', tick);
-      for (const kind of ['pointerdown', 'keydown', 'wheel'] as const) removeEventListener(kind, seen);
-    };
+    tick(0);
+    const timer = setInterval(() => tick(30), 30_000);
+    return () => { clearInterval(timer); for (const kind of ['pointerdown', 'keydown', 'wheel'] as const) removeEventListener(kind, seen); };
   }, [w]);
   if (due) {
     return <div className="banner" role="status"><span>You have been here for {due} minutes. A short break is good for you.</span>

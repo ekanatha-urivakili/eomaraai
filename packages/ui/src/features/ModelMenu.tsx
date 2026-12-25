@@ -54,7 +54,6 @@ export function ModelMenu() {
       }}
       panels={(close) => <>
         {sub === 'effort' && <div className="pop-panel" role="menu" aria-label="Effort">
-          <h3 className="pop-title">Effort</h3>
           <button className="pop-back" type="button" role="menuitem" onClick={() => setSub('')}><Icon name="arrow-left" size="sm" />Effort</button>
           <p>Higher effort means more thorough answers. They take longer{providerOf(model) ? ', and cost more tokens.' : '.'}</p>
           {LEVELS.filter(([id]) => levels.includes(id)).map(([id, name, hint]) => (
@@ -67,7 +66,6 @@ export function ModelMenu() {
             <span className="cell-main grow"><span>Plan, work, check</span><small>For large coding tasks: agents plan it, do it and check it</small></span><Icon name="chevron-r" size="sm" /></button></>}
         </div>}
         {sub === 'models' && <div className="pop-panel" role="menu" aria-label="More models">
-          <h3 className="pop-title">All models</h3>
           <button className="pop-back" type="button" role="menuitem" onClick={() => setSub('')}><Icon name="arrow-left" size="sm" />All models</button>
           {groupModels(models).map((g) => <div key={g.provider} role="group" aria-label={g.provider}><h3>{g.provider}</h3>{g.models.map((name) => item(name, close))}</div>)}
           <hr /><button type="button" role="menuitem" onClick={() => { close(); navigate('/app/models'); }}><Icon name="cpu" size="sm" /><span className="grow">Get models, add keys</span></button>
@@ -85,9 +83,8 @@ export function ModelMenu() {
 
 /** The levels as a dropdown, for a form. An empty value leaves it to the settings or the model. */
 export function EffortField({ label = 'Effort', model, value, automatic, change }: { label?: string; model: string; value: string; automatic?: string; change(value: string): void }) {
-  const info = useStore(app, () => installed(model));
-  const levels = levelsOf(info);
-  const preset = usedEffort(info, automatic);
+  const levels = useStore(app, () => installed(model)?.efforts?.length ?? 0) ? levelsOf(installed(model)) : [];
+  const preset = usedEffort(installed(model), automatic);
   return (
     <label className="field"><span>{label}</span><select className="input" aria-label={label} value={value} disabled={!levels.length} onChange={(e) => change(e.target.value)}>
       <option value="">Automatic{preset ? ` (${effortName(preset)})` : ''}</option>

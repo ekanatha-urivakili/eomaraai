@@ -14,7 +14,7 @@ use axum::{
     extract::{Query, State},
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, sync::Mutex};
+use std::collections::HashMap;
 
 /// The parts of the settings that can be saved.
 pub const PARTS: [&str; 8] = [
@@ -30,9 +30,6 @@ pub const PARTS: [&str; 8] = [
 
 /// Checks a part before it is saved, and brings it into its form.
 pub fn checked(part: &str, new: &Value) -> R<Value> {
-    if !new.is_object() {
-        return Err(bad(format!("The {part} settings must be an object.")));
-    }
     let mut v = new.clone();
     match part {
         "preferences" => {
@@ -47,10 +44,9 @@ pub fn checked(part: &str, new: &Value) -> R<Value> {
             {
                 return Err(bad("The effort must be low, medium, high, extra or max."));
             }
-            if !v["branch_prefix"].is_null()
-                && !v["branch_prefix"]
-                    .as_str()
-                    .is_some_and(|p| p.is_empty() || good_prefix(p))
+            if let Some(p) = v["branch_prefix"].as_str()
+                && !p.is_empty()
+                && !good_prefix(p)
             {
                 return Err(bad(
                     "A branch prefix has 1 to 30 letters, digits, dots, dashes or underscores, and starts with a letter or digit.",
@@ -107,11 +103,8 @@ fn site(text: &str) -> R<String> {
     };
     url::Url::parse(&t)
         .ok()
-        .and_then(|u| {
-            u.host_str()
-                .map(|h| h.trim_start_matches("*.").trim_end_matches('.').to_string())
-        })
-        .filter(|h| !h.contains('*') && (h.contains('.') || h.starts_with('[')))
+        .and_then(|u| u.host_str().map(|h| h.trim_end_matches('.').to_string()))
+        .filter(|h| h.contains('.') || h.starts_with('['))
         .ok_or_else(|| bad(format!("“{}” is not the name of a website.", text.trim())))
 }
 pub fn blocked_sites(app: &S, user: &str) -> Vec<String> {
@@ -194,10 +187,7 @@ pub async fn desktop_get(State(app): State<S>, here: Here) -> Json<Value> {
     let _ = here;
     Json(json!({ "desktop": shown(&app) }))
 }
-static DESKTOP_LOCK: Mutex<()> = Mutex::new(());
-
 pub async fn desktop_put(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Value>> {
-    let _guard = DESKTOP_LOCK.lock().unwrap();
     let mut d = desktop(&app);
     for (k, v) in b.0.as_object().into_iter().flatten() {
         let good = match k.as_str() {
@@ -235,7 +225,7 @@ mod tests {
     fn a_blocked_website_takes_its_subdomains_along() {
         let v = checked(
             "sites",
-            &json!({ "blocked": ["https://News.example.com/a?b", "*.shop.test", "https://*.shop.test/p", "shop.test."] }),
+            &json!({ "blocked": ["https://News.example.com/a?b", "*.shop.test", "shop.test."] }),
         )
         .unwrap();
         assert_eq!(v["blocked"], json!(["news.example.com", "shop.test"]));
@@ -245,9 +235,7 @@ mod tests {
         for wrong in [
             json!({ "blocked": ["not a site"] }),
             json!({ "blocked": ["word"] }),
-            json!({ "blocked": ["foo.*.test"] }),
             json!({ "blocked": "x" }),
-            json!("not an object"),
         ] {
             assert!(checked("sites", &wrong).is_err(), "{wrong}");
         }
@@ -261,8 +249,6 @@ mod tests {
             assert!(!good_prefix(wrong), "{wrong}");
         }
         assert!(checked("preferences", &json!({ "branch_prefix": "-x" })).is_err());
-        assert!(checked("preferences", &json!({ "branch_prefix": 123 })).is_err());
-        assert!(checked("preferences", &json!("bad")).is_err());
         assert!(checked("preferences", &json!({ "effort": "huge" })).is_err());
         assert!(
             checked(

@@ -25,5 +25,4 @@ it('offers one more try only where there is a higher level', () => {
   expect(above(cloud, 'high')).toBe('max');
   expect(above(cloud, 'max')).toBe('');
   expect(above(local, 'medium')).toBe('high');
-  expect(above({ name: 'c', efforts: ['low', 'high'], effort_by: 'model' }, '')).toBe('');
 });

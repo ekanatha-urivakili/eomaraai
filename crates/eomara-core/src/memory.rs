@@ -81,21 +81,18 @@ fn alike(a: &str, b: &str) -> bool {
     both > 0 && both * 10 >= a.union(&b).count() * 7
 }
 pub fn save(app: &S, user: &str, text: &str, message: Option<&str>) -> R<Value> {
-    save_one(app, user, text, message).map(|(m, _)| m)
-}
-fn save_one(app: &S, user: &str, text: &str, message: Option<&str>) -> R<(Value, bool)> {
     let text = checked(text)?;
     let old = all(app, user)?;
-    let (id, added) = match old.iter().find(|m| alike(&s(&m["text"]), &text)) {
+    let id = match old.iter().find(|m| alike(&s(&m["text"]), &text)) {
         // What the person saved on purpose is not changed by something that was learned.
-        Some(m) if message.is_some() && m["learned"] == false => return Ok((m.clone(), false)),
+        Some(m) if message.is_some() && m["learned"] == false => return Ok(m.clone()),
         Some(m) => {
             let id = s(&m["id"]);
             app.db.exec(
                 "UPDATE memories SET text=?3, message_id=?4, updated_at=?5 WHERE id=?1 AND user_id=?2",
                 (&id, user, &text, message, now()),
             )?;
-            (id, false)
+            id
         }
         None => {
             let id = new_id();
@@ -108,10 +105,10 @@ fn save_one(app: &S, user: &str, text: &str, message: Option<&str>) -> R<(Value,
                 "DELETE FROM memories WHERE id IN (SELECT id FROM memories WHERE user_id=?1 AND id<>?2 ORDER BY message_id IS NULL, updated_at LIMIT max(0,(SELECT COUNT(*) FROM memories WHERE user_id=?1)-?3))",
                 (user, &id, MOST),
             )?;
-            (id, true)
+            id
         }
     };
-    Ok((one(app, user, &id)?, added))
+    one(app, user, &id)
 }
 fn one(app: &S, user: &str, id: &str) -> R<Value> {
     app.db
@@ -140,19 +137,18 @@ pub async fn import(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
     if lines.len() as i64 > MOST {
         return Err(bad(format!("At most {MOST} entries can be kept.")));
     }
-    let (mut added, mut known) = (0usize, 0usize);
+    let before = all(&app, &u.id)?.len();
     let mut skipped = vec![];
     // The first line is the newest in the list, as in the text.
     for l in lines.iter().rev() {
-        match save_one(&app, &u.id, l, None) {
-            Ok((_, true)) => added += 1,
-            Ok((_, false)) => known += 1,
-            Err(e) => skipped.push(json!({ "text": clip(&redact(l).0, 80), "why": e.msg })),
+        if let Err(e) = save(&app, &u.id, l, None) {
+            skipped.push(json!({ "text": clip(&redact(l).0, 80), "why": e.msg }));
         }
     }
+    let added = all(&app, &u.id)?.len().saturating_sub(before);
     app.audit(&u.id, "memory.import", None, None, None);
     Ok(Json(
-        json!({ "added": added, "known": known, "skipped": skipped }),
+        json!({ "added": added, "known": lines.len() - skipped.len() - added, "skipped": skipped }),
     ))
 }
 /// The lines of a list without their marks. Headings and fences of Markdown are no entries.
