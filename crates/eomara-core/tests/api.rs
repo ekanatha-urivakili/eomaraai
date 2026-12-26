@@ -2812,14 +2812,14 @@ fn fake_ffmpeg(dir: &std::path::Path) -> PathBuf {
     {
         use std::os::unix::fs::PermissionsExt;
         let p = dir.join("ffmpeg");
-        std::fs::write(&p, "#!/bin/sh\nfor out; do :; done\ncat \"$(dirname \"$0\")/head\" \"$(dirname \"$out\")\"/f_*.jpg > \"$out\"\n").unwrap();
+        std::fs::write(&p, "#!/bin/sh\nfor out; do :; done\ncat \"$(dirname \"$0\")/head\" \"$(dirname \"$out\")\"/f_*.jpg > \"$out\" 2>/dev/null\nexit 0\n").unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         p
     }
     #[cfg(windows)]
     {
         let p = dir.join("ffmpeg.cmd");
-        std::fs::write(&p, "@echo off\r\nset \"here=%~dp0\"\r\n:next\r\nif not \"%~2\"==\"\" (shift & goto next)\r\ncopy /b \"%here%head\" + \"%~dp1f_*.jpg\" \"%~1\" >nul\r\n").unwrap();
+        std::fs::write(&p, "@echo off\r\nset \"here=%~dp0\"\r\n:next\r\nif not \"%~2\"==\"\" (shift & goto next)\r\nif exist \"%~dp1f_*.jpg\" (copy /b \"%here%head\" + \"%~dp1f_*.jpg\" \"%~1\" >nul) else (copy /b \"%here%head\" \"%~1\" >nul)\r\n").unwrap();
         p
     }
 }
@@ -2870,6 +2870,10 @@ async fn a_longer_video_is_made_of_clips_that_follow_each_other() {
     .await;
     let m = t.ok("GET", "/api/models", Value::Null).await;
     assert_eq!(m["video_max_seconds"], 30);
+    assert_eq!(
+        (&m["video_model"], &m["video_compose"]),
+        (&json!("Wan 2.1 VACE 1.3B"), &json!(true))
+    );
     let plan = json!({ "visual_bible": "warm film grain", "segments": ["waves roll in", "waves pull back"] });
     t.replies([json!({ "content": plan.to_string() })]);
     let (_, r) = film(
@@ -2904,6 +2908,59 @@ async fn a_longer_video_is_made_of_clips_that_follow_each_other() {
     // 7 seconds with 16 frames each, and the one at the start.
     assert_eq!(video.matches('<').count(), 7 * 16 + 1);
     assert!(video.contains("<0:0079><0:0080><1:0001><1:0002>"));
+}
+#[tokio::test]
+async fn sound_and_captions_are_added_only_to_an_own_video() {
+    let dir = Dir(temp().join(eomara_core::db::new_id()));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let ffmpeg = fake_ffmpeg(&dir.0);
+    let t = T::with(move |c| c.ffmpeg = ffmpeg).await;
+    let save = async |data: &[u8]| {
+        let data = base64::Engine::encode(&base64::prelude::BASE64_STANDARD, data);
+        let v = t.ok("POST", "/api/uploads", json!({ "data": data })).await;
+        v["url"]
+            .as_str()
+            .unwrap()
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    let video = save(b"\0\0\0\x18ftypisom").await;
+    let picture = save(b"\x89PNG\r\n\x1a\nxx").await;
+    let at = "/api/videos/compose";
+    let ask = |id: &str| json!({ "video_id": id, "captions": "Hello" });
+    assert_eq!(t.call("POST", at, ask("1")).await.0, 400);
+    assert_eq!(t.call("POST", at, ask(&picture)).await.0, 400);
+    for wrong in [
+        json!({ "video_id": video }),
+        json!({ "video_id": video, "captions": "x".repeat(8001) }),
+        json!({ "video_id": video, "audio": "no base64!" }),
+    ] {
+        assert_eq!(t.call("POST", at, wrong).await.0, 400);
+    }
+    let nobody = "11111111-1111-1111-1111-111111111111";
+    assert_eq!(t.call("POST", at, ask(nobody)).await.0, 404);
+    let (s, made) = t.call("POST", at, ask(&video)).await;
+    assert_eq!(s, 201, "{made}");
+    assert!(made["url"].as_str().unwrap().starts_with("/api/uploads/"));
+    // Another person does not learn that it is there.
+    let b = client();
+    let who = json!({ "email": "b@example.test", "password": "test-password-2" });
+    assert_eq!(t.as_(&b, "POST", "/api/auth/register", who).await.0, 201);
+    assert_eq!(t.as_(&b, "POST", at, ask(&video)).await.0, 404);
+}
+#[tokio::test]
+async fn without_ffmpeg_a_video_stays_as_it_is() {
+    let t = T::new().await;
+    let m = t.ok("GET", "/api/models", Value::Null).await;
+    assert_eq!(
+        (&m["video_model"], &m["video_compose"]),
+        (&Value::Null, &json!(false))
+    );
+    let ask = json!({ "video_id": "1", "captions": "Hello" });
+    let (s, r) = t.call("POST", "/api/videos/compose", ask).await;
+    assert!(s == 503 && r.to_string().contains("ffmpeg"), "{s} {r}");
 }
 #[cfg(not(windows))] // the script is for a Mac
 #[tokio::test]

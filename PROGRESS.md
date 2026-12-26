@@ -334,4 +334,5 @@ Branches `fix/os-aware-media-messages` and, on top of it, `docs/oss-community-an
 - [x] Videos of 1 to 30 seconds, made of clips of 5 seconds (`media.rs`). They have the length that was asked for. Numbers of the scene, such as “80s disco”, are no length
 - [x] The plan for the clips was tried with a real `qwen3.5:4b`. It planned too many clips and changed the subject, until the schema and the prompt said otherwise
 - [x] Tried in Chrome on Windows with a stand-in for the video engine and a real `ffmpeg`
+- [x] Sound and captions for a saved video (`/api/videos/compose`), and buttons to download pictures and videos. Tried with a real `ffmpeg`
 - [ ] A longer video with the real Wan 2.1 VACE. It takes the last frame of a clip only as a reference for the look, so look at the places where clips meet, and measure the time

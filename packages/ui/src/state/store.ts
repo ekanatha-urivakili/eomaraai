@@ -21,5 +21,6 @@ export function createStore<T extends object>(initial: T): Store<T> {
 
 /** pick must return the same value for the same state: a field, not a new object. */
 export function useStore<T extends object, V>(store: Store<T>, pick: (state: T) => V): V {
-  return useSyncExternalStore(store.subscribe, () => pick(store.get()));
+  const now = () => pick(store.get());
+  return useSyncExternalStore(store.subscribe, now, now); // the second one is for tests that render without a browser
 }

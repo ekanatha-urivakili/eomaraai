@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, messageOf } from '../api/client';
 import type { Provider, Providers } from '../api/types';
+import { engineSetupHint } from '../lib/setup';
 import { Icon } from '../shell/Icon';
 import { SecretField } from '../shell/SecretField';
 import { app, ask, refreshModels, toast } from '../state/app';
@@ -36,6 +37,29 @@ export function Models() {
             {info && <span className={'pill ' + (info.ollama.up ? 'done' : 'halted')}>{info.ollama.up ? 'Running' : 'Not running'}</span>}</div>
           <LocalModels />
         </div>
+        {models && (
+          <div className="card stack" aria-label="Media engines">
+            <div className="row space-between wrap">
+              <div><h3 className="card-title">Pictures, GIFs, video &amp; voice</h3><p className="muted small">Local engines outside Ollama (stable-diffusion.cpp, Whisper, ffmpeg)</p></div>
+            </div>
+            <div className="row space-between wrap">
+              <span><b>Images</b> <span className="muted small">{models.image_models.length ? models.image_models.map((m) => m.name + (m.edits ? ' (photo edits)' : '')).join(', ') : engineSetupHint('bash scripts/engines.sh flux', models.host_os)}</span></span>
+              <span className={'pill ' + (models.images ? 'done' : '')}>{models.images ? 'Ready' : 'Off'}</span>
+            </div>
+            <div className="row space-between wrap">
+              <span><b>GIFs &amp; Video</b> <span className="muted small">{models.video ? `${models.video_model ?? 'Wan 2.1 1.3B'} · up to ${models.video_max_seconds ?? 5}s` : engineSetupHint('bash scripts/engines.sh video', models.host_os)}</span></span>
+              <span className={'pill ' + (models.video ? 'done' : '')}>{models.video ? 'Ready' : 'Off'}</span>
+            </div>
+            <div className="row space-between wrap">
+              <span><b>Voice</b> <span className="muted small">{models.voice ? 'Whisper (local transcription)' : engineSetupHint('bash scripts/engines.sh voice', models.host_os)}</span></span>
+              <span className={'pill ' + (models.voice ? 'done' : '')}>{models.voice ? 'Ready' : 'Off'}</span>
+            </div>
+            <div className="row space-between wrap">
+              <span><b>Video audio &amp; captions</b> <span className="muted small">{models.video_compose ? 'ffmpeg (audio muxing & burned-in lyrics/captions)' : engineSetupHint('brew install ffmpeg', models.host_os)}</span></span>
+              <span className={'pill ' + (models.video_compose ? 'done' : '')}>{models.video_compose ? 'Ready' : 'Off'}</span>
+            </div>
+          </div>
+        )}
       </section>
       <section aria-label="Cloud models">
         <h2>In the cloud</h2>

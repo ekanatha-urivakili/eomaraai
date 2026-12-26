@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('../state/app', () => ({ openPicture: () => {}, toast: () => {} })); // needs a browser
+const models = { video_compose: true };
+vi.mock('../state/app', () => ({ app: { get: () => ({ models }), subscribe: () => () => {} }, openPicture: () => {}, openVideoEditor: () => {}, toast: () => {} })); // needs a browser
 const { Markdown } = await import('./Markdown');
 const { isDiagram } = await import('./draw');
 const html = (text: string) => renderToStaticMarkup(<Markdown text={text} />).replace(/^<div class="md">|<\/div>$/g, '');
@@ -47,5 +48,18 @@ describe('text of a model or a person cannot become markup', () => {
   // A picture from another site would tell that site who reads the chat, and when.
   it.each(['https://evil.example/p.png', '//evil.example/p.png', 'data:image/svg+xml;base64,AAAA', '/api/files/1', '/api/uploads/../../api/files/1'])('picture from %s', (src) =>
     expect(html(`![alt](${src})`)).toBe('<p>alt</p>'));
-  it('shows pictures of this app', () => expect(html('![cat](/api/uploads/1)')).toContain('<img src="/api/uploads/1" alt="cat"'));
+  it('shows pictures of this app', () => {
+    const out = html('![cat](/api/uploads/1)');
+    expect(out).toContain('<img src="/api/uploads/1" alt="cat"');
+    expect(out).toContain('Download');
+  });
+  it('shows video download and audio/captions controls for uploaded videos', () => {
+    const out = html('![rain](/api/uploads/11111111-1111-1111-1111-111111111111?type=video)');
+    expect(out).toContain('<video src="/api/uploads/11111111-1111-1111-1111-111111111111?type=video"');
+    expect(out).toContain('Download');
+    expect(out).toContain('Audio &amp; captions');
+    expect(html('![rain](/api/shared/11111111-1111-1111-1111-111111111111?type=video)')).not.toContain('captions');
+    models.video_compose = false; // no ffmpeg
+    expect(html('![rain](/api/uploads/11111111-1111-1111-1111-111111111111?type=video)')).not.toContain('captions');
+  });
 });

@@ -569,6 +569,16 @@ export async function changePicture(src: string, alt: string): Promise<void> {
   await attach([new File([blob], alt || 'picture', { type: blob.type })]);
 }
 
+/** Adds an edited video to the chat it was made for, which need not be the open one. */
+export async function appendMediaMessage(conv: Conversation, content: string): Promise<void> {
+  const open = () => chat.get().conv?.id === conv.id;
+  const saved = await api<{ message: Message; revision: number }>(`/api/branches/${branchOf(conv)}/messages`, 'POST', {
+    role: 'assistant', content, expected_revision: (open() && chat.get().revision) || undefined,
+  });
+  if (open()) chat.set((s) => ({ messages: [...s.messages, saved.message], revision: saved.revision }));
+  void refreshConvs();
+}
+
 // ---- Attachments ----
 
 export async function attach(files: File[]): Promise<void> {

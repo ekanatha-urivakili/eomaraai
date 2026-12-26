@@ -115,15 +115,37 @@ pub fn has_vace(cfg: &Config) -> bool {
 pub fn has_video(cfg: &Config) -> bool {
     has_vace(cfg) || has_film_model(cfg, T2V_MODEL)
 }
+pub fn video_model_name(cfg: &Config) -> Option<&'static str> {
+    if has_vace(cfg) {
+        Some("Wan 2.1 VACE 1.3B")
+    } else if has_video(cfg) {
+        Some("Wan 2.1 T2V 1.3B")
+    } else {
+        None
+    }
+}
+pub fn can_compose_video(cfg: &Config) -> bool {
+    needs_ffmpeg(cfg, "").is_ok()
+}
+fn needs_ffmpeg(cfg: &Config, what: &str) -> R<()> {
+    if cfg.ffmpeg.is_file() {
+        return Ok(());
+    }
+    let how = if cfg!(target_os = "macos") {
+        "Run: brew install ffmpeg"
+    } else {
+        "Install it, or name it in EOMARA_FFMPEG, and start Eomara AI again."
+    };
+    Err(ApiError::new(503, format!("{what} ffmpeg. {how}")))
+}
 /// What a video of several clips needs besides the video model, or an error that says how to get it.
 pub fn longer_videos(cfg: &Config) -> R<()> {
-    let mac = cfg!(target_os = "macos");
     if !has_vace(cfg) {
         return Err(ApiError::new(
             503,
             format!(
                 "Videos longer than {CLIP_SECS} seconds need the model Wan 2.1 VACE 1.3B. {}",
-                if mac {
+                if cfg!(target_os = "macos") {
                     "Run: bash scripts/engines.sh video"
                 } else {
                     "docs/STATUS.md lists the files."
@@ -131,20 +153,7 @@ pub fn longer_videos(cfg: &Config) -> R<()> {
             ),
         ));
     }
-    if !cfg.ffmpeg.is_file() {
-        return Err(ApiError::new(
-            503,
-            format!(
-                "Videos longer than {CLIP_SECS} seconds need ffmpeg, which joins the clips. {}",
-                if mac {
-                    "Run: brew install ffmpeg"
-                } else {
-                    "Install it, or name it in EOMARA_FFMPEG, and start Eomara AI again."
-                }
-            ),
-        ));
-    }
-    Ok(())
+    needs_ffmpeg(cfg, "To join the clips, videos longer than 5 seconds need")
 }
 pub fn max_video_seconds(cfg: &Config) -> u32 {
     match (has_video(cfg), longer_videos(cfg)) {
@@ -1015,6 +1024,304 @@ async fn stitch_frames(ffmpeg: &std::path::Path, dir: &std::path::Path) -> R<Vec
     Err(ApiError::new(502, "ffmpeg could not join the video clips."))
 }
 
+fn ass_time(secs: f64) -> String {
+    let cs = (secs.max(0.0) * 100.0).round() as u64;
+    let h = cs / 360_000;
+    let m = (cs / 6_000) % 60;
+    let s = (cs / 100) % 60;
+    let c = cs % 100;
+    format!("{h}:{m:02}:{s:02}.{c:02}")
+}
+fn ass_escape(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('{', "\\{")
+        .replace('}', "\\}")
+        .replace('\r', "")
+        .replace('\n', "\\N")
+}
+/// The seconds of `00:01:02,500` or `01:02.500`. What follows, such as the position in WebVTT, does not count.
+fn parse_srt_time(t: &str) -> Option<f64> {
+    let t = t.split_whitespace().next()?.replace(',', ".");
+    t.contains(':').then_some(())?;
+    t.split(':').try_fold(0.0, |all, part| {
+        let n: f64 = part.parse().ok()?;
+        (n.is_finite() && n >= 0.0).then_some(all * 60.0 + n)
+    })
+}
+/// Builds an ASS subtitle file from SRT, LRC (`[mm:ss.xx] text`), or plain lines (evenly spaced over `duration_secs`).
+pub(crate) fn build_ass(raw: &str, duration_secs: f64) -> Option<String> {
+    let duration = duration_secs.clamp(1.0, 600.0);
+    let mut cues: Vec<(f64, f64, String)> = vec![];
+    if raw.contains("-->") {
+        let mut lines = raw.lines().peekable();
+        while let Some(line) = lines.next() {
+            if let Some((a, b)) = line.split_once("-->")
+                && let (Some(start), Some(end)) = (parse_srt_time(a), parse_srt_time(b))
+            {
+                let mut text = vec![];
+                for l in lines.by_ref() {
+                    if l.trim().is_empty() {
+                        break;
+                    }
+                    text.push(l.trim());
+                }
+                let joined = text.join("\n");
+                if !joined.is_empty() && end > start {
+                    cues.push((start, end, joined));
+                }
+            }
+        }
+    }
+    if cues.is_empty() {
+        static LRC: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.+)$").unwrap()
+        });
+        let mut timed: Vec<(f64, String)> = vec![];
+        for line in raw.lines() {
+            if let Some(c) = LRC.captures(line.trim()) {
+                let m: f64 = c[1].parse().unwrap_or(0.0);
+                let s: f64 = c[2].parse().unwrap_or(0.0);
+                let frac = c
+                    .get(3)
+                    .map(|f| {
+                        let txt = f.as_str();
+                        let v: f64 = txt.parse().unwrap_or(0.0);
+                        v / 10f64.powi(txt.len() as i32)
+                    })
+                    .unwrap_or(0.0);
+                let txt = c[4].trim().to_string();
+                if !txt.is_empty() {
+                    timed.push((m * 60.0 + s + frac, txt));
+                }
+            }
+        }
+        if !timed.is_empty() {
+            for i in 0..timed.len() {
+                let start = timed[i].0;
+                let end = timed
+                    .get(i + 1)
+                    .map(|x| x.0)
+                    .unwrap_or((start + 4.0).max(duration))
+                    .max(start + 0.5);
+                cues.push((start, end, timed[i].1.clone()));
+            }
+        }
+    }
+    if cues.is_empty() {
+        let lines: Vec<&str> = raw
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        if lines.is_empty() {
+            return None;
+        }
+        let step = duration / lines.len() as f64;
+        for (i, line) in lines.iter().enumerate() {
+            cues.push((i as f64 * step, (i + 1) as f64 * step, (*line).to_string()));
+        }
+    }
+    let mut out = String::from(
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: 480\nPlayResY: 832\nWrapStyle: 0\n\n\
+         [V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+         Style: Default,Arial,30,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,2.5,1,2,28,28,72,1\n\n\
+         [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+    );
+    for (start, end, text) in cues {
+        out.push_str(&format!(
+            "Dialogue: 0,{},{},Default,,0,0,0,,{}\n",
+            ass_time(start),
+            ass_time(end),
+            ass_escape(&text)
+        ));
+    }
+    Some(out)
+}
+/// ffmpeg reads files of a person here. A playlist among them could make it open other files or addresses, so only
+/// plain media files are read, and nothing from the network.
+const PLAIN_VIDEO: [&str; 4] = [
+    "-protocol_whitelist",
+    "file",
+    "-format_whitelist",
+    "mov,matroska",
+];
+const PLAIN_AUDIO: [&str; 4] = [
+    "-protocol_whitelist",
+    "file",
+    "-format_whitelist",
+    "mp3,wav,aac,ogg,flac,mov,matroska",
+];
+async fn probe_duration(ffmpeg: &std::path::Path, video: &std::path::Path) -> f64 {
+    let ffprobe = ffmpeg.with_file_name(format!("ffprobe{}", std::env::consts::EXE_SUFFIX));
+    if ffprobe.is_file() {
+        let mut cmd = tokio::process::Command::new(&ffprobe);
+        crate::tools::no_window(&mut cmd);
+        if let Ok(Ok(o)) = tokio::time::timeout(
+            Duration::from_secs(15),
+            cmd.args(PLAIN_VIDEO)
+                .args([
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "format=duration",
+                    "-of",
+                    "default=noprint_wrappers=1:nokey=1",
+                ])
+                .arg(video)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+            && o.status.success()
+            && let Ok(secs) = String::from_utf8_lossy(&o.stdout).trim().parse::<f64>()
+            && secs.is_finite()
+            && secs > 0.1
+        {
+            return secs;
+        }
+    }
+    CLIP_SECS as f64
+}
+
+/// Adds an audio track and/or burned-in lyrics/captions to an existing uploaded video owned by the user.
+pub async fn compose_video(State(app): State<S>, u: User, b: Body) -> R<Response> {
+    needs_ffmpeg(&app.cfg, "Adding sound or captions to a video needs")?;
+    let ffmpeg = &app.cfg.ffmpeg;
+    let video_id = b.str("video_id").trim().to_string();
+    if video_id.len() != 36 {
+        return Err(bad("Choose a saved video to edit."));
+    }
+    let audio_b64 = b.str("audio").trim().to_string();
+    let captions = b.str("captions").trim().to_string();
+    if audio_b64.is_empty() && captions.is_empty() {
+        return Err(bad("Add an audio file, captions/lyrics, or both."));
+    }
+    if captions.chars().count() > 8000 {
+        return Err(bad("Captions can have at most 8000 characters."));
+    }
+    let audio_bytes = if audio_b64.is_empty() {
+        None
+    } else {
+        let raw = STANDARD
+            .decode(bare(&audio_b64).trim())
+            .map_err(|_| bad("The audio file could not be read."))?;
+        if raw.is_empty() || raw.len() > crate::docs::MAX_FILE {
+            return Err(bad("The audio file can have at most 20 MB."));
+        }
+        Some(raw)
+    };
+    let (media_type, video_bytes) = {
+        let got = app.db.lock().query_row(
+            "SELECT media_type,data FROM uploads WHERE id=?1 AND user_id=?2",
+            (&video_id, &u.id),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
+        );
+        match got {
+            Ok(v) => v,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Err(crate::err::gone("video")),
+            Err(e) => return Err(e.into()),
+        }
+    };
+    if !media_type.starts_with("video/") {
+        return Err(bad("That file is not a video."));
+    }
+    // One at a time for everyone, because each uses all processors.
+    static ONE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _turn = ONE.acquire().await.map_err(crate::err::internal)?;
+    app.audit(&u.id, "video.compose", None, None, Some(&video_id));
+    let dir = Temp(std::env::temp_dir().join(format!("eomara-cmp-{}", crate::db::new_id())));
+    std::fs::create_dir_all(&dir.0)?;
+    let in_ext = if media_type == "video/webm" {
+        "webm"
+    } else {
+        "mp4"
+    };
+    let in_video = dir.0.join(format!("in.{in_ext}"));
+    tokio::fs::write(&in_video, &video_bytes).await?;
+    let duration = probe_duration(ffmpeg, &in_video).await;
+    let ass_path = if captions.is_empty() {
+        None
+    } else {
+        let ass =
+            build_ass(&captions, duration).ok_or_else(|| bad("Captions had no readable lines."))?;
+        let p = dir.0.join("captions.ass");
+        tokio::fs::write(&p, ass).await?;
+        Some(p)
+    };
+    let audio_path = if let Some(raw) = &audio_bytes {
+        let name = b.str("audio_name").to_lowercase();
+        let ext = ["mp3", "wav", "m4a", "aac", "ogg", "opus", "flac", "webm"]
+            .into_iter()
+            .find(|e| name.ends_with(&format!(".{e}")))
+            .unwrap_or("audio");
+        let p = dir.0.join(format!("audio.{ext}"));
+        tokio::fs::write(&p, raw).await?;
+        Some(p)
+    } else {
+        None
+    };
+    let out_mp4 = dir.0.join("out.mp4");
+    let mut cmd = tokio::process::Command::new(ffmpeg);
+    crate::tools::no_window(&mut cmd);
+    cmd.current_dir(&dir.0)
+        .args(["-y", "-loglevel", "error"])
+        .args(PLAIN_VIDEO)
+        .arg("-i")
+        .arg(&in_video);
+    if let Some(a) = &audio_path {
+        cmd.args(PLAIN_AUDIO).arg("-i").arg(a);
+    }
+    if ass_path.is_some() {
+        cmd.args(["-vf", "ass=captions.ass"]);
+    }
+    if audio_path.is_some() {
+        cmd.args(["-map", "0:v:0", "-map", "1:a:0"]);
+    }
+    cmd.args([
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-crf",
+        "23",
+        "-movflags",
+        "+faststart",
+    ]);
+    cmd.args(["-c:a", "aac", "-b:a", "192k"]);
+    if audio_path.is_some() {
+        // Silence follows a short sound, so that the video keeps its length. A longer one ends with the video.
+        cmd.args(["-af", "apad", "-shortest"]);
+    }
+    cmd.arg(&out_mp4)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(120), cmd.output())
+        .await
+        .map_err(|_| ApiError::new(504, "Updating the video took too long."))?
+        .map_err(|_| ApiError::new(502, "ffmpeg could not be started."))?;
+    if !out.status.success() || !out_mp4.is_file() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        tracing::warn!(event = "video_compose_failed", detail = %crate::guard::clip(&err, 400), "video compose failed");
+        return Err(ApiError::new(
+            502,
+            if err.contains("No such filter") {
+                "This ffmpeg cannot write captions, because it was built without libass."
+            } else if audio_path.is_some() {
+                "The sound could not be added. Use an MP3, WAV, M4A, OGG or FLAC file."
+            } else {
+                "The captions could not be added to the video."
+            },
+        ));
+    }
+    let data = tokio::fs::read(&out_mp4).await?;
+    let url = crate::data::keep_picture(&app, &u.id, &data)?;
+    Ok((axum::http::StatusCode::CREATED, Json(json!({ "url": url }))).into_response())
+}
+
 struct Running {
     child: Option<tokio::process::Child>,
     http: reqwest::Client,
@@ -1429,5 +1736,25 @@ mod tests {
         assert_eq!(req["vace_strength"], 1.0);
         assert_eq!(req["init_image"], "YWJj");
         assert_eq!(req["output_format"], "avi");
+    }
+    #[test]
+    fn captions_become_ass_subtitles() {
+        let plain = super::build_ass("First line\nSecond {bold} line", 10.0).unwrap();
+        assert!(plain.contains("Dialogue: 0,0:00:00.00,0:00:05.00,Default,,0,0,0,,First line"));
+        assert!(plain.contains("Second \\{bold\\} line"));
+        let lrc = super::build_ass("[00:01.50] Hello\n[00:04.00] World", 10.0).unwrap();
+        assert!(lrc.contains("Dialogue: 0,0:00:01.50,0:00:04.00,Default,,0,0,0,,Hello"));
+        let srt =
+            super::build_ass("1\n00:00:02,000 --> 00:00:05,500\nLine A\nLine B\n", 10.0).unwrap();
+        assert!(srt.contains("Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,Line A\\NLine B"));
+        let vtt =
+            super::build_ass("WEBVTT\n\n00:02.000 --> 00:04.000 align:start\nHi", 10.0).unwrap();
+        assert!(
+            vtt.contains("0:00:02.00,0:00:04.00,Default,,0,0,0,,Hi"),
+            "{vtt}"
+        );
+        assert!(!vtt.contains("-->"), "{vtt}");
+        assert_eq!(super::parse_srt_time("nan:01"), None);
+        assert_eq!(super::parse_srt_time("5"), None);
     }
 }

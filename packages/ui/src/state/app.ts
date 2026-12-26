@@ -56,7 +56,7 @@ interface AppState extends Docs {
   projects: Project[] | null;
   canPost: boolean; // Buffer is connected and may be used
   path: string; updateReady: boolean;
-  toast: string; ask: Ask | null; picture: Picture | null; shareId: string;
+  toast: string; ask: Ask | null; picture: Picture | null; editingVideo: Picture | null; shareId: string;
   posting: Picture | null; moving: Conversation | null; projectForm: ProjectForm | null;
   agentPreset: AgentPreset | null; agentRun: string; reviewPreset: ReviewPreset | null;
   signInAs: string; // the locked profile that somebody wants to open
@@ -67,7 +67,7 @@ interface AppState extends Docs {
 export const app = createStore<AppState>({
   phase: 'starting', user: null, name: '', work: '', prefs: { ...DEFAULT_PREFS, ...readStored<Partial<Prefs>>('eai.prefs', {}) },
   settings: 'loading', ...DEFAULT_DOCS, models: null, skills: [], convs: null, unread: 0, projects: null, canPost: false,
-  path: location.pathname, updateReady: false, toast: '', ask: null, picture: null, shareId: '', posting: null, moving: null, projectForm: null,
+  path: location.pathname, updateReady: false, toast: '', ask: null, picture: null, editingVideo: null, shareId: '', posting: null, moving: null, projectForm: null,
   agentPreset: null, agentRun: '', reviewPreset: null, pilotGoal: '', signInAs: '', jobs: 0,
 });
 
@@ -82,6 +82,7 @@ export function toast(text: string): void {
 export const hideToast = () => app.set({ toast: '' });
 export const ask = (question: Ask) => app.set({ ask: question });
 export const openPicture = (picture: Picture) => app.set({ picture });
+export const openVideoEditor = (editingVideo: Picture) => app.set({ editingVideo });
 
 // ---- Addresses ----
 

@@ -14,6 +14,12 @@ export async function saveFile(blob: Blob, name: string, share = true): Promise<
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 }
 
+/** A name for a file made here, from the words that describe it. */
+export function mediaName(alt: string, type: string, otherwise: string): string {
+  const name = alt.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60).replace(/^-+|-+$/g, '') || otherwise;
+  return `${name}.${(type.split(/[/;]/)[1] || 'png').replace('jpeg', 'jpg').replace('svg+xml', 'svg')}`;
+}
+
 /** The security policy does not let fetch() read data: addresses, so those are decoded here. */
 export async function readPicture(src: string): Promise<Blob> {
   const data = /^data:([^;,]+);base64,(.*)$/.exec(src);

@@ -294,6 +294,7 @@ pub fn router(app: S) -> Router {
         .route("/images/remix", post(media::remix))
         .route("/gifs/generations", post(media::gifs))
         .route("/videos/generations", post(media::videos))
+        .route("/videos/compose", post(media::compose_video))
         .route("/voice/transcriptions", post(media::transcribe))
         .route("/jobs", get(jobs::state))
         .route("/jobs/settings", put(jobs::settings))
