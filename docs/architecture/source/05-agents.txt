@@ -48,7 +48,7 @@ web >> person: Answer, steps and changes
 note: The page asks for the state of the run again and again. The run does not need the page and goes on without it.
 note: After a page, a tool of a server or a pull request was read, the run counts as tainted: nothing changes automatically any more.
 
-== agent-together | Work with an agent | web, phone, desktop, cli
+== agent-together | Work with an agent | web, phone, desktop, cli, tui, vscode
 what: An agent can ask the person, and the person can correct it, write to it, and keep notes for later tasks.
 code: crates/eomara-core/src/steer.rs, notes.rs, agents.rs (act, say, mail)
 with: person, web, agents, model, db
@@ -73,7 +73,7 @@ end
 model >> agents: The answer
 agents > db: What was changed, run and refused?
 agents >> web: The answer, and what the engine recorded
-note: At most 3 questions in a run. VS Code, the terminal app, planned tasks and teams get none, so their agents decide by themselves.
+note: At most 3 questions in a run. VS Code, `eomara chat` and `eomara ask` in a terminal show them too. Planned tasks and teams get none, so their agents decide by themselves.
 note: A limit for tokens ends the run. Its changes stay, and the person can go on from it.
 
 == agent-modes | How much an agent asks | web, phone, desktop, cli, tui, vscode

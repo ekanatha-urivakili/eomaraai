@@ -190,7 +190,7 @@ bash scripts/engines.sh voice  # voice dictation only
 | Folders with a time, on every system, also from the command line | Automated, browser |
 | Working style of a project, notice about its licence, each step of an agent in words | Automated, browser, real `qwen3.5:4b` |
 | Agents: plan first, accept edits, going on from an earlier task, tasks side by side, a separate git copy, files named with @ | Automated, browser |
-| Agents: questions to the person, a reason with a no, words while they work, a visible plan, notes about a project, what the engine recorded | Automated, browser on a phone and on a desktop, real `qwen3.5:4b`. The questions in the terminal have only automated tests |
+| Agents: questions to the person, a reason with a no, words while they work, a visible plan, notes about a project, what the engine recorded | Automated, browser on a phone and on a desktop, real `qwen3.5:4b`. Questions, reasons and the record in VS Code and in `eomara chat`: automated, and driven once in a real VS Code and in a pseudo terminal, wide and narrow, with real `qwen3.5:4b` in the terminal. `eomara ask` with a question: driven in a pseudo terminal |
 | Agents: a limit for tokens | Automated, browser with a fake model |
 | Project page: changes, stage, commit, files, terminal | Automated, browser |
 | Planned tasks | Automated, browser. The clock was tested with set times, not by waiting for a day |
@@ -293,7 +293,8 @@ bash scripts/engines.sh voice  # voice dictation only
 - Pilot with a 4B model handles one or two steps. Use a larger model for more. An app that tells screen readers nothing can be used only with pictures of its window, and each step then asks. Under Wayland, apps that do not answer the accessibility interface cannot be pressed.
 - Voice input understands best what it expects. For Pilot it gets typical English requests as a hint.
 - High effort with a small local model can take minutes. In one test `qwen3.5:4b` thought for 117 seconds about a question that it also answered right in 7.
-- Agents ask questions only in the web app, the desktop app and `eomara ask` in a terminal. In VS Code, in `eomara chat`, in planned tasks and in teams they decide by themselves.
+- Agents do not ask questions in planned tasks, in teams and in `eomara ask` without a terminal. There they decide by themselves.
+- Words to an agent while it works, its plan as a list, and keeping a note that it suggests are only in the web app and the desktop app.
 - A small model often guesses where it could ask. In one test `qwen3.5:4b` asked only when the goal told it to.
 - The limit for tokens is looked at before each answer of the model, so a task can go a little over it. It counts tokens, not money.
 - A task that stops early, for example because the model repeats itself, has no check. Look at its changes yourself, or undo them.

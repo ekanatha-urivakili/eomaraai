@@ -141,7 +141,7 @@ alt `/agent engineer` and a task
 owner > tui: A task
 tui > agents: `POST /api/agent/runs`
 agents >> tui: Steps, and questions
-owner > tui: y or n
+owner > tui: y or n, what to do instead, or an answer
 else `/review`, `/pilot`, `/design`
 tui > agents: The same routes as the commands
 else `/knowledge`, `/model`, `/effort`, `/mode`, `/attach`, `/remember`

@@ -940,7 +940,18 @@ An agent that guesses does the wrong thing neatly. So the person can be asked, c
 | Limit for tokens | The person sets it at the start, and a task that goes on takes it over with a new count. Tokens of helpers count too. When only one more answer fits, the agent is told to finish | 5,000 to 50,000,000. None unless it is set |
 | Record | When a run ends, the engine lists the changed files, commits, pushes, pull requests, commands and how they ended, refused actions and open steps. It reads them from `run_steps`, not from the answer of the model | |
 
-A question needs a client that can show it, so a client asks for it with `questions: true`. The web app does, also in the desktop window, and so does `eomara ask` in a terminal. VS Code, `eomara chat` and planned tasks do not, and their agents decide by themselves.
+A question needs a client that can show it, so a client asks for it with `questions: true`. The web app does, also in the desktop window, and so do the extension for VS Code, `eomara chat`, and `eomara ask` in a terminal. Planned tasks, `eomara ask` without a terminal, and Pilot do not, and their agents decide by themselves.
+
+Every one of these apps answers with the same route and takes a reason with a no. When the engine refuses the words, for example because they contain a key, the question stays open. They differ in this:
+
+| App | Question | Reason of a no | While nobody looks |
+|---|---|---|---|
+| Web and desktop (`Together.tsx`) | Buttons and a field | A field below the action. While there is text in it, nothing can be approved | A message to the phone or the desktop, if that is on |
+| VS Code (`agent.ts`, `page.ts`) | Buttons and a field in the side bar. An answer counts only for the step that the page showed | The same | A number on the icon |
+| `eomara chat` (`tui.rs`) | The words or the number of an answer, then Return. Esc leaves it to the agent. What was being written before comes back afterwards | `n`, then the words and Return. Esc goes back | A line on the board of a team |
+| `eomara ask` (`main.rs`) | The words or the number. An empty line leaves it to the agent | Asked after the no | |
+
+The record is shown below the answer in all of them, also when a task was stopped. Words while the agent works, the plan as a list and suggested notes are only in the web app. `eomara ask` names suggested notes at the end.
 
 #### LLD-12 Ask, correct and remember in an agent run
 

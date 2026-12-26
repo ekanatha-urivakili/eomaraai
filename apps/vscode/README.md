@@ -2,7 +2,7 @@
 
 Works with the engine of Eomara AI on this computer. Open the Eomara AI app first, or run `./start.sh`, and create the first account there.
 
-- **Agent** in the side bar: choose *Ask first*, *Accept edits*, *Plan*, *Auto* or *Turbo* in the dropdown below the message box, and describe a task. A change that waits opens as a diff, and you approve or reject it. The next task goes on from the last one until you press *New chat*. `@` names a file.
+- **Agent** in the side bar: choose *Ask first*, *Accept edits*, *Plan*, *Auto* or *Turbo* in the dropdown below the message box, and describe a task. A change that waits opens as a diff, and you approve or reject it. With a no you can say what it should do instead. When the agent has a question, you choose an answer, write your own, or let it decide, and a number on the icon says that it waits. Below its answer stands what the engine recorded: changed files, commands and refused actions. The next task goes on from the last one until you press *New chat*. `@` names a file.
 - **Chat** in the same dropdown: asks about the open file or the selection. Nothing of this chat is stored.
 - **Documents:** *More*, *Write an architecture document*, or `/design-doc` in the chat. Below a long answer, one button opens it as a Markdown file with its preview, and another saves it as PDF. Whether the preview draws Mermaid depends on your VS Code and its extensions. The whole app always draws it.
 - **Memory:** `/remember` keeps a fact. The chat uses what the app remembers about you, as the app does. Switch it off in the app under More, Memory.

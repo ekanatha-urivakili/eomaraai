@@ -322,5 +322,6 @@ Branch `feat/agents-work-with-you`. The owner gave notes about agents in general
 - [x] Web app (`Together.tsx`, `lib/plan.ts`) and command line (`--max-tokens`, questions and reasons in the terminal), with `tests/api/steer.rs` and `e2e/together.spec.ts`
 - [x] Tried with a real `qwen3.5:4b`: it followed a correction and words in the middle of a task, kept a plan to its end, suggested a note, and asked for the language when the goal told it to. Without that it put the open point into a parameter and did not ask
 - [x] Questions are asked for by the client (`questions: true`), so an app that cannot show one never waits for it
-- [ ] Questions in VS Code and in `eomara chat`
-- [ ] The questions of `eomara ask` in a real terminal. Only their parts have tests
+- [x] Questions in VS Code (`agent.ts`, `chat.ts`, `page.ts`) and in `eomara chat` (`tui.rs`), with a reason for a no, and the record of a task that ended or was stopped. Tests: `apps/vscode/test/suite.js`, and in `tui.rs` with a small engine of their own
+- [x] Driven for real with the fake model and data of their own: the side bar in a VS Code with its own profile, `eomara chat` at 100 and 60 columns, and `eomara ask`, both in a pseudo terminal. `eomara chat` also with `qwen3.5:4b`, which asked and used the answer
+- [ ] Words while the agent works and suggested notes in VS Code and in `eomara chat`. Only the web app has them

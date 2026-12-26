@@ -42,8 +42,18 @@ pre{margin:0;padding:8px 10px;overflow:auto;border-radius:6px;background:var(--v
 .copy-btn:hover{opacity:1}
 code.inline{padding:1px 4px;border-radius:4px;background:var(--vscode-textCodeBlock-background);font-family:var(--vscode-editor-font-family);font-size:11.5px}
 #steps{margin:0 10px 6px;padding:6px 10px 6px 24px;border-radius:8px;background:var(--vscode-editor-background);border:1px solid var(--vscode-widget-border,rgba(128,128,128,.2));font-size:11.5px;color:var(--vscode-descriptionForeground);max-height:110px;overflow:auto}
-#wait{margin:0 10px 8px;padding:10px;border:1px solid var(--vscode-inputValidation-warningBorder);border-radius:8px;background:var(--vscode-editor-background);font-size:12px}
-#wait .row,#plan{display:flex;gap:6px;align-items:center;margin-top:8px}
+#wait,#ask{margin:0 10px 8px;padding:10px;border:1px solid var(--vscode-inputValidation-warningBorder);border-radius:8px;background:var(--vscode-editor-background);font-size:12px}
+#wait,#ask{overflow-wrap:anywhere}
+#wait .row,#ask .row,#plan{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+#ask p{margin:4px 0 0;white-space:pre-wrap}
+#ask small{color:var(--vscode-descriptionForeground)}
+#options:empty{display:none!important}
+#options .btn-sec{max-width:100%;text-align:left}
+#wait .btn-sec,#ask .btn-sec{border:1px solid var(--vscode-button-border,var(--vscode-widget-border,rgba(128,128,128,.35)))} /* some themes give them no colour of their own */
+.line{flex:1 1 120px;min-width:0;padding:4px 8px;border:1px solid var(--vscode-input-border,rgba(128,128,128,.3));border-radius:6px;background:var(--vscode-input-background);color:var(--vscode-input-foreground);font:inherit;font-size:12px}
+.line::placeholder{color:var(--vscode-input-placeholderForeground,var(--vscode-descriptionForeground))}
+.btn-primary:disabled{opacity:.45;cursor:default}
+.rec{margin-top:8px;font-size:11.5px;color:var(--vscode-descriptionForeground);overflow-wrap:anywhere}
 #plan{margin:0 10px 8px;padding:8px 10px;border-radius:8px;background:var(--vscode-editor-background);border:1px solid var(--vscode-widget-border,rgba(128,128,128,.2))}
 #error{margin:0 10px 6px;color:var(--vscode-errorForeground);font-size:11.5px}
 #error:empty{display:none}
@@ -117,7 +127,15 @@ textarea:focus-visible{outline:0} /* the frame around it shows the focus */
 <ol id="steps" aria-label="Agent steps" hidden></ol>
 <div id="wait" role="alert" hidden>
   <b id="what"></b><br><small id="why"></small>
+  <div class="row"><input id="instead" class="line" maxlength="2000" aria-label="What should it do instead?" placeholder="If not: what should it do instead? (optional)"></div>
   <div class="row"><button id="yes" class="btn-primary">Approve</button><button id="no" class="btn-sec">Reject</button><button id="diff" class="btn-sec">Show diff</button></div>
+</div>
+<div id="ask" role="alert" hidden>
+  <b>The agent asks you</b><p id="question"></p>
+  <div id="options" class="row"></div>
+  <div class="row"><input id="own" class="line" maxlength="2000" aria-label="Your answer" placeholder="Your answer…"><button id="answer" class="btn-primary" disabled>Answer</button></div>
+  <div class="row"><button id="leave" class="btn-sec">Let the agent decide</button></div>
+  <small>Never write a password or a key here.</small>
 </div>
 <div id="plan" hidden><button id="carry" class="btn-primary">Carry out plan (Auto)</button><button id="carryAsk" class="btn-sec">Ask each step</button></div>
 <p id="error" role="alert"></p>
@@ -286,6 +304,7 @@ const add=(m)=>{
     e.append(meta);
   }
   if(m.sources)from(e,m.sources);
+  if(m.record){const r=document.createElement('div');r.className='rec';r.setAttribute('role','note');const b=document.createElement('b');b.textContent='Recorded by the engine: ';r.append(b,m.record);e.append(r);}
   if(m.id){
     const acts=document.createElement('div');acts.className='acts';
     const act=(icon,label,cls,run)=>{const b=document.createElement('button');b.type='button';b.className='icon-btn '+cls;b.title=label;b.setAttribute('aria-label',label);b.append(svg(ICON[icon]));b.onclick=run;acts.append(b);};
@@ -333,6 +352,24 @@ const setSendIcon=(isBusy)=>{
   ready();
 };
 
+// What the agent waits for: a yes to an action, or an answer to its question. The page is drawn again while somebody types, so only a new step empties the fields.
+let step='';
+const decide=(type,text)=>post(type,{text,step});
+const typed=()=>{
+  const why=$('instead').value.trim();
+  $('yes').disabled=!!why;$('yes').title=why?'Reject sends your correction':'';$('no').textContent=why?'Reject and correct':'Reject';
+  $('answer').disabled=!$('own').value.trim();
+};
+const waits=(w)=>{
+  $('ask').hidden=!w||!w.question;$('wait').hidden=!w||!!w.question;
+  if((w?w.step:'')===step)return;
+  step=w?w.step:'';$('instead').value='';$('own').value='';typed();
+  if(!w)return;
+  $('question').textContent=w.question;
+  $('options').replaceChildren(...w.options.map((o)=>{const b=document.createElement('button');b.type='button';b.className='btn-sec';b.textContent=o;b.onclick=()=>decide('approve',o);return b;}));
+  if(!w.question){$('what').textContent=w.what;$('why').textContent=w.reason;$('diff').hidden=!w.file;}
+};
+
 addEventListener('message',({data:m})=>{
   if(m.type==='knowledge'){
     collections=m.collections||[];knowledge=m.knowledge||'';
@@ -356,8 +393,7 @@ addEventListener('message',({data:m})=>{
     const stage={planning:'1 of 3: planning',working:'2 of 3: working',checking:'3 of 3: checking'}[m.stage];
     $('steps').hidden=!m.steps.length&&!stage;
     $('steps').replaceChildren(...(stage?[{tool:stage,detail:''}]:[]).concat(m.steps).map((s)=>{const e=document.createElement('li');e.textContent=s.tool+(s.detail?' '+s.detail:'')+(['denied','rejected'].includes(s.decision)?' (refused)':'');return e;}));
-    $('wait').hidden=!m.wait;
-    if(m.wait){$('what').textContent=m.wait.what;$('why').textContent=m.wait.reason;$('diff').hidden=!m.wait.file;}
+    waits(m.wait);
     $('error').textContent=m.error||'';
     down();
   }
@@ -459,8 +495,12 @@ const go=()=>{
 };
 $('mic').onclick=()=>void toggleMic();
 $('text').oninput=ready;
-$('yes').onclick=()=>vscode.postMessage({type:'approve'});
-$('no').onclick=()=>vscode.postMessage({type:'reject'});
+$('instead').oninput=$('own').oninput=typed;
+$('yes').onclick=()=>decide('approve','');
+$('no').onclick=()=>decide('reject',$('instead').value.trim());
+$('answer').onclick=()=>decide('approve',$('own').value.trim());
+$('leave').onclick=()=>decide('reject','');
+$('own').onkeydown=(e)=>{if(e.key==='Enter'&&!e.isComposing&&$('own').value.trim())$('answer').click();};
 $('diff').onclick=()=>vscode.postMessage({type:'diff'});
 $('carry').onclick=()=>{setMode('auto');vscode.postMessage({type:'send',text:'Carry out the plan.',mode:'auto'});};
 $('carryAsk').onclick=()=>{setMode('ask');vscode.postMessage({type:'send',text:'Carry out the plan.',mode:'ask'});};
