@@ -1,5 +1,5 @@
 import type { Message, ModelList } from '../api/types';
-import { picturesOf, readPicture, withoutPictures } from './util';
+import { picturesOf, readPicture, videosOf, withoutPictures } from './util';
 
 // What a message asks to have made, and the texts of the answers. The job itself runs in state/chat.ts.
 
@@ -8,6 +8,8 @@ export interface Job {
   kind: 'image' | 'gif' | 'remix' | 'video';
   prompt: string;
   photo?: Pic; // to change
+  video?: Pic; // uploaded reference video
+  urls?: string[]; // reference web / social media links
   examples: Pic[]; // of a look, or the pictures to remix
 }
 export interface Progress { stage: string; step?: number; steps?: number; picture?: number; pictures?: number; percent: number }
@@ -24,16 +26,30 @@ export const isMediaRequest = (content: string) => COMMAND.test(content.trim());
 const rule = (source?: string) => (source ? new RegExp(source, 'i') : null);
 
 /** Reads a message that starts with a picture or video command. Null for any other message. */
-export function readJob(content: string, models: ModelList | null, attached = picturesOf(content)): Job | null {
+export function readJob(content: string, models: ModelList | null, attached = picturesOf(content), attachedVideos = videosOf(content)): Job | null {
   const text = withoutPictures(content).trim();
   const command = COMMAND.exec(text)?.[1]?.toLowerCase();
   if (!command) return null;
   const prompt = text.replace(COMMAND, '').trim();
-  if (command === 'generate-video') return { kind: 'video', prompt, examples: attached };
+  if (command === 'generate-video') return { kind: 'video', prompt, examples: attached, video: attachedVideos[0], urls: linksIn(prompt) };
   if (command === 'remix-images') return { kind: 'remix', prompt, examples: attached };
   if (command.startsWith('generate-gif')) return { kind: 'gif', prompt, examples: attached };
   const style = command === 'style-images' || (!!rule(models?.style_match)?.test(prompt) && !rule(models?.photo_edit?.match)?.test(prompt));
   return style ? { kind: 'image', prompt, examples: attached } : { kind: 'image', prompt, photo: attached[0], examples: [] };
+}
+
+const VIDEO_ASK = /\b(?:generate|make|create|produce|render)\b[\s\S]{0,40}\b(?:short\s+)?(?:video|clip|reel|short)\b/i;
+
+/** Detects a natural-language request to generate a new short video inspired by an uploaded video/image or shared link. */
+export function videoToMake(text: string, models: ModelList | null, attachedImages: Pic[], attachedVideos: Pic[], before: Message[]): Job | null {
+  if (!models?.video || !VIDEO_ASK.test(text)) return null;
+  const urls = linksIn(text);
+  const recentVideos = before.slice(-2).reverse().flatMap((m) => videosOf(m.content));
+  const recentImages = before.slice(-2).reverse().flatMap((m) => picturesOf(m.content));
+  const refVideo = attachedVideos[0] ?? recentVideos[0];
+  const refImages = attachedImages.length ? attachedImages : (refVideo || urls.length ? [] : recentImages.slice(0, 4));
+  if (!refVideo && !refImages.length && !urls.length) return null;
+  return { kind: 'video', prompt: text, examples: refImages, video: refVideo, urls };
 }
 
 /** The photo that a message without a command asks to change: the attached one, or the only picture of the last exchange. */
@@ -73,7 +89,11 @@ export const pictureText = (p: Pic) => `![${altOf(p.name)}](${p.src})`;
 const NAMES = { gif: '/generate-gifs', remix: '/remix-images', video: '/generate-video' };
 export function requestText(job: Job): string {
   const command = job.kind === 'image' ? (job.examples.length ? '/style-images' : '/generate-image') : NAMES[job.kind];
-  return [`${command} ${job.prompt}`.trim(), (job.photo ? [job.photo] : job.examples).map(pictureText).join('\n')].filter(Boolean).join('\n\n');
+  const media = [
+    ...(job.photo ? [job.photo] : job.examples).map(pictureText),
+    ...(job.video ? [`![${altOf(job.video.name)}](${job.video.src}?type=video)`] : []),
+  ].join('\n');
+  return [`${command} ${job.prompt}`.trim(), media].filter(Boolean).join('\n\n');
 }
 
 export function resultText(job: Job, made: Pic[], look: string, failed: string): string {
@@ -103,7 +123,7 @@ export function recentWords(messages: Pick<Message, 'role' | 'content'>[]): stri
 }
 
 const STAGES: Record<string, string> = {
-  waiting: 'Waiting for the model to be free', styling: 'Reading the style of your examples', planning: 'Reading the pictures and planning the set',
+  waiting: 'Waiting for the model to be free', analyzing: 'Studying the reference video or link', styling: 'Reading the style of your examples', planning: 'Reading the pictures and planning the set',
   directing: 'Planning the video scenes', writing: 'Preparing readable text', loading: 'Loading the model',
   reading: 'Reading the description', drawing: 'Drawing', finishing: 'Finishing', stitching: 'Joining the video clips',
 };

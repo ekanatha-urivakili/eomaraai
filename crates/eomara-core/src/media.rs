@@ -231,7 +231,7 @@ pub fn video_seconds(prompt: &str, asked: Option<u64>) -> R<u32> {
     }
     if let Some(n) = SHORT.captures(prompt).and_then(|c| {
         let n: u64 = c.get(1).or(c.get(2))?.as_str().parse().ok()?;
-        (!(40..=90).contains(&n) || n % 10 != 0).then_some(n) // the 40s to the 90s are decades
+        (!(40..=90).contains(&n) || !n.is_multiple_of(10)).then_some(n) // the 40s to the 90s are decades
     }) {
         return fits(n);
     }
@@ -392,6 +392,8 @@ enum Shape {
         vace: bool,
         clips: Vec<u32>, // the seconds of each
         context: String,
+        reference_video_id: Option<String>,
+        reference_urls: Vec<String>,
     },
 }
 /// A new set with the content of the pictures in another theme.
@@ -556,6 +558,30 @@ pub async fn videos(State(app): State<S>, u: User, b: Body) -> R<Response> {
     }
     let vace = has_vace(&app.cfg);
     let context = crate::guard::clip(b.str("context").trim(), 4000);
+    let mut styles = examples(&b, "style_images");
+    if styles.is_empty() {
+        styles = examples(&b, "reference_images");
+    }
+    let reference_video_id = b.0["reference_video_id"]
+        .as_str()
+        .map(str::trim)
+        .filter(|id| id.len() == 36)
+        .map(str::to_string);
+    if let Some(ref vid) = reference_video_id {
+        let owns: i64 = app.db.int(
+            "SELECT COUNT(*) FROM uploads WHERE id=?1 AND user_id=?2 AND media_type LIKE 'video/%'",
+            (vid, &u.id),
+        )?;
+        if owns == 0 {
+            return Err(crate::err::gone("video"));
+        }
+    }
+    let mut reference_urls: Vec<String> = b.list("reference_urls").into_iter().take(3).collect();
+    for u_in_prompt in crate::web_context::extract_urls(&prompt) {
+        if !reference_urls.contains(&u_in_prompt) && reference_urls.len() < 3 {
+            reference_urls.push(u_in_prompt);
+        }
+    }
     Ok(make(
         app,
         u,
@@ -565,9 +591,11 @@ pub async fn videos(State(app): State<S>, u: User, b: Body) -> R<Response> {
                 vace,
                 clips,
                 context,
+                reference_video_id,
+                reference_urls,
             },
             prompt,
-            styles: vec![],
+            styles,
             remix: None,
             chat_model: b.str("chat_model"),
         },
@@ -605,7 +633,7 @@ fn make(app: S, u: User, work: Work) -> Response {
         let mut prompts = vec![work.prompt.clone(); work.count];
         let mut from = 0;
         let looks = if let Some(r) = &work.remix { &r.pictures } else { &work.styles };
-        if !looks.is_empty() {
+        if !looks.is_empty() && !matches!(work.shape, Shape::Video { .. }) {
             from = 15;
             yield line!(json!({ "progress": { "stage": if work.remix.is_some() { "planning" } else { "styling" }, "percent": 1 } }));
             // A local model looks at the pictures, unless the person chose a cloud model for this chat.
@@ -624,16 +652,79 @@ fn make(app: S, u: User, work: Work) -> Response {
                 yield line!(json!({ "style": style }));
             }
         }
-        if let Shape::Video { clips, context, .. } = &work.shape
-            && (clips.len() > 1 || !context.is_empty())
-        {
-            from = 8;
-            yield line!(json!({ "progress": { "stage": "directing", "percent": 1 } }));
-            let directed = async { direct_video(&app, &app.llm.pick(Some(&work.chat_model)).await?.name, &work.prompt, context, clips.len()).await }.await;
-            prompts = directed.unwrap_or_else(|e| {
-                tracing::warn!(event = "video_plan_failed", detail = %e.msg, "the video is made from the words of the person alone");
-                fallback_video_prompts(&work.prompt, clips.len())
-            });
+        if let Shape::Video { clips, context, reference_video_id, reference_urls, .. } = &work.shape {
+            let mut combined_context = context.clone();
+            let mut ref_images: Vec<Image> = vec![];
+            for d in &work.styles {
+                if let Ok(img) = photo(d) {
+                    ref_images.push(img);
+                }
+            }
+            if reference_video_id.is_some() || !reference_urls.is_empty() {
+                from = 12;
+                yield line!(json!({ "progress": { "stage": "analyzing", "percent": 1 } }));
+                if let Some(vid) = reference_video_id {
+                    let row = app.db.lock().query_row(
+                        "SELECT media_type,data FROM uploads WHERE id=?1 AND user_id=?2",
+                        (vid, &u.id),
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
+                    );
+                    if let Ok((mime, raw)) = row {
+                        for frame in crate::web_context::extract_video_frames(&app.cfg.ffmpeg, &raw, &mime).await {
+                            if ref_images.len() < 4 {
+                                ref_images.push(Image {
+                                    media_type: "image/jpeg".into(),
+                                    data: STANDARD.encode(&frame),
+                                });
+                            }
+                        }
+                    }
+                }
+                if !reference_urls.is_empty() {
+                    let items = crate::web_context::fetch_urls(&app, &u.id, reference_urls).await;
+                    for item in items {
+                        for img in item.llm_images(4usize.saturating_sub(ref_images.len())) {
+                            ref_images.push(img);
+                        }
+                        if !combined_context.is_empty() {
+                            combined_context.push_str("\n\n");
+                        }
+                        combined_context.push_str(&item.wrapped_context());
+                    }
+                }
+            }
+            if !ref_images.is_empty()
+                && let Ok(m) = app.llm.pick(Some(&work.chat_model)).await
+                && m.capabilities.iter().any(|c| c == "vision")
+            {
+                from = 14;
+                yield line!(json!({ "progress": { "stage": "styling", "percent": 4 } }));
+                let ask = Msg {
+                    role: "user",
+                    content: "Study these reference frames/images from a short video or visual post. In at most 80 words, describe the visual style, pacing, camera motion, framing, lighting, color palette, and mood so a new original short video can be generated in the same kind of style. Do not copy watermarks, logos, or specific identities.".into(),
+                    images: ref_images,
+                    ..Default::default()
+                };
+                if let Ok(r) = app.llm.run(&Req { model: m.name.clone(), messages: vec![ask], max_tokens: Some(if is_cloud(&m.name) { 2000 } else { 350 }), ..Default::default() }, &mut |_| {}).await {
+                    let style = r.text.trim().to_string();
+                    if !style.is_empty() {
+                        if !combined_context.is_empty() {
+                            combined_context.push_str("\n\n");
+                        }
+                        combined_context.push_str(&format!("Reference video style: {style}"));
+                        yield line!(json!({ "style": style }));
+                    }
+                }
+            }
+            if clips.len() > 1 || !combined_context.is_empty() {
+                from = from.max(8);
+                yield line!(json!({ "progress": { "stage": "directing", "percent": from.min(8) } }));
+                let directed = async { direct_video(&app, &app.llm.pick(Some(&work.chat_model)).await?.name, &work.prompt, &combined_context, clips.len()).await }.await;
+                prompts = directed.unwrap_or_else(|e| {
+                    tracing::warn!(event = "video_plan_failed", detail = %e.msg, "the video is made from the words of the person alone");
+                    fallback_video_prompts(&work.prompt, clips.len())
+                });
+            }
         }
         if prompts.len() > 1 && work.remix.is_none() && matches!(work.shape, Shape::Picture { .. }) {
             for (i, p) in prompts.iter_mut().enumerate() { p.push_str(&format!("\nCreate one standalone image, variation {} of {}. Use a distinct composition and a single panel.", i + 1, work.count)); }

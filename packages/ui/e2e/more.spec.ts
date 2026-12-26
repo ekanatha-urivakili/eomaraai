@@ -54,10 +54,19 @@ test('a file gives the Carousel Studio its style and its text, and a saved draft
   await expect(page.getByText('Saved Drafts (1)')).toBeVisible();
 
   await page.reload();
-  await expect(theme).toHaveCount(0);
+  await expect(theme).toHaveAttribute('aria-checked', 'false');
   await page.getByText('Saved Drafts (1)').click();
   await page.locator('.studio-saved-item > button').first().click();
   await expect(theme).toHaveAttribute('aria-checked', 'true');
+
+  // Editing the saved template auto-saves and persists across reloads.
+  await page.getByRole('button', { name: 'Edit template' }).click();
+  await page.getByLabel('Template paper').selectOption('grid');
+  await expect(page.getByText('Saved automatically')).toBeVisible();
+  await page.reload();
+  await theme.click();
+  await page.getByRole('button', { name: 'Edit template' }).click();
+  await expect(page.getByLabel('Template paper')).toHaveValue('grid');
 });
 test('Carousel Studio auto-fits pasted text, switches themes, drafts with AI, saves and exports', async ({ page }) => {
   await signUp(page);
