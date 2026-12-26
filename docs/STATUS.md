@@ -144,6 +144,16 @@ bash scripts/engines.sh        # picture, video and voice engines
 bash scripts/engines.sh voice  # voice dictation only
 ```
 
+**Picture and voice engines on Windows and Linux:** the script is only for a Mac with Apple silicon. Put the files in place yourself and start the app again. The folder is `%LOCALAPPDATA%\EomaraAI\engine` on Windows, or the one that `EOMARA_ENGINE` names. The script has the address and the checksum of each model. Making pictures and videos there was not tried.
+
+| For | Files in that folder |
+|---|---|
+| Pictures and videos | `bin/sd-server`, on Windows `bin\sd-server.exe` with the `.dll` files beside it, from [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp/releases) |
+| FLUX.2 klein | `models/diffusion_models/flux-2-klein-4b-Q4_0.gguf`, `models/vae/flux2-vae.safetensors`, `models/text_encoders/Qwen3-4B-Q4_K_M.gguf` |
+| Z-Image Turbo | `models/diffusion_models/z_image_turbo-Q4_K.gguf`, `models/vae/ae.safetensors`, `models/text_encoders/Qwen3-4B-Q4_K_M.gguf` |
+| Videos and GIFs | `models/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors`, `models/text_encoders/umt5-xxl-encoder-Q4_K_S.gguf`, `models/vae_approx/taew2_1.safetensors`, `models/loras/wan_self_forcing_1.3B.safetensors` |
+| Voice | `models/whisper/ggml-small-q5_1.bin`, and `whisper-cli` on the path or named in `EOMARA_WHISPER` |
+
 **Gemma and MedGemma:** `gemma4:12b` and `medgemma2:e4b` are used when Ollama has them. More, Models and keys has a switch for each. Models larger than what 16 GB can hold well start switched off. A large model leaves the memory two minutes after its last answer, and “Free memory” does it at once.
 
 ```bash

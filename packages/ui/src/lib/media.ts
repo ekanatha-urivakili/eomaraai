@@ -1,39 +1,7 @@
 import type { Message, ModelList } from '../api/types';
 import { picturesOf, readPicture, withoutPictures } from './util';
 
-/** How to refer to the machine running the Eomara AI engine. */
-export function hostName(os?: string): string {
-  if (os === 'macos') return 'Mac';
-  if (os === 'windows') return 'PC';
-  return 'computer';
-}
-
-/** Clear setup guidance for missing picture, video, or FLUX.2 klein engines, tailored to the engine OS. */
-export function mediaSetupMessage(kind: 'video' | 'images' | 'flux', os?: string): string {
-  const host = hostName(os);
-  if (kind === 'video') {
-    if (os === 'macos') return 'Videos and GIFs are not set up yet: the video model of Eomara AI is not on this Mac. Run: bash scripts/engines.sh video';
-    if (os === 'windows') return 'Videos and GIFs are not set up yet: the video model of Eomara AI is not installed on this PC. Put sd-server.exe and the Wan 2.1 models in your EOMARA_ENGINE folder (default: %LOCALAPPDATA%\\EomaraAI\\engine).';
-    return `Videos and GIFs are not set up yet: the video model of Eomara AI is not installed on this ${host}.`;
-  }
-  if (kind === 'flux') {
-    if (os === 'macos') return 'Changing a photo needs the FLUX.2 klein model, which is not on this Mac. Run: bash scripts/engines.sh flux';
-    if (os === 'windows') return 'Changing a photo needs the FLUX.2 klein model, which is not installed on this PC. Add it to your EOMARA_ENGINE folder (default: %LOCALAPPDATA%\\EomaraAI\\engine).';
-    return `Changing a photo needs the FLUX.2 klein model, which is not installed on this ${host}.`;
-  }
-  if (os === 'macos') return 'Pictures are not set up yet: the picture engine of Eomara AI is not on this Mac. Run: bash scripts/engines.sh flux';
-  if (os === 'windows') return 'Pictures are not set up yet: the picture engine of Eomara AI is not installed on this PC. Put sd-server.exe and the FLUX.2 klein or Z-Image Turbo models in your EOMARA_ENGINE folder (default: %LOCALAPPDATA%\\EomaraAI\\engine).';
-  return `Pictures are not set up yet: the picture engine of Eomara AI is not installed on this ${host}.`;
-}
-
-/** Short subtitle for the Create Studio tiles when an engine is missing. */
-export function mediaShortSetupMessage(kind: 'video' | 'images', os?: string): string {
-  const host = hostName(os);
-  const what = kind === 'video' ? 'video' : 'picture';
-  return `Not set up yet: the ${what} engine of Eomara AI is not on this ${host}`;
-}
-
-/** What a message asks to have made, and the texts of the answers. The job itself runs in state/chat.ts. */
+// What a message asks to have made, and the texts of the answers. The job itself runs in state/chat.ts.
 
 export interface Pic { name: string; src: string }
 export interface Job {

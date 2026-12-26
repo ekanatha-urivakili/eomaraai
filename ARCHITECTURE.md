@@ -1115,7 +1115,7 @@ The engine reads these from the environment or from `keys.env`. The environment 
 | `EOMARA_HOSTS` | Further names under which the app may be opened | None |
 | `EOMARA_LAN_URL`, `EOMARA_LAN_BIND` | https in the home network, set by `scripts/https.sh` | Off |
 | `EOMARA_TUNNEL_URL` | Address of a Cloudflare Tunnel, set by `scripts/tunnel.sh` | Off |
-| `EOMARA_ENGINE`, `EOMARA_WHISPER`, `EOMARA_IMAGE_URL` | Engines for pictures and speech, or a picture server of your own | The usual places |
+| `EOMARA_ENGINE`, `EOMARA_WHISPER`, `EOMARA_IMAGE_URL` | Engines for pictures and speech, or a picture server of your own | `~/Library/Application Support/Eomara AI`, and on Windows `%LOCALAPPDATA%\EomaraAI\engine`. A folder at an earlier place stays in use. `whisper-cli` is found on the path |
 | `EOMARA_REPOS`, `EOMARA_GH` | Where repositories go, and the program `gh` | `~/Eomara projects`, found on the path |
 | `EOMARA_SMTP_URL`, `EOMARA_MAIL_FROM`, `EOMARA_MAILBOX_URL` | Mail server, sender, page of a mail catcher | Mail stays in the app |
 | `EOMARA_OTLP_URL` | Collector for traces | No traces |

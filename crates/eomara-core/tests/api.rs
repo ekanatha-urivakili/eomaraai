@@ -2738,6 +2738,7 @@ async fn pictures_can_come_from_an_own_server() {
         (&m["images"], &m["image_models"][0]["id"], &m["video"]),
         (&json!(true), &json!("default"), &json!(false))
     );
+    assert_eq!(m["host_os"], std::env::consts::OS); // the page says how to add what is missing there
     let r = t
         .http
         .post(format!("{}/api/images/generations", t.base))

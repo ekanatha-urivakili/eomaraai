@@ -2,9 +2,10 @@ import { ApiError, api, asMe, messageOf, newKey } from '../api/client';
 import { describeFit, followStream, type Outcome, type Reply, type Step } from '../api/stream';
 import type { Conversation, FileRef, Message, Sources, Started, Thread } from '../api/types';
 import {
-  altOf, drawTextPage, imageModel, isMediaRequest, linksIn, mediaSetupMessage, photoForEngine, photoToChange, progressText, readJob, readLines, remixCount, remixText, requestText, resultText, titleOf,
+  altOf, drawTextPage, imageModel, isMediaRequest, linksIn, photoForEngine, photoToChange, progressText, readJob, readLines, remixCount, remixText, requestText, resultText, titleOf,
   type Job, type Line, type Pic, type Plan,
 } from '../lib/media';
+import { mediaSetupMessage } from '../lib/setup';
 import { usedEffort } from '../lib/effort';
 import { mostMB } from '../lib/files';
 import { withDiagram } from '../lib/document';

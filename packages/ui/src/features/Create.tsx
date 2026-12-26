@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { mediaShortSetupMessage } from '../lib/media';
+import { mediaShortSetupMessage } from '../lib/setup';
 import { Icon, type IconName } from '../shell/Icon';
 import { app, refreshModels } from '../state/app';
 import { startWith } from '../state/chat';

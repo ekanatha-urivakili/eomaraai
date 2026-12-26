@@ -9,7 +9,7 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, atomic::AtomicBool},
     time::Instant,
 };
@@ -75,19 +75,19 @@ pub fn home() -> PathBuf {
 }
 /// Where the media engine and models are kept without `EOMARA_ENGINE`.
 pub fn default_engine() -> PathBuf {
-    #[cfg(windows)]
-    if let Some(d) = std::env::var_os("LOCALAPPDATA") {
-        return PathBuf::from(d).join("EomaraAI").join("engine");
+    let local = std::env::var_os("LOCALAPPDATA").filter(|d| cfg!(windows) && !d.is_empty());
+    engine_in(local.map(PathBuf::from), &home())
+}
+/// Engines at an earlier place are used there and not moved: those of the earlier app, which can still be in use,
+/// and on Windows those from before it had a place of its own.
+fn engine_in(local: Option<PathBuf>, home: &Path) -> PathBuf {
+    let support = home.join("Library/Application Support");
+    let earlier = [support.join("Eomara AI"), support.join("EminentAI")];
+    let now = local.map_or_else(|| earlier[0].clone(), |d| d.join("EomaraAI").join("engine"));
+    if now.exists() {
+        return now;
     }
-    let home = home();
-    // The engines of the earlier app, which can still be in use there, are shared and not moved.
-    let place = |n: &str| home.join("Library/Application Support").join(n);
-    let (now, before) = (place("Eomara AI"), place("EminentAI"));
-    if before.exists() && !now.exists() {
-        before
-    } else {
-        now
-    }
+    earlier.into_iter().find(|p| p.exists()).unwrap_or(now)
 }
 /// Where everything is kept without `EOMARA_DATA`.
 pub fn default_data() -> PathBuf {
@@ -322,5 +322,26 @@ impl App {
             .flatten()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_else(|| serde_json::json!({}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_engine_has_a_place_on_each_system_and_an_earlier_one_stays_in_use() {
+        let dir = crate::media::Temp(std::env::temp_dir().join(format!("eomara-{}", new_id())));
+        let (home, local) = (dir.0.join("home"), dir.0.join("local"));
+        let support = home.join("Library/Application Support");
+        let windows = local.join("EomaraAI").join("engine");
+        assert_eq!(engine_in(Some(local.clone()), &home), windows);
+        assert_eq!(engine_in(None, &home), support.join("Eomara AI"));
+        for name in ["EminentAI", "Eomara AI"] {
+            std::fs::create_dir_all(support.join(name)).unwrap();
+            assert_eq!(engine_in(None, &home), support.join(name));
+            assert_eq!(engine_in(Some(local.clone()), &home), support.join(name));
+        }
+        std::fs::create_dir_all(&windows).unwrap();
+        assert_eq!(engine_in(Some(local), &home), windows);
     }
 }

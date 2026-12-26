@@ -241,6 +241,17 @@ async fn models(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
         &format!("{} is missing. Run: ollama pull {}", cfg.model, cfg.model),
     );
 }
+/// The script for the engines runs only on a Mac. Elsewhere the files are put in place by hand.
+fn how_to_add(what: &str) -> String {
+    if cfg!(target_os = "macos") {
+        return format!("To add: bash scripts/engines.sh {what}");
+    }
+    let folder = eomara_core::app::default_engine();
+    format!(
+        "docs/STATUS.md lists the files for {what}. They go into the folder that EOMARA_ENGINE names, or {}",
+        folder.display()
+    )
+}
 async fn media(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
     let names: Vec<String> = media::image_models(cfg)
         .iter()
@@ -258,11 +269,7 @@ async fn media(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
         r.say(
             Is::Off,
             "Pictures",
-            if cfg!(windows) {
-                "are not set up. Put sd-server.exe and the FLUX.2 klein or Z-Image Turbo models in EOMARA_ENGINE (default: %LOCALAPPDATA%\\EomaraAI\\engine)"
-            } else {
-                "are not set up. To add them: bash scripts/engines.sh flux"
-            },
+            &format!("are not set up. {}", how_to_add("flux")),
         );
     } else {
         r.say(Is::Good, "Pictures", &names.join(", "));
@@ -272,23 +279,19 @@ async fn media(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
     r.say(
         is(video),
         "GIFs and video",
-        if video {
-            "are ready"
-        } else if cfg!(windows) {
-            "are not set up. Put sd-server.exe and the Wan 2.1 models in EOMARA_ENGINE (default: %LOCALAPPDATA%\\EomaraAI\\engine)"
+        &if video {
+            "are ready".to_string()
         } else {
-            "are not set up. To add them: bash scripts/engines.sh video"
+            format!("are not set up. {}", how_to_add("video"))
         },
     );
     r.say(
         is(voice),
         "Voice",
-        if voice {
-            "is ready"
-        } else if cfg!(windows) {
-            "is not set up. Install whisper-cli.exe (or set EOMARA_WHISPER) and add ggml-small-q5_1.bin to models\\whisper in EOMARA_ENGINE"
+        &if voice {
+            "is ready".to_string()
         } else {
-            "is not set up. To add it: bash scripts/engines.sh voice"
+            format!("is not set up. {}", how_to_add("voice"))
         },
     );
 }
