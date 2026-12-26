@@ -73,7 +73,7 @@ The engine, the web app and the VS Code extension are inside. Models are not: in
 2. Follow the setup. It installs for your account only. If the WebView2 runtime of Microsoft is missing, it downloads that.
 3. Commands that you approve for an agent have no sandbox on Windows. See [SECURITY.md](SECURITY.md).
 
-**Updates:** the desktop app looks for a newer version every six hours, and shows a line with **Install and restart**. Nothing is installed before you press it. For supported installations, the updater verifies the download size and SHA-256 digest from GitHub release metadata and waits for active work before the desktop app installs the update and restarts. **Settings → Updates** has the same button, **Look now**, and a switch for the search. Upgrade manually from version 1.0.2 or earlier when a newer installer is available. On a Mac, give Pilot its permissions again after an update: its page names them. Take Eomara AI out of each list and add it again.
+**Updates:** the desktop app looks for a newer version every six hours, and shows a line with **Install and restart**. Nothing is installed before you press it. For supported installations, the updater verifies the download size and SHA-256 digest from GitHub release metadata and waits for active work before the desktop app installs the update and restarts. **Settings → Updates** has the same button, **Look now**, and a switch for the search. The update also renews the VS Code extension in each editor that has it, and the command `eomara`, which points into the app. No marketplace is involved. Version 1.0.2 and earlier have no updater: install the newest `.dmg` or setup over them once, and later versions come by themselves. On a Mac, give Pilot its permissions again after an update: its page names them. Take Eomara AI out of each list and add it again.
 
 **Compare the checksum:** the result must be the same as the line for this file in `SHA256SUMS.txt`.
 
@@ -435,7 +435,7 @@ eomara doctor
 | **MCP Server (for other editors)** | `eomara mcp-serve --folder /path/to/project` |
 | **Your documents for LangGraph and other AI apps** | `eomara mcp-serve --knowledge Handbook` |
 | **Desktop App (Tauri)** | `sh apps/desktop/build.sh && open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"` |
-| **VS Code Extension** | `code --install-extension apps/vscode/eomara.vsix` |
+| **VS Code Extension** | `code --install-extension apps/vscode/eomara.vsix`, or `EomaraAI-VSCode.vsix` of a [release](https://github.com/ekanatha-urivakili/eomaraai/releases/latest) |
 | **Installers (`.dmg` on a Mac, setup `.exe` on Windows)** | [Download](#-download), or build them with `sh apps/desktop/build.sh` |
 | **Architecture document** | `eomara design "a booking system" --save design.pdf` |
 | **Folder for two hours** | `eomara folder add --hours 2 .` |

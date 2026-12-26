@@ -111,7 +111,7 @@ export type AgentMode = 'ask' | 'edits' | 'plan' | 'auto' | 'turbo';
 
 export interface Changes { branch: string; diff: string; truncated: boolean; writable: boolean; files: { path: string; state: string; staged: boolean }[] }
 export interface PlannedTask { id: string; name: string; agent: string; model: string; folder: string; folder_id: string; goal: string; days: string; at: string; zone: string; enabled: boolean; last_error?: string; effort?: string }
-export interface HostInfo { os: string; editors: { id: string; name: string; installed: string | null }[]; extension: boolean; cli: { installed: boolean; path: string; on_path: boolean }; sandbox: boolean }
+export interface HostInfo { os: string; editors: { id: string; name: string; installed: string | null; outdated: boolean }[]; extension: boolean; version: string; cli: { installed: boolean; path: string; on_path: boolean }; sandbox: boolean }
 export interface LocalModels {
   up: boolean; memory_gb: number; can_manage: boolean; work: string[]; installed: { name: string; size: number; on: boolean; fits: boolean; loaded: boolean; about: string | null }[];
   pulls: { name: string; status: string; done: number; total: number; error: string | null; ended: boolean }[];
