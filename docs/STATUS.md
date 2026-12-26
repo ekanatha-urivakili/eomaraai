@@ -256,6 +256,8 @@ bash scripts/engines.sh voice  # voice dictation only
 | Passkeys: sign in, the second step, a new account without a password, the lock, and to confirm a change | Automated, Chrome with a virtual passkey device. The keys of Windows Hello (RS256) are checked with a made-up key. Not with a real Touch ID, Face ID or Windows Hello |
 | No sign-in at the own computer, profiles by email address, the lock, pairing a phone | Automated, browser at the width of a desktop and of a phone. Not with a real phone |
 | Carousel Studio | Browser with a fake model, real `qwen3.5:4b` for a brief. Google Trends and X were not called |
+| Saved templates of Carousel Studio, from the studio and from a chat | Automated, browser with a fake model |
+| Links in a message and web search in a chat. What was not read is named below the answer | Automated without the internet, browser, real `qwen3.5:4b` with a page of Wikipedia, a link that cannot be read and a search |
 | Scanned pages, more kinds of files, the style of a file, and a file as a template for slides | Automated with stand-ins, browser, real `qwen3.5:4b` with a PDF of 11 pages that are pictures: about 3.5 minutes the first time, 11 seconds after that. No cloud model was tried |
 | Hints for the form of an answer to code, design and photo questions | Automated, real `qwen3.5:4b` |
 | Web addresses with a key, a card number, a phone number or an email address are refused before an agent asks for them | Automated |
