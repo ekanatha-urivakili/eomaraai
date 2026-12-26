@@ -1204,7 +1204,9 @@ sequenceDiagram
   end
 ```
 
-The [installer workflow](.github/workflows/installers.yml) builds and exercises installer packages. Manual downloads have a separate `SHA256SUMS.txt` asset. The in-app updater verifies the specific asset using the digest in GitHub release metadata. The installers are unsigned by a known publisher. See [release instructions](docs/STATUS.md).
+After an update the engine starts again from the new app, and `host::renew_extensions` puts the extension inside it into each editor (VS Code, Insiders, Cursor, VSCodium) whose installed extension is older. Only an engine that the installed desktop app started does this, and an editor without the extension is left alone. The extension has the version of the app, and a test in `host.rs` and the tag check of the workflow hold them together. When a window still runs an older extension, the extension itself compares its version with `/api/health` and offers to update and reload. The command `eomara` is a link (on Windows a small `.cmd`) to the program inside the app, so it is renewed with it, and it is not installed from a disk image. No marketplace is involved.
+
+The [installer workflow](.github/workflows/installers.yml) builds and exercises installer packages, and publishes `EomaraAI-VSCode.vsix` beside them. Manual downloads have a separate `SHA256SUMS.txt` asset. The in-app updater verifies the specific asset using the digest in GitHub release metadata. The installers are unsigned by a known publisher. See [release instructions](docs/STATUS.md).
 
 ## 14. Decisions and differences from the design
 

@@ -24,13 +24,14 @@ export function Computer() {
       {info && <>
         <h2>Editor extension</h2>
         <div className="group">
-          {info.editors.map((e) => <div key={e.id} className="cell"><span className="cell-main"><b>{e.name}</b><small>{e.installed ? `Version ${e.installed} of the extension is installed` : 'The extension is not installed'}</small></span>
-            <button className="btn sm primary" type="button" disabled={!!busy || !info.extension} onClick={() => void act(e.id, '/api/host/extension', { editor: e.id }, `Installed. Reload the window of ${e.name} if it is open.`)}>{busy === e.id ? 'Installing…' : e.installed ? 'Install again' : 'Install'}</button></div>)}
+          {info.editors.map((e) => <div key={e.id} className="cell"><span className="cell-main"><b>{e.name}</b><small>{!e.installed ? 'The extension is not installed' : e.outdated ? `Version ${e.installed} is installed. This app has version ${info.version}` : `Version ${e.installed} of the extension is installed`}</small></span>
+            <button className="btn sm primary" type="button" disabled={!!busy || !info.extension} onClick={() => void act(e.id, '/api/host/extension', { editor: e.id }, `Installed. Reload the window of ${e.name} if it is open.`)}>{busy === e.id ? 'Installing…' : e.outdated ? `Update to ${info.version}` : e.installed ? 'Install again' : 'Install'}</button></div>)}
           {!info.editors.length && <div className="cell muted">No VS Code, Cursor or VSCodium was found on this computer.</div>}
         </div>
+        {info.extension && <p className="muted small">When the app is updated, it updates the extension in each editor that has it. There is no marketplace in between.</p>}
         {!info.extension && <p className="muted small">The extension is not part of this build. Run <code>npm run package</code> in <code>apps/vscode</code>.</p>}
         <h2>Command line</h2>
-        <div className="group"><div className="cell"><span className="cell-main"><b>eomara</b><small>{info.cli.installed ? info.cli.path : 'Chat, reviews and agents in your terminal'}</small></span>
+        <div className="group"><div className="cell"><span className="cell-main"><b>eomara</b><small>{info.cli.installed ? `${info.cli.path}. It is updated with the app` : 'Chat, reviews and agents in your terminal'}</small></span>
           <button className="btn sm primary" type="button" disabled={!!busy || info.cli.installed} onClick={() => void act('cli', '/api/host/cli', {}, 'Installed. Open a new terminal and run: eomara')}>{info.cli.installed ? 'Installed' : 'Install'}</button></div></div>
         {info.cli.installed && !info.cli.on_path && info.os !== 'windows' && <p className="muted small">If your terminal does not find it, add this line to <code>~/.zshrc</code>: <code>export PATH="$HOME/.local/bin:$PATH"</code></p>}
         {!info.sandbox && <div className="callout warn" role="note"><p className="small">This system has no fence for commands of agents. Read each command before you approve it, because it can reach all your files.</p></div>}

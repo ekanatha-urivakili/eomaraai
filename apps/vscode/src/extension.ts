@@ -3,6 +3,7 @@ import { Chat } from './chat';
 import { effort, LEVELS, model, port } from './engine';
 import { Reviews, type Thread } from './review';
 import { Teams } from './team';
+import { offer } from './update';
 
 export function activate(context: vscode.ExtensionContext) {
   const reviews = new Reviews();
@@ -57,5 +58,6 @@ export function activate(context: vscode.ExtensionContext) {
   });
   on('open', () => vscode.env.openExternal(vscode.Uri.parse(`http://localhost:${port()}/app/`)));
   context.subscriptions.push(reviews, teams, chat.agent, vscode.window.registerWebviewViewProvider('eomara.chat', chat, { webviewOptions: { retainContextWhenHidden: true } }));
+  void offer(String(context.extension.packageJSON.version));
   return { reviews, chat, teams }; // for the tests
 }

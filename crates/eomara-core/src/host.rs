@@ -118,6 +118,57 @@ async fn run(program: &Path, args: &[&str], limit: u64) -> R<String> {
     }
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
+/// The version of the extension inside this build. It is the version of the engine: a test below holds them together, so that an
+/// update of the app is also an update of the extension.
+const EXTENSION: &str = env!("CARGO_PKG_VERSION");
+/// Whether an editor has an older extension than the one inside this build. A version that cannot be read is left alone.
+fn outdated(installed: Option<&str>) -> bool {
+    let ours = crate::updates::version(EXTENSION);
+    installed
+        .and_then(crate::updates::version)
+        .is_some_and(|v| Some(v) < ours)
+}
+/// The version of the extension in an editor, if it has it.
+async fn installed(program: &Path) -> Option<String> {
+    let list = run(program, &["--list-extensions", "--show-versions"], 20)
+        .await
+        .unwrap_or_default();
+    list.lines()
+        .find_map(|l| l.strip_prefix("eomara.eomara@"))
+        .map(str::to_string)
+}
+async fn put(program: &Path, file: &Path) -> R<String> {
+    let file = file.display().to_string();
+    run(program, &["--install-extension", &file, "--force"], 120).await
+}
+/// After the desktop app was updated, puts the extension that came with it into each editor that has an older one, as an app renews
+/// its parts. No marketplace is involved. An editor without the extension is not touched: the owner adds it once under Settings.
+pub async fn renew_extensions(app: S) {
+    // Only an installed app: a test or an engine from source must not change the editors of the person.
+    if app.cfg.place != crate::updates::Place::App {
+        return;
+    }
+    let Some(file) = vsix() else { return };
+    for e in &EDITORS {
+        let Some(p) = program(e) else { continue };
+        if !outdated(installed(&p).await.as_deref()) {
+            continue;
+        }
+        match put(&p, &file).await {
+            Ok(_) => tracing::info!(
+                event = "extension_renewed",
+                "The extension in {} is now version {EXTENSION}",
+                e.name
+            ),
+            Err(err) => tracing::warn!(
+                event = "extension_renew_failed",
+                "The extension in {} was not renewed: {}",
+                e.name,
+                err.msg
+            ),
+        }
+    }
+}
 /// The extension, beside the program in the desktop app, or in this repository.
 fn vsix() -> Option<PathBuf> {
     let exe = tools::real(&std::env::current_exe().ok()?).ok()?;
@@ -153,17 +204,15 @@ pub async fn info(here: Here) -> R<Json<Value>> {
     let mut editors = vec![];
     for e in &EDITORS {
         let Some(p) = program(e) else { continue };
-        let list = run(&p, &["--list-extensions", "--show-versions"], 20)
-            .await
-            .unwrap_or_default();
-        let has = list.lines().find_map(|l| l.strip_prefix("eomara.eomara@"));
-        editors.push(json!({ "id": e.id, "name": e.name, "installed": has }));
+        let has = installed(&p).await;
+        let old = outdated(has.as_deref());
+        editors.push(json!({ "id": e.id, "name": e.name, "installed": has, "outdated": old }));
     }
     let dir = link().parent().map(Path::to_path_buf).unwrap_or_default();
     let on_path =
         std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|x| x == dir));
     Ok(Json(json!({
-        "os": std::env::consts::OS, "editors": editors, "extension": vsix().is_some(),
+        "os": std::env::consts::OS, "editors": editors, "extension": vsix().is_some(), "version": EXTENSION,
         "cli": { "installed": linked(), "path": link(), "on_path": on_path }, "sandbox": tools::sandboxed(),
     })))
 }
@@ -176,16 +225,7 @@ pub async fn install_extension(State(app): State<S>, Here(u): Here, b: Body) -> 
     let file = vsix().ok_or_else(|| {
         bad("The extension is not part of this build. Run: npm run package in apps/vscode")
     })?;
-    run(
-        &p,
-        &[
-            "--install-extension",
-            &file.display().to_string(),
-            "--force",
-        ],
-        120,
-    )
-    .await?;
+    put(&p, &file).await?;
     app.audit(&u.id, "extension.install", None, None, Some(e.id));
     Ok(Json(json!({ "ok": true, "name": e.name })))
 }
@@ -210,6 +250,13 @@ pub async fn permission(_: State<S>, _: Here, b: Body) -> R<Json<Value>> {
     Ok(Json(json!({ "ok": true })))
 }
 pub async fn install_cli(State(app): State<S>, Here(u): Here) -> R<Json<Value>> {
+    // The command points at the program inside the app, so it is renewed with the app. From a disk image it would point at a place
+    // that is gone after the next start, and never get an update.
+    if app.cfg.place == crate::updates::Place::Fixed {
+        return Err(bad(
+            "Move Eomara AI to the Applications folder and start it from there first, so that the command is updated with the app.",
+        ));
+    }
     let me = tools::real(&std::env::current_exe()?)?;
     let at = link();
     if let Some(d) = at.parent() {
@@ -325,4 +372,28 @@ pub async fn save(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Value>
         "edited by hand",
     )?;
     Ok(Json(json!({ "hash": crate::keys::sha(&new) })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_extension_has_the_version_of_the_engine() {
+        let p: Value =
+            serde_json::from_str(include_str!("../../../apps/vscode/package.json")).unwrap();
+        assert_eq!(
+            p["version"], EXTENSION,
+            "raise the version in apps/vscode/package.json with the app"
+        );
+    }
+    #[test]
+    fn only_an_older_extension_is_renewed() {
+        let (a, b, c) = crate::updates::version(EXTENSION).unwrap();
+        assert!(outdated(Some("0.4.0")));
+        assert!(outdated(Some(&format!("{a}.{b}.{}", c.saturating_sub(1)))) || c == 0);
+        assert!(!outdated(Some(EXTENSION)));
+        assert!(!outdated(Some(&format!("{a}.{b}.{}", c + 1))), "never back");
+        assert!(!outdated(Some("1.2.3-dev")), "not readable");
+        assert!(!outdated(None), "not installed");
+    }
 }

@@ -68,6 +68,7 @@ async fn serve() -> Result<(), String> {
     tokio::spawn(jobs::clock(app.clone()));
     tokio::spawn(eomara_core::schedules::clock(app.clone()));
     tokio::spawn(eomara_core::updates::clock(app.clone()));
+    tokio::spawn(eomara_core::host::renew_extensions(app.clone()));
     tracing::info!(
         event = "started",
         "Eomara AI runs at http://localhost:{port}/app/"
