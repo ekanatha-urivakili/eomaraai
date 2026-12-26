@@ -66,7 +66,7 @@ open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"
 **A new release:** raise the version in `Cargo.toml` (also in the `eomara-core` line of `crates/eomara-daemon/Cargo.toml`), and in `apps/desktop` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`. When that is on `main`, push a tag with the same number. The workflow `installers.yml` builds and tries both installers again and publishes them. It refuses a tag that does not name the version of the app or is not on `main`, and never replaces a file of a published release.
 
 ```bash
-git fetch origin && git tag -m "Eomara AI 1.1.0" 1.1.0 origin/main && git push origin 1.1.0
+git fetch origin && git tag -m "Eomara AI 1.2.0" 1.2.0 origin/main && git push origin 1.2.0
 ```
 
 Every desktop app since 1.1.0 finds the new release by itself within six hours. It needs both files under the names that the workflow gives them.
