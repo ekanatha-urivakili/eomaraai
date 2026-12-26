@@ -841,6 +841,7 @@ html[data-motion="reduced"] .talk-btn.recording { animation: none; }
 .team-says { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .points { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; } .points li { display: flex; flex-wrap: wrap; gap: 4px 9px; align-items: flex-start; } .points li > span { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; } .points .ic { margin-top: 4px; }
 .points .good .ic { color: var(--ok); } .points .bad .ic { color: var(--danger); } .points .open .ic { color: var(--muted); }
+.commit-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; max-height: 46vh; overflow: auto; } .held { margin: 4px 0 0; padding-left: 18px; }
 .file-list { display: grid; gap: 4px; margin: 0; padding: 0; } .file-list li { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; } .file-list code { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; font-size: .86rem; }
 .page.team-page > * { max-width: 1120px; } .page.team-page > .back-link { margin-left: max(-10px, calc(50% - 570px)); } .page.team-page h1 { font-size: 1.5rem; } .page.team-page > .page-head-row p { color: inherit; }
 .page.team-page > .stack, .page.team-page > section, .page.team-page > details, .page.team-page > .callout { margin-bottom: 18px; } .page.team-page > section + section { margin-top: 0; } .as-written { white-space: pre-line; overflow-wrap: anywhere; }

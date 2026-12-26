@@ -194,6 +194,7 @@ bash scripts/engines.sh voice  # voice dictation only
 | Reviews of a folder or a result: 12 passes, each finding proven by the words of a line, tasks from findings | Automated |
 | Teams in the web app, the PWA and the desktop window: a plan to look at, a board that says what each agent does this second, questions answered with a button or a key, the result point by point, reports | Automated, browser on a phone and a desktop. A result of `qwen3.5:9b` was looked at in it. The entry in the menu of the desktop app has only a unit test |
 | Teams in VS Code and in the terminal app: list and status bar, a board with keys, questions, differences, taking the result | Automated in a real VS Code. The terminal app has unit tests and was driven once in a real terminal, wide and narrow |
+| The end of a team: a branch with one commit for each task, whose words you see first, and what held the team up | Automated, browser on a phone and a desktop |
 | Tokens of agents under Usage. Copies of a project go with the account | Automated |
 | Symbols (Rust, TypeScript, JavaScript, Python, Go): outline, definitions and uses, warning after an edit that breaks the syntax, context for reviews | Automated |
 | Commands of agents: approval each time, macOS sandbox, no network by default | Automated |

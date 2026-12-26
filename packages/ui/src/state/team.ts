@@ -30,7 +30,7 @@ export interface Team {
   id: string; name: string; goal: string; kind: string; state: TeamState; why: string | null; why_code: string | null; folder: { path: string; name: string }; options: TeamOptions; rev: number; round: number;
   says: string; done: number; all: number; needs_you: number; places: { used: number; of: number; local: boolean; cloud: boolean }; tokens: { used: number; most: number | null }; ends_at: string | null;
   changed: boolean; digest: string | null; cards: Card[]; events: { id: number; kind: string; text: string; time: string; n: number | null }[]; reviews: Review[];
-  rounds: { round: number; goal: string; outcomes: { n: number; title: string; state: string; files: number }[]; tokens_used: number; ended_at: string }[]; mark: string;
+  rounds: { round: number; goal: string; outcomes: { n: number; title: string; state: string; files: number }[]; tokens_used: number; ended_at: string }[]; held: string[]; mark: string;
 }
 export interface SmallTeam { id: string; name: string; goal: string; kind: string; state: TeamState; says: string; folder: string; done: number; all: number; needs_you: number; updated_at: string }
 export interface Kind { id: string; name: string; about: string }

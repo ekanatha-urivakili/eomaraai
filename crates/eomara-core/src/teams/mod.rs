@@ -2,6 +2,7 @@
 //! agent with a copy of the project. Which task comes next is decided by rules (`rules.rs`) and not by a model.
 mod check;
 pub mod drive;
+pub mod ending;
 pub mod join;
 pub(crate) mod live;
 pub mod plan;
@@ -499,11 +500,16 @@ pub fn board(app: &S, t: &Team) -> R<Value> {
         "changed": t.team_tree.is_some() && t.team_tree != t.taken_tree.as_ref().or(t.start_tree.as_ref()).cloned(),
         "digest": t.team_tree, "cards": out, "events": events, "reviews": report::list(app, t)?,
         "rounds": app.db.rows("SELECT round,goal,outcomes AS \"outcomes!j\",tokens_used,ended_at FROM team_rounds WHERE team_id=?1 ORDER BY round", [&t.id])?,
+        "held": if t.open() { vec![] } else { ending::held(app, t, &all)? },
         "created_at": t.created_at, "updated_at": t.updated_at,
     });
     // A client that has this very board gets no second one.
     v["mark"] = json!(&crate::keys::sha(v.to_string())[..16]);
     Ok(v)
+}
+/// The result that the person looks at.
+fn digest_now(t: &Team) -> Value {
+    json!(t.team_tree)
 }
 /// Which change the person looks at. An answer to another one does not count.
 fn digest(c: &Card) -> Option<String> {
@@ -1296,7 +1302,8 @@ pub async fn next_round(State(app): State<S>, u: User, Part(id): Part<String>, b
     }
     put_plan(&app, &id, round, &new)?;
     touched(&app, &id)?;
-    tell(&app, &id, None, "round", &format!("Round {round} was made"));
+    let kind = if t.state == "taken" { "fresh" } else { "round" };
+    tell(&app, &id, None, kind, &format!("Round {round} was made"));
     if b.0["start"] == true {
         begin(&app, &u, &id, &json!({})).await?;
     }

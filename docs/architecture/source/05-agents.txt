@@ -115,6 +115,79 @@ model >> agents: Nothing
 end
 agents >> person: Answer
 
+== team-plan | Plan a team | web, phone, desktop, cli, tui, vscode
+what: A goal becomes a list of tasks. The person sees and changes it before anything starts.
+code: crates/eomara-core/src/teams/mod.rs (create, start), planner.rs, ready.rs
+with: person, web, teams, model, folder, db
+person > web: Folder, goal and kind of team
+web > teams: `GET /api/teams/ready`
+teams > folder: Is it a git repository, may agents write, are there tests?
+teams >> web: What fits, and a way out for each thing that does not
+web > teams: `POST /api/teams`
+teams > db: Save the team, state “planning”
+teams > model: Look at the project with tools that only read, and split the goal
+model >> teams: Tasks, each with points that say when it is done
+teams > teams: Known roles? No circle? No path outside?
+teams > db: State “ready”
+person > web: Changes tasks, or puts them under Later
+person > web: Start
+web > teams: `POST /api/teams/{id}/start`
+teams > folder: Keep the state of the project as a git tree. The folder stays as it is
+teams > db: State “running”
+note: Tasks can also be written by hand. Then no model plans.
+
+== team-work | How a team works | web, phone, desktop, cli, tui, vscode
+what: The engine gives out tasks, checks each change and puts it together with the others. No model decides that.
+code: crates/eomara-core/src/teams/drive.rs, rules.rs, check.rs, join.rs, shared.rs
+with: person, teams, agents, check, join, folder, db
+loop until all tasks are done, or the person has to decide
+teams > db: Which task is next? Is a place free?
+teams > folder: A copy of its own, with the work of the tasks before
+teams > agents: Start a normal agent with this task
+opt it needs a yes
+agents > person: The exact action
+person > agents: Allows it once
+end
+agents >> teams: Done, with a short note
+teams > check: Look at the change
+check > folder: Run the tests of the project
+check > agents: A second agent: are the points of the task met?
+alt something is missing
+check >> teams: What to put right. Twice at most, then the person decides
+else fine
+teams > join: Put it into the copy of the team
+join > folder: Fits? Run the tests again with everything together
+join >> teams: The new state, or the files that do not fit
+teams > db: Done
+end
+end
+teams >> person: Finished, or what it needs
+note: Tasks with a local model run one after the other. With a cloud model three run at once at first.
+note: After a restart the state of each task says where to go on.
+
+== team-end | Take the result of a team | web, phone, desktop, cli, tui, vscode
+what: One result for the whole team. The person takes it into the folder, or makes a branch with one commit for each task.
+code: crates/eomara-core/src/teams/mod.rs (changes, take), ending.rs, join.rs (take)
+with: person, web, teams, join, folder, db
+person > web: Reads the change and what was asked for, point by point
+alt into the folder
+web > teams: `POST /api/teams/{id}/take`, with the digest of what was seen
+teams > join: Make a patch from the start to the result
+join > folder: Does it fit? Then apply it, without a commit
+teams > db: State “taken”
+else a branch
+web > teams: `GET /api/teams/{id}/branch`
+teams >> web: Name, author and message of each commit
+person > web: Changes the words, and confirms
+web > teams: `POST /api/teams/{id}/branch`
+teams > folder: `git commit-tree` for each task, then the name of the branch
+end
+teams >> web: The team as it is now
+opt more to do
+person > web: Tasks for the next round
+end
+note: Nothing is pushed. A pull request is a task for the GitHub engineer, which asks before each step.
+
 == agent-copy | Work in an isolated copy | web, phone, desktop, cli
 what: The agent works in a git worktree of its own. The person brings the change over or throws it away.
 code: crates/eomara-core/src/work.rs (bring, discard), agents.rs (launch)

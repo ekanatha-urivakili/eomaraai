@@ -34,6 +34,9 @@ hub | Tool servers | engine | mcp.rs
 signin | Server sign-in | engine | mcp_auth.rs
 github | GitHub access | engine | github.rs
 plans | Planned tasks | engine | schedules.rs
+teams | Teams | engine | teams/mod.rs, drive.rs
+check | Checks | engine | teams/check.rs
+join | Join | engine | teams/join.rs
 llm | Model access | engine | llm.rs
 models | Local models | engine | models.rs
 media | Media | engine | media.rs

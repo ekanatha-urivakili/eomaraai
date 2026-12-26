@@ -991,6 +991,8 @@ async fn put_together(app: &S, t: &Team, c: &Card, live: &Live) -> R<()> {
         return Ok(());
     }
     join::keep(&root, &t.id, "team", &new).await?;
+    // A branch has one commit for each task, so each state on the way needs a name too.
+    join::keep(&root, &t.id, &format!("joined-{}", c.n), &new).await?;
     app.db.exec(
         "UPDATE teams SET team_tree=?2, updated_at=?3 WHERE id=?1",
         (&t.id, &new, now()),
