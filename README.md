@@ -15,23 +15,40 @@
 [![PWA Ready](https://img.shields.io/badge/PWA-iOS%20%26%20Desktop-2563eb.svg)](docs/PHONE.md)
 [![MCP](https://img.shields.io/badge/MCP-Client%20%26%20Server-7c3aed.svg)](docs/STATUS.md)
 
-[Download](#-download) · [Features](#-feature-showcase) · [Voice Control](#%EF%B8%8F-voice-control-operate-your-computer-by-voice-or-text-with-pilot) · [Mobile PWA](#-mobile-pwa--ios-floating-bottom-nav-bar) · [Quickstart](#-quickstart) · [Architecture](#-architecture) · [Security](#-security-by-design) · [Development](#-development--testing)
-
 </div>
 
 ---
 
-- **Local unless you choose otherwise.** Chats run on [Ollama](https://ollama.com). A saved cloud key is never used by itself: only a model that you pick as `provider/model` leaves your computer. Without a local model you get an error, not a silent switch to a cloud.
+- **Local model by default.** Chats use [Ollama](https://ollama.com) by default. Explicitly choosing or configuring a cloud model sends the prompt off-device. This includes Claude, OpenAI, Gemini and Ollama models tagged `-cloud` or `:cloud`. Saving a key leaves the default model selection unchanged.
 - **One program to run.** The engine is a single Rust binary with SQLite inside. No Docker, no database server. [Installers for Mac and Windows](#-download) are ready.
-- **Limits in code, not in a prompt.** Agents work only in folders that you open to them, show their changes as diffs, and have an undo for changed files. On a Mac their commands run in a sandbox. See [SECURITY.md](SECURITY.md).
+- **Workspace controls.** Folder grants and the chosen agent mode govern edits and approvals. Ordinary agent edits have undo checkpoints. macOS agent commands use the OS command sandbox. See [SECURITY.md](SECURITY.md).
 
 <p align="center">
   <img src="docs/assets/web-agents.gif" alt="A coding agent in Eomara AI works on a project folder" width="820" />
 </p>
 
-Eomara AI runs as one fast, self-contained Rust binary (`eomarad`) backed by SQLite, serving a modern React web app, an installable iOS/Desktop PWA, a terminal TUI (`eomara chat`), a desktop app for macOS and Windows (Tauri), a VS Code extension, and an MCP server.
+Eomara AI runs as one fast, self-contained Rust binary (`eomarad`) backed by SQLite, serving the React web app and installable PWA. The Tauri desktop app, VS Code extension, CLI and terminal UI connect to the engine. The CLI also exposes a separate MCP server over stdio.
+
+## Table of contents
+
+- [Download](#-download)
+- [Highlights](#-highlights)
+- [Feature showcase](#-feature-showcase)
+- [Mobile PWA](#-mobile-pwa--ios-floating-bottom-nav-bar)
+- [Quickstart](#-quickstart)
+- [Architecture](#-architecture)
+  - [High-level design](#high-level-design)
+  - [Low-level design](#low-level-design)
+  - [Repository layout](#repository-layout)
+- [Security](#-security-by-design)
+- [Development and testing](#-development--testing)
+- [Documentation](#-documentation)
+- [Open-source projects](#-open-source-projects--libraries)
+- [License](#-license)
 
 ## 📥 Download
+
+The feature descriptions below follow the source on `main`. The installer links point to the latest published release. Check the release notes for the features in that build.
 
 | Your computer | Installer |
 |---|---|
@@ -56,7 +73,7 @@ The engine, the web app and the VS Code extension are inside. Models are not: in
 2. Follow the setup. It installs for your account only. If the WebView2 runtime of Microsoft is missing, it downloads that.
 3. Commands that you approve for an agent have no sandbox on Windows. See [SECURITY.md](SECURITY.md).
 
-**Updates:** the desktop app looks for a newer version every six hours, and shows a line with **Install and restart**. Nothing is installed before you press it. The download is compared with the checksum that GitHub publishes for it, then the app closes, replaces itself and opens again. **Settings → Updates** has the same button, **Look now**, and a switch for the search. Versions up to 1.0.2 cannot do this yet: install a newer one by hand once. On a Mac, give Pilot its permissions again after an update: its page names them. Take Eomara AI out of each list and add it again.
+**Updates:** the desktop app looks for a newer version every six hours, and shows a line with **Install and restart**. Nothing is installed before you press it. For supported installations, the updater verifies the download size and SHA-256 digest from GitHub release metadata and waits for active work before the desktop app installs the update and restarts. **Settings → Updates** has the same button, **Look now**, and a switch for the search. Upgrade manually from version 1.0.2 or earlier when a newer installer is available. On a Mac, give Pilot its permissions again after an update: its page names them. Take Eomara AI out of each list and add it again.
 
 **Compare the checksum:** the result must be the same as the line for this file in `SHA256SUMS.txt`.
 
@@ -70,7 +87,7 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 
 ## ✨ Highlights
 
-- **Local-First by Default** — Runs on Ollama + SQLite with zero external infrastructure. Single-lane GPU/memory scheduling (`Llm::take_lane`) keeps chat, agents, reviews, and media generation smooth on a 16 GB Mac.
+- **Local-First by Default** — Runs on Ollama + SQLite with zero external infrastructure. The local inference lane (`Llm::take_lane`) limits concurrent heavyweight work across chats, agents, reviews, and local image jobs.
 - **Autonomous Coding Agents** — Role-scoped agents with step limits, tree-sitter symbol awareness (Rust, TypeScript, JavaScript, Python, Go), exact diffs that wait for your approval (or are applied at once in the modes **Accept edits**, **Auto** and **Turbo**), macOS `sandbox-exec` command sandboxing, and one-click Undo checkpoints.
 - **Five Ways to Work** — **Ask first**, **Accept edits**, **Plan first**, **Auto** (autonomous edits + safe sandboxed commands), and **Turbo** (fastest direct autonomous execution). Tasks run side by side, in a separate git worktree if you like, on a schedule, in VS Code, or from the CLI.
 - **Effort You Choose** — Low, Medium, High, Extra or Max for each chat, task and kind of work, from one menu beside the model. Each model gets the nearest level that it has, and every answer says which one it used.
@@ -79,12 +96,12 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 - **Settings in One Place** — Usage, look, effort, notifications, privacy, wellbeing, code and the desktop app, with a search over all of them.
 - **Architecture Documents** — Ask for the architecture of a system and get HLD, LLD with numbered sequence diagrams, data model, APIs and detailed phases, in a live preview beside the chat. Save it as **Markdown** or **PDF**, and change any diagram with the drawing surface of **draw.io**.
 - **Memory You Control** — Facts you tell it (`/remember`) and matching parts of earlier chats help in new ones. Everything is listed, editable and local, and cloud models get none of it unless you say so.
-- **Knowledge: Answers from Your Documents** — Put PDFs, Word files, texts and folders into a collection, and get answers with numbered sources. Each sentence is compared with the passage it names, and the app says so when nothing fits, instead of guessing. Only matching passages are sent, which saves most of the tokens. LangGraph and other agents can search a collection over MCP.
+- **Knowledge: Answers from Your Documents** — Put PDFs, Word files, texts and folders into a collection, and get answers with numbered sources. The chat pipeline checks cited sentences against their passages. Strict collections report insufficient evidence when retrieval finds nothing useful and no applicable attachment is available. Only matching passages are sent, which saves most of the tokens. LangGraph and other agents can search a collection over MCP.
 - **Voice Control with Pilot: Say It, and It Is Done** — Say or type “Open Notes, write a shopping list and save it”, and Pilot operates the apps of your computer through the accessibility interface. Off by default, with a switch in the sidebar, a practice computer, permission before it works in an app, and a press of a button before anything that sends, deletes, buys or accepts.
 - **Models for Each Kind of Work** — Download Ollama models in the app, and choose one each for coding, code review, thinking and architecture.
 - **Line-Pinned AI Code Review** — Reviews git diffs against real changed lines, applies verified fixes with undo checkpoints, and exports SARIF.
 - **Create Studio** — Local image generation, style transfer, remixing, looping GIFs, short videos, readable text cards, and **Carousel Studio** for Instagram slides (with optional Buffer publishing).
-- **MCP Client & Server** — Connect external Model Context Protocol servers (a searchable list of 44 common apps, OAuth 2.1 + PKCE sign-in, your own local or web servers, and allow, ask or block for each tool) or expose Eomara AI's own workspace tools to other editors via `eomara mcp-serve`.
+- **MCP Client & Server** — Connect external Model Context Protocol servers (a searchable catalog of common apps, OAuth 2.1 + PKCE sign-in, your own local or web servers, and allow, ask or block for each tool) or expose Eomara AI's own workspace tools to other editors via `eomara mcp-serve`.
 - **iOS-Style Mobile PWA** — Installable on iPhone/iPad and Mac Dock with an **iOS floating Liquid Glass bottom navigation bar** that shrinks smoothly on scroll, respects safe areas, hides cleanly for the virtual keyboard, and opens offline without caching private data.
 - **Hardened Security** — Passkeys (WebAuthn: Touch ID, Face ID, Windows Hello, security keys), an optional lock, TOTP 2FA + recovery codes, per-user row isolation, prompt-injection fencing (`guard::wrap_untrusted`), SSRF-pinned `web_fetch`, secret redaction in diffs/URLs/logs, and optional macOS Keychain secret storage.
 
@@ -326,9 +343,9 @@ cd eomaraai
 ./start.sh
 ```
 
-Open **[http://localhost:5310/app/](http://localhost:5310/app/)** — it opens without a sign-in on this computer. Under **More → Security** you can add your email address, a lock with Touch ID, Windows Hello or a password, and pair a phone. Other devices always sign in. All local data lives in `~/.local/share/eomara`.
+Open **[http://localhost:5310/app/](http://localhost:5310/app/)** — it opens without a sign-in on this computer. Under **More → Security** you can add your email address, a lock with Touch ID, Windows Hello or a password, and pair a phone. Remote browsers need a session. The default data directory is `~/.local/share/eomara` on macOS and Linux or `%LOCALAPPDATA%\EomaraAI\data` on Windows. `EOMARA_DATA` overrides it.
 
-### CLI Setup & Usage (Full VS Code Extension Parity)
+### CLI Setup & Usage
 
 Install the `eomara` command on your `PATH` and optionally authorize the current project folder in one command:
 
@@ -343,7 +360,7 @@ Or run `eomara setup` directly if you already built the binary:
 export PATH="$HOME/.local/bin:$PATH"   # add to ~/.zshrc or ~/.bashrc
 ```
 
-Once set up (with `./start.sh` or `eomara serve` running), use the CLI for the exact same workflows as the VS Code extension:
+Once set up (with `./start.sh` or `eomara serve` running), use the CLI for chat, agents, teams and review workflows:
 
 ```bash
 # Interactive Terminal TUI (chat, /auto, /turbo, /workflow, /team, /effort, /knowledge, /pilot, /attach, /review, /model, /mode)
@@ -427,6 +444,8 @@ eomara doctor
 
 ## 🏗 Architecture
 
+### High-level design
+
 ```mermaid
 flowchart LR
     subgraph Clients["Clients"]
@@ -442,14 +461,15 @@ flowchart LR
         Know["Knowledge\nSearch, Grade, Answer, Check"]
         Pilot["Pilot\nRules, Views, Approvals"]
         Guard["Security Guard\nUntrusted Fencing, SSRF, Secret Filter"]
-        Effort["effort.rs\nLevel for each model"]
+        Routing["Model routing and effort"]
         Lane["Llm::take_lane\nSingle-Lane Scheduler"]
         DB[("SQLite\nUser-Scoped Storage")]
     end
 
     subgraph Providers["Models & Tools"]
         Ollama["Ollama (Default Local)"]
-        Cloud["Claude / OpenAI / Gemini\n(Explicit provider/model only)"]
+        Cloud["Claude / OpenAI / Gemini\n(Explicit provider/model)"]
+        OllamaCloud["Ollama cloud models"]
         Media["Local Image, Video & Whisper"]
         MCP["MCP Tool Servers\n(stdio / HTTP + OAuth 2.1)"]
         Apps["Apps of this Computer\n(Accessibility interface)"]
@@ -457,20 +477,46 @@ flowchart LR
 
     Clients --> API
     API --> Guard --> Agents
-    API --> Effort
-    Agents --> Effort
-    Effort --> Lane
+    API --> Routing
+    Agents --> Routing
+    Routing --> Lane
     API --> DB
     Lane --> Ollama
-    Lane --> Cloud
+    Routing -.->|"selected cloud tag"| Ollama
+    Ollama -.-> OllamaCloud
+    Routing -.->|"selected provider/model"| Cloud
     Lane --> Media
     Agents --> MCP
-    API --> Know --> Lane
-    API --> Pilot --> Lane
+    API --> Know --> Routing
+    API --> Pilot --> Routing
     Pilot --> Apps
 ```
 
-The whole design is also drawn in draw.io: the [high-level design](docs/architecture/hld.html) on one page, and a [numbered sequence diagram for each use case](docs/architecture/README.md) of the web app, phone, desktop, command line, VS Code and MCP. How Knowledge and Pilot work inside, with numbered sequence diagrams, is in [docs/KNOWLEDGE_AND_PILOT.md](docs/KNOWLEDGE_AND_PILOT.md). [ARCHITECTURE.md](ARCHITECTURE.md) explains the whole app in one document: its parts, the API, models, agents, data, security and the reasons for the choices. There is also how [effort](ARCHITECTURE.md#74-effort), [large tasks](ARCHITECTURE.md#94-large-tasks-plan-work-check) and the [settings](ARCHITECTURE.md#122-settings-of-a-person) work inside.
+The [system and deployment views](ARCHITECTURE.md#2-high-level-design) cover process ownership, LAN and tunnel access, and the numbered end-to-end request sequence. The [draw.io views](docs/architecture/README.md) cover individual use cases across clients.
+
+### Low-level design
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant C as Browser or desktop client
+  participant E as Rust engine
+  participant D as SQLite
+  participant O as Local Ollama
+  U->>C: Send a message in a saved chat
+  C->>E: POST /api/branches/{id}/generations
+  E->>D: Save user message
+  E-->>C: 202 and events URL
+  C->>E: Subscribe to generation events
+  E->>O: Generate under the local inference lane
+  O-->>E: Response fragments
+  E-->>C: Stream tokens and progress
+  E->>D: Save the completed response
+  E-->>C: Send done event
+```
+
+The [numbered sequence index](ARCHITECTURE.md#numbered-sequence-diagrams) covers chat reconnect and cancellation, engine lifecycle, passkey enrollment, Knowledge, agent approval, plan-work-check, teams, review, MCP, Pilot, and updates.
 
 ### Repository Layout
 
@@ -492,11 +538,11 @@ The whole design is also drawn in draw.io: the [high-level design](docs/architec
 
 ## 🔒 Security by Design
 
-- **Zero Silent Cloud Leakage**: Only models explicitly named `provider/model` leave the machine. If Ollama is unavailable, default model selection returns `503` instead of falling back to a configured cloud key.
-- **Prompt Injection Fencing**: All untrusted content (attached files, web pages, tool outputs, git diffs, repo instructions) enters prompts strictly through `guard::wrap_untrusted`.
+- **Explicit cloud routing.** A selected or configured cloud model may send prompts off-device, including through Ollama cloud tags. Automatic fallback is restricted to enabled local Ollama models and returns `503` if none are available.
+- **Untrusted input.** Prompt assembly uses `guard::wrap_untrusted` to delimit content such as attachments, web text and tool results. Rust enforces tool permissions and approvals.
 - **Live Permission Enforcement**: Agent folder access (`read`/`write`, `cloud_allowed`) is re-verified from SQLite before planning and again after any approval wait. Sensitive paths (`~/.ssh`, `~/Library/**`, `.env*`, credentials, keys) are blocked from folder grants and stripped from `git_diff`.
-- **Sandboxed Execution**: On macOS, agent commands run inside `sandbox-exec`, with no network access by default and clean process-group teardown. They ask first, except in **Auto** and **Turbo**: there, sandboxed commands without network run without a question, until the run has read text from outside. On Windows there is no sandbox, so every command asks.
-- **Strict Tenant Isolation**: Every user-data SQL query filters by `user_id` and returns `404` (never `403`) for nonexistent or foreign records.
+- **Sandboxed Execution**: On macOS, agent commands run inside `sandbox-exec`, with no network access by default and clean process-group teardown. They ask first, except in **Auto** and **Turbo**: there, sandboxed commands without network run without a question, until the run has read text from outside. On Windows and Linux, agent commands require approval because the macOS sandbox is unavailable.
+- **Profile isolation.** Resource handlers scope access to the authenticated user, including child resources resolved through an owned parent. Missing and foreign resources return `404`.
 - **No Private Data in Service Worker**: The PWA service worker caches only static app shell assets, never `/api/` responses.
 
 See [SECURITY.md](SECURITY.md) for the full threat model and known limitations.
@@ -528,10 +574,10 @@ npm run e2e
 
 ## 📚 Documentation
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) — The architecture of the whole app, with a table of contents
+- [ARCHITECTURE.md](ARCHITECTURE.md) — Implemented Rust architecture, HLD, and indexed low-level sequences
 - [docs/STATUS.md](docs/STATUS.md) — Detailed feature matrix, setup recipes, and known limits
 - [docs/KNOWLEDGE_AND_PILOT_GUIDE.md](docs/KNOWLEDGE_AND_PILOT_GUIDE.md) — How to use Knowledge and Pilot, with questions and answers
-- [docs/architecture/](docs/architecture/README.md) — The high-level design on one page, and 95 numbered sequence diagrams for the use cases of every app, as draw.io files in HTML
+- [docs/architecture/](docs/architecture/README.md) — Draw.io system and use-case diagrams
 - [docs/KNOWLEDGE_AND_PILOT.md](docs/KNOWLEDGE_AND_PILOT.md) — Their design: HLD, LLD with sequence diagrams, choices and threats
 - [docs/PHONE.md](docs/PHONE.md) — Running Eomara AI on iPhone over local HTTPS, Cloudflare Tunnel, or Tailscale
 - [SECURITY.md](SECURITY.md) — Security model, threat boundaries, and hardening details

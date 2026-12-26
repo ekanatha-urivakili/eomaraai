@@ -2,16 +2,16 @@
 
 | | |
 |---|---|
-| Describes | The Rust edition in this repository, version 1.2.0, as it is built on 26 December 2026 |
+| Describes | The Rust edition in this repository, as implemented on the main branch |
 | For | Anyone who changes the engine or one of the apps, or reviews them |
-| Not in here | How to install and use the app ([README.md](README.md)), what was tried and how ([docs/STATUS.md](docs/STATUS.md)) |
+| Companion documents | Installation and usage in [README.md](README.md), verification and known limits in [docs/STATUS.md](docs/STATUS.md) |
 | When this and the code differ | The code is right. Correct this document in the same pull request |
 
 Eomara AI is a local-first AI chat and coding agent. One Rust program, `eomarad`, holds the data, talks to the models and runs the agents. The web app, the desktop app, VS Code and the command line are clients of it.
 
 This document replaces two earlier ones: the plan of the Go app, which had this file name before, and the [design for the Rust edition](local_ai_coding_mcp_agent_architecture_rust_edition.md). [Section 14](#14-decisions-and-differences-from-the-design) says what was built differently from that design, and why.
 
-## Contents
+## Table of contents
 
 1. [Overview](#1-overview)
    - [1.1 Goals and what follows from them](#11-goals-and-what-follows-from-them)
@@ -19,7 +19,8 @@ This document replaces two earlier ones: the plan of the Go app, which had this 
 2. [High-level design](#2-high-level-design)
    - [2.1 System](#21-system)
    - [2.2 Processes and ports](#22-processes-and-ports)
-   - [2.3 Technology](#23-technology)
+   - [2.3 High-level request sequence](#23-high-level-request-sequence)
+   - [2.4 Technology](#24-technology)
 3. [Code layout](#3-code-layout)
    - [3.1 Repository](#31-repository)
    - [3.2 Modules of the engine](#32-modules-of-the-engine)
@@ -71,19 +72,34 @@ This document replaces two earlier ones: the plan of the Go app, which had this 
     - [14.3 Not built](#143-not-built)
 15. [Where to read on](#15-where-to-read-on)
 
+### Numbered sequence diagrams
+
+- [HLD-01 Client, engine, storage and model](#hld-01-client-engine-storage-and-model)
+- [LLD-01 Start, recover and stop the engine](#lld-01-start-recover-and-stop-the-engine)
+- [LLD-02 Pair a device and enroll a passkey](#lld-02-pair-a-device-and-enroll-a-passkey)
+- [LLD-03 Persist, stream, reconnect and cancel a chat](#lld-03-persist-stream-reconnect-and-cancel-a-chat)
+- [LLD-04 Retrieve and check a grounded chat answer](#lld-04-retrieve-and-check-a-grounded-chat-answer)
+- [LLD-05 Approve and execute an agent action](#lld-05-approve-and-execute-an-agent-action)
+- [LLD-06 Plan, work and check](#lld-06-plan-work-and-check)
+- [LLD-07 Plan, run, check and hand off a team result](#lld-07-plan-run-check-and-hand-off-a-team-result)
+- [LLD-08 Review, apply or post a finding](#lld-08-review-apply-or-post-a-finding)
+- [LLD-09 Authorize and invoke an MCP tool](#lld-09-authorize-and-invoke-an-mcp-tool)
+- [LLD-10 Authorize and execute a Pilot action](#lld-10-authorize-and-execute-a-pilot-action)
+- [LLD-11 Check and install a desktop update](#lld-11-check-and-install-a-desktop-update)
+
 ## 1. Overview
 
 ### 1.1 Goals and what follows from them
 
 | Goal | What follows |
 |---|---|
-| Private by default | Ollama on this computer is the default. A cloud model is used only when its name says so, as `provider/model`. A key alone never moves a chat to a cloud |
-| One truth for all apps | Chats, agents, folders and settings live in the engine. A client holds only what it shows |
+| Private by default | Ollama on this computer is the default. Cloud inference requires an explicit model selection or an explicitly configured default. This includes Ollama models with cloud tags. A saved key never changes model selection |
+| Shared engine state | Saved chats, agent runs, folder grants and account settings live in the engine. Clients keep UI state and device preferences |
 | Works in 16 GB of memory | One local model works at a time. Chats, agents, reviews and pictures take turns in one lane |
-| Nothing changes without the person | Limits are enforced in Rust, not in a prompt. Each approval covers one exact action |
+| User-controlled actions | Folder grants, modes and tool policies determine which actions may proceed. Each approval covers one exact action |
 | Nothing is cut silently | When something does not fit the context, the engine reports it and the app shows it |
-| Little to install and update | One program and one SQLite file. No server for a database, no Redis, no Docker. Docker is optional, for test mail and the tunnel |
-| Same on macOS and Windows | The engine compiles and passes its tests on both |
+| Little to install and update | One daemon and embedded SQLite. Test mail and the tunnel have optional Docker setups |
+| Desktop support | Installer CI builds and tests on macOS and Windows. Command sandboxing differs by platform |
 
 ### 1.2 Words used here
 
@@ -139,11 +155,12 @@ flowchart TB
   PILOT -->|"accessibility interface"| APPS
   MEDIA --> ENG
   LLM --> OL
-  LLM -.->|"only provider/model"| CLOUD
+  OL -.->|"selected Ollama cloud tag"| OC["Ollama cloud"]
+  LLM -.->|"selected provider/model"| CLOUD
   engine --> DB
 ```
 
-The same system is drawn in more detail in [docs/architecture](docs/architecture/README.md): the high-level design on one page, and a numbered sequence diagram for each use case.
+See the [draw.io architecture and use-case diagrams](docs/architecture/README.md) for additional views.
 
 ### 2.2 Processes and ports
 
@@ -152,7 +169,7 @@ flowchart LR
   subgraph mac [This computer]
     E["eomarad<br/>127.0.0.1:5310"]
     O["Ollama<br/>127.0.0.1:11434"]
-    S["sd-server<br/>127.0.0.1:5312, for one job"]
+    S["sd-server<br/>loopback, EOMARA_PORT + 2 by default"]
     W["whisper<br/>for a job, or five minutes for Pilot"]
     D["Desktop app<br/>starts the engine if none runs"]
     M["Mailpit in Docker, optional<br/>5325 and 5326"]
@@ -164,11 +181,47 @@ flowchart LR
   E --> O & S & W & M
 ```
 
-- The engine listens on `127.0.0.1` only. A second listener with TLS for the home network opens when `EOMARA_LAN_URL` is set and `scripts/https.sh` has made the certificates (`lan.rs`). If that part fails, the app on this computer still works.
+- The engine listens on `127.0.0.1` only. A second listener with TLS for the home network opens when `EOMARA_LAN_URL` is set and the listener can load its certificates (`lan.rs`). If that part fails, the app on this computer still works.
 - The desktop app uses an engine that runs already. Otherwise it starts its own and holds one end of a pipe (`EOMARA_OWNED`). When the pipe closes, also after a crash, that engine stops.
 - `eomara review --standalone` needs no running engine. It starts one in memory, on a free port, and nothing is stored.
 
-### 2.3 Technology
+### 2.3 High-level request sequence
+
+#### HLD-01 Client, engine, storage and model
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant C as Eomara client
+  participant E as Rust engine
+  participant D as SQLite
+  participant O as Ollama
+  participant P as Cloud provider
+  U->>C: Ask a question in a saved chat
+  C->>E: Start generation over HTTP
+  E->>E: Check request and resolve profile and model
+  E->>D: Store the user message
+  E-->>C: Generation ID and events URL
+  C->>E: Subscribe to server-sent events
+  alt Local Ollama model
+    E->>O: Generate through the local model lane
+    O-->>E: Stream response
+  else Ollama cloud-tagged model
+    E->>O: Generate through Ollama, which forwards upstream
+    O-->>E: Relay response
+  else Claude, OpenAI or Gemini
+    E->>P: Generate with chosen provider model
+    P-->>E: Stream response
+  end
+  E-->>C: Progress and response fragments
+  E->>D: Persist the response when eligible
+  E-->>C: Terminal event
+```
+
+The [low-level chat sequence](#lld-03-persist-stream-reconnect-and-cancel-a-chat) shows replay, cancellation, and persistence. The [deployment view](#22-processes-and-ports) shows how local, LAN, and tunnel clients reach the same engine.
+
+### 2.4 Technology
 
 | Layer | Choice | Reason |
 |---|---|---|
@@ -179,7 +232,7 @@ flowchart LR
 | Tool servers | `rmcp`, the official Rust SDK for MCP | Local programs and Streamable HTTP |
 | Apps of the computer | `xa11y` | One interface to the accessibility trees of macOS, Windows and Linux |
 | Secrets | `aes-gcm`, `argon2`, `ring`, and the macOS keychain as a choice | Sealed keys, hashed passwords, passkeys |
-| Web app | React 19, TypeScript, Vite. No other library at run time | Small, and few packages to watch. State is a store of a few lines (`state/store.ts`) |
+| Web app | React 19 and React DOM, built with TypeScript and Vite. The diagram frame uses a bundled draw.io renderer | Small, and few packages to watch. State is a store of a few lines (`state/store.ts`) |
 | Desktop app | Tauri 2 | Uses the web view of the system, and has the installers |
 | Command line | `clap`, `ratatui` | One program for scripts and for the terminal app |
 
@@ -226,29 +279,29 @@ In `crates/eomara-daemon/src`, `serve.rs` starts and stops the engine, `main.rs`
 
 ## 4. Life of the engine
 
+#### LLD-01 Start, recover and stop the engine
+
 ```mermaid
 sequenceDiagram
   autonumber
-  participant P as Program
-  participant D as Data folder
-  participant A as App
-  participant C as Clocks
-  P->>D: Move data of the earlier name, once
-  P->>D: Read keys.env into the environment, before any thread starts
-  P->>P: Take 127.0.0.1:5310, or say that it is in use
-  P->>D: Open eomara.db, run new steps of the schema
-  P->>D: Read or make secret.key and cli.token
-  P->>A: Runs that a stop cut off become halted, reviews become failed
-  P->>A: Remove what is over: sessions, pairing codes, GitHub access
-  P->>C: Start the clocks for jobs, planned tasks and updates
-  P->>P: Open the home network, if it is set up
-  Note over P: It works
-  P->>A: Ctrl-C, SIGTERM or the end of the desktop app
-  A->>A: Stop answers, runs and speech. What was written is saved
-  A-->>P: End, after five seconds at the latest
+  participant P as Daemon process
+  participant F as Local data directory
+  participant A as App and SQLite
+  participant C as Background tasks
+  P->>F: Migrate old data if needed and load keys.env before runtime
+  P->>P: Bind loopback or fail if unavailable
+  P->>A: Start app and open SQLite with migrations
+  A->>F: Load or create local credentials
+  A->>A: Recover interrupted work and clean expired state
+  P->>C: Start jobs, schedules and update clocks
+  P->>P: Probe Ollama and try configured LAN TLS
+  Note over P: Serve loopback even if LAN TLS fails
+  P->>A: On Ctrl-C, Unix SIGTERM or owner pipe EOF, begin shutdown
+  A->>A: Cancel generations and runs and stop speech
+  Note over P,A: Five-second forced-exit timer after cancellation and speech stop
 ```
 
-Work does not go on by itself after a restart. A run says that the engine was restarted, and a team waits until the person starts it again. Planned tasks run only while the engine runs.
+Interrupted agent runs are halted. Running teams pause and return working cards to the queue. Teams that were planning are marked failed. Scheduled tasks require the engine to be running.
 
 ## 5. Clients
 
@@ -276,32 +329,60 @@ flowchart TB
   H -->|"no"| X1["421"]
   H -->|"yes"| O{"Does it change something, and comes from another website?"}
   O -->|"yes"| X2["403"]
-  O -->|"no"| L{"Too many tries to sign in from this address?"}
+  O -->|"no"| L{"Remote auth or registration limit reached?"}
   L -->|"yes"| X3["429"]
   L -->|"no"| U{"Who is it?"}
   U -->|"nobody, or another profile"| X4["401"]
-  U -->|"a person"| Q["Handler: every query names the person"]
+  U -->|"a person"| Q["Authenticated handler checks resource ownership"]
   Q -->|"row of somebody else"| X5["404"]
   Q --> A["Answer, with security headers"]
 ```
 
-The checks are in `server.rs` (`guard`, `check`) and `auth.rs` (`User`). The guard also sets the headers: a content security policy, `nosniff`, no referrer, and `no-store` for the API. Diagrams are drawn at `/app/diagrams/` with a policy of their own: a sandbox without an origin, a session or a network.
+The checks are in `server.rs` (`guard`, `check`) and `auth.rs` (`User`). The authentication branch applies to authenticated routes. Public health, sign-in and shared-resource endpoints have their own handlers. The guard also sets the headers: a content security policy, `nosniff`, no referrer, and `no-store` for the API. Diagrams are drawn at `/app/diagrams/` with a policy of their own: a sandbox without an origin, a session or a network.
 
 ### 6.2 Who a request belongs to
 
 | Proof | Used by | Gives |
 |---|---|---|
 | `Authorization: Bearer` with the content of `cli.token` | Command line, VS Code, desktop menu | The open profile of this computer, or the one named in `X-Eomara-Email` |
-| Cookie of a session, HttpOnly and SameSite=Strict, 30 days | Browser, phone | The person of the session |
+| Session cookie, HttpOnly and SameSite=Strict, 30 days, Secure over HTTPS | Browser, phone | The person of the session |
 | Nothing | A page on this computer, when the open profile has no lock | That profile. Never through the network, a tunnel or a proxy |
 
-`X-Eomara-User` names the profile for which a page was drawn. If another one was opened since, the answer is 401 with the code `other_profile`, so nothing is written into the wrong profile. Sensitive changes need the password or a passkey within the last ten minutes (`User::recent`). Some things work only at this computer (`User::here`). The design of profiles and locks is in [docs/OPTIONAL_AUTH_ARCHITECTURE.md](docs/OPTIONAL_AUTH_ARCHITECTURE.md).
+`X-Eomara-User` names the profile for which a page was drawn. If another one was opened since, the answer is 401 with the code `other_profile`, so nothing is written into the wrong profile. Sensitive changes use `User::recent`. For a locked profile with a browser session this checks for recent authentication within ten minutes. An unlocked profile needs a local request. The local CLI token has machine-owner authority. `User::here` gates local-only actions. The design of profiles and locks is in [docs/OPTIONAL_AUTH_ARCHITECTURE.md](docs/OPTIONAL_AUTH_ARCHITECTURE.md).
+
+#### LLD-02 Pair a device and enroll a passkey
+
+A newly paired remote session for a passwordless profile can enroll one bootstrap passkey within ten minutes. Migration 17 marks existing sessions ineligible for bootstrap. The bootstrap passkey grants sign-in, with restricted reauthentication privileges. See [auth.rs](crates/eomara-core/src/auth.rs) and [passkeys.rs](crates/eomara-core/src/passkeys.rs).
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor H as Local owner
+  participant A as Auth and WebAuthn
+  participant D as SQLite
+  actor F as Phone
+  H->>A: POST /api/auth/pair
+  A->>A: Require local owner and applicable recent authentication
+  A->>D: Replace pairing code with a five-minute code hash
+  A-->>H: Pairing code
+  F->>A: POST /api/auth/pair/redeem
+  A->>D: Atomically consume unexpired code
+  A-->>F: Session cookie without recent reauthentication
+  opt Eligible paired phone with a passwordless profile
+    F->>A: POST /api/auth/passkeys/options
+    A-->>F: WebAuthn challenge for this host
+    F->>A: POST /api/auth/passkeys with the credential
+    A->>A: Recheck eligibility and validate the credential
+    A->>D: Consume bootstrap and store passkey in one transaction
+    A-->>F: 201 Created
+  end
+```
 
 ### 6.3 Conventions
 
 - Errors are JSON with a sentence for the person in `error`. Some also have a `code` for the client, such as `cloud_locked`, `read_only` or `reauth`.
 - Long work answers with `202` and goes on in the engine. Closing the page does not stop it.
-- A chat message can carry a key against sending twice. The same key with the same text gives the first answer again, and with another text a `409`.
+- A generation request can use the `Idempotency-Key` header. Reusing a stored key for the same request body returns the original generation response. A different body with the same key returns `409`.
 - Changes to a chat name the revision that the client saw, so that two windows do not overwrite each other.
 - A body may have 32 MiB, and an import of chats 256 MiB.
 
@@ -329,7 +410,7 @@ This is a map, not a full list. All routes are in one place, `router` in `server
 
 ### 6.5 Events of an answer
 
-`GET /api/generations/{id}/events` is a stream of server-sent events. Each event has a number. A client that comes back names the last one in `Last-Event-ID` and gets what it missed. Without a number it first gets a `snapshot` of the whole answer so far. The engine keeps the events in memory for ten minutes after the end. The finished message is in the database.
+`GET /api/generations/{id}/events` is a stream of server-sent events. Each event has a stream cursor in its SSE ID. A client that comes back names the last one in `Last-Event-ID` and gets newer events while the generation is retained. A missing or unusable cursor starts with a `snapshot`. The in-memory stream is removed after a 600-second delay following completion and any memory-learning step. After eviction or restart, reload the saved conversation for persisted messages.
 
 | Event | Says |
 |---|---|
@@ -339,13 +420,13 @@ This is a map, not a full list. All routes are in one place, `router` in `server
 | `sources` | The passages from a collection, and after the answer the result of the check |
 | `document` | The answer is a document, so the app opens it at the side |
 | `thinking`, `token` | Parts of the thoughts and of the answer, about thirty times a second |
-| `done`, `cancelled`, `error` | The end, with the id of the saved message |
+| `done`, `cancelled`, `error` | The outcome. The payload includes `saved.message_id` and the revision when a message was persisted, and an error message on failure |
 
 ## 7. Models
 
 ### 7.1 One interface, four providers
 
-`llm.rs` is the only module that talks to language models. A plain name, such as `qwen3.5:4b`, is a model of Ollama. A cloud model is `anthropic/<id>`, `openai/<id>` or `gemini/<id>`.
+`llm.rs` is the only module that talks to language models. A plain name, such as `qwen3.5:4b`, routes to Ollama. Direct cloud providers use `anthropic/<id>`, `openai/<id>` or `gemini/<id>`. The engine tries the requested model or the configured default (`EOMARA_MODEL`). An unavailable default can fall back only to an enabled local Ollama model. An unavailable explicit selection returns an error.
 
 | Provider | Interface | Note |
 |---|---|---|
@@ -354,7 +435,7 @@ This is a map, not a full list. All routes are in one place, `router` in `server
 | OpenAI, Gemini | Chat Completions | Google offers this interface for Gemini. Another server with it can be named as the address of OpenAI |
 
 - Models of Ollama that run on its servers (`-cloud`, `:cloud`) count as cloud models too.
-- A folder is locked to local models until the person changes that. The lock is read again before each request of an agent.
+- Folder grants are local-model only by default. Agent inference and tool use recheck the live folder grant.
 - A key and its address belong together. When the address changes, the key has to be entered again, and an address must be https or on this computer.
 - `models.rs` suggests models that fit the memory of the computer, and one each for coding, reviews, thinking and design. A large model leaves the memory two minutes after its last answer.
 
@@ -380,7 +461,7 @@ flowchart LR
 
 - **The lane** (`Llm::take_lane`) is held for one answer. A chat can therefore go between two steps of an agent. A picture first takes the chat model out of memory.
 - **The turn** (`Llm::take_turn`) keeps two agent tasks from alternating. When they did, Ollama read both prompts again at each change, and the work took more than three times as long. A task gives its turn back while it waits for the person.
-- The turn is always taken before the lane. Text to speech, tools and git need neither.
+- Local agent inference takes the turn before the lane. Lightweight Ollama embeddings bypass the lane. Text-to-speech playback is on the device.
 
 ### 7.3 Prompts and the context
 
@@ -395,7 +476,7 @@ The engine asks Ollama how much context the loaded model has, and keeps about a 
 
 Matches are found by words (BM25) and, if Ollama has an embedding model, also by meaning. `prompt::fit` reports everything that was shortened or left out, and the engine sends that as the `context` event. Agents drop the oldest results of tools first, and a note says so.
 
-Everything that the person did not write goes through `guard::wrap_untrusted`. It puts the text into a marked block that the text itself cannot close.
+The prompt boundary for untrusted inputs such as files, tool results and web text is `guard::wrap_untrusted`. Tool and authorization checks still run in Rust.
 
 ### 7.4 Effort
 
@@ -420,7 +501,7 @@ flowchart LR
 | `thinking` | Low, Medium, High | Thinking on or off for Ollama. A number of tokens for older Claude models |
 | `guidance` | Low, Medium, High | Low asks for a brief answer, High for a thorough one |
 
-- Agents also get other step limits: half at Low, one and a half times at High, twice at Extra, three times at Max, and never more than 100, unless the role itself has more.
+- Agents also get other step limits: half at Low, one and a half times at High, twice at Extra, three times at Max, with the cap defined in `effort.rs`.
 - Without a choice nothing is sent, and the model does what it usually does.
 - When OpenAI or Gemini refuses a level, the engine tries the next lower one, and in the end none.
 - The level that was used is stored with each message, run, review and planned task.
@@ -430,37 +511,40 @@ flowchart LR
 
 ### 8.1 A chat turn
 
+#### LLD-03 Persist, stream, reconnect and cancel a chat
+
 ```mermaid
 sequenceDiagram
   autonumber
-  participant U as App
-  participant C as chat.rs
+  participant C as Client
+  participant S as chat.rs
   participant D as SQLite
-  participant P as prompt.rs
-  participant L as llm.rs
-  participant M as Model
-  U->>C: POST /api/branches/{id}/generations
-  C->>D: Save the question
-  C-->>U: 202 with the address of the events
-  U->>C: Follow the events
-  C->>L: Take the lane, if the model is local
-  C->>L: How much context does it have?
-  C->>D: Collection, memories and earlier chats, as far as they are switched on
-  C->>P: Fit everything into the budget
-  C-->>U: context: what was left out
-  C->>L: Ask
-  L->>M: Stream
-  M-->>L: Parts
-  L-->>C: Text and thoughts
-  C-->>U: thinking, token
-  C->>D: Save the answer, also when it was stopped
-  C-->>U: done
-  C->>D: Learn lasting facts from the question, if that is on
+  participant L as Model gateway
+  C->>S: POST /api/branches/{id}/generations
+  S->>D: Resolve branch and persist user message
+  S->>S: Start background generation
+  S-->>C: 202 with generation and events URL
+  C->>S: GET /api/generations/{id}/events
+  S-->>C: Snapshot, then progress and content events
+  S->>L: Prepare context and generate, taking the lane for local inference
+  L-->>S: Response fragments
+  opt Connection drops
+    C->>S: Subscribe again with Last-Event-ID
+    S-->>C: Replay newer events or send a snapshot
+  end
+  opt User stops the generation
+    C->>S: POST /api/generations/{id}/cancel
+    S->>S: Signal cancellation
+  end
+  opt Nonempty answer and original chat and question still exist
+    S->>D: Attempt to persist complete or partial answer
+  end
+  S-->>C: done, cancelled or error, with saved message details if present
 ```
 
 Messages form a tree. Editing a question or asking for another answer adds a sibling, and `leaf` of the chat names the end of the path that is shown. Nothing is overwritten. A fork copies a path into a new chat.
 
-A temporary chat lives in the page. Each question sends the whole chat, and nothing of it is stored, remembered or recalled.
+A temporary chat sends its history from the page on each request. Its generation is kept in memory for streaming, and it creates no saved chat messages or memory recalls.
 
 ### 8.2 Memory
 
@@ -474,7 +558,7 @@ A request for the whole text of a file is answered by the engine itself, without
 
 ### 8.4 Knowledge
 
-A chat, an agent or another app can answer from a collection of documents. `knowledge.rs` stores and searches, `grounded.rs` decides whether the result is enough, and compares the answer with it.
+Chats generate answers from selected collections using `grounded.rs`. Agents and MCP clients can search collections through `knowledge.rs`. The grounding checks shown here apply to the chat path.
 
 ```mermaid
 stateDiagram-v2
@@ -490,11 +574,39 @@ stateDiagram-v2
 ```
 
 - Documents are cut at headings and sentences into pieces of about 1,000 characters.
-- When a strict collection holds nothing about a question, the engine says so itself. The model is not asked, so it cannot guess.
+- If retrieval still finds no usable source for a strict collection and the request has no applicable attachments, the engine writes the refusal itself. A model can be used earlier to rewrite the search query.
 - After the answer, Rust compares each sentence with the passage that it cites. What is not covered is marked. The check compares words and numbers, and does not understand meaning.
 - A cloud model gets passages only when the collection and each folder in it allow that.
 
 The full design, with threats and choices, is in [docs/KNOWLEDGE_AND_PILOT.md](docs/KNOWLEDGE_AND_PILOT.md).
+
+#### LLD-04 Retrieve and check a grounded chat answer
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as chat.rs
+  participant G as grounded.rs
+  participant K as knowledge.rs
+  participant M as Model gateway
+  C->>K: Recheck collection and folder permissions for cloud inference
+  C->>G: Prepare evidence for the question
+  G->>K: Search collection and rank passages
+  K-->>G: Candidate passages
+  opt Weak matches or a short follow-up
+    G->>M: Try one search-query rewrite
+    G->>K: Search again if a rewrite is available
+  end
+  alt Strict collection, insufficient evidence and no applicable attachments
+    G-->>C: Return refusal and source status
+  else Answer using the applicable evidence and grounding instructions
+    G-->>C: Return selected evidence, instructions and source status
+    C->>M: Generate with bounded, fenced passages
+    M-->>C: Answer with citations
+    C->>G: Check sentence support against cited passages
+    G-->>C: Return citation check for the sources event
+  end
+```
 
 ### 8.5 Diagrams and architecture documents
 
@@ -533,29 +645,35 @@ stateDiagram-v2
 
 One step, from the wish of the model to the result (`steps` and `act` in `agents.rs`):
 
+#### LLD-05 Approve and execute an agent action
+
 ```mermaid
 sequenceDiagram
   autonumber
   participant M as Model
   participant A as agents.rs
-  participant D as SQLite
-  participant P as Person
   participant T as tools.rs
-  M->>A: Call of a tool
-  A->>A: Is the tool known, are the arguments valid?
-  A->>D: Read the permission of the folder again
-  A->>T: Work out the change, without making it
-  alt the action asks
-    A->>D: Store the step and a digest of the exact action
-    A-->>P: The action in words of the engine, with the diff
-    P->>A: Yes or no, for this step
-    A->>D: Read the permission again
+  participant D as SQLite
+  actor U as Person
+  M->>A: Propose a tool and arguments
+  A->>D: Load applicable folder permissions
+  A->>T: Validate and plan the action
+  opt Approval required by engine policy
+    A->>D: Record pending step and action digest
+    A-->>U: Show the engine-generated description and any diff
+    U->>A: POST approval decision for run, step and digest
+    Note over A: Denial skips execution. Timeout halts the run.
   end
-  A->>T: Is the file still as the person saw it?
-  A->>D: Store the old file as a checkpoint
-  T-->>A: Do it
-  A->>D: Store the result
-  A-->>M: The result, marked as untrusted
+  A->>D: Recheck live folder and applicable tool permissions
+  alt Approval satisfied and action still permitted
+    A->>T: Revalidate file contents for edits and execute
+    T->>D: Record an undo checkpoint for ordinary agent edits
+    T-->>A: Tool result
+    A->>D: Record outcome
+    A-->>M: Return result fenced as untrusted
+  else Action refused
+    A-->>M: Report refusal when the run can continue
+  end
 ```
 
 Limits of a run:
@@ -584,7 +702,7 @@ The 13 roles are data in `data/roles.json`. The kind of a role decides its tools
 
 A task can also get `ask_agents` when it has a folder, `web_fetch` when the person allows it, `search_knowledge` for a chosen collection, and the tools of tool servers.
 
-Paths are resolved in Rust before use, so `..` and links cannot leave the folder. Files with secrets, such as `.env` and keys, are refused. Commands have no shell: a program and its arguments. On macOS they run in `sandbox-exec`, which lets them write only in the project and temporary folders, hides keys and the data of the app, and blocks the network unless the call asks for it. The port of the engine stays closed even then. Windows and Linux have no such fence, so each command asks there.
+Paths are resolved in Rust before use, so `..` and links cannot leave the folder. Files with secrets, such as `.env` and keys, are refused. Commands have no shell: a program and its arguments. On macOS they run in `sandbox-exec`, which lets them write only in the project and temporary folders, hides keys and the data of the app, and blocks the network unless the call asks for it. The sandbox denies access to the engine port even when network access was requested. Windows and Linux have no such fence, so each command asks there.
 
 ### 9.3 Modes and approvals
 
@@ -608,6 +726,8 @@ An approval belongs to one step and to a digest of its arguments. The words that
 
 ![A task that is planned, done and checked](docs/assets/web-workflow.gif)
 
+#### LLD-06 Plan, work and check
+
 ```mermaid
 sequenceDiagram
   autonumber
@@ -630,40 +750,52 @@ sequenceDiagram
   W-->>P: Answer, with the plan and the check among the steps
 ```
 
-There is one check, not a loop. A helper that fails does not end the task, and the step says what went wrong. A task that stops early has no check.
+The workflow runs one check and can do a correction pass. A helper failure is recorded in its step. A task that stops before the checking stage skips that stage.
 
 ### 9.5 Teams
 
 A team works on one goal with several tasks. The person sees a board, and gets one result.
 
+#### LLD-07 Plan, run, check and hand off a team result
+
 ```mermaid
 sequenceDiagram
   autonumber
-  actor P as Person
+  actor U as Person
+  participant A as Team API
   participant D as drive.rs
-  participant R as rules.rs, no model
-  participant A as Agent, in a copy
+  participant R as rules.rs
+  participant W as Agent in task worktree
   participant C as check.rs
-  participant J as join.rs, git
-  P->>D: Goal
-  D-->>P: Proposed tasks
-  P->>D: Start
-  loop until nothing is left to do
-    D->>R: Which task is next?
-    R-->>D: Start, check or finish
-    D->>A: Task, as a normal run
-    A-->>D: Its change
-    D->>C: Tests of the project, then a second agent that only reads
-    alt not good, up to 2 times
-      C-->>A: What to correct
-    else nobody can confirm it
-      C-->>P: Look at it
-    else good
-      C-->>J: Put it into the copy of the team
+  participant J as Git worktrees and result snapshot
+  U->>A: POST /api/teams with goal, folder and options
+  A-->>U: Proposed board, or planning status
+  U->>A: Review plan and POST /api/teams/{id}/start
+  A->>D: Start or resume scheduler
+  D->>J: Set up or reuse team worktree and base
+  loop While cards can progress and budgets permit
+    D->>R: Choose moves from board state and available capacity
+    R-->>D: Moves to start, check or finish cards
+    D->>W: Start runnable task as a normal agent run
+    W-->>D: Run outcome and worktree changes
+    D->>C: Run configured tests and optional second-agent review
+    alt Correction requested within retry budget
+      C-->>D: Record feedback and queue another attempt
+    else Human decision required
+      C-->>D: Record card for review
+      A-->>U: Surface it on the board or in Needs you
+    else Ready to integrate
+      D->>J: Join task changes, rolling back an unsuccessful join
     end
   end
-  D-->>P: The result, point by point
-  P->>J: Take it into the folder, or make a branch with one commit for each task
+  U->>A: Preview accumulated changes or branch plan
+  alt Take changes
+    U->>A: POST take with the reviewed result digest
+    A->>J: Verify digest and folder access, then apply changes
+  else Create a branch
+    U->>A: POST branch with the reviewed branch plan
+    A->>J: Create a local branch with commits for integrated tasks
+  end
 ```
 
 - Rules in Rust choose the next task, not a model. `rules.rs` has no database and no clock, so its tests try hundreds of made-up boards.
@@ -674,21 +806,37 @@ sequenceDiagram
 - Agents may leave each other three short notes for each task. A note is untrusted data.
 - A review of a team or folder has 12 passes (`data/passes.json`). A finding without the exact words of a line is dropped and counted.
 
-The design with all decisions is in [docs/MULTI_AGENT_ARCHITECTURE.md](docs/MULTI_AGENT_ARCHITECTURE.md).
+Use `GET /api/teams/ready` for diagnostics before starting. The engine checks repository, model and folder readiness. The board records approvals, blocked checks, retries and conflicts. See the [team design](docs/MULTI_AGENT_ARCHITECTURE.md) and the implementation in [teams/](crates/eomara-core/src/teams).
 
 ### 9.6 Code review
 
+#### LLD-08 Review, apply or post a finding
+
 ```mermaid
-flowchart LR
-  A["Changes of a folder,<br/>staged, a branch or a pull request"] --> B["Split into files and hunks"]
-  B --> C["Add definitions and uses<br/>around the change, symbols.rs"]
-  C --> D["Model answers in a fixed form"]
-  D --> E{"Is the line in the diff?"}
-  E -->|"no"| F["Dropped and counted"]
-  E -->|"yes"| G["Finding"]
-  G --> H["Web app, VS Code,<br/>text, JSON or SARIF"]
-  G -->|"person presses Apply"| I["Change, with undo"]
-  G -->|"person presses Post"| J["Comments on GitHub"]
+sequenceDiagram
+  autonumber
+  actor U as Person
+  participant R as review.rs
+  participant G as Git or authorized PR diff
+  participant M as Model gateway
+  participant D as SQLite
+  U->>R: POST /api/reviews with folder and revision scope
+  R->>G: Read the selected diff
+  R-->>U: Return review ID
+  R->>M: Review fenced diff hunks with relevant code context
+  M-->>R: Structured candidate findings
+  R->>R: Retry malformed output once and validate finding locations
+  R->>D: Persist findings, skips and summary
+  U->>R: Read findings or export SARIF
+  opt Apply a supported suggestion
+    U->>R: POST apply for the finding
+    R->>R: Check write access and exact source match
+    R->>D: Record undo checkpoint and applied state around file edit
+  end
+  opt Post a completed PR review
+    U->>R: POST /api/reviews/{id}/post
+    R->>G: Post open findings as comments for the reviewed head
+  end
 ```
 
 A suggested change must match the file before it can be applied. When the model breaks the form, it is asked once more. After that, the summary says that this part was not reviewed. Findings go to GitHub only as plain comments, and only when a person sends them.
@@ -699,22 +847,72 @@ A suggested change must match the file before it can be applied. When the model 
 
 **As a server** (`eomara mcp-serve`), the engine offers search, reading and review of one folder, or the search in one collection. [examples/langgraph](examples/langgraph/README.md) uses that.
 
+#### LLD-09 Authorize and invoke an MCP tool
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as Agent runtime
+  participant D as MCP permission store
+  actor U as Person
+  participant S as Enabled MCP server
+  A->>S: Discover tools from the configured server
+  A->>D: Evaluate live policy and tool definition digest
+  alt Blocked or server disabled
+    D-->>A: Refuse the call
+  else Potentially permitted
+    opt Approval required by policy or taint
+      A-->>U: Show proposed call and arguments
+      U->>A: Decide the pending step
+    end
+    opt Approval satisfied
+      A->>D: Recheck rule before calling
+      alt Still permitted
+        A->>S: Invoke over stdio or Streamable HTTP
+        S-->>A: Untrusted tool result
+        A->>A: Fence result for the model and mark the run tainted
+      else Now blocked
+        D-->>A: Refuse the call
+      end
+    end
+  end
+```
+
 ### 9.8 Pilot
 
 Pilot operates the apps of this computer from typed or spoken words. The model wishes for one action at a time. `pilot/mod.rs` finds out what the action really is, `rules.rs` says no, ask or go on, and the engine looks again right before it acts.
 
+#### LLD-10 Authorize and execute a Pilot action
+
 ```mermaid
-flowchart LR
-  W["Words of the person"] --> M["Model:<br/>one action"]
-  V["View: named elements<br/>of the window in front"] --> M
-  M --> R{"rules.rs"}
-  R -->|"no"| M
-  R -->|"ask"| P["Person"]
-  P -->|"yes"| L["Look again:<br/>the same window and element?"]
-  R -->|"go on"| L
-  L -->|"changed"| M
-  L -->|"same"| A["Act through the<br/>accessibility interface"]
-  A --> V
+sequenceDiagram
+  autonumber
+  actor U as Local owner
+  participant P as Pilot
+  participant V as Accessibility or practice driver
+  participant M as Model
+  participant R as pilot/rules.rs
+  U->>P: Start a task with typed or transcribed words
+  P->>V: Observe current app and visible elements
+  P->>M: Provide goal and the permitted view
+  M-->>P: Propose an action
+  P->>R: Evaluate the resolved action and actual target
+  alt Blocked
+    R-->>P: Refuse the action
+  else Allowed or requires confirmation
+    opt Confirmation required
+      P-->>U: Show actual action and target
+      U->>P: Decide, with a button for higher-risk actions
+    end
+    opt Permission granted
+      P->>V: Check that the target still matches
+      alt Target still valid
+        P->>V: Perform the action
+      else Target changed
+        V-->>P: Report change and re-observe
+      end
+    end
+  end
 ```
 
 - It is off until the owner switches it on at this computer, and takes requests only there. Any signed-in device of the owner can stop it.
@@ -728,10 +926,10 @@ All rules in their order are in [docs/KNOWLEDGE_AND_PILOT.md](docs/KNOWLEDGE_AND
 
 ### 10.1 Rules for the database
 
-- One connection behind a lock, in WAL mode (`db.rs`). Queries are short and synchronous, and the lock is never held across an `.await`.
+- One connection behind a lock, in WAL mode for the disk database (`db.rs`). Queries are short and synchronous, and the lock is never held across an `.await`.
 - The schema grows in steps, `data/schema_1.sql` and so on. `PRAGMA user_version` counts them, and each runs once in a transaction. A step that was released is never changed.
-- Each query for data of a person filters by `user_id`. A row of somebody else is a 404, so nobody learns that it exists.
-- Rows of a person go with the account through `ON DELETE CASCADE`. `secure_delete` overwrites them in the file.
+- User-owned API resources are scoped to the authenticated user. Child resources can be reached after checking ownership of their parent. Foreign and missing resources return `404`.
+- Foreign keys cascade where the schema declares them. SQLite uses `secure_delete` for deleted records. WAL files and backups have their own lifecycle.
 - Ids are UUIDs of version 7, so they sort by time.
 
 ### 10.2 Tables
@@ -775,7 +973,7 @@ erDiagram
 
 ### 10.3 Files on disk
 
-The data folder is `~/.local/share/eomara`, and `%LOCALAPPDATA%\EomaraAI\data` on Windows. Only the person can open it.
+The default data folder is `~/.local/share/eomara` on macOS and Linux, and `%LOCALAPPDATA%\EomaraAI\data` on Windows when that environment variable is present. `EOMARA_DATA` overrides it. Access also depends on OS permissions.
 
 | Name | Content |
 |---|---|
@@ -809,7 +1007,7 @@ flowchart TB
     T["Tool servers"]
     S["Text on the screen"]
   end
-  F & W & T & S -->|"guard::wrap_untrusted"| M
+  F & W & T & S -->|"untrusted prompt content"| M
   M -->|"wishes for an action"| E
   E -->|"asks"| P
   P -->|"yes to one exact action"| E
@@ -818,11 +1016,11 @@ flowchart TB
 
 | Principle | Where |
 |---|---|
-| A model wishes, the engine decides | `agents.rs`, `tools.rs`, `pilot/rules.rs`, `teams/rules.rs` |
+| The engine validates proposed actions | `agents.rs`, `tools.rs`, `pilot/rules.rs`, `teams/rules.rs` |
 | Untrusted text is marked, and taints a run when it comes from outside | `guard.rs`, `runs.tainted` |
 | Permissions are read again for each call, and after each wait | `tools::again`, `mcp::rule` |
 | Private and local addresses are refused, also behind a redirect | `fetch.rs` |
-| Known forms of secrets do not leave in an address, a memory or a passage for a cloud | `guard.rs` |
+| Known secret patterns are filtered where redaction is applied | `guard.rs` |
 | Stored secrets are sealed, and never go back to a page | `keys.rs` |
 | Owner things work only at this computer: terminal, editor, Pilot, programs as tool servers | `User::here`, `host.rs` |
 
@@ -838,7 +1036,7 @@ The engine reads these from the environment or from `keys.env`. The environment 
 |---|---|---|
 | `EOMARA_PORT` | Port on this computer | `5310` |
 | `EOMARA_DATA` | Data folder. Tests must set it | See [10.3](#103-files-on-disk) |
-| `EOMARA_WEB` | Folder of the built web app | Found by the engine |
+| `EOMARA_WEB` | Folder of the built web app | Looks beside the executable, then in the repository build directory |
 | `OLLAMA_URL`, `EOMARA_MODEL` | Address of Ollama, default model | `http://127.0.0.1:11434`, `qwen3.5:4b` |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` | Keys of providers | Keys stored in the app |
 | `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GEMINI_BASE_URL` | Their addresses, used with a key from the environment | The addresses of the providers |
@@ -871,17 +1069,17 @@ The engine reads these from the environment or from `keys.env`. The environment 
 
 ### 13.1 Watching the engine
 
-`/livez` says that it runs, `/readyz` that the database answers, and `eomara doctor` looks at every part and says what to do. Logs are events with a name and fields, never the text of a chat, a file or a key. The newest 500 are under More, Logs. The table `audit` records who did what, and `run_steps` each call of a tool. Traces for OpenTelemetry are off until a collector is named. More is in [OBSERVABILITY.md](OBSERVABILITY.md).
+`/livez` says that it runs, `/readyz` that the database answers, and `eomara doctor` looks at every part and says what to do. Logs record event names and diagnostic fields. See [OBSERVABILITY.md](OBSERVABILITY.md) for retention and tracing controls. The newest 500 are under More, Logs. The table `audit` records who did what, and `run_steps` each call of a tool. Traces for OpenTelemetry are off until a collector is named. More is in [OBSERVABILITY.md](OBSERVABILITY.md).
 
 ### 13.2 When something fails
 
 | What fails | What happens |
 |---|---|
 | Ollama does not answer | Chats say so. No cloud model takes over |
-| The page is closed or the connection breaks | The answer goes on. The client reads on from the last event |
+| The page closes or the connection breaks | A generation continues in the engine. Reconnect while its events are retained or reload saved chat messages |
 | The model breaks a form | One more try, then the result says what is missing |
 | The engine stops during a run | The run is `halted`. Its steps and checkpoints are there |
-| The engine stops during a team | The copies stay, and the person starts it again |
+| The engine stops during a team | A running team is paused, with working cards returned to the queue. A team interrupted while planning is marked failed and can be planned again |
 | A cloud provider has too much to do | A team leaves it alone for a while, then goes on |
 | No embedding model | Search by words alone |
 | A tool server does not answer | The agent hears which one is missing, and works without it |
@@ -905,18 +1103,33 @@ No test calls a real cloud or needs a key. A changed prompt is also tried with a
 
 `./start.sh` builds what changed and starts the engine. `apps/desktop/build.sh` puts the engine, the web app and the VS Code extension into one app, and makes a `.dmg` for Macs with Apple silicon or a setup `.exe` for Windows.
 
+#### LLD-11 Check and install a desktop update
+
 ```mermaid
-flowchart LR
-  A["Tag on main"] --> B["Does the tag name the version of the app?"]
-  B --> C["Lints and tests<br/>macOS and Windows"]
-  C --> D["Build, install and start"]
-  D --> E["Release with checksums"]
-  E --> F["Desktop apps find it<br/>within six hours"]
-  F --> G["Owner presses the button"]
-  G --> H["Size and SHA-256 are checked,<br/>then the app replaces itself"]
+sequenceDiagram
+  autonumber
+  actor U as Desktop owner
+  participant E as Engine updater
+  participant G as GitHub Releases
+  participant T as Tauri desktop app
+  E->>G: Check shortly after startup and every six hours when enabled
+  G-->>E: Version and matching installer metadata, if available
+  E-->>U: Show newer version and available install action or release link
+  opt Install and restart on a replaceable installation
+    U->>E: POST /api/updates/install
+    E->>G: Download the expected release asset
+    E->>E: Verify size and SHA-256 digest
+    alt Verification failed
+      E-->>U: Report failure
+    else Verified
+      E->>E: Wait for active work before handoff
+      E->>T: Publish verified installer handoff in updates/ready.json
+      T->>T: Prepare replacement and restart after install
+    end
+  end
 ```
 
-The steps for a release are in [docs/STATUS.md](docs/STATUS.md).
+The [installer workflow](.github/workflows/installers.yml) builds and exercises installer packages. Manual downloads have a separate `SHA256SUMS.txt` asset. The in-app updater verifies the specific asset using the digest in GitHub release metadata. The installers are unsigned by a known publisher. See [release instructions](docs/STATUS.md).
 
 ## 14. Decisions and differences from the design
 
