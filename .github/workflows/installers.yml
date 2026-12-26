@@ -48,7 +48,7 @@ jobs:
       - name: Check the engine
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test the engine
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Build the installer
         run: sh apps/desktop/build.sh
       - name: Test the desktop app

@@ -202,8 +202,8 @@ async fn a_copy_that_nothing_names_is_left_over() {
         .unwrap();
     let old = std::time::SystemTime::now() - Duration::from_secs(7200);
     for n in ["known", "lost"] {
-        let d = std::fs::File::open(copies.join(n)).unwrap();
-        if d.set_modified(old).is_err() {
+        let d = std::fs::File::open(copies.join(n)).and_then(|d| d.set_modified(old));
+        if d.is_err() {
             return; // Windows opens no folder this way
         }
     }
