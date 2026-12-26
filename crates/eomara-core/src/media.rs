@@ -115,39 +115,43 @@ pub fn has_vace(cfg: &Config) -> bool {
 pub fn has_video(cfg: &Config) -> bool {
     has_vace(cfg) || has_film_model(cfg, T2V_MODEL)
 }
-pub fn max_video_seconds(cfg: &Config) -> u32 {
-    if has_vace(cfg) && ffmpeg_bin().is_some() {
-        MAX_VIDEO_SECS
-    } else if has_video(cfg) {
-        CLIP_SECS
-    } else {
-        0
+/// What a video of several clips needs besides the video model, or an error that says how to get it.
+pub fn longer_videos(cfg: &Config) -> R<()> {
+    let mac = cfg!(target_os = "macos");
+    if !has_vace(cfg) {
+        return Err(ApiError::new(
+            503,
+            format!(
+                "Videos longer than {CLIP_SECS} seconds need the model Wan 2.1 VACE 1.3B. {}",
+                if mac {
+                    "Run: bash scripts/engines.sh video"
+                } else {
+                    "docs/STATUS.md lists the files."
+                }
+            ),
+        ));
     }
+    if !cfg.ffmpeg.is_file() {
+        return Err(ApiError::new(
+            503,
+            format!(
+                "Videos longer than {CLIP_SECS} seconds need ffmpeg, which joins the clips. {}",
+                if mac {
+                    "Run: brew install ffmpeg"
+                } else {
+                    "Install it, or name it in EOMARA_FFMPEG, and start Eomara AI again."
+                }
+            ),
+        ));
+    }
+    Ok(())
 }
-fn ffmpeg_bin() -> Option<std::path::PathBuf> {
-    if let Some(p) = std::env::var_os("EOMARA_FFMPEG") {
-        let p = std::path::PathBuf::from(p);
-        if p.is_file() {
-            return Some(p);
-        }
+pub fn max_video_seconds(cfg: &Config) -> u32 {
+    match (has_video(cfg), longer_videos(cfg)) {
+        (false, _) => 0,
+        (true, Err(_)) => CLIP_SECS,
+        (true, Ok(())) => MAX_VIDEO_SECS,
     }
-    let name = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            let p = dir.join(&name);
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    #[cfg(target_os = "macos")]
-    for p in ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"] {
-        let p = std::path::PathBuf::from(p);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    None
 }
 /// A job for the video model. The distilled LoRA needs only four steps. Decoding all frames at once needs more memory than a Mac with 16 GB has.
 fn film(
@@ -180,37 +184,58 @@ fn film(
     }
     body
 }
-/// Desired video length in seconds, clamped to 1..=30. Defaults to 5 seconds when omitted.
-pub fn video_seconds(prompt: &str, requested: Option<u64>) -> R<u32> {
-    if let Some(n) = requested {
-        if !(1..=MAX_VIDEO_SECS as u64).contains(&n) {
-            return Err(bad("Ask for a video from 1 to 30 seconds."));
-        }
-        return Ok(n as u32);
-    }
-    static HALF_MIN: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bhalf\s+a\s+minute\b").unwrap());
-    static MINS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\b(\d{1,3}|one|two|three)\s*(?:-?\s*minutes?|-?\s*mins?)\b")
+/// How long a video is to be: what was asked for, or words such as “15s waves”, “a 20-second walk” or “half a minute of rain”.
+/// Other numbers belong to the scene: the 80s, or a clock at five minutes to midnight.
+pub fn video_seconds(prompt: &str, asked: Option<u64>) -> R<u32> {
+    use {regex::Regex, std::sync::LazyLock};
+    static HALF: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\bhalf(?:\s+a|-a)?[\s-]minute\b").unwrap());
+    static MINUTES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^\s*(?:an?\s+)?(?:\d{1,3}|one|two|three)[\s-]*(?:minutes?|mins?)\b\s*(\w*)|\b(?:\d{1,3}|an?|one|two|three)[\s-]*(?:minutes?|mins?)\s+(?:of|long|video|clip|film|movie)\b").unwrap()
+    });
+    static SECONDS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,3})[\s-]*(?:seconds?|secs?)\b").unwrap());
+    static SHORT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^\s*(?:an?\s+)?(\d{1,3})\s?s\b|(?:,|\bfor)\s*(\d{1,3})\s?s[.!]?\s*$")
             .unwrap()
     });
-    static SECS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\b(\d{1,3})\s*(?:-?\s*seconds?|-?\s*secs?|s)\b").unwrap()
-    });
-    if HALF_MIN.is_match(prompt) {
-        return Ok(MAX_VIDEO_SECS);
+    let fits = |n: u64| {
+        u32::try_from(n)
+            .ok()
+            .filter(|n| (1..=MAX_VIDEO_SECS).contains(n))
+            .ok_or_else(wrong_length)
+    };
+    if let Some(n) = asked {
+        return fits(n);
     }
-    if MINS.is_match(prompt) {
-        return Err(bad("Ask for a video from 1 to 30 seconds."));
+    if HALF.is_match(prompt) {
+        return Ok(30);
     }
-    if let Some(c) = SECS.captures(prompt) {
-        let n = c[1].parse::<u32>().unwrap_or(0);
-        if !(1..=MAX_VIDEO_SECS).contains(&n) {
-            return Err(bad("Ask for a video from 1 to 30 seconds."));
+    if let Some(c) = MINUTES.captures(prompt) {
+        let next = c.get(1).map_or("", |m| m.as_str()).to_lowercase();
+        if !["to", "past", "before", "after", "until"].contains(&next.as_str()) {
+            return Err(wrong_length());
         }
-        return Ok(n);
+    }
+    if let Some(c) = SECONDS.captures(prompt) {
+        return fits(c[1].parse().unwrap_or(0));
+    }
+    if let Some(n) = SHORT.captures(prompt).and_then(|c| {
+        let n: u64 = c.get(1).or(c.get(2))?.as_str().parse().ok()?;
+        (!(40..=90).contains(&n) || n % 10 != 0).then_some(n) // the 40s to the 90s are decades
+    }) {
+        return fits(n);
     }
     Ok(CLIP_SECS)
+}
+fn wrong_length() -> ApiError {
+    bad("Ask for a video from 1 to 30 seconds.")
+}
+/// The clips of a video, in seconds. Only the last one can be shorter.
+fn clips(secs: u32) -> Vec<u32> {
+    (0..secs.div_ceil(CLIP_SECS))
+        .map(|i| CLIP_SECS.min(secs - i * CLIP_SECS))
+        .collect()
 }
 fn gif_count(prompt: &str) -> usize {
     static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -356,7 +381,7 @@ enum Shape {
     },
     Video {
         vace: bool,
-        segments: usize,
+        clips: Vec<u32>, // the seconds of each
         context: String,
     },
 }
@@ -511,40 +536,28 @@ pub async fn gifs(State(app): State<S>, u: User, b: Body) -> R<Response> {
 pub async fn videos(State(app): State<S>, u: User, b: Body) -> R<Response> {
     can_film(&app)?;
     let prompt = wanted(&b)?;
-    let requested = b.0["duration"]
-        .as_u64()
-        .or_else(|| b.0["duration_seconds"].as_u64());
-    let secs = video_seconds(&prompt, requested)?;
-    let segments = secs
-        .div_ceil(CLIP_SECS)
-        .clamp(1, MAX_VIDEO_SECS / CLIP_SECS) as usize;
-    let vace = has_vace(&app.cfg);
-    if segments > 1 {
-        if !vace {
-            return Err(ApiError::new(
-                503,
-                "Videos longer than 5 seconds need Wan 2.1 VACE 1.3B. Run: bash scripts/engines.sh video",
-            ));
-        }
-        if ffmpeg_bin().is_none() {
-            return Err(ApiError::new(
-                503,
-                "Videos longer than 5 seconds need ffmpeg to join clips. Run: brew install ffmpeg",
-            ));
-        }
+    let asked = [&b.0["duration"], &b.0["duration_seconds"]]
+        .into_iter()
+        .find(|v| !v.is_null())
+        .map(|v| v.as_u64().ok_or_else(wrong_length))
+        .transpose()?;
+    let clips = clips(video_seconds(&prompt, asked)?);
+    if clips.len() > 1 {
+        longer_videos(&app.cfg)?;
     }
+    let vace = has_vace(&app.cfg);
     let context = crate::guard::clip(b.str("context").trim(), 4000);
     Ok(make(
         app,
         u,
         Work {
+            count: clips.len(),
             shape: Shape::Video {
                 vace,
-                segments,
+                clips,
                 context,
             },
             prompt,
-            count: segments,
             styles: vec![],
             remix: None,
             chat_model: b.str("chat_model"),
@@ -602,28 +615,29 @@ fn make(app: S, u: User, work: Work) -> Response {
                 yield line!(json!({ "style": style }));
             }
         }
-        if let Shape::Video { segments, context, .. } = &work.shape
-            && (*segments > 1 || !context.is_empty())
+        if let Shape::Video { clips, context, .. } = &work.shape
+            && (clips.len() > 1 || !context.is_empty())
         {
             from = 8;
             yield line!(json!({ "progress": { "stage": "directing", "percent": 1 } }));
-            let directed = match app.llm.pick(Some(&work.chat_model)).await {
-                Ok(m) => direct_video(&app, &m.name, &work.prompt, context, *segments).await.ok(),
-                Err(_) => None,
-            };
-            prompts = directed.unwrap_or_else(|| fallback_video_prompts(&work.prompt, *segments));
+            let directed = async { direct_video(&app, &app.llm.pick(Some(&work.chat_model)).await?.name, &work.prompt, context, clips.len()).await }.await;
+            prompts = directed.unwrap_or_else(|e| {
+                tracing::warn!(event = "video_plan_failed", detail = %e.msg, "the video is made from the words of the person alone");
+                fallback_video_prompts(&work.prompt, clips.len())
+            });
         }
         if prompts.len() > 1 && work.remix.is_none() && matches!(work.shape, Shape::Picture { .. }) {
             for (i, p) in prompts.iter_mut().enumerate() { p.push_str(&format!("\nCreate one standalone image, variation {} of {}. Use a distinct composition and a single panel.", i + 1, work.count)); }
         }
         yield line!(json!({ "progress": { "stage": "loading", "percent": from } }));
         app.llm.unload().await;
-        let engine = match &app.cfg.images_url {
+        // The person's own server is for pictures. It need not have a video model.
+        let own = if matches!(work.shape, Shape::Picture { .. }) { &app.cfg.images_url } else { &app.cfg.videos_url };
+        let engine = match own {
             Some(url) => attempt!(Running::own(url)),
             None => attempt!(Running::start(&app.cfg).await),
         };
-        let chained_video = matches!(work.shape, Shape::Video { segments, .. } if segments > 1);
-        let stitch_dir = if chained_video {
+        let joined = if matches!(&work.shape, Shape::Video { clips, .. } if clips.len() > 1) {
             let d = Temp(std::env::temp_dir().join(format!("eomara-vid-{}", crate::db::new_id())));
             attempt!(std::fs::create_dir_all(&d.0));
             Some(d)
@@ -635,7 +649,7 @@ fn make(app: S, u: User, work: Work) -> Response {
         let mut bar = Bar { film: !matches!(work.shape, Shape::Picture { .. }), from, count: prompts.len(), index: 0, drawn: false, last: Value::Null, percent: from };
         for (i, prompt) in prompts.iter().enumerate() {
             (bar.index, bar.drawn) = (i, false);
-            let job = attempt!(engine.begin(&work.shape, prompt, anchor.as_deref()).await);
+            let job = attempt!(engine.begin(&work.shape, i, prompt, anchor.as_deref()).await);
             loop {
                 tokio::time::sleep(Duration::from_millis(700)).await;
                 let v = attempt!(engine.look(&job).await);
@@ -643,25 +657,25 @@ fn make(app: S, u: User, work: Work) -> Response {
                     "completed" => {
                         let data = s(if bar.film { &v["result"]["b64_json"] } else { &v["result"]["images"][0]["b64_json"] });
                         if data.is_empty() { yield line!(json!({ "error": "The engine made nothing." })); return; }
-                        match work.shape {
-                            Shape::Picture { .. } => yield line!(json!({ "picture": { "index": i, "image": format!("data:image/png;base64,{data}") } })),
-                            Shape::Gif { .. } => {
+                        match (&work.shape, &joined) {
+                            (Shape::Picture { .. }, _) => yield line!(json!({ "picture": { "index": i, "image": format!("data:image/png;base64,{data}") } })),
+                            (Shape::Gif { .. }, _) => {
                                 let clip = attempt!(STANDARD.decode(data).map_err(|_| ApiError::new(502, "The clip is damaged.")));
                                 let gif = attempt!(attempt!(tokio::task::spawn_blocking(move || crate::gifs::encode(&clip)).await.map_err(crate::err::internal)));
                                 yield line!(json!({ "picture": { "index": i, "image": format!("data:image/gif;base64,{}", STANDARD.encode(gif)) } }));
                             }
-                            Shape::Video { segments: 1, .. } => {
+                            (Shape::Video { .. }, None) => {
                                 let clip = attempt!(STANDARD.decode(data).map_err(|_| ApiError::new(502, "The video is damaged.")));
                                 yield line!(json!({ "url": attempt!(crate::data::keep_picture(&app, &u.id, &clip)) }));
                             }
-                            Shape::Video { .. } => {
+                            (Shape::Video { .. }, Some(dir)) => {
                                 let clip = attempt!(STANDARD.decode(data).map_err(|_| ApiError::new(502, "The video segment is damaged.")));
                                 let frames = crate::gifs::avi_frames(&clip);
                                 if frames.len() < 2 {
                                     yield line!(json!({ "error": "The video engine returned too few frames to continue." }));
                                     return;
                                 }
-                                let dir = stitch_dir.as_ref().expect("stitch_dir exists for chained video");
+                                // A clip has one frame more than its seconds need. It counts once for the whole video.
                                 let start = usize::from(i > 0);
                                 for frame in &frames[start..] {
                                     let path = dir.0.join(format!("f_{frame_idx:05}.jpg"));
@@ -678,9 +692,9 @@ fn make(app: S, u: User, work: Work) -> Response {
                 }
             }
         }
-        if let Some(dir) = &stitch_dir {
-            yield line!(json!({ "progress": { "stage": "stitching", "percent": 98 } }));
-            let video = attempt!(stitch_frames(&dir.0).await);
+        if let Some(dir) = &joined {
+            yield line!(json!({ "progress": { "stage": "stitching", "percent": bar.percent.max(98) } }));
+            let video = attempt!(stitch_frames(&app.cfg.ffmpeg, &dir.0).await);
             yield line!(json!({ "url": attempt!(crate::data::keep_picture(&app, &u.id, &video)) }));
         }
         yield line!(json!({ "done": true }));
@@ -922,15 +936,13 @@ async fn direct_video(
     segments: usize,
 ) -> R<Vec<String>> {
     let text = json!({ "type": "string" });
-    let schema = json!({
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["visual_bible", "segments"],
-        "properties": {
-            "visual_bible": text,
-            "segments": { "type": "array", "items": text }
-        }
-    });
+    let mut list = json!({ "type": "array", "items": text });
+    if !is_cloud(model) {
+        // A small model plans more clips than it was asked for, and the end of its story would be lost. Not every provider takes these words.
+        (list["minItems"], list["maxItems"]) = (json!(segments), json!(segments));
+    }
+    let schema = json!({ "type": "object", "additionalProperties": false, "required": ["visual_bible", "segments"],
+        "properties": { "visual_bible": text, "segments": list } });
     let ctx_block = if context.is_empty() {
         String::new()
     } else {
@@ -967,65 +979,38 @@ async fn direct_video(
         "The chat model did not return a usable video plan.",
     ))
 }
-async fn stitch_frames(dir: &std::path::Path) -> R<Vec<u8>> {
-    let ffmpeg = ffmpeg_bin().ok_or_else(|| {
-        ApiError::new(
-            503,
-            "Videos longer than 5 seconds need ffmpeg to join clips. Run: brew install ffmpeg",
-        )
-    })?;
-    let input = dir.join("f_%05d.jpg");
-    let mp4 = dir.join("out.mp4");
+/// Makes one video of the frames in a folder. An ffmpeg without H.264 makes WebM.
+async fn stitch_frames(ffmpeg: &std::path::Path, dir: &std::path::Path) -> R<Vec<u8>> {
     let fps = crate::gifs::FPS.to_string();
-    let run = |args: &[&str], out: &std::path::Path| {
-        let mut cmd = tokio::process::Command::new(&ffmpeg);
+    let ways: [(&str, &[&str]); 2] = [
+        (
+            "out.mp4",
+            &["-c:v", "libx264", "-crf", "23", "-movflags", "+faststart"],
+        ),
+        ("out.webm", &["-c:v", "libvpx", "-b:v", "1.5M"]),
+    ];
+    for (name, codec) in ways {
+        let out = dir.join(name);
+        let mut cmd = tokio::process::Command::new(ffmpeg);
         crate::tools::no_window(&mut cmd);
-        cmd.arg("-y")
-            .args(["-framerate", &fps, "-i"])
-            .arg(&input)
-            .args(args)
-            .arg(out)
+        let run = cmd
+            .args(["-y", "-loglevel", "error", "-framerate", &fps, "-i"])
+            .arg(dir.join("f_%05d.jpg"))
+            .args(codec)
+            .args(["-pix_fmt", "yuv420p"])
+            .arg(&out)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
             .kill_on_drop(true)
-            .output()
-    };
-    let ok_mp4 = tokio::time::timeout(
-        Duration::from_secs(120),
-        run(
-            &[
-                "-c:v",
-                "libx264",
-                "-pix_fmt",
-                "yuv420p",
-                "-movflags",
-                "+faststart",
-                "-crf",
-                "23",
-            ],
-            &mp4,
-        ),
-    )
-    .await
-    .map_err(|_| ApiError::new(504, "Joining the video clips took too long."))?
-    .map_err(|_| ApiError::new(502, "ffmpeg could not be started."))?;
-    if ok_mp4.status.success() && mp4.is_file() {
-        return Ok(tokio::fs::read(&mp4).await?);
-    }
-    let webm = dir.join("out.webm");
-    let ok_webm = tokio::time::timeout(
-        Duration::from_secs(120),
-        run(
-            &["-c:v", "libvpx", "-b:v", "1.5M", "-pix_fmt", "yuv420p"],
-            &webm,
-        ),
-    )
-    .await
-    .map_err(|_| ApiError::new(504, "Joining the video clips took too long."))?
-    .map_err(|_| ApiError::new(502, "ffmpeg could not be started."))?;
-    if ok_webm.status.success() && webm.is_file() {
-        return Ok(tokio::fs::read(&webm).await?);
+            .output();
+        let o = tokio::time::timeout(Duration::from_secs(120), run)
+            .await
+            .map_err(|_| ApiError::new(504, "Joining the video clips took too long."))?
+            .map_err(|_| ApiError::new(502, "ffmpeg could not be started."))?;
+        if o.status.success() && out.is_file() {
+            return Ok(tokio::fs::read(&out).await?);
+        }
+        let why = crate::guard::clip(String::from_utf8_lossy(&o.stderr).trim(), 300);
+        tracing::warn!(event = "video_join_failed", detail = %why, "ffmpeg could not write {name}");
     }
     Err(ApiError::new(502, "ffmpeg could not join the video clips."))
 }
@@ -1145,7 +1130,14 @@ impl Running {
             "The picture engine did not start in a minute.",
         ))
     }
-    async fn begin(&self, shape: &Shape, prompt: &str, init_image: Option<&str>) -> R<String> {
+    /// `init_image`: how the clip before it ended. The model keeps to its look, but does not start with exactly that frame.
+    async fn begin(
+        &self,
+        shape: &Shape,
+        index: usize,
+        prompt: &str,
+        init_image: Option<&str>,
+    ) -> R<String> {
         let (path, b) = match shape {
             Shape::Picture {
                 engine: e,
@@ -1175,15 +1167,15 @@ impl Running {
                     None,
                 ),
             ),
-            Shape::Video { vace, segments, .. } => (
+            Shape::Video { vace, clips, .. } => (
                 "vid_gen",
                 film(
                     *vace,
                     prompt,
                     480,
                     832,
-                    CLIP_SECS * crate::gifs::FPS + 1,
-                    if *segments > 1 { "avi" } else { "webm" },
+                    clips.get(index).unwrap_or(&CLIP_SECS) * crate::gifs::FPS + 1,
+                    if clips.len() > 1 { "avi" } else { "webm" },
                     init_image,
                 ),
             ),
@@ -1381,25 +1373,46 @@ mod tests {
         assert_eq!(super::size(&serde_json::json!(null)), 768);
     }
     #[test]
-    fn video_duration_is_clamped() {
-        assert_eq!(super::video_seconds("waves at sunset", None).unwrap(), 5);
-        assert_eq!(
-            super::video_seconds("15s waves at sunset", None).unwrap(),
-            15
-        );
-        assert_eq!(
-            super::video_seconds("a 30-second walk in rain", None).unwrap(),
-            30
-        );
-        assert_eq!(
-            super::video_seconds("half a minute of steam", None).unwrap(),
-            30
-        );
-        assert_eq!(super::video_seconds("waves", Some(25)).unwrap(), 25);
-        assert!(super::video_seconds("45 seconds of waves", None).is_err());
-        assert!(super::video_seconds("2 minutes of waves", None).is_err());
+    fn video_lengths() {
+        let read = |t: &str| super::video_seconds(t, None).ok();
+        for (text, secs) in [
+            ("waves at sunset", 5),
+            ("15s waves at sunset", 15),
+            ("a 3s wave", 3),
+            ("waves at sunset, 12s", 12),
+            ("waves for 8s.", 8),
+            ("a 30-second walk in rain", 30),
+            ("rain on glass, 20 sec", 20),
+            ("half a minute of steam", 30),
+            // Numbers of the scene
+            ("80s disco dancers", 5),
+            ("a 90s diner at night", 5),
+            ("a street in the 1980s", 5),
+            ("a dance hall in the 20s", 5),
+            ("a clock at 5 minutes to midnight", 5),
+            ("two minutes before the storm", 5),
+            ("a train that leaves in 2 minutes", 5),
+        ] {
+            assert_eq!(read(text), Some(secs), "{text}");
+        }
+        for text in [
+            "45 seconds of waves",
+            "45s waves",
+            "0s waves",
+            "2 minutes of waves",
+            "a 1-minute video of waves",
+            "a minute of waves",
+        ] {
+            assert_eq!(read(text), None, "{text}");
+        }
+        assert_eq!(super::video_seconds("80 seconds", Some(25)).unwrap(), 25);
         assert!(super::video_seconds("waves", Some(31)).is_err());
         assert!(super::video_seconds("waves", Some(0)).is_err());
+        assert!(super::video_seconds("waves", Some(1 << 32 | 5)).is_err());
+        assert_eq!(super::clips(3), [3]);
+        assert_eq!(super::clips(5), [5]);
+        assert_eq!(super::clips(12), [5, 5, 2]);
+        assert_eq!(super::clips(30), [5; 6]);
     }
     #[test]
     fn video_plan_and_vace_payload() {

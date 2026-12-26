@@ -2,7 +2,7 @@ import { ApiError, api, asMe, messageOf, newKey } from '../api/client';
 import { describeFit, followStream, type Outcome, type Reply, type Step } from '../api/stream';
 import type { Conversation, FileRef, Message, Sources, Started, Thread } from '../api/types';
 import {
-  altOf, drawTextPage, imageModel, isMediaRequest, linksIn, photoForEngine, photoToChange, progressText, readJob, readLines, remixCount, remixText, requestText, resultText, titleOf,
+  altOf, drawTextPage, imageModel, isMediaRequest, linksIn, photoForEngine, photoToChange, progressText, readJob, readLines, recentWords, remixCount, remixText, requestText, resultText, titleOf,
   type Job, type Line, type Pic, type Plan,
 } from '../lib/media';
 import { mediaSetupMessage } from '../lib/setup';
@@ -10,7 +10,7 @@ import { usedEffort } from '../lib/effort';
 import { mostMB } from '../lib/files';
 import { withDiagram } from '../lib/document';
 import { forModel } from '../lib/temporary';
-import { picturesIn, preparePicture, readAsDataURL, readPicture, withoutPictures } from '../lib/util';
+import { picturesIn, preparePicture, readAsDataURL, readPicture } from '../lib/util';
 import { afterChange, afterDelete, app, ask, beforeLeaving, currentModel, installed, modelCan, navigate, patchConv, refreshConvs, refreshModels, refreshPlugins, refreshProjects, toast } from './app';
 import { createStore } from './store';
 
@@ -457,6 +457,7 @@ async function make(asked: Job, again = false): Promise<boolean> {
   const problem = objection(asked);
   if (problem) { toast(problem); return false; }
   let job = asked;
+  const before = recentWords(again ? chat.get().messages.slice(0, -1) : chat.get().messages); // now, because another chat can be open later
   let conv = chat.get().conv;
   let created: Conversation | null = null;
   let { revision } = chat.get();
@@ -507,7 +508,7 @@ async function make(asked: Job, again = false): Promise<boolean> {
   let failed = '';
   let clip = '';
   try {
-    const { path, body } = await requestFor(job);
+    const { path, body } = await requestFor(job, before);
     const resp = await fetch(path, { method: 'POST', credentials: 'same-origin', signal: stop.signal, headers: { ...asMe(), 'Content-Type': 'application/json', Accept: 'application/x-ndjson' }, body: JSON.stringify(body) });
     if (!resp.ok) throw new Error(((await resp.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${resp.status}`);
     let ended = false;
@@ -538,28 +539,10 @@ async function make(asked: Job, again = false): Promise<boolean> {
 
 const labelFor = (job: Job) => (job.photo ? 'Changing the photo' : { image: 'Making pictures', gif: 'Making GIFs. Keep the app open', remix: 'Making a new set', video: 'Making the video. Keep the app open' }[job.kind]);
 
-function videoContext(): string {
-  const recent = chat.get().messages.slice(-7, -1)
-    .map((m) => `${m.role}: ${withoutPictures(m.content).trim()}`)
-    .filter((s) => !s.endsWith(':'));
-  return recent.join('\n').slice(-2000);
-}
-
-async function requestFor(job: Job): Promise<{ path: string; body: Record<string, unknown> }> {
+async function requestFor(job: Job, before: string): Promise<{ path: string; body: Record<string, unknown> }> {
   const { models, prefs } = app.get();
   const model = imageModel(models, prefs.image_model, !!job.photo)?.id;
-  if (job.kind === 'video') {
-    const context = videoContext();
-    return {
-      path: '/api/videos/generations',
-      body: {
-        prompt: job.prompt,
-        chat_model: currentModel(),
-        ...(job.duration ? { duration: job.duration } : {}),
-        ...(context ? { context } : {}),
-      },
-    };
-  }
+  if (job.kind === 'video') return { path: '/api/videos/generations', body: { prompt: job.prompt, chat_model: currentModel(), context: before } };
   // All examples share the context of the chat model, so more of them are sent smaller.
   const examples = [];
   for (const p of job.examples.slice(0, 4)) examples.push(await photoForEngine(p.src, job.examples.length > 2 ? 640 : 1024));

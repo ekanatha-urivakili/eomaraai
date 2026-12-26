@@ -325,3 +325,13 @@ Branch `feat/agents-work-with-you`. The owner gave notes about agents in general
 - [x] Questions in VS Code (`agent.ts`, `chat.ts`, `page.ts`) and in `eomara chat` (`tui.rs`), with a reason for a no, and the record of a task that ended or was stopped. Tests: `apps/vscode/test/suite.js`, and in `tui.rs` with a small engine of their own
 - [x] Driven for real with the fake model and data of their own: the side bar in a VS Code with its own profile, `eomara chat` at 100 and 60 columns, and `eomara ask`, both in a pseudo terminal. `eomara chat` also with `qwen3.5:4b`, which asked and used the answer
 - [ ] Words while the agent works and suggested notes in VS Code and in `eomara chat`. Only the web app has them
+
+## Twenty-third part: setup texts for each system, and videos up to 30 seconds (26 Dec 2026)
+
+Branches `fix/os-aware-media-messages` and, on top of it, `docs/oss-community-and-demo-media`. Both were reviewed and repaired.
+
+- [x] What to do when an engine is missing depends on the computer that runs the engine (`lib/setup.ts`, `eomara doctor`). `docs/STATUS.md` lists the files for Windows and Linux
+- [x] Videos of 1 to 30 seconds, made of clips of 5 seconds (`media.rs`). They have the length that was asked for. Numbers of the scene, such as “80s disco”, are no length
+- [x] The plan for the clips was tried with a real `qwen3.5:4b`. It planned too many clips and changed the subject, until the schema and the prompt said otherwise
+- [x] Tried in Chrome on Windows with a stand-in for the video engine and a real `ffmpeg`
+- [ ] A longer video with the real Wan 2.1 VACE. It takes the last frame of a clip only as a reference for the look, so look at the places where clips meet, and measure the time

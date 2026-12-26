@@ -511,7 +511,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
       'Ask for a checklist, a cheat sheet, handwritten notes or “a card that says …”, and the chat model writes the words and the app draws them, so that they are spelled right.',
       'Attach 1 to 4 examples and use /style-images to draw something new in that look.',
       'Attach 1 to 4 pictures, or paste a link to one, and use /remix-images for a new set with the same content in another theme.',
-      'Use /generate-gifs for up to three short loops: name one subject and one movement that repeats. Use /generate-video for a portrait clip up to 30 seconds (for example, /generate-video 15s ...). Longer videos chain 5-second clips with Wan 2.1 VACE and take several minutes.',
+      'Use /generate-gifs for up to three short loops: name one subject and one movement that repeats. Use /generate-video for a portrait clip of 5 seconds, or say a length up to 30 seconds first, such as /generate-video 15s waves at sunset. Both take minutes. A longer video is made of clips of 5 seconds, each takes about as long as a short video, and the picture can jump a little where they meet.',
     ],
     examples: [
       { label: 'Generate a single picture', kind: 'chat', text: '/generate-image a calm alpine lake at dawn, warm watercolor, soft mist' },

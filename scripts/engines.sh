@@ -109,7 +109,7 @@ if [ "$want_video" -eq 1 ]; then
     "$MODELS/vae_approx/taew2_1.safetensors" 04766eac0221b5390b985ae3fdcca652cbb4b1e8b82b28ea7ff89dfad1b1a93f
   get "$HF/Kijai/WanVideo_comfy/resolve/8260d429d19fd7a72304cad059160b95d843913f/LoRAs/Wan2_1_self_forcing_1_3B/Wan2_1_self_forcing_dmd_1_3B_lora_rank_32_fp16.safetensors" \
     "$MODELS/loras/wan_self_forcing_1.3B.safetensors" c873cfe2f60d77d6e7fb787ce3ba728e19fbb958f21bf5d5da0ddfe7c37649db
-  if command -v ffmpeg >/dev/null 2>&1 || [ -x /opt/homebrew/bin/ffmpeg ]; then
+  if command -v ffmpeg >/dev/null 2>&1 || [ -x /opt/homebrew/bin/ffmpeg ] || [ -x /usr/local/bin/ffmpeg ]; then
     echo "  [OK] ffmpeg is already here"
   elif command -v brew >/dev/null 2>&1; then
     echo "  [GET] ffmpeg (for stitching clips longer than 5 seconds)"

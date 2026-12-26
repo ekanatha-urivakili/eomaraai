@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import samples from '../api/samples.json';
 import type { Message, ModelList } from '../api/types';
-import { imageModel, isMediaRequest, photoToChange, progressText, readJob, readLines, remixCount, remixText, requestText, resultText, titleOf, type Line } from './media';
+import { imageModel, isMediaRequest, photoToChange, progressText, readJob, readLines, recentWords, remixCount, remixText, requestText, resultText, titleOf, type Line } from './media';
 
 // The rules for plain messages are the ones of the gateway.
 const models: ModelList = { ...samples.models, images: true, image_models: [{ id: 'text', name: 'Text', hint: '', edits: false }, { id: 'photo', name: 'Photo', hint: '', edits: true }] };
@@ -17,7 +17,7 @@ describe('commands', () => {
     expect(readJob('/generate-gifs a wave', models)?.kind).toBe('gif');
     expect(readJob('/remix-images retro', models, [pic(1)])?.kind).toBe('remix');
     expect(readJob('/generate-video', models)).toEqual({ kind: 'video', prompt: '', examples: [] });
-    expect(readJob('/generate-video 20s rain on glass', models)).toEqual({ kind: 'video', prompt: '20s rain on glass', duration: 20, examples: [] });
+    expect(readJob('/generate-video 20s rain on glass', models)).toEqual({ kind: 'video', prompt: '20s rain on glass', examples: [] }); // the engine reads the length
     for (const text of ['generate an image', '/generate-imagery x', 'about /generate-image', '/architecture a shop']) expect([readJob(text, models), isMediaRequest(text)]).toEqual([null, false]);
   });
 
@@ -68,6 +68,15 @@ describe('answers', () => {
     const got: Line[] = [];
     await readLines(new Response(body), async (line) => { got.push(line); });
     expect(got).toEqual([{ progress: { stage: 'drawing', percent: 5 } }, { style: 'größer' }, { done: true }]);
+  });
+
+  it('gives a video the last words of the chat', () => {
+    const said = (role: string, content: string) => ({ role, content });
+    expect(recentWords([])).toBe('');
+    expect(recentWords([said('user', 'A red boat'), said('assistant', '![a red boat](/api/uploads/1)'), said('user', 'Nice')])).toBe('user: A red boat\nuser: Nice');
+    expect(recentWords(Array.from({ length: 9 }, (_, i) => said('user', String(i))))).toMatch(/^user: 3/);
+    const long = recentWords([said('user', '🌊'.repeat(3000) + '!')]);
+    expect(long).toBe('🌊'.repeat(1999) + '!'); // half a character would make the request invalid
   });
 
   it('names stages and chats', () => {

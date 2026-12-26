@@ -7,7 +7,6 @@ export interface Pic { name: string; src: string }
 export interface Job {
   kind: 'image' | 'gif' | 'remix' | 'video';
   prompt: string;
-  duration?: number; // seconds for video (up to 30)
   photo?: Pic; // to change
   examples: Pic[]; // of a look, or the pictures to remix
 }
@@ -24,25 +23,13 @@ export const isMediaRequest = (content: string) => COMMAND.test(content.trim());
 
 const rule = (source?: string) => (source ? new RegExp(source, 'i') : null);
 
-/** Reads a requested video length in seconds (1 to 30) from a prompt, or undefined when omitted. */
-export function videoDuration(prompt: string): number | undefined {
-  if (/\bhalf\s+a\s+minute\b/i.test(prompt)) return 30;
-  const m = /\b(\d{1,3})\s*(?:-?\s*seconds?|-?\s*secs?|s)\b/i.exec(prompt);
-  if (!m) return undefined;
-  const n = Number(m[1]);
-  return n >= 1 && n <= 30 ? n : undefined;
-}
-
 /** Reads a message that starts with a picture or video command. Null for any other message. */
 export function readJob(content: string, models: ModelList | null, attached = picturesOf(content)): Job | null {
   const text = withoutPictures(content).trim();
   const command = COMMAND.exec(text)?.[1]?.toLowerCase();
   if (!command) return null;
   const prompt = text.replace(COMMAND, '').trim();
-  if (command === 'generate-video') {
-    const duration = videoDuration(prompt);
-    return duration ? { kind: 'video', prompt, duration, examples: attached } : { kind: 'video', prompt, examples: attached };
-  }
+  if (command === 'generate-video') return { kind: 'video', prompt, examples: attached };
   if (command === 'remix-images') return { kind: 'remix', prompt, examples: attached };
   if (command.startsWith('generate-gif')) return { kind: 'gif', prompt, examples: attached };
   const style = command === 'style-images' || (!!rule(models?.style_match)?.test(prompt) && !rule(models?.photo_edit?.match)?.test(prompt));
@@ -107,6 +94,12 @@ export function remixText(plan: Plan, made: Pic[], failed: string): string {
 export function titleOf(prompt: string): string {
   const text = prompt.replace(/\s+/g, ' ').trim();
   return text.length > 60 ? text.slice(0, 57) + '…' : text || 'Pictures';
+}
+
+/** The last words of a chat, which say what “it” is in a request for a video. */
+export function recentWords(messages: Pick<Message, 'role' | 'content'>[]): string {
+  const said = messages.slice(-6).map((m) => ({ role: m.role, text: withoutPictures(m.content).trim() })).filter((m) => m.text);
+  return [...said.map((m) => `${m.role}: ${m.text}`).join('\n')].slice(-2000).join(''); // by whole characters
 }
 
 const STAGES: Record<string, string> = {

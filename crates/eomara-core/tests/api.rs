@@ -186,6 +186,8 @@ impl T {
             speech: PathBuf::new(),
             engine_port: 1,
             images_url: None,
+            videos_url: None,
+            ffmpeg: PathBuf::new(),
             lan: None,
             tunnel: None,
             buffer: Some(format!("{model_url}/buffer")),
@@ -2756,80 +2758,152 @@ async fn pictures_can_come_from_an_own_server() {
         "{b}"
     );
 }
-
-#[tokio::test]
-async fn videos_enforce_30s_limit_and_chain_vace_segments() {
-    use base64::Engine as _;
-    let eng = Dir(temp().join(eomara_core::db::new_id()));
+/// A folder with the files of the video model, and a stand-in for its server. Each frame it makes says its clip and its number.
+async fn video_engine() -> (Dir, String, Arc<Mutex<Vec<Value>>>) {
+    use base64::{Engine as _, prelude::BASE64_STANDARD};
+    let dir = Dir(temp().join(eomara_core::db::new_id()));
     for f in [
         "diffusion_models/wan2.1_vace_1.3B_fp16.safetensors",
         "text_encoders/umt5-xxl-encoder-Q4_K_S.gguf",
         "vae_approx/taew2_1.safetensors",
         "loras/wan_self_forcing_1.3B.safetensors",
     ] {
-        let p = eng.0.join("models").join(f);
+        let p = dir.0.join("models").join(f);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, b"stub").unwrap();
     }
-    let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
-    let s1 = seen.clone();
-    let webm = base64::engine::general_purpose::STANDARD.encode(b"\x1a\x45\xdf\xa3webmdata");
+    let seen: Arc<Mutex<Vec<Value>>> = Default::default();
+    let (asked, jobs) = (seen.clone(), seen.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", l.local_addr().unwrap());
-    let r = axum::Router::new()
+    let r = Router::new()
         .route(
             "/sdcpp/v1/vid_gen",
-            post(move |Json(b): Json<Value>| {
-                let s1 = s1.clone();
-                async move {
-                    let mut list = s1.lock().unwrap();
-                    list.push(b);
-                    Json(json!({ "id": format!("v{}", list.len()) }))
-                }
+            post(move |Json(b): Json<Value>| async move {
+                let mut list = asked.lock().unwrap();
+                list.push(b);
+                Json(json!({ "id": (list.len() - 1).to_string() }))
             }),
         )
         .route(
             "/sdcpp/v1/jobs/{id}",
-            get(move || {
-                let webm = webm.clone();
-                async move { Json(json!({ "status": "completed", "result": { "b64_json": webm } })) }
+            get(move |axum::extract::Path(id): axum::extract::Path<usize>| async move {
+                let job = jobs.lock().unwrap()[id].clone();
+                let clip = if job["output_format"] == "avi" {
+                    let mut avi = b"RIFF\0\0\0\0AVI movi".to_vec();
+                    for n in 0..job["video_frames"].as_u64().unwrap() {
+                        avi.extend(b"00dc\x08\0\0\0");
+                        avi.extend(format!("<{id}:{n:04}>").as_bytes());
+                    }
+                    avi
+                } else {
+                    b"\x1a\x45\xdf\xa3webm".to_vec()
+                };
+                Json(json!({ "status": "completed", "result": { "b64_json": BASE64_STANDARD.encode(clip) } }))
             }),
         );
     tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
-    let eng_dir = eng.0.clone();
+    (dir, url, seen)
+}
+/// Writes the start of an MP4 file and then every frame, in place of a video.
+fn fake_ffmpeg(dir: &std::path::Path) -> PathBuf {
+    std::fs::write(dir.join("head"), b"\0\0\0\x18ftypisom").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("ffmpeg");
+        std::fs::write(&p, "#!/bin/sh\nfor out; do :; done\ncat \"$(dirname \"$0\")/head\" \"$(dirname \"$out\")\"/f_*.jpg > \"$out\"\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+    #[cfg(windows)]
+    {
+        let p = dir.join("ffmpeg.cmd");
+        std::fs::write(&p, "@echo off\r\nset \"here=%~dp0\"\r\n:next\r\nif not \"%~2\"==\"\" (shift & goto next)\r\ncopy /b \"%here%head\" + \"%~dp1f_*.jpg\" \"%~1\" >nul\r\n").unwrap();
+        p
+    }
+}
+async fn film(t: &T, b: Value) -> (u16, String) {
+    let url = format!("{}/api/videos/generations", t.base);
+    let r = t.http.post(url).json(&b).send().await.unwrap();
+    (r.status().as_u16(), r.text().await.unwrap())
+}
+#[tokio::test]
+async fn a_short_video_is_one_clip_of_the_length_that_was_asked_for() {
+    let (dir, url, seen) = video_engine().await;
+    let engine = dir.0.clone();
     let t = T::with(move |c| {
-        c.engine = Some(eng_dir);
-        c.images_url = Some(url);
+        (c.engine, c.videos_url) = (Some(engine), Some(url));
+        c.images_url = Some("http://127.0.0.1:9".into()); // the person's own server gets pictures, and no videos
     })
     .await;
-    // Reject durations over 30s
-    let over = t
-        .http
-        .post(format!("{}/api/videos/generations", t.base))
-        .json(&json!({ "prompt": "waves", "duration": 45 }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(over.status().as_u16(), 400);
-    // 5s request uses wan21-vace recipe and succeeds
-    let ok = t
-        .http
-        .post(format!("{}/api/videos/generations", t.base))
-        .json(&json!({ "prompt": "waves at sunset", "duration": 5 }))
-        .send()
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
+    let m = t.ok("GET", "/api/models", Value::Null).await;
+    assert_eq!(
+        (&m["video"], &m["video_max_seconds"]),
+        (&json!(true), &json!(5))
+    );
+    for wrong in [json!(45), json!(0), json!(-3), json!("ten"), json!(2.5)] {
+        let (s, r) = film(&t, json!({ "prompt": "waves", "duration": wrong })).await;
+        assert_eq!(s, 400, "{wrong}: {r}");
+    }
+    let (s, r) = film(&t, json!({ "prompt": "12s waves" })).await;
+    assert!(s == 503 && r.contains("ffmpeg"), "{s} {r}");
+    assert!(seen.lock().unwrap().is_empty());
+    let (_, r) = film(&t, json!({ "prompt": "waves", "duration": 3 })).await;
     assert!(
-        ok.contains("/api/uploads/") && ok.contains("\"done\":true"),
-        "{ok}"
+        r.contains("/api/uploads/") && r.contains("\"done\":true"),
+        "{r}"
     );
     let calls = seen.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0]["model"]["recipe"], "wan21-vace");
-    assert_eq!(calls[0]["vace_strength"], 1.0);
+    assert_eq!(calls[0]["video_frames"], 3 * 16 + 1);
+    assert_eq!(calls[0]["prompt"], "waves");
+}
+#[tokio::test]
+async fn a_longer_video_is_made_of_clips_that_follow_each_other() {
+    let (dir, url, seen) = video_engine().await;
+    let (engine, ffmpeg) = (dir.0.clone(), fake_ffmpeg(&dir.0));
+    let t = T::with(move |c| {
+        (c.engine, c.videos_url, c.ffmpeg) = (Some(engine), Some(url), ffmpeg);
+    })
+    .await;
+    let m = t.ok("GET", "/api/models", Value::Null).await;
+    assert_eq!(m["video_max_seconds"], 30);
+    let plan = json!({ "visual_bible": "warm film grain", "segments": ["waves roll in", "waves pull back"] });
+    t.replies([json!({ "content": plan.to_string() })]);
+    let (_, r) = film(
+        &t,
+        json!({ "prompt": "7s waves", "context": "user: I like the sea" }),
+    )
+    .await;
+    let lines: Vec<Value> = r
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.last().unwrap()["done"], true, "{r}");
+    let percents: Vec<u64> = lines
+        .iter()
+        .filter_map(|l| l["progress"]["percent"].as_u64())
+        .collect();
+    assert!(percents.is_sorted(), "{percents:?}");
+    {
+        use base64::Engine as _;
+        let calls = seen.lock().unwrap();
+        let frames: Vec<_> = calls.iter().map(|c| c["video_frames"].as_u64()).collect();
+        assert_eq!(frames, [Some(81), Some(33)]);
+        assert!(calls[0]["prompt"].as_str().unwrap().contains("roll in"));
+        assert!(calls[1]["prompt"].as_str().unwrap().contains("film grain"));
+        assert!(calls[0].get("init_image").is_none());
+        let end = base64::prelude::BASE64_STANDARD.encode("<0:0080>");
+        assert_eq!(calls[1]["init_image"], end); // the look of the last frame before it
+    }
+    let url = lines.iter().find_map(|l| l["url"].as_str()).unwrap();
+    let r = t.http.get(format!("{}{url}", t.base)).send().await.unwrap();
+    let video = String::from_utf8_lossy(&r.bytes().await.unwrap()).into_owned();
+    // 7 seconds with 16 frames each, and the one at the start.
+    assert_eq!(video.matches('<').count(), 7 * 16 + 1);
+    assert!(video.contains("<0:0079><0:0080><1:0001><1:0002>"));
 }
 #[cfg(not(windows))] // the script is for a Mac
 #[tokio::test]
@@ -7614,6 +7688,8 @@ async fn optional_auth_works_on_localhost_isolates_email_profiles_and_guards_rem
         speech: PathBuf::new(),
         engine_port: 1,
         images_url: None,
+        videos_url: None,
+        ffmpeg: PathBuf::new(),
         lan: None,
         tunnel: None,
         buffer: None,

@@ -618,7 +618,7 @@ sequenceDiagram
 
 ### 8.6 Pictures, video and speech
 
-`media.rs` starts `sd-server` for one job and ends it afterwards, because its models and the chat model do not fit into memory together. The answer is a stream of JSON lines with the progress. `EOMARA_IMAGE_URL` names a picture server of the person's own. For video, Wan 2.1 VACE 1.3B chains up to six 5-second clips (up to 30 seconds total) in one request: while the chat model is still loaded, it plans a shared visual style and per-clip beats from the prompt and conversation context, then `sd-server` renders each 5-second segment conditioned on the previous clip's final frame (`init_image`, `vace_strength: 1.0`), and `ffmpeg` joins the frames into a single MP4/WebM clip.
+`media.rs` starts `sd-server` for one job and ends it afterwards, because its models and the chat model do not fit into memory together. The answer is a stream of JSON lines with the progress. `EOMARA_IMAGE_URL` names a picture server of the person's own. It never gets videos or GIFs. A video has 1 to 30 seconds and is made of up to six clips of 5 seconds, of which the last can be shorter. For more than one clip, or when the chat has words before the request, the chat model first plans one look and what happens in each clip. When it cannot, the words of the person are used alone, and the log says so. Each clip gets the last frame of the one before it (`init_image`). Wan 2.1 VACE takes that as a reference for the look and not as its first frame, so a cut can be seen. `ffmpeg` joins the frames into MP4, or WebM without H.264. Without VACE or `ffmpeg`, a video has at most 5 seconds.
 
 Dictation runs with whisper on this computer. For Pilot the speech model stays loaded for five minutes after the last words (`ears.rs`). Answers are read aloud with the voices of the device.
 
@@ -1115,7 +1115,7 @@ The engine reads these from the environment or from `keys.env`. The environment 
 | `EOMARA_HOSTS` | Further names under which the app may be opened | None |
 | `EOMARA_LAN_URL`, `EOMARA_LAN_BIND` | https in the home network, set by `scripts/https.sh` | Off |
 | `EOMARA_TUNNEL_URL` | Address of a Cloudflare Tunnel, set by `scripts/tunnel.sh` | Off |
-| `EOMARA_ENGINE`, `EOMARA_WHISPER`, `EOMARA_IMAGE_URL` | Engines for pictures and speech, or a picture server of your own | `~/Library/Application Support/Eomara AI`, and on Windows `%LOCALAPPDATA%\EomaraAI\engine`. A folder at an earlier place stays in use. `whisper-cli` is found on the path |
+| `EOMARA_ENGINE`, `EOMARA_WHISPER`, `EOMARA_FFMPEG`, `EOMARA_IMAGE_URL` | Engines for pictures and speech, the program that joins clips, or a picture server of your own | `~/Library/Application Support/Eomara AI`, and on Windows `%LOCALAPPDATA%\EomaraAI\engine`. A folder at an earlier place stays in use. `whisper-cli` and `ffmpeg` are found on the path |
 | `EOMARA_REPOS`, `EOMARA_GH` | Where repositories go, and the program `gh` | `~/Eomara projects`, found on the path |
 | `EOMARA_SMTP_URL`, `EOMARA_MAIL_FROM`, `EOMARA_MAILBOX_URL` | Mail server, sender, page of a mail catcher | Mail stays in the app |
 | `EOMARA_OTLP_URL` | Collector for traces | No traces |
