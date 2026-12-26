@@ -791,6 +791,14 @@ async fn a_team_belongs_to_one_person() {
     assert_eq!(git_in(&d.0, &["for-each-ref", "refs/eomara"]).trim(), "");
     assert_eq!(t.app.db.int("SELECT COUNT(*) FROM cards", []).unwrap(), 0);
 }
+/// A place in no repository. On Windows `temp` is inside the one of this project, so git would find that one.
+fn outside() -> std::path::PathBuf {
+    if cfg!(windows) {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+    } else {
+        temp()
+    }
+}
 #[tokio::test]
 async fn folders_that_do_not_fit_are_refused_with_a_reason() {
     let (t, _at) = apart().await;
@@ -813,7 +821,7 @@ async fn folders_that_do_not_fit_are_refused_with_a_reason() {
         code(t.call("POST", "/api/teams", make(&f, json!({}))).await),
         (400, "read_only".into())
     );
-    let bare = Dir(temp().join(format!("eomara-bare-{}", eomara_core::db::new_id())));
+    let bare = Dir(outside().join(format!("eomara-bare-{}", eomara_core::db::new_id())));
     std::fs::create_dir_all(bare.0.join("in")).unwrap();
     let g = t.folder(&bare).await;
     assert_eq!(
@@ -1291,7 +1299,7 @@ async fn notes_reach_the_next_step_and_borders_hold() {
 #[tokio::test]
 async fn a_folder_says_what_is_missing_and_git_is_set_up() {
     let (t, _at) = apart().await;
-    let d = Dir(temp().join(format!("eomara-api-{}", eomara_core::db::new_id())));
+    let d = Dir(outside().join(format!("eomara-api-{}", eomara_core::db::new_id())));
     std::fs::create_dir_all(&d.0).unwrap();
     std::fs::write(d.0.join("app.py"), "x = 1\n").unwrap();
     std::fs::write(d.0.join("test_app.py"), "import unittest\n").unwrap();
@@ -1792,4 +1800,25 @@ async fn the_end_says_what_held_the_team_up() {
     .await;
     let v = t.ends(&p, "finished").await;
     assert_eq!(v["held"], json!(["Agents asked you 1 time"]));
+}
+/// Who stopped a team is not asked about its tasks any more. The task itself stays, and counts again when the team goes on.
+#[tokio::test]
+async fn a_stopped_team_needs_nobody() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    plays(&t, vec![does("Task A", &[("a1.txt", "a\n")], "Done")]);
+    let (p, _) = t
+        .team(
+            &f,
+            json!(["Task A"]),
+            json!({ "second": false, "look": true }),
+        )
+        .await;
+    t.until(&p, |v| card(v, 1)["state"] == "review").await;
+    assert_eq!(t.ok("GET", "/api/needs-you", Value::Null).await["count"], 1);
+    t.ok("POST", &format!("{p}/stop"), json!({})).await;
+    assert_eq!(t.ok("GET", "/api/needs-you", Value::Null).await["count"], 0);
+    let v = t.ok("GET", &p, Value::Null).await;
+    assert_eq!(card(&v, 1)["state"], "review");
 }

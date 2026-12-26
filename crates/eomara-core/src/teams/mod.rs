@@ -525,7 +525,7 @@ fn small(app: &S, t: &Team) -> R<Value> {
     Ok(json!({
         "id": t.id, "name": t.name, "goal": clip(&t.goal, 300), "kind": t.kind, "state": t.state, "says": summary(t, &now_),
         "folder": t.folder, "done": now_.iter().filter(|c| c.state == "done").count(), "all": now_.len(),
-        "needs_you": l.iter().filter(|c| c.waits_for_the_person()).count(), "updated_at": t.updated_at, "created_at": t.created_at,
+        "needs_you": l.iter().filter(|c| t.state != "stopped" && c.waits_for_the_person()).count(), "updated_at": t.updated_at, "created_at": t.created_at,
     }))
 }
 
@@ -577,7 +577,7 @@ fn shown(app: &S, u: &User, id: &str) -> J {
 }
 /// Everything that waits for the person: questions of single tasks, and tasks of all teams. The oldest is first.
 pub async fn needs_you(State(app): State<S>, u: User) -> J {
-    let mut l = app.db.rows("SELECT t.id AS team,t.name AS team_name,c.n AS card,c.title,c.why AS says,c.updated_at AS since,r.id AS run,r.pending AS \"asks!j\" FROM cards c JOIN teams t ON t.id=c.team_id LEFT JOIN runs r ON r.id=c.run_id WHERE t.user_id=?1 AND (c.state IN ('review','stuck') OR c.state='working' AND r.state='awaiting_approval') UNION ALL SELECT NULL,NULL,NULL,substr(goal,1,200),NULL,updated_at,id,pending FROM runs WHERE user_id=?1 AND card_id IS NULL AND state='awaiting_approval' AND agent<>?2", (&u.id, crate::pilot::ID))?;
+    let mut l = app.db.rows("SELECT t.id AS team,t.name AS team_name,c.n AS card,c.title,c.why AS says,c.updated_at AS since,r.id AS run,r.pending AS \"asks!j\" FROM cards c JOIN teams t ON t.id=c.team_id LEFT JOIN runs r ON r.id=c.run_id WHERE t.user_id=?1 AND t.state<>'stopped' AND (c.state IN ('review','stuck') OR c.state='working' AND r.state='awaiting_approval') UNION ALL SELECT NULL,NULL,NULL,substr(goal,1,200),NULL,updated_at,id,pending FROM runs WHERE user_id=?1 AND card_id IS NULL AND state='awaiting_approval' AND agent<>?2", (&u.id, crate::pilot::ID))?;
     for x in &mut l {
         if !x["asks"].is_null() {
             let says = crate::agents::says(&s(&x["asks"]["tool"]), &x["asks"]["args"]);
