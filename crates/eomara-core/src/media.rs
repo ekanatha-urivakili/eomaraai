@@ -747,7 +747,9 @@ impl Running {
                 ),
             ));
         }
-        let mut cmd = tokio::process::Command::new(dir.join("bin/sd-server"));
+        let mut cmd = tokio::process::Command::new(
+            dir.join(format!("bin/sd-server{}", std::env::consts::EXE_SUFFIX)),
+        );
         crate::tools::no_window(&mut cmd);
         let child = cmd
             .arg("--model-dir")

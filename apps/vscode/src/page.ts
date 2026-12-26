@@ -437,7 +437,7 @@ const NO_MIC='VS Code does not let a side bar use the microphone. Dictate in Eom
 const toggleMic=async()=>{
   if(recording){recording.stop();return;}
   $('error').textContent='';
-  if(!voiceReady){$('error').textContent='Local Whisper is not set up yet. Run: bash scripts/engines.sh';return;}
+  if(!voiceReady){$('error').textContent='Local Whisper is not set up yet. On macOS run: bash scripts/engines.sh voice. On Windows or Linux, install whisper-cli and put ggml-small-q5_1.bin in models/whisper of your EOMARA_ENGINE folder.';return;}
   if(!navigator.mediaDevices?.getUserMedia){$('error').textContent=NO_MIC;return;}
   try{
     const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true}});

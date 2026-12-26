@@ -65,6 +65,7 @@ export interface ModelList {
     efforts?: string[]; effort?: string; effort_by?: string }[]; // its levels, the usual one, and who makes them: model, thinking or guidance
   voice: boolean; // recordings can be turned into text
   images: boolean; video: boolean; image_models: { id: string; name: string; hint: string; edits: boolean }[];
+  host_os?: string; // OS running the engine: 'macos', 'windows', 'linux', etc.
   photo_edit: { match: string; except: string }; style_match: string; // which plain messages are about a picture
 }
 

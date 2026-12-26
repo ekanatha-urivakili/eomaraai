@@ -595,6 +595,7 @@ pub async fn models(State(app): State<S>, _u: User) -> J {
     Ok(Json(json!({
         "default": default, "models": list.iter().map(|m| &m.name).collect::<Vec<_>>(), "installed": list,
         "voice": crate::media::can_hear(&app.cfg), "images": !images.is_empty(), "video": crate::media::has_video(&app.cfg), "image_models": images,
+        "host_os": std::env::consts::OS,
         "photo_edit": { "match": crate::media::EDIT_MATCH, "except": crate::media::EDIT_EXCEPT }, "style_match": crate::media::STYLE_MATCH,
     })))
 }
