@@ -53,22 +53,28 @@ pub async fn find(url: &url::Url) -> R<(String, Vec<SocketAddr>)> {
     }
     Ok((host, found))
 }
+/// Checks URL syntax and the user's blocked sites before any request is made.
+pub(crate) fn check(url: &url::Url, blocked: &[String]) -> R<()> {
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return Err(bad("Only plain http and https addresses can be read."));
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| bad("The address is not valid."))?;
+    if crate::prefs::is_blocked(host, blocked) {
+        return Err(bad(format!("You blocked the website {host} in Settings.")));
+    }
+    Ok(())
+}
+
 /// Reads an address, unless it, or one it leads to, is on a website that the person blocked.
 pub async fn get(address: &str, most: usize, blocked: &[String]) -> R<(Vec<u8>, String)> {
     let mut url = url::Url::parse(address.trim()).map_err(|_| bad("The address is not valid."))?;
     for _ in 0..5 {
-        if !matches!(url.scheme(), "http" | "https")
-            || !url.username().is_empty()
-            || url.password().is_some()
-        {
-            return Err(bad("Only plain http and https addresses can be read."));
-        }
-        if let Some(h) = url
-            .host_str()
-            .filter(|h| crate::prefs::is_blocked(h, blocked))
-        {
-            return Err(bad(format!("You blocked the website {h} in Settings.")));
-        }
+        check(&url, blocked)?;
         let (host, found) = find(&url).await?;
         // The connection goes to the address that was checked, whatever the name says a moment later.
         let client = reqwest::Client::builder()

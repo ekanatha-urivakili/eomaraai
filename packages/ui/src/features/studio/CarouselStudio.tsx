@@ -99,7 +99,7 @@ export function CarouselStudio() {
   const [savedTemplates, setSavedTemplates] = useState<SavedTemplate[]>([]);
   const [activeTemplateId, setActiveTemplateId] = useState<string>('');
   const [showCustomize, setShowCustomize] = useState(false);
-  const [tplSaveState, setTplSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [templateSaveStates, setTemplateSaveStates] = useState<Record<string, 'saving' | 'saved' | 'error'>>({});
   const [tplPrompt, setTplPrompt] = useState('');
   const [tplRefining, setTplRefining] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -117,11 +117,48 @@ export function CarouselStudio() {
   const abortRef = useRef<AbortController | null>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const kitInitializedRef = useRef(false);
-  const templateAutoSaveRef = useRef<number | null>(null);
+  const pendingTemplates = useRef(new Map<string, { template: SavedTemplate; timer: number }>());
+  const savingTemplates = useRef(new Map<string, Promise<boolean>>());
+  const activeTemplate = useRef(activeTemplateId);
+  useEffect(() => { activeTemplate.current = activeTemplateId; }, [activeTemplateId]);
+
+  const flushTemplate = useCallback((id: string): Promise<boolean> => {
+    const pending = pendingTemplates.current.get(id);
+    const previous = savingTemplates.current.get(id);
+    if (!pending) return previous ?? Promise.resolve(true);
+    window.clearTimeout(pending.timer);
+    pendingTemplates.current.delete(id);
+    const { template } = pending;
+    const saving: Promise<boolean> = (previous ?? Promise.resolve()).then(async () => {
+      try {
+        const { template: saved } = await api<{ template: SavedTemplate }>(`/api/studio/templates/${id}`, 'PATCH', {
+          name: template.name,
+          format: template.format,
+          config: template.config,
+        });
+        if (!pendingTemplates.current.has(id) && savingTemplates.current.get(id) === saving) {
+          setSavedTemplates((list) => list.map((item) => item.id === id ? saved : item));
+          setTemplateSaveStates((states) => ({ ...states, [id]: 'saved' }));
+        }
+        return true;
+      } catch (err) {
+        if (!pendingTemplates.current.has(id) && savingTemplates.current.get(id) === saving) {
+          setTemplateSaveStates((states) => ({ ...states, [id]: 'error' }));
+        }
+        toast('Could not auto-save template: ' + messageOf(err));
+        return false;
+      } finally {
+        if (savingTemplates.current.get(id) === saving) savingTemplates.current.delete(id);
+      }
+    });
+    savingTemplates.current.set(id, saving);
+    return saving;
+  }, []);
+
   useEffect(() => () => {
     abortRef.current?.abort();
-    if (templateAutoSaveRef.current) window.clearTimeout(templateAutoSaveRef.current);
-  }, []);
+    for (const id of pendingTemplates.current.keys()) void flushTemplate(id);
+  }, [flushTemplate]);
   const currentSlide = slides[active] ?? slides[0] ?? null;
   const spec = FORMATS[format];
   const activeSavedTemplate = savedTemplates.find((t) => t.id === activeTemplateId) ?? null;
@@ -144,7 +181,10 @@ export function CarouselStudio() {
       const list = kRes.brand_kits ?? [];
       setKits(list);
       const tList = tRes.templates ?? [];
-      setSavedTemplates(tList);
+      setSavedTemplates((previous) => tList.map((item) =>
+        pendingTemplates.current.has(item.id) || savingTemplates.current.has(item.id)
+          ? previous.find((local) => local.id === item.id) ?? item
+          : item));
       if (!kitInitializedRef.current) {
         kitInitializedRef.current = true;
         const def = list.find((k) => k.is_default);
@@ -527,7 +567,6 @@ export function CarouselStudio() {
     setThemeId('reference');
     setFormat(tpl.format);
     setBrand((b) => ({ ...b, accent: '', background: '', reference: tpl.config }));
-    setTplSaveState('idle');
   };
 
   /** Updates the active saved template in place and automatically saves it after a brief debounce. */
@@ -539,23 +578,12 @@ export function CarouselStudio() {
     const updated: SavedTemplate = { ...cur, name: updatedName, format, config: updatedConfig };
     setSavedTemplates((prev) => prev.map((t) => (t.id === cur.id ? updated : t)));
     setBrand((b) => ({ ...b, accent: '', background: '', reference: updatedConfig }));
-    setTplSaveState('saving');
-    if (templateAutoSaveRef.current) window.clearTimeout(templateAutoSaveRef.current);
-    templateAutoSaveRef.current = window.setTimeout(() => {
-      void api<{ template: SavedTemplate }>(`/api/studio/templates/${cur.id}`, 'PATCH', {
-        name: updatedName.trim() || cur.name,
-        format,
-        config: updatedConfig,
-      })
-        .then((res) => {
-          setSavedTemplates((prev) => prev.map((t) => (t.id === cur.id ? res.template : t)));
-          setTplSaveState('saved');
-        })
-        .catch((err) => {
-          setTplSaveState('idle');
-          toast('Could not auto-save template: ' + messageOf(err));
-        });
-    }, 450);
+    setTemplateSaveStates((states) => ({ ...states, [cur.id]: 'saving' }));
+    const pending = pendingTemplates.current.get(cur.id);
+    if (pending) window.clearTimeout(pending.timer);
+    const template = { ...updated, name: updatedName.trim() || pending?.template.name || cur.name };
+    const timer = window.setTimeout(() => void flushTemplate(cur.id), 450);
+    pendingTemplates.current.set(cur.id, { template, timer });
   };
 
   /** Saves the currently selected built-in theme as a new editable, auto-saving user template. */
@@ -593,20 +621,20 @@ export function CarouselStudio() {
   const refineActiveTemplate = async (e: FormEvent) => {
     e.preventDefault();
     if (!activeSavedTemplate || !tplPrompt.trim() || tplRefining) return;
+    const id = activeSavedTemplate.id;
     setTplRefining(true);
-    setTplSaveState('saving');
     try {
-      const res = await api<{ template: SavedTemplate }>(`/api/studio/templates/${activeSavedTemplate.id}/refine`, 'POST', {
+      if (!await flushTemplate(id)) return;
+      const res = await api<{ template: SavedTemplate }>(`/api/studio/templates/${id}/refine`, 'POST', {
         instruction: tplPrompt.trim(),
         model: aiModel || undefined,
       });
-      setSavedTemplates((prev) => prev.map((t) => (t.id === res.template.id ? res.template : t)));
-      selectSavedTemplate(res.template);
+      setSavedTemplates((prev) => prev.map((t) => (t.id === id ? res.template : t)));
+      if (activeTemplate.current === id) selectSavedTemplate(res.template);
       setTplPrompt('');
-      setTplSaveState('saved');
+      setTemplateSaveStates((states) => ({ ...states, [id]: 'saved' }));
       toast(`Updated and saved “${res.template.name}”`);
     } catch (err) {
-      setTplSaveState('idle');
       toast('Could not update template: ' + messageOf(err));
     } finally {
       setTplRefining(false);
@@ -615,6 +643,7 @@ export function CarouselStudio() {
 
   const deleteSavedTemplate = async (id: string) => {
     try {
+      await flushTemplate(id);
       await api(`/api/studio/templates/${id}`, 'DELETE');
       setSavedTemplates((prev) => prev.filter((t) => t.id !== id));
       if (activeTemplateId === id) {
@@ -817,7 +846,7 @@ export function CarouselStudio() {
           <div className="studio-brand-box">
             {activeSavedTemplate ? (
               <>
-                <div className="studio-brand-row">
+                <fieldset className="studio-brand-row" disabled={tplRefining} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
                   <input
                     className="input sm-select"
                     aria-label="Template name"
@@ -881,10 +910,10 @@ export function CarouselStudio() {
                     Spiral
                   </label>
                   <span className="small muted" role="status">
-                    {tplSaveState === 'saving' ? 'Saving…' : tplSaveState === 'saved' ? 'Saved automatically' : 'Auto-saves on change'}
+                    {({ saving: 'Saving…', saved: 'Saved automatically', error: 'Changes could not be saved', idle: 'Auto-saves on change' })[templateSaveStates[activeSavedTemplate.id] ?? 'idle']}
                   </span>
                   <button type="button" className="btn sm" onClick={() => void deleteSavedTemplate(activeSavedTemplate.id)}>Delete</button>
-                </div>
+                </fieldset>
                 <form className="studio-brand-row" style={{ marginTop: 8 }} onSubmit={(e) => void refineActiveTemplate(e)}>
                   <input
                     className="input grow"

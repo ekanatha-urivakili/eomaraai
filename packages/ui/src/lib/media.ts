@@ -38,7 +38,7 @@ export function readJob(content: string, models: ModelList | null, attached = pi
   return style ? { kind: 'image', prompt, examples: attached } : { kind: 'image', prompt, photo: attached[0], examples: [] };
 }
 
-const VIDEO_ASK = /\b(?:generate|make|create|produce|render)\b[\s\S]{0,40}\b(?:short\s+)?(?:video|clip|reel|short)\b/i;
+const VIDEO_ASK = /^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:generate|make|create|produce|render)\s+(?:(?:me|us|a|an|the|another|new|short|original|vertical|horizontal|square|promo|\d+(?:[ -]second|s))\s+)*(?:video|clip|reel|short(?=\s+(?:about|of|from|like|based|using)\b|\s*$))\b/i;
 
 /** Detects a natural-language request to generate a new short video inspired by an uploaded video/image or shared link. */
 export function videoToMake(text: string, models: ModelList | null, attachedImages: Pic[], attachedVideos: Pic[], before: Message[]): Job | null {
@@ -46,7 +46,7 @@ export function videoToMake(text: string, models: ModelList | null, attachedImag
   const urls = linksIn(text);
   const recentVideos = before.slice(-2).reverse().flatMap((m) => videosOf(m.content));
   const recentImages = before.slice(-2).reverse().flatMap((m) => picturesOf(m.content));
-  const refVideo = attachedVideos[0] ?? recentVideos[0];
+  const refVideo = attachedVideos[0] ?? (attachedImages.length || urls.length ? undefined : recentVideos[0]);
   const refImages = attachedImages.length ? attachedImages : (refVideo || urls.length ? [] : recentImages.slice(0, 4));
   if (!refVideo && !refImages.length && !urls.length) return null;
   return { kind: 'video', prompt: text, examples: refImages, video: refVideo, urls };

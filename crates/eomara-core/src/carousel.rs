@@ -8,7 +8,7 @@ use crate::{
     err::{ApiError, R, bad, gone},
     guard::{clip, wrap_untrusted},
     http::Body,
-    llm::{Msg, Req, is_cloud},
+    llm::{Msg, Req, is_cloud, s},
     look, media, prompt, reader,
 };
 use axum::{
@@ -999,20 +999,42 @@ pub fn upsert_template(
     one_template(app, user, &id)
 }
 
-/// Finds a user's saved template by exact/fuzzy name mention, or falls back to the most recently updated one.
+/// Resolves a name mentioned in the request, or an unnamed reference when only one template exists.
 pub fn find_template_for_user(app: &S, user: &str, hint: &str) -> R<Option<Value>> {
     let all = user_templates(app, user)?;
-    if all.is_empty() {
-        return Ok(None);
-    }
     let lower = hint.to_lowercase();
-    if let Some(matched) = all.iter().find(|t| {
-        let n = t["name"].as_str().unwrap_or("").to_lowercase();
-        !n.is_empty() && lower.contains(&n)
-    }) {
-        return Ok(Some(matched.clone()));
+    let mut matched = all.iter().filter(|t| {
+        let name = t["name"].as_str().unwrap_or("").to_lowercase();
+        !name.is_empty()
+            && lower.match_indices(&name).any(|(start, _)| {
+                let before = lower[..start].chars().next_back();
+                let after = lower[start + name.len()..].chars().next();
+                !before.is_some_and(char::is_alphanumeric)
+                    && !after.is_some_and(char::is_alphanumeric)
+            })
+    });
+    match (matched.next(), matched.next()) {
+        (Some(one), None) => Ok(Some(one.clone())),
+        (None, None) if all.len() == 1 && lower.contains("my template") => {
+            Ok(all.into_iter().next())
+        }
+        _ => Ok(None),
     }
-    Ok(all.into_iter().next())
+}
+
+fn check_template_name(conn: &rusqlite::Connection, user: &str, id: &str, name: &str) -> R<()> {
+    let used: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM studio_templates WHERE user_id=?1 AND lower(name)=lower(?2) AND id<>?3)",
+        (user, name, id),
+        |row| row.get(0),
+    )?;
+    if used {
+        return Err(ApiError::new(
+            409,
+            "There is already a template with this name.",
+        ));
+    }
+    Ok(())
 }
 
 /// Applies a natural-language design update to a saved template using the chat model and auto-saves it.
@@ -1057,7 +1079,7 @@ pub async fn refine_template_with_model(
     let ask = format!(
         "You are updating a Carousel Studio visual template JSON. Apply the user's requested style changes while preserving any fields they did not ask to change. Use valid 6-digit hex colors (#rrggbb) with readable contrast between bg and ink (at least 4.5:1). Return ONLY the updated JSON object.\n\nCurrent template (format: {}):\n{}\n\nRequested update:\n{wrapped}",
         current["format"].as_str().unwrap_or("portrait"),
-        current["config"]
+        wrap_untrusted("current_template", &current["config"].to_string())
     );
     let _lane = if is_cloud(&model.name) {
         None
@@ -1075,6 +1097,7 @@ pub async fn refine_template_with_model(
         .await
         .map_err(|_| ApiError::new(504, "The model took too long to update the template."))??;
     let parsed = crate::review::json_in(&ans.text)
+        .filter(Value::is_object)
         .ok_or_else(|| ApiError::new(502, "The model did not return a valid template update."))?;
 
     let mut merged = current["config"].clone();
@@ -1094,12 +1117,30 @@ pub async fn refine_template_with_model(
         .as_str()
         .and_then(|f| check_format(f).ok())
         .unwrap_or_else(|| current["format"].as_str().unwrap_or("portrait"));
-    let clean = sanitize_template_config(&merged, next_name)?;
+    let next_name = clip(next_name, 80);
+    merged["name"] = json!(next_name);
+    let clean = sanitize_template_config(&merged, &next_name)?;
     let ts = now();
-    app.db.exec(
-        "UPDATE studio_templates SET name=?3, format=?4, config=?5, updated_at=?6 WHERE id=?1 AND user_id=?2",
-        (id, user, &clip(next_name, 80), next_format, clean.to_string(), &ts),
-    )?;
+    app.db.tx(|tx| {
+        check_template_name(tx, user, id, &next_name)?;
+        let changed = tx.execute(
+            "UPDATE studio_templates SET name=?3, format=?4, config=?5, updated_at=?6 WHERE id=?1 AND user_id=?2 AND updated_at=?7 AND name=?8 AND format=?9 AND config=?10",
+            (id, user, &next_name, next_format, clean.to_string(), &ts, s(&current["updated_at"]), s(&current["name"]), s(&current["format"]), current["config"].to_string()),
+        )?;
+        if changed == 0 {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM studio_templates WHERE id=?1 AND user_id=?2)",
+                (id, user),
+                |row| row.get(0),
+            )?;
+            return Err(if exists {
+                ApiError::new(409, "The template changed while AI was working. Try again.")
+            } else {
+                gone("template")
+            });
+        }
+        Ok(())
+    })?;
     one_template(app, user, id)
 }
 
@@ -1207,17 +1248,8 @@ pub async fn template_patch(
     };
     let ts = now();
     app.db.tx(|t| {
-        if let Some(ref n) = name
-            && t.query_row(
-                "SELECT COUNT(*) FROM studio_templates WHERE user_id=?1 AND lower(name)=lower(?2) AND id<>?3",
-                (&u.id, n, &id),
-                |r| r.get::<_, i64>(0),
-            )? > 0
-        {
-            return Err(ApiError::new(
-                409,
-                "There is already a template with this name.",
-            ));
+        if let Some(ref name) = name {
+            check_template_name(t, &u.id, &id, name)?;
         }
         t.execute(
             "UPDATE studio_templates SET name=COALESCE(?3,name), format=COALESCE(?4,format), config=COALESCE(?5,config), updated_at=?6 WHERE id=?1 AND user_id=?2",

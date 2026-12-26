@@ -40,8 +40,9 @@ use std::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-pub static IMAGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"!\[([^\]]*)\]\(/api/uploads/([0-9a-fA-F-]{36})[^)]*\)").unwrap());
+pub static IMAGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"!\[([^\]]*)\]\(/api/uploads/([0-9a-fA-F-]{36})([^)]*)\)").unwrap()
+});
 
 // ---- running answers ----
 #[derive(Default)]
@@ -518,7 +519,8 @@ fn load_upload_bytes(app: &S, user: &str, id: &str) -> R<Option<(String, Vec<u8>
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
     );
     match found {
-        Ok(v) => Ok(Some(v)),
+        Ok(v) if v.0.starts_with("video/") => Ok(Some(v)),
+        Ok(_) => Ok(None),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
         Err(e) => Err(e.into()),
     }
@@ -670,17 +672,22 @@ fn gather(
         let raw = s(&m["content"]);
         let send = Some(i) == last_images;
         if send {
-            for c in IMAGE.captures_iter(&raw).take(4) {
-                if c[0].contains("?type=video") {
-                    videos.push((c[2].to_string(), c[1].to_string()));
-                } else if sees && let Some(img) = load_image(app, user, &c[2])? {
+            for c in IMAGE.captures_iter(&raw) {
+                if &c[3] == "?type=video" {
+                    if videos.len() < 2 {
+                        videos.push((c[2].to_string(), c[1].to_string()));
+                    }
+                } else if sees
+                    && images.len() < 4
+                    && let Some(img) = load_image(app, user, &c[2])?
+                {
                     images.push(img);
                 }
             }
         }
         let content = IMAGE
             .replace_all(&diagrams::for_model(&raw), |c: &regex::Captures| {
-                if c[0].contains("?type=video") {
+                if &c[3] == "?type=video" {
                     format!("[video: {}]", &c[1])
                 } else if send && sees {
                     String::new()
@@ -692,7 +699,12 @@ fn gather(
             .to_string();
         let mut files = vec![];
         if send && sees {
-            for d in m["images"].as_array().into_iter().flatten().take(4) {
+            for d in m["images"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(4usize.saturating_sub(images.len()))
+            {
                 images.push(picture(d.as_str().unwrap_or(""))?);
             }
         }
@@ -761,10 +773,18 @@ fn gather(
     })
 }
 fn check_sight(content: &str, m: &Installed) -> R<usize> {
-    let n = IMAGE
+    let (videos, n) = IMAGE
         .captures_iter(content)
-        .filter(|c| !c[0].contains("?type=video"))
-        .count();
+        .fold((0, 0), |(videos, images), c| {
+            if &c[3] == "?type=video" {
+                (videos + 1, images)
+            } else {
+                (videos, images + 1)
+            }
+        });
+    if videos > 2 {
+        return Err(bad("At most 2 short videos in one message."));
+    }
     if n > 4 {
         return Err(bad("At most 4 pictures in one message."));
     }
@@ -1284,10 +1304,13 @@ pub(crate) fn wants_save_template(words: &str, has_visual: bool) -> bool {
         Regex::new(r"(?i)\b(?:carousel(?:\s+studio)?|template)\b").expect("target regex")
     });
     static ACTION: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\b(?:theme|style|styles|design|look|palette|save|add|create|make|use|turn|extract|apply)\b")
+        Regex::new(r"(?i)^\s*(?:please\s+)?(?:save|add|create|make|use|turn|extract|apply)\b")
             .expect("action regex")
     });
-    has_visual && TARGET.is_match(words) && ACTION.is_match(words)
+    if !has_visual || !TARGET.is_match(words) {
+        return false;
+    }
+    ACTION.is_match(words) || words.trim_start().to_lowercase().starts_with("i want ")
 }
 
 /// Whether the user is asking to update/modify an existing saved Carousel Studio template.
@@ -1295,7 +1318,7 @@ pub(crate) fn wants_update_template(words: &str) -> bool {
     static TARGET: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\btemplate\b").expect("template regex"));
     static EDIT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\b(?:update|change|edit|modify|tweak|adjust|refine|customize|customise|switch|make|set|rename)\b")
+        Regex::new(r"(?i)^\s*(?:please\s+)?(?:update|change|edit|modify|tweak|adjust|refine|customize|customise|switch|set|rename)\b")
             .expect("edit regex")
     });
     TARGET.is_match(words) && EDIT.is_match(words)
@@ -1318,7 +1341,14 @@ pub(crate) fn extract_template_name(words: &str, fallback: &str) -> String {
 
 fn format_template_reply(tpl: &Value, updated: bool) -> String {
     let id = s(&tpl["id"]);
-    let name = s(&tpl["name"]);
+    let name = s(&tpl["name"])
+        .replace(['\n', '\r'], " ")
+        .replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
+        .replace('*', "\\*")
+        .replace('_', "\\_")
+        .replace('`', "\\`");
     let format = s(&tpl["format"]);
     let cfg = &tpl["config"];
     let bg = s(&cfg["bg"]);
@@ -1360,31 +1390,33 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
             visual_bytes.push((format!("Image {}", i + 1), raw));
         }
     }
+    let mut unread_videos = vec![];
     if !a.videos.is_empty() {
         g.emit("progress", json!({ "stage": "reading_video" }));
         for (vid, alt) in &a.videos {
-            if let Ok(Some((mime, raw))) = load_upload_bytes(app, &a.user, vid) {
-                let frames =
-                    crate::web_context::extract_video_frames(&app.cfg.ffmpeg, &raw, &mime).await;
-                for frame in frames {
-                    if visual_bytes.len() < 4 {
-                        visual_bytes.push((
-                            if alt.is_empty() {
-                                "Video Frame".into()
-                            } else {
-                                alt.clone()
-                            },
-                            frame.clone(),
-                        ));
-                    }
-                    if sees && a.images.len() < 4 {
-                        use base64::Engine;
-                        a.images.push(Image {
-                            media_type: "image/jpeg".into(),
-                            data: base64::engine::general_purpose::STANDARD.encode(&frame),
-                        });
-                    }
+            let label = if alt.is_empty() { "Video" } else { alt };
+            if visual_bytes.len() >= 4 || (!sees && !wants_save_template(&a.words, true)) {
+                unread_videos.push(label.to_owned());
+                continue;
+            }
+            let Some((mime, raw)) = load_upload_bytes(app, &a.user, vid)? else {
+                unread_videos.push(label.to_owned());
+                continue;
+            };
+            let frames =
+                crate::web_context::extract_video_frames(&app.cfg.ffmpeg, &raw, &mime).await;
+            if frames.is_empty() {
+                unread_videos.push(label.to_owned());
+            }
+            for frame in frames.into_iter().take(4 - visual_bytes.len()) {
+                if sees {
+                    use base64::Engine;
+                    a.images.push(Image {
+                        media_type: "image/jpeg".into(),
+                        data: base64::engine::general_purpose::STANDARD.encode(&frame),
+                    });
                 }
+                visual_bytes.push((label.to_owned(), frame));
             }
         }
     }
@@ -1436,8 +1468,9 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
     let unread_pages = read_pictures(app, g, &mut a).await?;
     let free = a.document.is_none() && a.knowledge.is_none();
 
+    let can_save_template = free && !a.conv.is_empty();
     // Direct Carousel Studio template creation from an uploaded image, video frame, or social/web link.
-    if free && !visual_bytes.is_empty() && wants_save_template(&a.words, true) {
+    if can_save_template && wants_save_template(&a.words, !visual_bytes.is_empty()) {
         g.emit("progress", json!({ "stage": "looking" }));
         let eyes = reader::eyes(app, Some(&a.model)).await;
         let (fallback_name, bytes) = visual_bytes[0].clone();
@@ -1455,10 +1488,12 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
     }
 
     // Direct Carousel Studio template iterative update & auto-save.
-    if free
-        && wants_update_template(&a.words)
-        && let Some(target) = crate::carousel::find_template_for_user(app, &a.user, &a.words)?
-    {
+    if can_save_template && wants_update_template(&a.words) {
+        let Some(target) = crate::carousel::find_template_for_user(app, &a.user, &a.words)? else {
+            g.emit("context", json!(Fit::default()));
+            g.emit("token", json!({ "delta": "Which saved Carousel Studio template should I update? Include its name in your next message." }));
+            return Ok((0, None));
+        };
         g.emit("progress", json!({ "stage": "looking" }));
         let tid = s(&target["id"]);
         let updated = crate::carousel::refine_template_with_model(
@@ -1545,6 +1580,7 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
                 "context",
                 json!(Fit {
                     unread_pages,
+                    unread_files: unread_videos,
                     ..Default::default()
                 }),
             );
@@ -1608,6 +1644,7 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
         fit.memories = known.facts;
         fit.past_chats = known.chats.clone();
         fit.unread_pages = unread_pages.clone();
+        fit.unread_files.extend(unread_videos.iter().cloned());
         g.emit("context", json!(fit));
     };
     let mut out = Sender::new(g);
@@ -1809,6 +1846,13 @@ mod tests {
             "Update my template to have a darker background and gold accent"
         ));
         assert!(!wants_update_template("What is a C++ template?"));
+        assert!(!wants_update_template(
+            "How do I rename my Carousel template?"
+        ));
+        assert!(!wants_save_template(
+            "Explain how I could save this style as a Carousel template",
+            true
+        ));
         assert_eq!(
             extract_template_name(
                 r#"Save this as a template called "Warm Editorial""#,
