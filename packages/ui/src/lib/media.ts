@@ -96,11 +96,18 @@ export function titleOf(prompt: string): string {
   return text.length > 60 ? text.slice(0, 57) + '…' : text || 'Pictures';
 }
 
+/** The last words of a chat, which say what “it” is in a request for a video. */
+export function recentWords(messages: Pick<Message, 'role' | 'content'>[]): string {
+  const said = messages.slice(-6).map((m) => ({ role: m.role, text: withoutPictures(m.content).trim() })).filter((m) => m.text);
+  return [...said.map((m) => `${m.role}: ${m.text}`).join('\n')].slice(-2000).join(''); // by whole characters
+}
+
 const STAGES: Record<string, string> = {
   waiting: 'Waiting for the model to be free', styling: 'Reading the style of your examples', planning: 'Reading the pictures and planning the set',
-  writing: 'Preparing readable text', loading: 'Loading the model', reading: 'Reading the description', drawing: 'Drawing', finishing: 'Finishing',
+  directing: 'Planning the video scenes', writing: 'Preparing readable text', loading: 'Loading the model',
+  reading: 'Reading the description', drawing: 'Drawing', finishing: 'Finishing', stitching: 'Joining the video clips',
 };
-export const progressText = (p: Progress) => [p.pictures && `Picture ${p.picture} of ${p.pictures}`,
+export const progressText = (p: Progress, kind?: Job['kind']) => [p.pictures && `${kind === 'video' ? 'Clip' : 'Picture'} ${p.picture} of ${p.pictures}`,
   (STAGES[p.stage] ?? 'Working') + (p.steps ? `, step ${p.step ?? 0} of ${p.steps}` : '')].filter(Boolean).join(' · ');
 
 // ---- Talking to the gateway ----

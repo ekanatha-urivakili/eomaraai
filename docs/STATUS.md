@@ -151,7 +151,7 @@ bash scripts/engines.sh voice  # voice dictation only
 | Pictures and videos | `bin/sd-server`, on Windows `bin\sd-server.exe` with the `.dll` files beside it, from [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp/releases) |
 | FLUX.2 klein | `models/diffusion_models/flux-2-klein-4b-Q4_0.gguf`, `models/vae/flux2-vae.safetensors`, `models/text_encoders/Qwen3-4B-Q4_K_M.gguf` |
 | Z-Image Turbo | `models/diffusion_models/z_image_turbo-Q4_K.gguf`, `models/vae/ae.safetensors`, `models/text_encoders/Qwen3-4B-Q4_K_M.gguf` |
-| Videos and GIFs | `models/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors`, `models/text_encoders/umt5-xxl-encoder-Q4_K_S.gguf`, `models/vae_approx/taew2_1.safetensors`, `models/loras/wan_self_forcing_1.3B.safetensors` |
+| Videos and GIFs | `models/diffusion_models/wan2.1_vace_1.3B_fp16.safetensors`, `models/text_encoders/umt5-xxl-encoder-Q4_K_S.gguf`, `models/vae_approx/taew2_1.safetensors`, `models/loras/wan_self_forcing_1.3B.safetensors`. For more than 5 seconds, and for sound and captions, also `ffmpeg` with libass, on the path or named in `EOMARA_FFMPEG` |
 | Voice | `models/whisper/ggml-small-q5_1.bin`, and `whisper-cli` on the path or named in `EOMARA_WHISPER` |
 
 **Gemma and MedGemma:** `gemma4:12b` and `medgemma2:e4b` are used when Ollama has them. More, Models and keys has a switch for each. Models larger than what 16 GB can hold well start switched off. A large model leaves the memory two minutes after its last answer, and “Free memory” does it at once.
@@ -316,7 +316,7 @@ bash scripts/engines.sh voice  # voice dictation only
 - Text from a scanned page comes from a model. A small one can misread a word, and it describes drawings in its own words. The fonts and sizes of a picture are estimates. A font that is not on this computer is replaced by a similar one in the slides.
 - The old Word format `.doc` is not read. Save it as `.docx`.
 - A PDF that the app writes has only the letters of western Europe. The app says so when others are missing, and Markdown keeps all of them. A PDF from the terminal or from VS Code has the diagrams as text.
-- Pictures, chats and agents take turns, because they do not fit into 16 GB together. In tests a picture took about 22 seconds, a GIF about one minute, and a video about seven minutes. The rest of the app waits during that time.
+- Pictures, chats and agents take turns, because they do not fit into 16 GB together. In tests a picture took about 22 seconds, a GIF about one minute, and a video of 5 seconds about seven minutes. A longer video takes that for each 5 seconds, so 30 seconds can take about 40 minutes. The larger model for it, Wan 2.1 VACE, was not measured, and its clips can jump a little where they meet. The rest of the app waits during that time.
 - On an iPhone, only that the app loads was tried, not each feature. Safari on a Mac was not tested. Windows was tested only by GitHub, on a server without a person in front of it: the tests, the installer, and that the installed app answers.
 - Windows has no sandbox for commands. An approved command there can do all that you can do, and the app says so before you approve it.
 - The terminal on the Project page runs one line at a time. Programs that ask questions, such as `vim`, do not work in it.

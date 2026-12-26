@@ -14,7 +14,7 @@ const MEDIA = [
   { id: 'style-images', hint: 'Pictures in the look of your examples' },
   { id: 'generate-gifs', hint: 'Up to three looping GIFs' },
   { id: 'remix-images', hint: 'A new set from pictures or a link, in another theme' },
-  { id: 'generate-video', hint: 'A 5 second portrait clip' },
+  { id: 'generate-video', hint: 'A portrait clip of 5 seconds, or as long as you say' },
   { id: 'pilot', hint: 'Let Pilot do something in an app of this computer' },
 ];
 

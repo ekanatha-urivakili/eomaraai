@@ -42,8 +42,12 @@ pub struct Config {
     /// The model for speech. It lies beside the pictures' models, but works without the picture engine.
     pub speech: PathBuf,
     pub engine_port: u16,
-    /// An own `sd-server`, in place of the picture engine that this app starts.
+    /// An own `sd-server`, in place of the picture engine that this app starts. It makes pictures only.
     pub images_url: Option<String>,
+    /// A stand-in for the video engine on this computer, for tests.
+    pub videos_url: Option<String>,
+    /// Joins the clips of a longer video.
+    pub ffmpeg: PathBuf,
     pub lan: Option<LanAt>,
     /// The host name of a Cloudflare Tunnel.
     pub tunnel: Option<String>,
@@ -96,9 +100,9 @@ pub fn default_data() -> PathBuf {
         None => home().join(".local/share/eomara"),
     }
 }
-/// Where the program for speech is: on the path, or where Homebrew puts it, which an app that starts by itself does not see.
-fn speech_program() -> PathBuf {
-    let name = format!("whisper-cli{}", std::env::consts::EXE_SUFFIX);
+/// Where a program for media is: on the path, or where Homebrew puts it, which an app that starts by itself does not see.
+fn media_program(name: &str) -> PathBuf {
+    let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
         .filter(|d| d.is_absolute())
@@ -172,7 +176,11 @@ impl Config {
                 .then_some(engine),
             whisper: var("EOMARA_WHISPER")
                 .map(PathBuf::from)
-                .unwrap_or_else(speech_program),
+                .unwrap_or_else(|| media_program("whisper-cli")),
+            ffmpeg: var("EOMARA_FFMPEG")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| media_program("ffmpeg")),
+            videos_url: None,
             engine_port: port.saturating_add(2),
             otlp: var("EOMARA_OTLP_URL"),
             // `off`, or a stand-in on this computer for tests. Anything else could send a stranger's program.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hostName, mediaSetupMessage, mediaShortSetupMessage, voiceSetupMessage } from './setup';
+import { engineSetupHint, hostName, mediaSetupMessage, mediaShortSetupMessage, voiceSetupMessage } from './setup';
 
 describe('what to do when an engine is missing', () => {
   it('names the computer that runs the engine', () => {
@@ -12,6 +12,8 @@ describe('what to do when an engine is missing', () => {
     expect(mediaSetupMessage('video', 'macos')).toMatch(/not on this Mac\. Run: bash scripts\/engines\.sh video$/);
     expect(mediaSetupMessage('flux', 'macos')).toContain('engines.sh flux');
     expect(voiceSetupMessage('macos')).toContain('engines.sh voice');
+    expect(engineSetupHint('brew install ffmpeg', 'macos')).toBe('Not set up (brew install ffmpeg)');
+    expect(engineSetupHint('brew install ffmpeg', 'windows')).not.toContain('brew');
     for (const os of ['windows', 'linux', undefined]) {
       for (const text of [...(['video', 'images', 'flux'] as const).map((kind) => mediaSetupMessage(kind, os)), voiceSetupMessage(os)]) {
         expect(text).not.toMatch(/Mac|engines\.sh/);

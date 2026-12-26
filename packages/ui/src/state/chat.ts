@@ -2,7 +2,7 @@ import { ApiError, api, asMe, messageOf, newKey } from '../api/client';
 import { describeFit, followStream, type Outcome, type Reply, type Step } from '../api/stream';
 import type { Conversation, FileRef, Message, Sources, Started, Thread } from '../api/types';
 import {
-  altOf, drawTextPage, imageModel, isMediaRequest, linksIn, photoForEngine, photoToChange, progressText, readJob, readLines, remixCount, remixText, requestText, resultText, titleOf,
+  altOf, drawTextPage, imageModel, isMediaRequest, linksIn, photoForEngine, photoToChange, progressText, readJob, readLines, recentWords, remixCount, remixText, requestText, resultText, titleOf,
   type Job, type Line, type Pic, type Plan,
 } from '../lib/media';
 import { mediaSetupMessage } from '../lib/setup';
@@ -457,6 +457,7 @@ async function make(asked: Job, again = false): Promise<boolean> {
   const problem = objection(asked);
   if (problem) { toast(problem); return false; }
   let job = asked;
+  const before = recentWords(again ? chat.get().messages.slice(0, -1) : chat.get().messages); // now, because another chat can be open later
   let conv = chat.get().conv;
   let created: Conversation | null = null;
   let { revision } = chat.get();
@@ -507,13 +508,13 @@ async function make(asked: Job, again = false): Promise<boolean> {
   let failed = '';
   let clip = '';
   try {
-    const { path, body } = await requestFor(job);
+    const { path, body } = await requestFor(job, before);
     const resp = await fetch(path, { method: 'POST', credentials: 'same-origin', signal: stop.signal, headers: { ...asMe(), 'Content-Type': 'application/json', Accept: 'application/x-ndjson' }, body: JSON.stringify(body) });
     if (!resp.ok) throw new Error(((await resp.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${resp.status}`);
     let ended = false;
     await readLines(resp, async (line: Line) => {
       if (line.error) throw new Error(line.error);
-      if (line.progress) change({ job: { ...state.job!, percent: line.progress.percent, detail: progressText(line.progress) } });
+      if (line.progress) change({ job: { ...state.job!, percent: line.progress.percent, detail: progressText(line.progress, job.kind) } });
       if (line.style) look = line.style;
       if (line.plan) plan = line.plan;
       if (line.url) clip = line.url;
@@ -538,10 +539,10 @@ async function make(asked: Job, again = false): Promise<boolean> {
 
 const labelFor = (job: Job) => (job.photo ? 'Changing the photo' : { image: 'Making pictures', gif: 'Making GIFs. Keep the app open', remix: 'Making a new set', video: 'Making the video. Keep the app open' }[job.kind]);
 
-async function requestFor(job: Job): Promise<{ path: string; body: Record<string, unknown> }> {
+async function requestFor(job: Job, before: string): Promise<{ path: string; body: Record<string, unknown> }> {
   const { models, prefs } = app.get();
   const model = imageModel(models, prefs.image_model, !!job.photo)?.id;
-  if (job.kind === 'video') return { path: '/api/videos/generations', body: { prompt: job.prompt } };
+  if (job.kind === 'video') return { path: '/api/videos/generations', body: { prompt: job.prompt, chat_model: currentModel(), context: before } };
   // All examples share the context of the chat model, so more of them are sent smaller.
   const examples = [];
   for (const p of job.examples.slice(0, 4)) examples.push(await photoForEngine(p.src, job.examples.length > 2 ? 640 : 1024));
@@ -566,6 +567,16 @@ export async function changePicture(src: string, alt: string): Promise<void> {
   const blob = await readPicture(src);
   chat.set((s) => ({ draft: isMediaRequest(s.draft) ? s.draft : '/generate-image ' + s.draft }));
   await attach([new File([blob], alt || 'picture', { type: blob.type })]);
+}
+
+/** Adds an edited video to the chat it was made for, which need not be the open one. */
+export async function appendMediaMessage(conv: Conversation, content: string): Promise<void> {
+  const open = () => chat.get().conv?.id === conv.id;
+  const saved = await api<{ message: Message; revision: number }>(`/api/branches/${branchOf(conv)}/messages`, 'POST', {
+    role: 'assistant', content, expected_revision: (open() && chat.get().revision) || undefined,
+  });
+  if (open()) chat.set((s) => ({ messages: [...s.messages, saved.message], revision: saved.revision }));
+  void refreshConvs();
 }
 
 // ---- Attachments ----

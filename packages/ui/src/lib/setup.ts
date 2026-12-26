@@ -24,6 +24,9 @@ export function mediaSetupMessage(kind: keyof typeof MISSING, os?: string): stri
 /** The same in a few words, below the name of a tool. */
 export const mediaShortSetupMessage = (kind: 'video' | 'images', os?: string) => `Not set up yet: the ${kind === 'video' ? 'video' : 'picture'} engine of Eomara AI is not on this ${hostName(os)}`;
 
+/** Below the name of an engine in a list. command: what gets it on a Mac. */
+export const engineSetupHint = (command: string, os?: string) => (os === 'macos' ? `Not set up (${command})` : 'Not set up. docs/STATUS.md lists what it needs');
+
 /** How to get voice input. */
 export const voiceSetupMessage = (os?: string) => (os === 'macos'
   ? 'Get voice input once, about 0.2 GB: run bash scripts/engines.sh voice in the folder of Eomara AI, and start it again.'

@@ -280,7 +280,14 @@ async fn media(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
         is(video),
         "GIFs and video",
         &if video {
-            "are ready".to_string()
+            match media::longer_videos(cfg) {
+                Ok(()) => format!("are ready, videos up to {} seconds", media::MAX_VIDEO_SECS),
+                Err(e) => format!(
+                    "are ready, videos up to {} seconds. {}",
+                    media::CLIP_SECS,
+                    e.msg
+                ),
+            }
         } else {
             format!("are not set up. {}", how_to_add("video"))
         },

@@ -1,7 +1,9 @@
 import { createContext, Fragment, memo, useContext, useState, type ReactNode } from 'react';
-import { copyText } from '../lib/util';
+import { uploadOf } from '../lib/media';
+import { copyText, mediaName, readPicture, saveFile } from '../lib/util';
 import { Icon } from '../shell/Icon';
-import { openPicture } from '../state/app';
+import { app, openPicture, openVideoEditor, toast } from '../state/app';
+import { useStore } from '../state/store';
 import { isDiagram } from './draw';
 import { Diagram } from './Diagram';
 
@@ -67,10 +69,44 @@ function inline(text: string): ReactNode[] {
   return out;
 }
 
+async function download(src: string, alt: string, otherwise: string): Promise<void> {
+  try {
+    const blob = await readPicture(src);
+    await saveFile(blob, mediaName(alt, blob.type, otherwise), false);
+  } catch { toast('Could not download the file.'); }
+}
+
+/** Only for a saved video of the person, and when the engine has ffmpeg. */
+function EditVideo({ src, alt }: { src: string; alt: string }) {
+  const can = useStore(app, (s) => !!s.models?.video_compose) && !!uploadOf(src.replace('?type=video', ''));
+  return can && <button className="mini-btn" type="button" onClick={() => openVideoEditor({ src, alt })}><Icon name="pencil" size="sm" />Audio &amp; captions</button>;
+}
+
 function picture(src: string, alt: string): ReactNode {
   if (!allowedImage(src)) return alt || 'image';
-  if (isVideo(src)) return <video src={src} controls playsInline loop preload="metadata" aria-label={alt} />;
-  return <button className="md-pic" type="button" aria-label={'Open picture: ' + (alt || 'untitled')} onClick={() => openPicture({ src, alt })}><img src={src} alt={alt} loading="lazy" /></button>;
+  if (isVideo(src)) {
+    return (
+      <span className="md-media">
+        <video src={src} controls playsInline loop preload="metadata" aria-label={alt} />
+        <span className="md-media-bar">
+          <button className="mini-btn" type="button" aria-label="Download video" onClick={() => void download(src, alt, 'video')}>
+            <Icon name="download" size="sm" />Download
+          </button>
+          <EditVideo src={src} alt={alt} />
+        </span>
+      </span>
+    );
+  }
+  return (
+    <span className="md-media">
+      <button className="md-pic" type="button" aria-label={'Open picture: ' + (alt || 'untitled')} onClick={() => openPicture({ src, alt })}><img src={src} alt={alt} loading="lazy" /></button>
+      <span className="md-media-bar">
+        <button className="mini-btn" type="button" aria-label="Download picture" onClick={() => void download(src, alt, 'picture')}>
+          <Icon name="download" size="sm" />Download
+        </button>
+      </span>
+    </span>
+  );
 }
 
 function link(href: string, label: ReactNode): ReactNode {
