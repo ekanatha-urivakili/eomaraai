@@ -27,6 +27,8 @@ interface Message {
   images?: string[];
   imageNames?: string[];
   sources?: Sources;
+  /** What the engine did, whatever the model says about it. */
+  record?: string;
 }
 
 /** Where an answer comes from, and what in it is not in the documents. */
@@ -122,6 +124,7 @@ export class Chat implements vscode.WebviewViewProvider {
       model?: string;
       knowledge?: string;
       id?: string;
+      step?: string;
       files?: { name: string; kind: 'file' | 'image'; text?: string; dataUrl?: string }[];
       wavBase64?: string;
     }) => {
@@ -138,7 +141,10 @@ export class Chat implements vscode.WebviewViewProvider {
       }
       if (m.type === 'stop') { this.stop?.abort(); void this.guard(() => this.agent.stop()); }
       if (m.type === 'new') this.newChat();
-      if (m.type === 'approve' || m.type === 'reject') void this.guard(() => this.agent.decide(m.type === 'approve'));
+      if (m.type === 'approve' || m.type === 'reject') void this.guard(async () => {
+        this.error = ''; // of words that were not sent
+        await this.agent.decide(m.type === 'approve', (m.text ?? '').trim(), m.step);
+      });
       if (m.type === 'diff') void this.guard(() => this.agent.diff());
       if (m.type === 'effort') void this.guard(() => this.setEffort(m.effort ?? ''));
       if (m.type === 'model') {
@@ -397,7 +403,7 @@ export class Chat implements vscode.WebviewViewProvider {
       if (!this.messages.includes(asked)) return;
       if (!run) { this.messages = this.messages.filter((m) => m !== asked); return; }
       asked.run = run.id;
-      this.messages.push({ id: newId(), run: run.id, role: 'assistant', content: run.final_answer ?? `Stopped: ${run.halt_reason ?? 'no answer'}`, mode });
+      this.messages.push({ id: newId(), run: run.id, role: 'assistant', content: run.final_answer ?? `Stopped: ${run.halt_reason ?? 'no answer'}`, mode, ...(run.record?.length ? { record: run.record.join('. ') + '.' } : {}) });
     });
     this.show();
     return asked.run ? this.agent.run : undefined;
@@ -424,10 +430,13 @@ export class Chat implements vscode.WebviewViewProvider {
       plan: !this.agent.busy && r?.mode === 'plan' && r.state === 'done',
       steps: this.agent.busy ? r?.steps.map((s) => ({
         tool: s.tool,
-        detail: String(s.args.path ?? s.args.program ?? s.args.query ?? s.args.pattern ?? ''),
+        detail: String(s.args.path ?? s.args.program ?? s.args.query ?? s.args.pattern ?? s.args.question ?? ''),
         decision: s.decision,
       })) ?? [] : [],
       wait: p && this.agent.busy ? {
+        step: p.step_id,
+        question: p.question ?? '',
+        options: p.options ?? [],
         what: p.tool === 'run_command'
           ? `Run: ${[p.args.program, ...(Array.isArray(p.args.args) ? p.args.args : [])].join(' ')}${p.args.network ? ' (with network)' : ''}`
           : p.args.path ? `Change ${String(p.args.path)}` : `${p.tool} ${JSON.stringify(p.args)}`,
@@ -438,6 +447,8 @@ export class Chat implements vscode.WebviewViewProvider {
   }
 
   show() {
+    const waits = this.agent.busy && this.agent.run?.pending_approval;
+    if (this.view) this.view.badge = waits ? { value: 1, tooltip: waits.question ? 'The agent asks you something' : 'The agent waits for your OK' } : undefined;
     this.post({
       type: 'all',
       busy: !!this.stop || this.agent.busy,
@@ -452,6 +463,7 @@ export class Chat implements vscode.WebviewViewProvider {
         files: m.files?.map((f) => f.name),
         imageNames: m.imageNames,
         sources: m.sources,
+        record: m.record,
       })),
     });
   }

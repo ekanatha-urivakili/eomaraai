@@ -76,6 +76,52 @@ async function all() {
   assert.equal((await chat.task('write turbo.txt: x', 'turbo')).state, 'done', chat.error);
   assert.equal(existsSync(made.replace('made', 'turbo')), true);
 
+  // The agent asks, a no says what to do instead, and the engine's own record is below the answer. All of it through the messages of the page.
+  const own_ = chat.view, sent = [];
+  let press_;
+  const fake_ = { webview: { postMessage: async (m) => { sent.push(m); }, onDidReceiveMessage: (f) => { press_ = f; } }, onDidDispose: () => {} };
+  chat.resolveWebviewView(fake_);
+  const now = () => sent.findLast((m) => m.type === 'all');
+  const waits = async (what, ok) => { await until(() => now()?.wait && ok(now().wait), what); return now().wait; };
+  const greet = async (answer, first) => {
+    chat.agent.forget();
+    const task = chat.task('Write a greeting in the right language', 'ask');
+    const q = await waits('the agent asks a question', (w) => w.question);
+    assert.deepEqual([q.question, q.options], ['Which language should it be?', ['English', 'Telugu']]);
+    assert.equal(fake_.badge.value, 1, 'a hidden side bar says that somebody is needed');
+    await first?.(q);
+    press_({ ...answer, step: q.step });
+    press_({ ...answer, step: q.step }); // pressed twice
+    return { task, action: await waits('the change waits', (w) => !w.question && /wrong\.txt/.test(w.what)) };
+  };
+  const { task: greeting, action } = await greet({ type: 'approve', text: ' Telugu ' }, async (q) => {
+    press_({ type: 'approve', text: 'take sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789', step: q.step });
+    await until(() => /seems to contain/.test(chat.error), 'words with a key are not sent');
+    chat.show();
+    assert.equal(now().wait.step, q.step, 'the question is still open');
+  });
+  assert.equal(chat.error, '', 'the problem is gone after a good answer');
+  assert.match(chat.agent.run.pending_approval.args.content, /Hello in Telugu/, 'the agent got the words');
+  press_({ type: 'reject', text: 'Name it greeting.txt', step: action.step });
+  const second = await waits('the corrected change waits', (w) => /greeting\.txt/.test(w.what));
+  press_({ type: 'approve', step: action.step }); // a click on what is gone
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(chat.agent.run.pending_approval?.step_id, second.step, 'it does not count for the next one');
+  press_({ type: 'approve', step: second.step });
+  const greeted = await greeting;
+  assert.equal(greeted.state, 'done', chat.error);
+  assert.match(JSON.stringify(greeted.steps), /Name it greeting\.txt/, 'the agent read the reason');
+  assert.equal(chat.messages.at(-1).record, 'Changed greeting.txt. You refused one action.');
+  assert.equal(now().messages.at(-1).record, chat.messages.at(-1).record);
+  assert.equal(fake_.badge, undefined);
+  // Left to the agent, it goes on. A task that is stopped has a record too.
+  const { task: left } = await greet({ type: 'reject', text: '' });
+  assert.equal(chat.agent.run.steps.find((s) => s.tool === 'ask_person').decision, 'rejected');
+  await chat.agent.stop();
+  assert.equal((await left).state, 'halted');
+  assert.equal(chat.messages.at(-1).record, 'Changed no file. The plan has 2 steps open.');
+  chat.view = own_;
+
   // Hold the launch response until New Chat starts another task. The old run must be cancelled on arrival.
   chat.agent.forget();
   const fetch = global.fetch;
@@ -179,6 +225,7 @@ async function all() {
   new Script(html.match(/<script nonce="n">([^]*?)<\/script>/)[1]);
   assert.doesNotMatch(html, / on[a-z]+=| style="|https?:\/\/(?!www\.w3\.org)/);
   assert.doesNotMatch(html, /\$\('ic\w+'\)\.hidden/, 'an SVG has no property “hidden”, so the stop button kept its arrow');
+  for (const id of ['own', 'answer', 'leave', 'instead']) assert.match(html, new RegExp(`id="${id}"`));
   for (const id of ['add', 'mode', 'model', 'effort', 'more']) assert.match(html, new RegExp(`<button id="${id}"[^>]*aria-haspopup="menu"`));
 
   // Memory and documents: a fact reaches a later question, and a long answer opens as Markdown or becomes a PDF.

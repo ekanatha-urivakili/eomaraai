@@ -39,6 +39,11 @@ struct Wait {
     path: String,
     step: String,
     digest: String,
+    /// The agent asks something, with possible answers. Otherwise it wants to do something.
+    question: bool,
+    options: Vec<String>,
+    /// The person said no and may write what to do instead.
+    why: bool,
 }
 enum Ev {
     Term(Event),
@@ -46,6 +51,8 @@ enum Ev {
     Answer(String, bool),
     Say(Who, String),
     Ask(Wait, String),
+    /// Nothing waits any more at this step: it was answered in another app, or its time was up.
+    Gone(String),
     Chat(String),
     Model(String),
     Attached(String, String),
@@ -62,6 +69,8 @@ enum Ev {
 struct View {
     said: Vec<(Who, String)>,
     input: String,
+    /// What was being written when a question came. It returns after the answer.
+    draft: String,
     model: String,
     folder: String,
     mode: String,
@@ -82,12 +91,74 @@ enum Do {
     Quit,
     Stop,
     Send(String),
-    Answer(Wait, bool),
+    Answer(Wait, bool, String),
     Board(Act),
 }
 impl View {
     fn say(&mut self, who: Who, text: impl Into<String>) {
         self.said.push((who, safe(&text.into())));
+    }
+    /// The input is an answer to the agent, or the reason of a no.
+    fn writes(&self) -> bool {
+        self.wait.as_ref().is_some_and(|w| w.question || w.why)
+    }
+    fn ask(&mut self, w: Wait) {
+        self.up = 0;
+        if w.question {
+            // Words that were meant for something else are no answer.
+            self.draft = std::mem::take(&mut self.input);
+        }
+        self.wait = Some(w);
+        if self.on_board
+            && let Some(b) = &mut self.team
+        {
+            b.notice = Some((false, "The agent waits for you. Tab shows it.".into()));
+        }
+    }
+    /// Ends what waits, and gives the words back that were being written before.
+    fn end_wait(&mut self) -> Option<Wait> {
+        if self.writes() {
+            self.input = std::mem::take(&mut self.draft);
+        }
+        self.wait.take()
+    }
+    fn answer(&mut self, yes: bool, text: String) -> Do {
+        self.end_wait()
+            .map_or(Do::Nothing, |w| Do::Answer(w, yes, text))
+    }
+    /// A key while an agent waits. Only a clear y allows an action, and y and n are letters in an answer.
+    fn key_waiting(&mut self, code: KeyCode, ctrl: bool) -> Do {
+        let Some(w) = self.wait.as_mut() else {
+            return Do::Nothing;
+        };
+        let typed = self.input.trim().to_string();
+        match code {
+            KeyCode::Char('u') if ctrl => self.input.clear(),
+            KeyCode::Backspace => {
+                self.input.pop();
+            }
+            KeyCode::Enter if w.question && !typed.is_empty() => {
+                let options: Vec<&str> = w.options.iter().map(String::as_str).collect();
+                let said = crate::chosen(&typed, &options);
+                return self.answer(true, said);
+            }
+            KeyCode::Enter if w.why => return self.answer(false, typed),
+            KeyCode::Esc if w.why => {
+                w.why = false;
+                self.input = std::mem::take(&mut self.draft);
+            }
+            KeyCode::Esc => return self.answer(false, String::new()),
+            KeyCode::Char(c) if !ctrl && (w.question || w.why) => self.input.push(c),
+            KeyCode::Char('y') if !ctrl && self.input.is_empty() => {
+                return self.answer(true, String::new());
+            }
+            KeyCode::Char('n') if !ctrl => {
+                w.why = true;
+                self.draft = std::mem::take(&mut self.input);
+            }
+            _ => {}
+        }
+        Do::Nothing
     }
     fn key(&mut self, k: KeyEvent) -> Do {
         if k.kind == KeyEventKind::Release {
@@ -101,21 +172,10 @@ impl View {
             return Do::Board(b.key(k));
         }
         match k.code {
-            KeyCode::Tab if self.team.is_some() && self.wait.is_none() => self.on_board = true,
             KeyCode::PageUp => self.up += 10,
             KeyCode::PageDown => self.up = self.up.saturating_sub(10),
-            // While an agent waits, only a clear y allows. Backspace / Ctrl-U still work so the user can clear stray input.
-            KeyCode::Char('y') if self.wait.is_some() && self.input.is_empty() && !ctrl => {
-                return Do::Answer(self.wait.take().expect("some"), true);
-            }
-            KeyCode::Char('n') | KeyCode::Esc if self.wait.is_some() => {
-                return Do::Answer(self.wait.take().expect("some"), false);
-            }
-            KeyCode::Char('u') if self.wait.is_some() && ctrl => self.input.clear(),
-            KeyCode::Backspace if self.wait.is_some() => {
-                self.input.pop();
-            }
-            _ if self.wait.is_some() => {}
+            code if self.wait.is_some() => return self.key_waiting(code, ctrl),
+            KeyCode::Tab if self.team.is_some() => self.on_board = true,
             KeyCode::Esc if self.busy => return Do::Stop,
             KeyCode::Char('u') if ctrl => self.input.clear(),
             KeyCode::Char(c) if !ctrl => self.input.push(c),
@@ -211,9 +271,13 @@ impl View {
             0 => "/help shows the commands   Tab shows the team".to_string(),
             n => format!("The team needs you ({n}). Tab shows it"),
         });
-        let (says, style) = if self.wait.is_some() {
+        let (says, style) = if let Some(w) = &self.wait {
             (
-                if self.input.is_empty() {
+                if w.question {
+                    "Answer or its number, then Return   Esc = the agent decides"
+                } else if w.why {
+                    "What should it do instead? (optional)  Return = refuse   Esc = back"
+                } else if self.input.is_empty() {
                     "Allow this once?  y = yes   n = no"
                 } else {
                     "Allow this once?  Clear input (Ctrl-U) then y = yes, or n = no"
@@ -236,7 +300,7 @@ impl View {
             )
         };
         f.render_widget(Line::styled(says, style), hint);
-        if self.wait.is_none() {
+        if self.wait.is_none() || self.writes() {
             f.set_cursor_position((foot.x + 1 + end as u16, foot.y + rows));
         }
     }
@@ -471,13 +535,73 @@ async fn collection(api: &Api, name: &str, chat: Option<String>) -> Res<Option<(
     }
     Ok(k)
 }
+/// What waits for the person in a run, and how it is said.
+fn waiting(path: &str, p: &Value) -> (Wait, String) {
+    let options: Vec<String> = p["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|o| t(o).to_string())
+        .collect();
+    let says = if let Some(q) = p["question"].as_str() {
+        let mut l = format!("The agent asks: {q}");
+        for (i, o) in options.iter().enumerate() {
+            l += &format!("\n  {}. {o}", i + 1);
+        }
+        l
+    } else if let Some(says) = p["says"].as_str() {
+        format!("{says}? {}", t(&p["reason"]))
+    } else {
+        format!(
+            "The agent wants to use {}. {}\n{}",
+            t(&p["tool"]),
+            t(&p["reason"]),
+            p["diff"]
+                .as_str()
+                .map_or_else(|| format!("{:#}", p["args"]), str::to_string)
+        )
+    };
+    let wait = Wait {
+        path: path.into(),
+        step: t(&p["step_id"]).into(),
+        digest: t(&p["action_digest"]).into(),
+        question: p["question"].is_string(),
+        options,
+        why: false,
+    };
+    (wait, says)
+}
+/// Sends an answer. When the engine refuses its words and the step still waits, it is asked again.
+async fn send_answer(api: &Api, w: Wait, yes: bool, text: String, to: &UnboundedSender<Ev>) {
+    let body = json!({ "action_digest": w.digest, "approved": yes, "text": text });
+    let Err(e) = api
+        .post(&format!("{}/approvals/{}", w.path, w.step), body)
+        .await
+    else {
+        return;
+    };
+    let _ = to.send(Ev::Say(Who::Problem, e));
+    if let Ok(r) = api.get(&w.path).await
+        && r["pending_approval"]["step_id"] == w.step.as_str()
+    {
+        let (w, says) = waiting(&w.path, &r["pending_approval"]);
+        let _ = to.send(Ev::Ask(w, says));
+    }
+}
+/// What the engine recorded, also of a task that was stopped.
+fn told(run: &Value, to: &UnboundedSender<Ev>) {
+    if let Some(l) = crate::recorded(run) {
+        let _ = to.send(Ev::Say(Who::Note, l));
+    }
+}
 async fn agent(
     api: &Api,
     start: &str,
-    body: Value,
+    mut body: Value,
     to: &UnboundedSender<Ev>,
     stop: &CancellationToken,
 ) -> Res<()> {
+    body["questions"] = json!(true); // this app can show them. Pilot has none
     let r = api.post(start, body).await?;
     if r["stopped"] == true {
         let _ = to.send(Ev::Say(Who::Note, "Stopped.".into()));
@@ -491,10 +615,15 @@ async fn agent(
     let (mut shown, mut asked, mut stage) = (0, String::new(), String::new());
     loop {
         if stop.is_cancelled() {
-            api.post(&format!("{path}/cancel"), json!({})).await?;
-            return Err("Stopped.".into());
+            let r = api.post(&format!("{path}/cancel"), json!({})).await?;
+            let _ = to.send(Ev::Say(Who::Problem, "Stopped.".into()));
+            told(&r, to);
+            return Ok(());
         }
         let r = api.get(&path).await?;
+        if !asked.is_empty() && t(&r["pending_approval"]["step_id"]) != asked {
+            let _ = to.send(Ev::Gone(std::mem::take(&mut asked)));
+        }
         if let Some(s) = crate::new_stage(&r, &mut stage) {
             let _ = to.send(Ev::Say(Who::Note, s.into()));
         }
@@ -518,33 +647,18 @@ async fn agent(
         match t(&r["state"]) {
             "done" => {
                 let _ = to.send(Ev::Say(Who::Model, t(&r["final_answer"]).into()));
-                if let Some(l) = crate::recorded(&r) {
-                    let _ = to.send(Ev::Say(Who::Note, l));
-                }
+                told(&r, to);
                 return Ok(());
             }
-            "halted" => return Err(t(&r["halt_reason"]).into()),
+            "halted" => {
+                let _ = to.send(Ev::Say(Who::Problem, t(&r["halt_reason"]).into()));
+                told(&r, to);
+                return Ok(());
+            }
             "awaiting_approval" if t(&r["pending_approval"]["step_id"]) != asked => {
-                let p = &r["pending_approval"];
-                asked = t(&p["step_id"]).into();
-                let what = p["diff"]
-                    .as_str()
-                    .map_or_else(|| format!("{:#}", p["args"]), str::to_string);
-                let _ = to.send(Ev::Ask(
-                    Wait {
-                        path: path.clone(),
-                        step: asked.clone(),
-                        digest: t(&p["action_digest"]).into(),
-                    },
-                    match p["says"].as_str() {
-                        Some(says) => format!("{says}? {}", t(&p["reason"])),
-                        None => format!(
-                            "The agent wants to use {}. {}\n{what}",
-                            t(&p["tool"]),
-                            t(&p["reason"])
-                        ),
-                    },
-                ));
+                let (w, says) = waiting(&path, &r["pending_approval"]);
+                asked.clone_from(&w.step);
+                let _ = to.send(Ev::Ask(w, says));
             }
             _ => {}
         }
@@ -754,27 +868,26 @@ pub async fn run(
             break Ok(());
         };
         match e {
-            Ev::Term(Event::Paste(p)) if v.wait.is_none() && !v.on_board => {
+            Ev::Term(Event::Paste(p)) if (v.wait.is_none() || v.writes()) && !v.on_board => {
                 v.input.push_str(&safe(&p))
             }
             Ev::Term(Event::Key(k)) => match v.key(k) {
                 Do::Nothing => {}
                 Do::Quit => break Ok(()),
                 Do::Stop => stop.cancel(),
-                Do::Answer(w, yes) => {
-                    v.say(Who::Note, if yes { "Allowed." } else { "Refused." });
+                Do::Answer(w, yes, text) => {
+                    v.say(
+                        Who::Note,
+                        match (w.question, yes) {
+                            (true, true) => format!("You answered: {text}"),
+                            (true, false) => "The agent decides by itself.".into(),
+                            (false, true) => "Allowed.".into(),
+                            (false, false) if text.is_empty() => "Refused.".into(),
+                            (false, false) => format!("Refused: {text}"),
+                        },
+                    );
                     let (api, to) = (api.clone(), to.clone());
-                    tokio::spawn(async move {
-                        let r = api
-                            .post(
-                                &format!("{}/approvals/{}", w.path, w.step),
-                                json!({ "action_digest": w.digest, "approved": yes }),
-                            )
-                            .await;
-                        if let Err(e) = r {
-                            let _ = to.send(Ev::Say(Who::Problem, e));
-                        }
-                    });
+                    tokio::spawn(async move { send_answer(&api, w, yes, text, &to).await });
                 }
                 Do::Board(a) => match a {
                     Act::Nothing => {}
@@ -1184,8 +1297,13 @@ pub async fn run(
             }
             Ev::Ask(w, text) => {
                 v.say(Who::Note, text);
-                v.up = 0;
-                v.wait = Some(w);
+                v.ask(w);
+            }
+            Ev::Gone(step) => {
+                if v.wait.as_ref().is_some_and(|w| w.step == step) {
+                    v.end_wait();
+                    v.say(Who::Note, "This does not wait for you any more.");
+                }
             }
             Ev::Knowledge(k) => {
                 v.say(
@@ -1213,7 +1331,7 @@ pub async fn run(
             Ev::Done => {
                 v.step.clear();
                 v.busy = false;
-                v.wait = None;
+                v.end_wait();
             }
         }
         if let Some(b) = &v.team {
@@ -1270,6 +1388,28 @@ mod tests {
     fn press(v: &mut View, c: KeyCode) -> Do {
         v.key(KeyEvent::new(c, KeyModifiers::NONE))
     }
+    fn write(v: &mut View, text: &str) {
+        for c in text.chars() {
+            assert!(matches!(press(v, KeyCode::Char(c)), Do::Nothing), "{c}");
+        }
+    }
+    fn action() -> Wait {
+        Wait {
+            path: "p".into(),
+            step: "s".into(),
+            digest: "d".into(),
+            question: false,
+            options: vec![],
+            why: false,
+        }
+    }
+    fn question() -> Wait {
+        Wait {
+            question: true,
+            options: vec!["English".into(), "Telugu".into()],
+            ..action()
+        }
+    }
     fn screen(v: &mut View) -> String {
         let mut t = Terminal::new(TestBackend::new(40, 12)).unwrap();
         t.draw(|f| v.draw(f)).unwrap();
@@ -1305,13 +1445,7 @@ mod tests {
     }
     #[test]
     fn only_a_clear_yes_allows() {
-        let wait = || {
-            Some(Wait {
-                path: "p".into(),
-                step: "s".into(),
-                digest: "d".into(),
-            })
-        };
+        let wait = || Some(action());
         let mut v = View {
             busy: true,
             wait: wait(),
@@ -1324,10 +1458,13 @@ mod tests {
         assert!(v.input.is_empty());
         assert!(matches!(
             press(&mut v, KeyCode::Char('y')),
-            Do::Answer(_, true)
+            Do::Answer(_, true, _)
         ));
         v.wait = wait();
-        assert!(matches!(press(&mut v, KeyCode::Esc), Do::Answer(_, false)));
+        assert!(matches!(
+            press(&mut v, KeyCode::Esc),
+            Do::Answer(_, false, _)
+        ));
         v.wait = wait();
         v.input = "half a sentence".into();
         assert!(
@@ -1342,8 +1479,182 @@ mod tests {
         assert!(v.input.is_empty());
         assert!(matches!(
             press(&mut v, KeyCode::Char('y')),
-            Do::Answer(_, true)
+            Do::Answer(_, true, _)
         ));
+    }
+    #[test]
+    fn a_question_takes_words_a_number_or_nothing() {
+        let mut v = View {
+            busy: true,
+            input: "a later wish".into(),
+            ..Default::default()
+        };
+        v.ask(question());
+        assert!(screen(&mut v).contains("Answer or its number"));
+        assert!(
+            matches!(press(&mut v, KeyCode::Enter), Do::Nothing),
+            "what was being written before is no answer, and nothing is none either"
+        );
+        write(&mut v, "yes, any name"); // y and n are letters here
+        assert!(screen(&mut v).contains("│yes, any name"));
+        assert!(
+            matches!(press(&mut v, KeyCode::Enter), Do::Answer(w, true, t) if w.question && t == "yes, any name")
+        );
+        assert!(v.wait.is_none());
+        assert_eq!(v.input, "a later wish");
+        v.ask(question());
+        write(&mut v, "2");
+        assert!(matches!(press(&mut v, KeyCode::Enter), Do::Answer(_, true, t) if t == "Telugu"));
+        v.ask(question());
+        write(&mut v, "hm");
+        assert!(matches!(press(&mut v, KeyCode::Esc), Do::Answer(_, false, t) if t.is_empty()));
+        assert_eq!(v.input, "a later wish");
+    }
+    #[test]
+    fn a_no_can_say_what_to_do_instead() {
+        let mut v = View {
+            busy: true,
+            input: "half".into(),
+            ..Default::default()
+        };
+        v.ask(action());
+        write(&mut v, "n");
+        assert!(screen(&mut v).contains("What should it do instead?"));
+        assert!(matches!(press(&mut v, KeyCode::Esc), Do::Nothing), "back");
+        assert!(screen(&mut v).contains("Allow this once?"));
+        assert_eq!(v.input, "half");
+        write(&mut v, "nname it my.txt");
+        assert!(
+            matches!(press(&mut v, KeyCode::Enter), Do::Answer(_, false, t) if t == "name it my.txt")
+        );
+        assert_eq!(v.input, "half");
+        v.ask(action());
+        write(&mut v, "n");
+        assert!(
+            matches!(press(&mut v, KeyCode::Enter), Do::Answer(_, false, t) if t.is_empty()),
+            "a reason is not needed"
+        );
+        // Somebody who looks at the board is told.
+        v.team = Some(Board::new("t1"));
+        v.on_board = true;
+        v.ask(question());
+        let said = v.team.as_ref().unwrap().notice.as_ref().unwrap();
+        assert!(said.1.contains("Tab"));
+    }
+    /// An engine with one run. It asks, refuses words with a key, and ends after an answer.
+    async fn engine() -> (Api, Arc<std::sync::Mutex<Vec<Value>>>) {
+        use axum::{Json, Router, extract::State, http::StatusCode, routing::post};
+        type Got = Arc<std::sync::Mutex<Vec<Value>>>;
+        let run = |got: &Got| {
+            let ended = got.lock().unwrap().iter().any(|b| b["end"] == true);
+            let state = if ended { "done" } else { "awaiting_approval" };
+            let mut r =
+                json!({ "id": "r1", "state": state, "steps": [], "final_answer": "It is there." });
+            if ended {
+                r["record"] = json!(["Changed a.txt"]);
+            } else {
+                r["pending_approval"] = json!({ "step_id": "s1", "tool": "ask_person", "action_digest": "d1", "question": "Which?", "options": ["One", "Two"] });
+            }
+            r
+        };
+        let end = |got: &Got, mut b: Value| {
+            b["end"] = json!(true);
+            got.lock().unwrap().push(b);
+        };
+        let got = Got::default();
+        let app = Router::new()
+            .route(
+                "/api/agent/runs",
+                post(
+                    move |State(got): State<Got>, Json(b): Json<Value>| async move {
+                        got.lock().unwrap().push(b);
+                        Json(run(&got))
+                    },
+                ),
+            )
+            .route(
+                "/api/agent/runs/r1",
+                axum::routing::get(move |State(got): State<Got>| async move { Json(run(&got)) }),
+            )
+            .route(
+                "/api/agent/runs/r1/approvals/s1",
+                post(
+                    move |State(got): State<Got>, Json(b): Json<Value>| async move {
+                        if t(&b["text"]).contains("sk-") {
+                            return (
+                                StatusCode::BAD_REQUEST,
+                                Json(json!({ "error": "This seems to contain a key" })),
+                            );
+                        }
+                        end(&got, b);
+                        (StatusCode::OK, Json(run(&got)))
+                    },
+                ),
+            )
+            .route(
+                "/api/agent/runs/r1/cancel",
+                post(move |State(got): State<Got>| async move {
+                    end(&got, json!({}));
+                    Json(run(&got))
+                }),
+            )
+            .with_state(got.clone());
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Api {
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            base: format!("http://{}", l.local_addr().unwrap()),
+            token: "x".into(),
+            email: None,
+        };
+        tokio::spawn(async move { axum::serve(l, app).await });
+        (api, got)
+    }
+    #[tokio::test]
+    async fn a_task_asks_and_its_record_is_shown() {
+        let (api, got) = engine().await;
+        let (api, stop) = (Arc::new(api), CancellationToken::new());
+        let (to, mut from) = unbounded_channel();
+        let (a, t2, s2) = (api.clone(), to.clone(), stop.clone());
+        let works = tokio::spawn(async move {
+            agent(&a, "/api/agent/runs", json!({ "goal": "x" }), &t2, &s2).await
+        });
+        let Some(Ev::Ask(w, says)) = from.recv().await else {
+            panic!("a question")
+        };
+        assert_eq!(says, "The agent asks: Which?\n  1. One\n  2. Two");
+        assert_eq!(got.lock().unwrap()[0]["questions"], true);
+        // Words with a key are refused, and the question is there again.
+        send_answer(&api, w, true, "sk-1".into(), &to).await;
+        assert!(matches!(from.recv().await, Some(Ev::Say(Who::Problem, e)) if e.contains("key")));
+        let Some(Ev::Ask(w, _)) = from.recv().await else {
+            panic!("the question again")
+        };
+        send_answer(&api, w, true, "Two".into(), &to).await;
+        assert!(matches!(from.recv().await, Some(Ev::Gone(s)) if s == "s1"));
+        assert!(matches!(from.recv().await, Some(Ev::Say(Who::Model, a)) if a == "It is there."));
+        assert!(
+            matches!(from.recv().await, Some(Ev::Say(Who::Note, l)) if l == "Recorded by the engine: Changed a.txt.")
+        );
+        works.await.unwrap().unwrap();
+        let sent = got.lock().unwrap()[1].clone();
+        assert_eq!(
+            (&sent["action_digest"], &sent["approved"], &sent["text"]),
+            (&json!("d1"), &json!(true), &json!("Two"))
+        );
+    }
+    #[tokio::test]
+    async fn a_task_that_is_stopped_has_a_record_too() {
+        let (api, _) = engine().await;
+        let (to, mut from) = unbounded_channel();
+        let stop = CancellationToken::new();
+        stop.cancel();
+        agent(&api, "/api/agent/runs", json!({}), &to, &stop)
+            .await
+            .unwrap();
+        assert!(matches!(from.recv().await, Some(Ev::Say(Who::Problem, e)) if e == "Stopped."));
+        assert!(
+            matches!(from.recv().await, Some(Ev::Say(Who::Note, l)) if l.contains("Changed a.txt"))
+        );
     }
     #[test]
     fn control_codes_never_reach_the_screen() {

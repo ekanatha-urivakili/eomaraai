@@ -5,8 +5,9 @@ import { api, effort, model } from './engine';
 import type { Folder, Reviews } from './review';
 
 export type Mode = 'ask' | 'edits' | 'plan' | 'auto' | 'turbo';
-interface Pending { step_id: string; tool: string; args: Record<string, unknown>; action_digest: string; reason: string }
-export interface Run { id: string; state: string; mode: Mode; goal: string; final_answer?: string; halt_reason?: string; pending_approval?: Pending; effort?: string; workflow?: boolean; stage?: string; steps: { seq: number; tool: string; args: Record<string, unknown>; decision: string }[] }
+/** What waits for the person: an action, or a question with possible answers. */
+interface Pending { step_id: string; tool: string; args: Record<string, unknown>; action_digest: string; reason: string; question?: string; options?: string[] }
+export interface Run { id: string; state: string; mode: Mode; goal: string; final_answer?: string; halt_reason?: string; pending_approval?: Pending; effort?: string; workflow?: boolean; stage?: string; record?: string[]; steps: { seq: number; tool: string; args: Record<string, unknown>; decision: string; says?: string }[] }
 
 /** Shows what a file would look like. The text is held here and never written to the disk. */
 class Proposed implements vscode.TextDocumentContentProvider {
@@ -27,6 +28,7 @@ export class Agent implements vscode.Disposable {
   private registered = vscode.workspace.registerTextDocumentContentProvider('eomara', this.proposed);
   private going = false;
   private gen = 0;
+  private deciding = false;
   constructor(private reviews: Reviews, private show: () => void) {}
   dispose() { this.registered.dispose(); }
   get busy() { return this.going; }
@@ -50,6 +52,7 @@ export class Agent implements vscode.Disposable {
         effort: effort(),
         ...(workflow && mode !== 'plan' ? { workflow } : {}),
         folder: this.folder.id,
+        questions: true, // the side bar can show them
         parent: this.run?.id,
         ...(knowledge ? { knowledge_id: knowledge } : {}),
         ...(files?.length ? { files } : {}),
@@ -95,15 +98,19 @@ export class Agent implements vscode.Disposable {
     const after = p.tool === 'write_file' ? String(p.args.content ?? '') : before.split(String(p.args.old_text)).join(String(p.args.new_text)); // it occurs once, the engine checked
     await vscode.commands.executeCommand('vscode.diff', this.proposed.hold(path, 'before', before), this.proposed.hold(path, 'after', after), `${path} (proposed)`, { preview: true, preserveFocus: true });
   }
-  async decide(approved: boolean) {
+  /** Yes or no to what waits. The text is the answer to a question, or what to do instead of a refused action. */
+  async decide(approved: boolean, text = '', step?: string) {
     const run = this.run;
     const p = run?.pending_approval;
-    if (!run || !p) return;
+    if (!run || !p || this.deciding || (step && step !== p.step_id)) return; // pressed twice, or the page was a moment behind
     const mine = this.gen;
-    const updated = await api<Run>(`/api/agent/runs/${run.id}/approvals/${p.step_id}`, 'POST', { approved, action_digest: p.action_digest });
-    if (mine !== this.gen) return;
-    this.run = updated;
-    this.show();
+    this.deciding = true;
+    try {
+      const updated = await api<Run>(`/api/agent/runs/${run.id}/approvals/${p.step_id}`, 'POST', { approved, action_digest: p.action_digest, text });
+      if (mine !== this.gen) return;
+      this.run = updated;
+      this.show();
+    } finally { this.deciding = false; }
   }
   private cancel(id: string) { return api(`/api/agent/runs/${id}/cancel`, 'POST', {}); }
   async stop() { if (this.run && this.going) await this.cancel(this.run.id); }
