@@ -53,15 +53,12 @@ export function toReference(file: string, look: Look): Reference {
   };
 }
 
-/** The theme to draw with. A template that is damaged or missing gives the first theme instead. */
-export function themeOf(id: ThemeId, brand?: BrandKitConfig): ThemeSpec {
-  if (id !== 'reference') return THEMES[id] ?? THEMES.editorial;
-  const r = brand?.reference;
-  if (!r || ![r.bg, r.ink, r.accent, r.surface].every((c) => HEX.test(c))) return THEMES.editorial;
+/** Builds a ThemeSpec directly from a Reference config (used by saved templates). */
+export function themeFromReference(r: Reference, tagline = 'Saved template'): ThemeSpec {
   return {
     id: 'reference',
     name: r.name,
-    tagline: 'Style of your file',
+    tagline,
     bg: r.bg,
     surface: r.surface,
     ink: r.ink,
@@ -75,6 +72,14 @@ export function themeOf(id: ThemeId, brand?: BrandKitConfig): ThemeSpec {
     dark: isDarkColor(r.bg),
     reference: r,
   };
+}
+
+/** The theme to draw with. A template that is damaged or missing gives the first theme instead. */
+export function themeOf(id: ThemeId, brand?: BrandKitConfig): ThemeSpec {
+  if (id !== 'reference') return THEMES[id] ?? THEMES.editorial;
+  const r = brand?.reference;
+  if (!r || ![r.bg, r.ink, r.accent, r.surface].every((c) => HEX.test(c))) return THEMES.editorial;
+  return themeFromReference(r, 'Style of your file');
 }
 
 /** The format whose shape is closest to the page. */

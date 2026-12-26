@@ -129,6 +129,16 @@ export interface BrandKit {
   updated_at: string;
 }
 
+export interface SavedTemplate {
+  id: string;
+  name: string;
+  source: string;
+  format: FormatId;
+  config: Reference;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface SavedCarousel {
   id: string;
   brand_kit_id?: string;

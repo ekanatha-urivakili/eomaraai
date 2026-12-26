@@ -67,6 +67,8 @@ export const withoutPictures = (content: string, instead = '') => content.replac
 export const picturesIn = (content: string) => [...content.matchAll(PICTURE)].map((m) => m[0]);
 /** The pictures of a message, without its videos. */
 export const picturesOf = (content: string) => [...content.matchAll(PICTURE)].filter((m) => !m[2]!.endsWith('?type=video')).map((m) => ({ name: m[1]!, src: m[2]! }));
+/** The uploaded videos of a message. */
+export const videosOf = (content: string) => [...content.matchAll(PICTURE)].filter((m) => m[2]!.endsWith('?type=video')).map((m) => ({ name: m[1]!, src: m[2]!.replace(/\?type=video$/, '') }));
 
 export const fileSize = (bytes: number) => (bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`);
 

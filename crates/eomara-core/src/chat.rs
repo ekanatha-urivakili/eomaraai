@@ -502,10 +502,23 @@ fn load_image(app: &S, user: &str, id: &str) -> R<Option<Image>> {
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
     );
     match found {
-        Ok((media_type, data)) => Ok(Some(Image {
+        Ok((media_type, data)) if media_type.starts_with("image/") => Ok(Some(Image {
             media_type,
             data: base64::engine::general_purpose::STANDARD.encode(data),
         })),
+        Ok(_) => Ok(None),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+fn load_upload_bytes(app: &S, user: &str, id: &str) -> R<Option<(String, Vec<u8>)>> {
+    let found = app.db.lock().query_row(
+        "SELECT media_type,data FROM uploads WHERE id=?1 AND user_id=?2",
+        (id, user),
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
+    );
+    match found {
+        Ok(v) => Ok(Some(v)),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
         Err(e) => Err(e.into()),
     }
@@ -539,6 +552,10 @@ struct Asked {
     /// How the files of a temporary chat look: the turn, the name, and the description.
     looks: Vec<(usize, String, String)>,
     images: Vec<Image>,
+    /// Uploaded short videos on the latest media turn: `(upload_id, alt)`.
+    videos: Vec<(String, String)>,
+    /// Whether web access/search was requested for this turn.
+    web: bool,
     system: String,
     guidance: Option<String>,
     model: Installed,
@@ -564,11 +581,13 @@ fn collection(app: &S, user: &str, id: &Value, model: &Installed) -> R<Option<Co
 struct How {
     think: bool,
     effort: Option<Effort>,
+    web: bool,
 }
 fn how(app: &S, user: &str, b: &Body) -> R<How> {
     Ok(How {
         think: b.0["think"] == true,
         effort: effort::chosen(app, user, b, None)?,
+        web: b.0["web"] == true,
     })
 }
 
@@ -645,21 +664,25 @@ fn gather(
                 || IMAGE.is_match(m["content"].as_str().unwrap_or("")))
     });
     let sees = model.capabilities.iter().any(|c| c == "vision");
-    let (mut turns, mut images) = (vec![], vec![]);
+    let (mut turns, mut images, mut videos) = (vec![], vec![], vec![]);
     let (mut stored, mut looks) = (vec![], vec![]);
     for (i, m) in list.iter().enumerate() {
         let raw = s(&m["content"]);
-        let send = sees && Some(i) == last_images;
+        let send = Some(i) == last_images;
         if send {
             for c in IMAGE.captures_iter(&raw).take(4) {
-                if let Some(img) = load_image(app, user, &c[2])? {
+                if c[0].contains("?type=video") {
+                    videos.push((c[2].to_string(), c[1].to_string()));
+                } else if sees && let Some(img) = load_image(app, user, &c[2])? {
                     images.push(img);
                 }
             }
         }
         let content = IMAGE
             .replace_all(&diagrams::for_model(&raw), |c: &regex::Captures| {
-                if send {
+                if c[0].contains("?type=video") {
+                    format!("[video: {}]", &c[1])
+                } else if send && sees {
                     String::new()
                 } else {
                     format!("[image: {}]", &c[1])
@@ -668,7 +691,7 @@ fn gather(
             .trim()
             .to_string();
         let mut files = vec![];
-        if send {
+        if send && sees {
             for d in m["images"].as_array().into_iter().flatten().take(4) {
                 images.push(picture(d.as_str().unwrap_or(""))?);
             }
@@ -725,6 +748,8 @@ fn gather(
         stored,
         looks,
         images,
+        videos,
+        web: how.web,
         system: system_for(app, user, project),
         guidance,
         model,
@@ -736,7 +761,10 @@ fn gather(
     })
 }
 fn check_sight(content: &str, m: &Installed) -> R<usize> {
-    let n = IMAGE.captures_iter(content).count();
+    let n = IMAGE
+        .captures_iter(content)
+        .filter(|c| !c[0].contains("?type=video"))
+        .count();
     if n > 4 {
         return Err(bad("At most 4 pictures in one message."));
     }
@@ -1250,12 +1278,202 @@ async fn by_parts(
     out.flush();
     Ok((tokens, effort))
 }
+/// Whether the user is asking to extract the visual theme/style of an image or link into Carousel Studio as a saved template.
+pub(crate) fn wants_save_template(words: &str, has_visual: bool) -> bool {
+    static TARGET: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:carousel(?:\s+studio)?|template)\b").expect("target regex")
+    });
+    static ACTION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:theme|style|styles|design|look|palette|save|add|create|make|use|turn|extract|apply)\b")
+            .expect("action regex")
+    });
+    has_visual && TARGET.is_match(words) && ACTION.is_match(words)
+}
+
+/// Whether the user is asking to update/modify an existing saved Carousel Studio template.
+pub(crate) fn wants_update_template(words: &str) -> bool {
+    static TARGET: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\btemplate\b").expect("template regex"));
+    static EDIT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:update|change|edit|modify|tweak|adjust|refine|customize|customise|switch|make|set|rename)\b")
+            .expect("edit regex")
+    });
+    TARGET.is_match(words) && EDIT.is_match(words)
+}
+
+/// Extracts an optional template name such as `called "Warm Editorial"` or `named Sunset`.
+pub(crate) fn extract_template_name(words: &str, fallback: &str) -> String {
+    static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)\b(?:called|named|as)\s+["“']([^"”'\n]{2,60})["”']"#)
+            .expect("quoted name regex")
+    });
+    if let Some(c) = QUOTED.captures(words) {
+        let n = c[1].trim();
+        if !n.is_empty() {
+            return clip(n, 60);
+        }
+    }
+    clip(fallback.trim(), 60)
+}
+
+fn format_template_reply(tpl: &Value, updated: bool) -> String {
+    let id = s(&tpl["id"]);
+    let name = s(&tpl["name"]);
+    let format = s(&tpl["format"]);
+    let cfg = &tpl["config"];
+    let bg = s(&cfg["bg"]);
+    let ink = s(&cfg["ink"]);
+    let accent = s(&cfg["accent"]);
+    let paper = s(&cfg["paper"]);
+    let frame = s(&cfg["frame"]);
+    let heading = s(&cfg["headingFont"]);
+    let heading_short = heading
+        .split(',')
+        .next()
+        .unwrap_or(&heading)
+        .trim_matches('"');
+    let verb = if updated {
+        "Updated and automatically saved"
+    } else {
+        "Created and saved"
+    };
+    format!(
+        "{verb} the Carousel Studio template **{name}**.\n\n\
+         - **Palette:** background `{bg}`, text `{ink}`, accent `{accent}`\n\
+         - **Typography:** `{heading_short}`\n\
+         - **Layout details:** format `{format}`, paper `{paper}`, frame `{frame}`\n\n\
+         [Open in Carousel Studio](/app/create?template={id})\n\n\
+         You can ask here or edit it directly in Carousel Studio for further updates—changes to **{name}** are saved automatically."
+    )
+}
+
 async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)> {
     let cloud = crate::llm::is_cloud(&a.model.name);
     let local = !cloud;
+    let sees = a.model.capabilities.iter().any(|c| c == "vision");
+
+    // Extract keyframes from uploaded short videos so vision models (and template extraction) can inspect them.
+    let mut visual_bytes: Vec<(String, Vec<u8>)> = vec![];
+    for (i, img) in a.images.iter().enumerate() {
+        use base64::Engine;
+        if let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(&img.data) {
+            visual_bytes.push((format!("Image {}", i + 1), raw));
+        }
+    }
+    if !a.videos.is_empty() {
+        g.emit("progress", json!({ "stage": "reading_video" }));
+        for (vid, alt) in &a.videos {
+            if let Ok(Some((mime, raw))) = load_upload_bytes(app, &a.user, vid) {
+                let frames =
+                    crate::web_context::extract_video_frames(&app.cfg.ffmpeg, &raw, &mime).await;
+                for frame in frames {
+                    if visual_bytes.len() < 4 {
+                        visual_bytes.push((
+                            if alt.is_empty() {
+                                "Video Frame".into()
+                            } else {
+                                alt.clone()
+                            },
+                            frame.clone(),
+                        ));
+                    }
+                    if sees && a.images.len() < 4 {
+                        use base64::Engine;
+                        a.images.push(Image {
+                            media_type: "image/jpeg".into(),
+                            data: base64::engine::general_purpose::STANDARD.encode(&frame),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // Fetch public web / social links (Instagram, X, Threads, Facebook, YouTube, web pages) mentioned in the message,
+    // or run a public web search when web access is explicitly enabled.
+    let urls = crate::web_context::extract_urls(&a.words);
+    let mut web_context_blocks: Vec<String> = vec![];
+    if !urls.is_empty() {
+        g.emit("progress", json!({ "stage": "fetching_web" }));
+        let items = crate::web_context::fetch_urls(app, &a.user, &urls).await;
+        for item in items {
+            let label = if !item.title.is_empty() {
+                item.title.clone()
+            } else {
+                format!("{} style", item.platform)
+            };
+            for (raw, mime) in &item.images {
+                if visual_bytes.len() < 4 {
+                    visual_bytes.push((label.clone(), raw.clone()));
+                }
+                if sees && a.images.len() < 4 {
+                    use base64::Engine;
+                    a.images.push(Image {
+                        media_type: mime.clone(),
+                        data: base64::engine::general_purpose::STANDARD.encode(raw),
+                    });
+                }
+            }
+            web_context_blocks.push(item.wrapped_context());
+        }
+    } else if a.web && !a.words.trim().is_empty() {
+        g.emit("progress", json!({ "stage": "searching_web" }));
+        let results = crate::web_context::search_web(app, &a.user, &a.words).await;
+        let wrapped = crate::web_context::wrap_search_results(&a.words, &results);
+        if !wrapped.is_empty() {
+            web_context_blocks.push(wrapped);
+        }
+    }
+    if !web_context_blocks.is_empty()
+        && let Some(last_turn) = a.turns.last_mut()
+    {
+        last_turn
+            .files
+            .push(("Web context".into(), web_context_blocks.join("\n\n")));
+    }
+
     // Reading takes the lane for each page, so it comes before the lane of the answer.
     let unread_pages = read_pictures(app, g, &mut a).await?;
     let free = a.document.is_none() && a.knowledge.is_none();
+
+    // Direct Carousel Studio template creation from an uploaded image, video frame, or social/web link.
+    if free && !visual_bytes.is_empty() && wants_save_template(&a.words, true) {
+        g.emit("progress", json!({ "stage": "looking" }));
+        let eyes = reader::eyes(app, Some(&a.model)).await;
+        let (fallback_name, bytes) = visual_bytes[0].clone();
+        let look = look::of(app, bytes, eyes.as_ref()).await?;
+        let name = extract_template_name(&a.words, &format!("Style of {fallback_name}"));
+        let config = crate::carousel::look_to_reference(&name, &look);
+        let format = crate::carousel::format_for_look(&look);
+        let source = urls.first().cloned().unwrap_or(fallback_name);
+        let saved =
+            crate::carousel::upsert_template(app, &a.user, &name, &source, format, &config)?;
+        let reply = format_template_reply(&saved, false);
+        g.emit("context", json!(Fit::default()));
+        g.emit("token", json!({ "delta": reply }));
+        return Ok((0, None));
+    }
+
+    // Direct Carousel Studio template iterative update & auto-save.
+    if free
+        && wants_update_template(&a.words)
+        && let Some(target) = crate::carousel::find_template_for_user(app, &a.user, &a.words)?
+    {
+        g.emit("progress", json!({ "stage": "looking" }));
+        let tid = s(&target["id"]);
+        let updated = crate::carousel::refine_template_with_model(
+            app,
+            &a.user,
+            &tid,
+            &a.words,
+            Some(&a.model.name),
+        )
+        .await?;
+        let reply = format_template_reply(&updated, true);
+        g.emit("context", json!(Fit::default()));
+        g.emit("token", json!({ "delta": reply }));
+        return Ok((0, None));
+    }
     // The files that a question is about are the last ones, also when they came with an earlier message.
     let about = a.turns.iter().rposition(|t| !t.files.is_empty());
     let shown = a.turns.len().saturating_sub(1);
@@ -1575,5 +1793,32 @@ mod tests {
         );
         assert_eq!(p[1]["siblings"], json!(["2", "3"]));
         assert!(p[0].get("siblings").is_none());
+    }
+    #[test]
+    fn template_intents_and_names() {
+        assert!(wants_save_template(
+            "I want the uploaded image's theme in carousel studio and save it as a template",
+            true
+        ));
+        assert!(!wants_save_template("Explain Rust lifetimes", true));
+        assert!(!wants_save_template(
+            "Save this as a carousel template",
+            false
+        ));
+        assert!(wants_update_template(
+            "Update my template to have a darker background and gold accent"
+        ));
+        assert!(!wants_update_template("What is a C++ template?"));
+        assert_eq!(
+            extract_template_name(
+                r#"Save this as a template called "Warm Editorial""#,
+                "Fallback"
+            ),
+            "Warm Editorial"
+        );
+        assert_eq!(
+            extract_template_name("Save as a template", "Fallback"),
+            "Fallback"
+        );
     }
 }

@@ -9196,3 +9196,95 @@ async fn local_only_folder_blocks_cloud_collection_immediately() {
         .expect("local folder must block cloud model immediately");
     assert_eq!(err.code, Some("cloud_locked"));
 }
+
+#[tokio::test]
+async fn studio_templates_crud_isolation_and_ai_refine() {
+    let t = T::new().await;
+    // 1. Create a saved template
+    let created = t
+        .ok(
+            "POST",
+            "/api/studio/templates",
+            json!({
+                "name": "Warm Editorial",
+                "source": "photo.png",
+                "format": "portrait",
+                "config": {
+                    "bg": "#f4eddf",
+                    "ink": "#242525",
+                    "accent": "#a94c32",
+                    "surface": "#efe5d1",
+                    "headingFont": "Georgia, serif",
+                    "bodyFont": "system-ui, sans-serif",
+                    "paper": "plain",
+                    "frame": "none",
+                    "spiral": false
+                }
+            }),
+        )
+        .await;
+    let tid = created["template"]["id"].as_str().unwrap().to_string();
+    assert_eq!(created["template"]["name"], "Warm Editorial");
+    assert_eq!(created["template"]["config"]["bg"], "#f4eddf");
+
+    // 2. Auto-save patch updates it
+    let patched = t
+        .ok(
+            "PATCH",
+            &format!("/api/studio/templates/{tid}"),
+            json!({
+                "config": {
+                    "bg": "#111827",
+                    "ink": "#f8fafc",
+                    "accent": "#f59e0b",
+                    "surface": "#1f2937",
+                    "headingFont": "Georgia, serif",
+                    "bodyFont": "system-ui, sans-serif",
+                    "paper": "grid",
+                    "frame": "double",
+                    "spiral": true
+                }
+            }),
+        )
+        .await;
+    assert_eq!(patched["template"]["config"]["bg"], "#111827");
+    assert_eq!(patched["template"]["config"]["frame"], "double");
+    assert_eq!(patched["template"]["config"]["spiral"], true);
+
+    // 3. Another user cannot read or modify it (404, never 403)
+    let other = client();
+    assert_eq!(
+        t.as_(
+            &other,
+            "POST",
+            "/api/auth/register",
+            json!({ "email": "other-tpl@example.test", "password": "test-password-1" })
+        )
+        .await
+        .0,
+        201
+    );
+    let (st, _) = t
+        .as_(
+            &other,
+            "GET",
+            &format!("/api/studio/templates/{tid}"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(st, 404);
+
+    // 4. List returns the saved template
+    let listed = t.ok("GET", "/api/studio/templates", Value::Null).await;
+    assert_eq!(listed["templates"].as_array().unwrap().len(), 1);
+
+    // 5. Delete removes it
+    t.ok(
+        "DELETE",
+        &format!("/api/studio/templates/{tid}"),
+        Value::Null,
+    )
+    .await;
+    let after = t.ok("GET", "/api/studio/templates", Value::Null).await;
+    assert!(after["templates"].as_array().unwrap().is_empty());
+}

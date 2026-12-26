@@ -8,7 +8,7 @@ import { TemplateBox, type Template } from './TemplateBox';
 import { buildSlidesPdf, buildZip, dataUrlToBytes, triggerDownload } from './engine/exporter';
 import { renderSlide } from './engine/layouts';
 import { autoPaginateText, createCanvasMeasurer } from './engine/paginator';
-import { contentOf, formatFor, themeOf, toReference } from './engine/reference';
+import { contentOf, formatFor, themeFromReference, themeOf, toReference } from './engine/reference';
 import { FORMAT_LIST, FORMATS, LAYOUT_LABELS, RECIPES, THEME_LIST } from './engine/themes';
 import type {
   BrandKit,
@@ -17,7 +17,9 @@ import type {
   Density,
   FormatId,
   LayoutId,
+  Reference,
   SavedCarousel,
+  SavedTemplate,
   Slide,
   ThemeId,
 } from './engine/types';
@@ -89,11 +91,17 @@ export function CarouselStudio() {
   const [aiModel, setAiModel] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
 
-  // Saved projects & brand kits
+  // Saved projects, brand kits, and editable templates
   const [savedId, setSavedId] = useState<string | null>(null);
   const [savedList, setSavedList] = useState<SavedCarousel[]>([]);
   const [kits, setKits] = useState<BrandKit[]>([]);
   const [activeKitId, setActiveKitId] = useState<string>('');
+  const [savedTemplates, setSavedTemplates] = useState<SavedTemplate[]>([]);
+  const [activeTemplateId, setActiveTemplateId] = useState<string>('');
+  const [showCustomize, setShowCustomize] = useState(false);
+  const [tplSaveState, setTplSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [tplPrompt, setTplPrompt] = useState('');
+  const [tplRefining, setTplRefining] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [showBrand, setShowBrand] = useState(false);
@@ -109,30 +117,51 @@ export function CarouselStudio() {
   const abortRef = useRef<AbortController | null>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
   const kitInitializedRef = useRef(false);
-  useEffect(() => () => abortRef.current?.abort(), []);
+  const templateAutoSaveRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    abortRef.current?.abort();
+    if (templateAutoSaveRef.current) window.clearTimeout(templateAutoSaveRef.current);
+  }, []);
   const currentSlide = slides[active] ?? slides[0] ?? null;
   const spec = FORMATS[format];
-  const theme = themeOf(themeId, brand);
-  const themes = brand.reference ? [themeOf('reference', brand), ...THEME_LIST] : THEME_LIST;
+  const activeSavedTemplate = savedTemplates.find((t) => t.id === activeTemplateId) ?? null;
+  const theme = activeSavedTemplate
+    ? themeFromReference(activeSavedTemplate.config)
+    : themeOf(themeId, brand);
+  const themes = brand.reference && !activeSavedTemplate ? [themeOf('reference', brand), ...THEME_LIST] : THEME_LIST;
 
   const measurer = useMemo(() => createCanvasMeasurer(theme.bodyFont), [theme.bodyFont]);
 
-  // Load saved carousels and brand kits for current user
+  // Load saved carousels, brand kits, and saved templates for current user
   const refreshLibrary = useCallback(async () => {
     try {
-      const [cRes, kRes] = await Promise.all([
+      const [cRes, kRes, tRes] = await Promise.all([
         api<{ carousels: SavedCarousel[] }>('/api/studio/carousels'),
         api<{ brand_kits: BrandKit[] }>('/api/studio/brand-kits'),
+        api<{ templates: SavedTemplate[] }>('/api/studio/templates'),
       ]);
       setSavedList(cRes.carousels ?? []);
       const list = kRes.brand_kits ?? [];
       setKits(list);
+      const tList = tRes.templates ?? [];
+      setSavedTemplates(tList);
       if (!kitInitializedRef.current) {
         kitInitializedRef.current = true;
         const def = list.find((k) => k.is_default);
         if (def) {
           setActiveKitId(def.id);
           setBrand((b) => ({ ...DEFAULT_BRAND, ...b, ...def.config }));
+        }
+        const wantTpl = new URLSearchParams(window.location.search).get('template');
+        if (wantTpl) {
+          const found = tList.find((t) => t.id === wantTpl);
+          if (found) {
+            setActiveTemplateId(found.id);
+            setThemeId('reference');
+            setFormat(found.format);
+            setBrand((b) => ({ ...b, accent: '', background: '', reference: found.config }));
+            setShowCustomize(true);
+          }
         }
       }
     } catch {
@@ -411,7 +440,7 @@ export function CarouselStudio() {
       const payload = {
         title: (title || slides[0]?.title || 'Untitled carousel').slice(0, 140),
         format,
-        theme_id: themeId,
+        theme_id: activeTemplateId ? `tpl_${activeTemplateId}` : themeId,
         density,
         raw_text: rawText,
         brand_kit_id: activeKitId || null,
@@ -436,10 +465,21 @@ export function CarouselStudio() {
     setTitle(c.title);
     setFormat(c.format);
     const kit = kits.find((k) => k.id === c.brand_kit_id);
-    if (kit) { setActiveKitId(kit.id); setBrand({ ...DEFAULT_BRAND, ...kit.config }); }
-    else { setActiveKitId(''); setBrand({ ...DEFAULT_BRAND }); }
-    const lost = c.theme_id === 'reference' && !kit?.config.reference;
-    setThemeId(lost ? 'editorial' : themeOf(c.theme_id, kit?.config).id);
+    const baseBrand = kit ? { ...DEFAULT_BRAND, ...kit.config } : { ...DEFAULT_BRAND };
+    setActiveKitId(kit?.id ?? '');
+    const tplId = (c.theme_id as string).startsWith('tpl_') ? (c.theme_id as string).slice(4) : '';
+    const tpl = tplId ? savedTemplates.find((t) => t.id === tplId) : undefined;
+    let lost = false;
+    if (tpl) {
+      setActiveTemplateId(tpl.id);
+      setThemeId('reference');
+      setBrand({ ...baseBrand, accent: '', background: '', reference: tpl.config });
+    } else {
+      setActiveTemplateId('');
+      setBrand(baseBrand);
+      lost = (c.theme_id === 'reference' && !kit?.config.reference) || (!!tplId && !tpl);
+      setThemeId(lost ? 'editorial' : themeOf(c.theme_id, kit?.config).id);
+    }
     setDensity(c.density);
     setRawText(c.raw_text);
     setManualOverride(c.slides.length > 0);
@@ -448,14 +488,15 @@ export function CarouselStudio() {
     setStatus(lost ? `Loaded “${c.title}”. Its template was deleted, so it has another theme now.` : `Loaded “${c.title}”.`);
   };
 
-  /** Takes the style of a file as a theme, and keeps it in a brand kit so that it is there the next time. */
+  /** Takes the style of a file as a theme, and saves it as an editable template. */
   const applyTemplate = async (t: Template) => {
     const reference = toReference(t.name, t.look);
+    const nextFormat = formatFor(t.look) ?? format;
     const config: BrandKitConfig = { ...brand, accent: '', background: '', reference };
     setBrand(config);
     setThemeId('reference');
     setSavedId(null);
-    setFormat(formatFor(t.look) ?? format);
+    setFormat(nextFormat);
     const content = contentOf(t.text);
     if (content) {
       setManualOverride(false);
@@ -466,14 +507,123 @@ export function CarouselStudio() {
     toast(content.length > MOST_TEXT ? `The text of ${t.name} is too long, so its end was left out.${missing}` : `Your slides have the style of ${t.name} now.${missing}`);
     const name = `Style of ${t.name}`.slice(0, 80);
     try {
-      const old = kits.find((k) => k.name === name);
-      const res = old
-        ? await api<{ brand_kit: BrandKit }>(`/api/studio/brand-kits/${old.id}`, 'PATCH', { config })
-        : await api<{ brand_kit: BrandKit }>('/api/studio/brand-kits', 'POST', { name, config });
-      setActiveKitId(res.brand_kit.id);
+      const res = await api<{ template: SavedTemplate }>('/api/studio/templates', 'POST', {
+        name,
+        source: t.name,
+        format: nextFormat,
+        config: reference,
+      });
+      setActiveTemplateId(res.template.id);
+      setShowCustomize(true);
       await refreshLibrary();
     } catch (err) {
       toast('The template could not be saved: ' + messageOf(err));
+    }
+  };
+
+  /** Selects a saved template and applies its colors, typography, and format. */
+  const selectSavedTemplate = (tpl: SavedTemplate) => {
+    setActiveTemplateId(tpl.id);
+    setThemeId('reference');
+    setFormat(tpl.format);
+    setBrand((b) => ({ ...b, accent: '', background: '', reference: tpl.config }));
+    setTplSaveState('idle');
+  };
+
+  /** Updates the active saved template in place and automatically saves it after a brief debounce. */
+  const updateActiveTemplate = (patch: Partial<Reference>, nextName?: string) => {
+    const cur = savedTemplates.find((t) => t.id === activeTemplateId);
+    if (!cur) return;
+    const updatedName = (nextName ?? cur.name).slice(0, 80);
+    const updatedConfig: Reference = { ...cur.config, ...patch, name: updatedName.slice(0, 60) };
+    const updated: SavedTemplate = { ...cur, name: updatedName, format, config: updatedConfig };
+    setSavedTemplates((prev) => prev.map((t) => (t.id === cur.id ? updated : t)));
+    setBrand((b) => ({ ...b, accent: '', background: '', reference: updatedConfig }));
+    setTplSaveState('saving');
+    if (templateAutoSaveRef.current) window.clearTimeout(templateAutoSaveRef.current);
+    templateAutoSaveRef.current = window.setTimeout(() => {
+      void api<{ template: SavedTemplate }>(`/api/studio/templates/${cur.id}`, 'PATCH', {
+        name: updatedName.trim() || cur.name,
+        format,
+        config: updatedConfig,
+      })
+        .then((res) => {
+          setSavedTemplates((prev) => prev.map((t) => (t.id === cur.id ? res.template : t)));
+          setTplSaveState('saved');
+        })
+        .catch((err) => {
+          setTplSaveState('idle');
+          toast('Could not auto-save template: ' + messageOf(err));
+        });
+    }, 450);
+  };
+
+  /** Saves the currently selected built-in theme as a new editable, auto-saving user template. */
+  const saveCurrentAsTemplate = async () => {
+    const name = `${theme.name} Custom`.slice(0, 80);
+    const ref: Reference = {
+      name: name.slice(0, 60),
+      bg: brand.background || theme.bg,
+      ink: theme.ink,
+      accent: brand.accent || theme.accent,
+      surface: theme.surface,
+      headingFont: theme.headingFont,
+      bodyFont: theme.bodyFont,
+      paper: theme.motif === 'notebook' ? 'lined' : theme.motif === 'dot-grid' ? 'dots' : 'plain',
+      frame: theme.motif === 'broadsheet' ? 'double' : 'none',
+      spiral: false,
+    };
+    try {
+      const res = await api<{ template: SavedTemplate }>('/api/studio/templates', 'POST', {
+        name,
+        source: theme.id,
+        format,
+        config: ref,
+      });
+      await refreshLibrary();
+      selectSavedTemplate(res.template);
+      setShowCustomize(true);
+      toast(`Saved “${res.template.name}” as an editable template`);
+    } catch (err) {
+      toast('Could not save template: ' + messageOf(err));
+    }
+  };
+
+  /** Asks the chat model to apply further style updates to the active saved template and auto-save it. */
+  const refineActiveTemplate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeSavedTemplate || !tplPrompt.trim() || tplRefining) return;
+    setTplRefining(true);
+    setTplSaveState('saving');
+    try {
+      const res = await api<{ template: SavedTemplate }>(`/api/studio/templates/${activeSavedTemplate.id}/refine`, 'POST', {
+        instruction: tplPrompt.trim(),
+        model: aiModel || undefined,
+      });
+      setSavedTemplates((prev) => prev.map((t) => (t.id === res.template.id ? res.template : t)));
+      selectSavedTemplate(res.template);
+      setTplPrompt('');
+      setTplSaveState('saved');
+      toast(`Updated and saved “${res.template.name}”`);
+    } catch (err) {
+      setTplSaveState('idle');
+      toast('Could not update template: ' + messageOf(err));
+    } finally {
+      setTplRefining(false);
+    }
+  };
+
+  const deleteSavedTemplate = async (id: string) => {
+    try {
+      await api(`/api/studio/templates/${id}`, 'DELETE');
+      setSavedTemplates((prev) => prev.filter((t) => t.id !== id));
+      if (activeTemplateId === id) {
+        setActiveTemplateId('');
+        setThemeId('editorial');
+      }
+      toast('Template deleted');
+    } catch (err) {
+      toast('Could not delete template: ' + messageOf(err));
     }
   };
 
@@ -536,39 +686,72 @@ export function CarouselStudio() {
           <div className="studio-bar-divider" aria-hidden="true" />
 
           <div className="studio-bar-group studio-bar-themes">
-            <span className="studio-bar-label">Themes ({themes.length})</span>
+            <span className="studio-bar-label">Themes ({savedTemplates.length + themes.length})</span>
             <div className="studio-themes" role="radiogroup" aria-label="Carousel themes">
-              {themes.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={themeId === t.id}
-                  tabIndex={themeId === t.id ? 0 : -1}
-                  onKeyDown={selectWithKeys}
-                  title={`${t.name} — ${t.tagline}`}
-                  className={'studio-theme-card' + (themeId === t.id ? ' active' : '')}
-                  onClick={() => {
-                    setThemeId(t.id);
-                    setBrand((b) => ({ ...b, accent: '', background: '' }));
-                  }}
-                >
-                  <span
-                    className="studio-swatch"
-                    style={{
-                      background: t.mesh ? `linear-gradient(135deg, ${t.mesh[0]}, ${t.mesh[1]}, ${t.mesh[2]})` : t.bg,
-                      borderColor: t.border,
+              {savedTemplates.map((tpl) => {
+                const specT = themeFromReference(tpl.config);
+                const selected = activeTemplateId === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    tabIndex={selected ? 0 : -1}
+                    onKeyDown={selectWithKeys}
+                    title={`${tpl.name} — Saved template`}
+                    className={'studio-theme-card' + (selected ? ' active' : '')}
+                    onClick={() => selectSavedTemplate(tpl)}
+                  >
+                    <span
+                      className="studio-swatch"
+                      style={{ background: specT.bg, borderColor: specT.border }}
+                    >
+                      <span className="studio-swatch-bar" style={{ background: specT.accent }} />
+                      <span className="studio-swatch-ink" style={{ color: specT.ink }}>Aa</span>
+                    </span>
+                    <span className="studio-theme-meta">
+                      <b>{tpl.name}</b>
+                      <small>Saved template</small>
+                    </span>
+                  </button>
+                );
+              })}
+              {themes.map((t) => {
+                const selected = !activeTemplateId && themeId === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    tabIndex={selected ? 0 : -1}
+                    onKeyDown={selectWithKeys}
+                    title={`${t.name} — ${t.tagline}`}
+                    className={'studio-theme-card' + (selected ? ' active' : '')}
+                    onClick={() => {
+                      setActiveTemplateId('');
+                      setThemeId(t.id);
+                      setBrand((b) => ({ ...b, accent: '', background: '' }));
                     }}
                   >
-                    <span className="studio-swatch-bar" style={{ background: t.accent }} />
-                    <span className="studio-swatch-ink" style={{ color: t.ink }}>Aa</span>
-                  </span>
-                  <span className="studio-theme-meta">
-                    <b>{t.name}</b>
-                    <small>{t.tagline}</small>
-                  </span>
-                </button>
-              ))}
+                    <span
+                      className="studio-swatch"
+                      style={{
+                        background: t.mesh ? `linear-gradient(135deg, ${t.mesh[0]}, ${t.mesh[1]}, ${t.mesh[2]})` : t.bg,
+                        borderColor: t.border,
+                      }}
+                    >
+                      <span className="studio-swatch-bar" style={{ background: t.accent }} />
+                      <span className="studio-swatch-ink" style={{ color: t.ink }}>Aa</span>
+                    </span>
+                    <span className="studio-theme-meta">
+                      <b>{t.name}</b>
+                      <small>{t.tagline}</small>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -577,9 +760,26 @@ export function CarouselStudio() {
           <div className="studio-bar-actions">
             <button
               type="button"
+              className={'btn sm' + (showCustomize ? ' primary' : '')}
+              aria-expanded={showCustomize}
+              onClick={() => {
+                setShowCustomize((v) => !v);
+                setShowTemplate(false);
+                setShowBrand(false);
+                setShowSaved(false);
+              }}
+            >
+              {activeSavedTemplate ? 'Edit template' : 'Customize'}
+              <Icon name="chevron" size="xs" />
+            </button>
+            <button
+              type="button"
               className={'btn sm' + (showTemplate ? ' primary' : '')}
               aria-expanded={showTemplate}
-              onClick={() => setShowTemplate((v) => !v)}
+              onClick={() => {
+                setShowTemplate((v) => !v);
+                setShowCustomize(false);
+              }}
             >
               Template from file
               <Icon name="chevron" size="xs" />
@@ -612,6 +812,103 @@ export function CarouselStudio() {
             )}
           </div>
         </div>
+
+        {showCustomize && (
+          <div className="studio-brand-box">
+            {activeSavedTemplate ? (
+              <>
+                <div className="studio-brand-row">
+                  <input
+                    className="input sm-select"
+                    aria-label="Template name"
+                    value={activeSavedTemplate.name}
+                    onChange={(e) => updateActiveTemplate({}, e.target.value)}
+                  />
+                  <label className="small muted row" style={{ alignItems: 'center' }}>
+                    Bg
+                    <input
+                      type="color"
+                      aria-label="Template background color"
+                      value={activeSavedTemplate.config.bg}
+                      onChange={(e) => updateActiveTemplate({ bg: e.target.value })}
+                    />
+                  </label>
+                  <label className="small muted row" style={{ alignItems: 'center' }}>
+                    Text
+                    <input
+                      type="color"
+                      aria-label="Template text color"
+                      value={activeSavedTemplate.config.ink}
+                      onChange={(e) => updateActiveTemplate({ ink: e.target.value })}
+                    />
+                  </label>
+                  <label className="small muted row" style={{ alignItems: 'center' }}>
+                    Accent
+                    <input
+                      type="color"
+                      aria-label="Template accent color"
+                      value={activeSavedTemplate.config.accent}
+                      onChange={(e) => updateActiveTemplate({ accent: e.target.value })}
+                    />
+                  </label>
+                  <select
+                    className="input sm-select"
+                    aria-label="Template paper"
+                    value={activeSavedTemplate.config.paper}
+                    onChange={(e) => updateActiveTemplate({ paper: e.target.value as Reference['paper'] })}
+                  >
+                    <option value="plain">Plain paper</option>
+                    <option value="lined">Lined paper</option>
+                    <option value="grid">Grid paper</option>
+                    <option value="dots">Dotted paper</option>
+                  </select>
+                  <select
+                    className="input sm-select"
+                    aria-label="Template frame"
+                    value={activeSavedTemplate.config.frame}
+                    onChange={(e) => updateActiveTemplate({ frame: e.target.value as Reference['frame'] })}
+                  >
+                    <option value="none">No frame</option>
+                    <option value="single">Single frame</option>
+                    <option value="double">Double frame</option>
+                  </select>
+                  <label className="row small" style={{ alignItems: 'center', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                    <input
+                      type="checkbox"
+                      checked={!!activeSavedTemplate.config.spiral}
+                      onChange={(e) => updateActiveTemplate({ spiral: e.target.checked })}
+                    />
+                    Spiral
+                  </label>
+                  <span className="small muted" role="status">
+                    {tplSaveState === 'saving' ? 'Saving…' : tplSaveState === 'saved' ? 'Saved automatically' : 'Auto-saves on change'}
+                  </span>
+                  <button type="button" className="btn sm" onClick={() => void deleteSavedTemplate(activeSavedTemplate.id)}>Delete</button>
+                </div>
+                <form className="studio-brand-row" style={{ marginTop: 8 }} onSubmit={(e) => void refineActiveTemplate(e)}>
+                  <input
+                    className="input grow"
+                    aria-label="Ask for further template updates"
+                    placeholder="Ask for further updates (e.g. warmer background, serif headings, double frame)…"
+                    value={tplPrompt}
+                    disabled={tplRefining}
+                    onChange={(e) => setTplPrompt(e.target.value)}
+                  />
+                  <button type="submit" className="btn sm primary" disabled={tplRefining || !tplPrompt.trim()}>
+                    {tplRefining ? 'Updating…' : 'Update & Save'}
+                  </button>
+                </form>
+              </>
+            ) : (
+              <div className="studio-brand-row">
+                <span className="small muted">Save “{theme.name}” as your own template to customize colors, paper, frames, or ask AI for further updates with automatic saving.</span>
+                <button type="button" className="btn sm primary" onClick={() => void saveCurrentAsTemplate()}>
+                  Save as editable template
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {showTemplate && <TemplateBox model={aiModel} done={(t) => { setShowTemplate(false); void applyTemplate(t); }} />}
 

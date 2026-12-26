@@ -9,7 +9,11 @@ export interface StreamHandlers { change(reply: Reply): void; end(outcome: Outco
 /** What is done with the attached files before the answer starts. */
 function reading(d?: Record<string, unknown>): string {
   if (d?.stage === 'reading') return `Reading page ${Number(d.at) || 1} of ${Number(d.of) || 1} of ${typeof d.name === 'string' ? d.name : 'the file'}…`;
-  return d?.stage === 'looking' ? 'Looking at the colours and fonts…' : '';
+  if (d?.stage === 'looking') return 'Looking at the colours and fonts…';
+  if (d?.stage === 'reading_video') return 'Inspecting frames from your video…';
+  if (d?.stage === 'fetching_web') return 'Reading the link you shared…';
+  if (d?.stage === 'searching_web') return 'Searching the web…';
+  return '';
 }
 
 /** Follows a reply. The browser reconnects by itself and names the last event it got. */

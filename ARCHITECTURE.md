@@ -266,7 +266,7 @@ All files are in `crates/eomara-core/src`. The first lines of each file say what
 | Frame | `app.rs`, `server.rs`, `http.rs`, `err.rs`, `db.rs`, `logs.rs`, `trace.rs` | Shared state, routes and checks, errors, storage, logs, traces |
 | Accounts | `auth.rs`, `passkeys.rs`, `keys.rs`, `access.rs`, `waiting.rs` | Profiles, sessions, passkeys, sealed secrets, permissions that end, OAuth sign-ins under way |
 | Models | `llm.rs`, `models.rs`, `effort.rs`, `prompt.rs`, `guard.rs`, `meaning.rs` | Providers, local models, effort, prompts, marks for untrusted text, search by meaning |
-| Chat | `chat.rs`, `data.rs`, `memory.rs`, `catalog.rs`, `prefs.rs` | Answers and message trees, lists, memory, skills and roles, settings |
+| Chat | `chat.rs`, `data.rs`, `memory.rs`, `catalog.rs`, `prefs.rs`, `web_context.rs` | Answers and message trees, lists, memory, skills and roles, settings, web & social link context, short video keyframes |
 | Documents | `docs.rs`, `reader.rs`, `pages.rs`, `look.rs`, `pdf.rs`, `design.rs`, `diagrams.rs` | Reading files, scanned pages, the style of a file, writing PDF, architecture documents, changed diagrams |
 | Knowledge | `knowledge.rs`, `grounded.rs` | Collections, search, answers with sources |
 | Agents | `agents.rs`, `steer.rs`, `notes.rs`, `tools.rs`, `compact.rs`, `symbols.rs`, `style.rs`, `license.rs`, `fetch.rs`, `schedules.rs`, `awake.rs` | Runs, questions, plan and limits of a run, notes about a project, tools and the sandbox, shorter output, symbols, working style, licences, web pages, planned tasks |
@@ -406,7 +406,7 @@ This is a map, not a full list. All routes are in one place, `router` in `server
 | Reviews | `/api/reviews`, `/api/reviews/{id}/sarif`, `/api/reviews/{id}/findings/{fid}/apply` |
 | Tool servers | `/api/plugins`, `/api/plugins/{id}/tools`, `/api/plugins/{id}/sign-in`, `/api/connectors/catalog` |
 | Pilot | `/api/pilot`, `/api/pilot/tasks` |
-| Create | `/api/images/generations`, `/api/gifs/generations`, `/api/videos/generations`, `/api/videos/compose`, `/api/voice/transcriptions`, `/api/studio/carousels`, `/api/buffer`, `/api/documents/pdf` |
+| Create | `/api/images/generations`, `/api/gifs/generations`, `/api/videos/generations`, `/api/videos/compose`, `/api/voice/transcriptions`, `/api/studio/carousels`, `/api/studio/templates`, `/api/buffer`, `/api/documents/pdf` |
 | Person | `/api/settings`, `/api/notifications`, `/api/usage/report`, `/api/logs`, `/api/export`, `/api/import/chats`, `/api/inbox`, `/api/jobs` |
 | This computer | `/api/host`, `/api/host/desktop`, `/api/updates` |
 
@@ -624,7 +624,7 @@ sequenceDiagram
 
 Dictation runs with whisper on this computer. For Pilot the speech model stays loaded for five minutes after the last words (`ears.rs`). Answers are read aloud with the voices of the device.
 
-Carousel Studio (`carousel.rs`, `features/studio`) stores text and settings of slides, and the page draws them. Only a person can post to Buffer. No model and no agent reaches it.
+Carousel Studio (`carousel.rs`, `features/studio`) stores text, saved editable templates (`studio_templates`, auto-saved and AI-refinable from Chat or Studio), and settings of slides, and the page draws them. Only a person can post to Buffer. No model and no agent reaches it.
 
 ## 9. Agents
 
@@ -1041,7 +1041,7 @@ erDiagram
 | Agents | `folders`, `folder_notes`, `runs`, `run_steps`, `checkpoints`, `schedules`, `reviews`, `findings`, `github` |
 | Teams | `teams`, `cards`, `card_needs`, `card_notes`, `team_events`, `team_rounds`, `review_batches`, `review_passes`, `review_findings` |
 | Tool servers | `plugins`, `plugin_tools` |
-| Create, jobs and mail | `studio_carousels`, `studio_brand_kits`, `job_state`, `job_listings`, `job_runs`, `mails` |
+| Create, jobs and mail | `studio_carousels`, `studio_brand_kits`, `studio_templates`, `job_state`, `job_listings`, `job_runs`, `mails` |
 | Engine | `providers`, `local_models`, `notifications`, `audit` |
 
 ### 10.3 Files on disk

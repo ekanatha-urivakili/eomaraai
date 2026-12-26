@@ -320,6 +320,20 @@ pub fn router(app: S) -> Router {
         .route("/carousel", post(carousel::draft))
         .route("/studio/template", post(carousel::template))
         .route(
+            "/studio/templates",
+            get(carousel::templates_list).post(carousel::template_create),
+        )
+        .route(
+            "/studio/templates/{id}",
+            get(carousel::template_get)
+                .patch(carousel::template_patch)
+                .delete(carousel::template_remove),
+        )
+        .route(
+            "/studio/templates/{id}/refine",
+            post(carousel::template_refine),
+        )
+        .route(
             "/studio/carousels",
             get(carousel::list).post(carousel::create),
         )

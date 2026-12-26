@@ -49,6 +49,8 @@ const PATHS = {
   'eye': <><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></>,
   'eye-off': <><path d="M9.9 5.24A9.7 9.7 0 0112 5c6.4 0 10 7 10 7a17 17 0 01-2.7 3.6M6.6 6.6A16.5 16.5 0 002 12s3.6 7 10 7a9.7 9.7 0 005.4-1.6M9.9 9.9a3 3 0 004.2 4.2M3 3l18 18"/></>,
   'arrow-up-right': <><path d="M7 17L17 7M9 7h8v8"/></>,
+  'globe': <><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 010 18M12 3a13 13 0 000 18"/></>,
+  'film': <><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 8h4M3 12h18M3 16h4M17 8h4M17 16h4"/></>,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;
