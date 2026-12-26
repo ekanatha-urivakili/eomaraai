@@ -2373,6 +2373,8 @@ flowchart LR
 | "Needs you" shows tasks and questions | It also shows a paused team with a cause, such as a missing key | Otherwise a team stands still and nobody knows |
 | A question in VS Code as two sides of a file | The question opens as one text with + and -, as the engine wrote it. A finished task and the result open with both sides of each file | The question is answered for exactly the text that was shown |
 | Sending a task back with a key in the terminal | `n` begins the command `/team back N` in the chat | It needs words, and the chat has the place for them |
+| The order of tasks as the model says it | A task that names a file which another task makes begins after that one, also when the model forgot it | With `qwen3.5:9b`, tests were written beside the file that they test, and could only fail |
+| An agent that repeats itself needs the person | Only when it changed nothing, or when no second agent reads changes. Else what it made is checked like any other change | Small models often do the work and then try it again and again |
 | **Make a branch** and "What held us up" in every app | In the web app, the desktop window and on the command line. In VS Code and the terminal app the result is only taken | Both open the web app or the command line with one step, and the words of commits need room |
 | The hint "This looks like several tasks" on the page of one agent | Not built. The switch One agent and Team is above the form | A guess from the words was wrong too often to help |
 

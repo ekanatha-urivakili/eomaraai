@@ -111,6 +111,10 @@ async fn free_name(root: &Path, t: &Team) -> String {
             slug.push('-');
         }
         if slug.len() >= 40 {
+            // No half word at the end.
+            if let Some((words, _)) = slug.rsplit_once('-') {
+                slug.truncate(words.len());
+            }
             break;
         }
     }

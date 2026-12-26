@@ -145,7 +145,7 @@ Write what you want. A model splits it into tasks, and you change the plan or wr
 | Command line | `eomara team "…"`, `eomara team watch`, `eomara team take`, `eomara team branch` |
 | Terminal app | `/team Add vouchers to the shop`, and `/team` for the board |
 
-It needs a git repository. Tasks with a local model run one after the other, because one model fills the memory of a normal Mac. With a cloud model three run at once. A team uses clearly more tokens than one agent, so keep it for work with several parts. A team never commits, pushes or opens a pull request by itself.
+It needs a git repository. Tasks with a local model run one after the other, because one model fills the memory of a normal Mac. With a cloud model three run at once. A team uses clearly more tokens than one agent, so keep it for work with several parts. With a small local model, one agent with **Plan, work, check** was faster and more reliable in our first tests, so use a large model for teams, or write the tasks yourself. A team never commits, pushes or opens a pull request by itself.
 
 ### 📚 Knowledge: Grounded Answers from Your Documents (Web, Desktop, PWA, CLI, VS Code & MCP)
 Group PDFs, Office files, folders, and notes into a collection under **More → Knowledge**, then pick it with the book button beside any chat. Hybrid keyword + semantic search finds the relevant passages, cites each statement with clickable `[1]` badges that open the exact passage, marks unsupported claims, and abstains without calling a model when nothing fits. Expose any collection to external agents (including LangGraph) via `eomara mcp-serve --knowledge NAME`.

@@ -748,7 +748,25 @@ async fn ended(app: &S, t: &Team, c: &Card) -> R<()> {
         )?;
         return Ok(());
     }
+    // Small models often do the work and then try it again and again. What they made is judged like any other change.
+    if r["halt_code"] == "loop" && t.options.second && made_something(app, c).await {
+        let n = app.db.exec(
+            "UPDATE cards SET state='checking', note=NULL, remark=NULL, updated_at=?2 WHERE id=?1 AND state='working'",
+            (&c.id, now()),
+        )?;
+        if n > 0 {
+            let text = "It began to repeat itself and was stopped. What it made is checked";
+            tell(app, &t.id, Some(&c.id), "loop", text);
+        }
+        return Ok(());
+    }
     trouble(app, t, c, r["halt_code"].as_str(), &s(&r["halt_reason"])).await
+}
+async fn made_something(app: &S, c: &Card) -> bool {
+    let (Some(from), Some(w)) = (&c.start_tree, &c.worktree) else {
+        return false;
+    };
+    matches!(join::capture(app, Path::new(w), from).await, Ok(now) if now != *from)
 }
 /// A task could not begin or did not get to its end. When others would meet the same trouble, the whole team waits.
 async fn trouble(app: &S, t: &Team, c: &Card, code: Option<&str>, why: &str) -> R<()> {

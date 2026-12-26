@@ -1396,7 +1396,7 @@ dependencies = [
 
 [[package]]
 name = "eomara-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -1450,7 +1450,7 @@ dependencies = [
 
 [[package]]
 name = "eomara-daemon"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "axum",
  "clap",

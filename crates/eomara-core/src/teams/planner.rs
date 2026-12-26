@@ -148,7 +148,8 @@ async fn write(app: &S, t: &Team, remark: &str) -> R<()> {
             continue;
         };
         let (l, points) = drafts(&v);
-        let (l, said) = plan::tidy(l, &f.root);
+        let (mut l, mut said) = plan::tidy(l, &f.root);
+        said.extend(plan::ordered(&mut l, &f.root));
         if l.is_empty() {
             continue;
         }
