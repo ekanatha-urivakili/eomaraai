@@ -264,7 +264,7 @@ pub async fn find(api: &Api, id: Option<&str>) -> Res<String> {
 }
 /// Short enough to type. The end differs, because ids begin with the time.
 fn short(id: &str) -> &str {
-    &id[id.len().saturating_sub(8)..]
+    id.get(id.len().saturating_sub(8)..).unwrap_or(id)
 }
 fn numbers(v: &Value) -> String {
     list(v).map(Value::to_string).collect::<Vec<_>>().join(", ")

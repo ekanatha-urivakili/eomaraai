@@ -33,6 +33,7 @@ export function Work() {
 
 interface Opened { path: string; text: string; hash: string; writable: boolean }
 function Files({ folder }: { folder: string }) {
+  const elsewhere = useElsewhere();
   const [q, setQ] = useState('');
   const [list, setList] = useState<string[]>([]);
   const [open, setOpen] = useState<Opened | null>(null);
@@ -40,12 +41,14 @@ function Files({ folder }: { folder: string }) {
   const [error, setError] = useState('');
   const changed = !!open && text !== open.text;
   useEffect(() => {
+    if (elsewhere) return;
     let live = true;
     const t = setTimeout(() => {
       api<{ files: string[] }>(`/api/workspace/files?folder=${encodeURIComponent(folder)}&q=${encodeURIComponent(q.trim())}`).then((r) => { if (live) { setList(r.files); setError(''); } }, (err) => { if (live) setError(messageOf(err)); });
     }, 150);
     return () => { live = false; clearTimeout(t); };
-  }, [folder, q]);
+  }, [folder, q, elsewhere]);
+  if (elsewhere) return <OnlyHere what="The file editor works only at the computer itself." path="/app/work" />;
   const show = async (path: string) => {
     try { const f = await api<Opened>(`/api/workspace/file?folder=${encodeURIComponent(folder)}&path=${encodeURIComponent(path)}`); setOpen(f); setText(f.text); }
     catch (err) { toast(messageOf(err)); }

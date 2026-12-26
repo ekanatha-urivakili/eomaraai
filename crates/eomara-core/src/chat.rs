@@ -572,26 +572,10 @@ fn how(app: &S, user: &str, b: &Body) -> R<How> {
     })
 }
 
-/// The rules, who the person is, their instructions, and those of the project.
+/// The rules, user instructions, and those of the project. Dynamic profile/date lines sit at the end so the preamble and instructions prefix stay cacheable.
 pub fn system_for(app: &S, user: &str, project: Option<&str>) -> String {
     let set = app.settings(user);
     let mut out = prompt::PREAMBLE.to_string();
-    out.push_str(&format!(
-        "\n\nToday is {}.",
-        chrono::Local::now().format("%A, %-d %B %Y")
-    ));
-    if let Some(n) = set["profile"]["display_name"]
-        .as_str()
-        .filter(|n| !n.trim().is_empty())
-    {
-        out.push_str(&format!("\nThe user's name is {}.", n.trim()));
-    }
-    if let Some(w) = set["profile"]["work"]
-        .as_str()
-        .filter(|w| !w.trim().is_empty())
-    {
-        out.push_str(&format!("\nThe user's work: {}.", w.trim()));
-    }
     let i = &set["instructions"];
     if i["enabled"] == true {
         if let Some(a) = i["about"].as_str().filter(|a| !a.trim().is_empty()) {
@@ -620,6 +604,22 @@ pub fn system_for(app: &S, user: &str, project: Option<&str>) -> String {
             s(&p["instructions"]).trim()
         ));
     }
+    if let Some(n) = set["profile"]["display_name"]
+        .as_str()
+        .filter(|n| !n.trim().is_empty())
+    {
+        out.push_str(&format!("\n\nThe user's name is {}.", n.trim()));
+    }
+    if let Some(w) = set["profile"]["work"]
+        .as_str()
+        .filter(|w| !w.trim().is_empty())
+    {
+        out.push_str(&format!("\nThe user's work: {}.", w.trim()));
+    }
+    out.push_str(&format!(
+        "\nToday is {}.",
+        chrono::Local::now().format("%A, %-d %B %Y")
+    ));
     out
 }
 fn role(r: &str) -> &'static str {
@@ -1123,13 +1123,14 @@ async fn looks(app: &S, g: &Arc<Gen>, a: &Asked, turn: usize) -> R<Vec<(String, 
             out.push((a.turns[turn].files[*i].0.clone(), l.markdown()));
         }
     }
-    if turn + 1 == a.turns.len() {
+    if turn + 1 == a.turns.len() && !a.images.is_empty() {
+        let eyes = reader::eyes(app, Some(&a.model)).await;
         for (i, img) in a.images.iter().enumerate() {
             use base64::Engine;
             let Ok(data) = base64::engine::general_purpose::STANDARD.decode(&img.data) else {
                 continue;
             };
-            let l = look::of(app, data, Some(&a.model)).await?;
+            let l = look::of(app, data, eyes.as_ref()).await?;
             out.push((format!("picture {}", i + 1), l.markdown()));
         }
     }
@@ -1336,6 +1337,8 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
     let mut ground = None;
     let mut sources = Value::Null;
     if let Some(c) = a.knowledge.take() {
+        // Re-verify collection and folder cloud permissions right before retrieval in case they changed mid-turn.
+        let c = crate::knowledge::open(app, &a.user, &c.id, Some(&a.model.name))?;
         g.emit("progress", json!({ "stage": "searching" }));
         for t in a.turns.iter_mut().filter(|t| t.role == "assistant") {
             t.content = grounded::without_marks(&t.content);

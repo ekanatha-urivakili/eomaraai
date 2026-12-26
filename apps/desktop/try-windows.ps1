@@ -50,11 +50,17 @@ $again = $null
 foreach ($i in 1..60) { Start-Sleep 1; $again = Get-Process $exe.BaseName -ErrorAction SilentlyContinue; if ($again) { break } }
 if (-not $again) { throw 'The app did not start again after an update.' }
 $again | Stop-Process -Force
+$stillUp = $true
 foreach ($i in 1..15) {
   Start-Sleep 1
-  if (-not (Get-Process $exe.BaseName -ErrorAction SilentlyContinue) -and -not (Get-Process eomara -ErrorAction SilentlyContinue)) { break }
+  if (-not (Get-Process $exe.BaseName -ErrorAction SilentlyContinue) -and -not (Get-Process eomara -ErrorAction SilentlyContinue)) { $stillUp = $false; break }
 }
+if ($stillUp) { throw 'The app or engine kept running after update.' }
 Run-Bounded 'Silent uninstall' "$dir/uninstall.exe" @('/S')
-Start-Sleep 5
-if (Test-Path "$dir/engine/eomara.exe") { throw 'The app was not removed.' }
+$removed = $false
+foreach ($i in 1..30) {
+  Start-Sleep 1
+  if (-not (Test-Path "$dir/engine/eomara.exe")) { $removed = $true; break }
+}
+if (-not $removed) { throw 'The app was not removed.' }
 Write-Output 'Installed, started, answered, stopped, updated and removed.'

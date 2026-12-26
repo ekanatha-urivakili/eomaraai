@@ -41,9 +41,15 @@ function toXml(code) {
 // The picture is only ever shown as an image, where nothing in it can run. A saved copy could be opened as a page.
 function clean(svg) {
   for (const el of [...svg.querySelectorAll('*'), svg]) {
-    if (/^(script|iframe|object|embed|link|meta|base|form|animate|set)$/i.test(el.localName)) { el.remove(); continue; }
+    if (/^(script|iframe|object|embed|link|meta|base|form|style|picture|video|audio|source|track|animate|animateMotion|animateTransform|set)$/i.test(el.localName)) { el.remove(); continue; }
     for (const { name, value } of [...el.attributes]) {
-      if (/^on/i.test(name) || (/(^|:)(href|src)$/i.test(name) && !/^(#|data:image\/(png|jpeg|webp|gif);)/i.test(value.trim()))) el.removeAttribute(name);
+      if (/^on/i.test(name)
+        || /^(srcset|poster|action|formaction)$/i.test(name)
+        || (/(^|:)(href|src)$/i.test(name) && !/^(#|data:image\/(png|jpeg|webp|gif);)/i.test(value.trim()))) {
+        el.removeAttribute(name);
+      } else if (/^style$/i.test(name) && /(url\s*\(|@import|expression\s*\()/i.test(value)) {
+        el.removeAttribute(name);
+      }
     }
   }
 }

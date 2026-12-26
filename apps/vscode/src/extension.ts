@@ -43,8 +43,8 @@ export function activate(context: vscode.ExtensionContext) {
   on('task', () => chat.fill(''));
   on('model', async () => {
     const { models } = await chat.refreshModels();
-    const cloud = /^(anthropic|openai|gemini)\//;
-    const items = [{ label: 'Default model', description: 'as set in the app', value: '' }, ...models.map((m) => ({ label: m, description: cloud.test(m) ? 'cloud: your code is sent there' : 'on this computer', value: m }))];
+    const isCloud = (m: string) => (m.includes('/') && !m.startsWith('ollama/')) || /[-:]cloud$/i.test(m);
+    const items = [{ label: 'Default model', description: 'as set in the app', value: '' }, ...models.map((m) => ({ label: m, description: isCloud(m) ? 'cloud: your code is sent there' : 'on this computer', value: m }))];
     const picked = await vscode.window.showQuickPick(items, { placeHolder: `Now: ${model() ?? 'Default model'}` });
     if (picked) await chat.setModel(picked.value);
   });

@@ -69,6 +69,7 @@ pub async fn run(cfg: &Config) -> Res<()> {
         bad: 0,
     };
     let http = reqwest::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_secs(4))
         .build()
         .map_err(|e| e.to_string())?;
@@ -292,8 +293,13 @@ fn phone(r: &mut Report, cfg: &Config) {
         ),
         Some(l) => {
             let crt: PathBuf = cfg.data.join("tls/server.crt");
+            let openssl = if cfg!(unix) && Path::new("/usr/bin/openssl").is_file() {
+                "/usr/bin/openssl"
+            } else {
+                "openssl"
+            };
             let lasts = works(
-                "/usr/bin/openssl",
+                openssl,
                 &[
                     "x509",
                     "-in",

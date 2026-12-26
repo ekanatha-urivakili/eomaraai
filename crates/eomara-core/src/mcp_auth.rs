@@ -283,6 +283,7 @@ pub async fn start(
     h: HeaderMap,
 ) -> R<Json<Value>> {
     u.admin()?;
+    u.recent(&app)?;
     let (_, config) = server(&app, &u.id, &id)?;
     let endpoint = s(&config["endpoint"]);
     let mut found = discover(&endpoint).await?;
@@ -459,6 +460,7 @@ pub async fn complete(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> 
 /// Forgets the access to a server.
 pub async fn forget(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
     u.admin()?;
+    u.recent(&app)?;
     let (name, _) = server(&app, &u.id, &id)?;
     let left = match stored(&app, &id)?["client_secret"].as_str() {
         Some(x) => Some(app.seal.seal(&json!({ "client_secret": x }).to_string())?),

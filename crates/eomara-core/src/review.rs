@@ -298,7 +298,7 @@ async fn work(
     };
     let (mut found, mut unread) = (0, 0);
     for f in &files {
-        let _lane = if model.provider.is_none() {
+        let _lane = if !crate::llm::is_cloud(&model.name) {
             Some(app.llm.take_lane().await)
         } else {
             None

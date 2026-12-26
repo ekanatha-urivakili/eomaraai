@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { ApiError, actAs, api, whenSignedOut } from './client';
+import { ApiError, actAs, api, checkFetchError, currentUserHeader, whenSignedOut } from './client';
 
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 afterEach(() => { actAs(''); whenSignedOut(() => {}); vi.unstubAllGlobals(); });
@@ -43,4 +43,17 @@ it('knows how the person can confirm a change', async () => {
   vi.stubGlobal('fetch', async () => reply(403, { error: 'Confirm that it is you to continue.', code: 'reauth', password: false, passkey: true }));
   const err = await api('/api/auth/pair', 'POST', {}).catch((e: unknown) => e) as ApiError;
   expect([err.code, err.password, err.passkey]).toEqual(['reauth', false, true]);
+});
+
+it('checkFetchError signs out on 401 for the active profile only', async () => {
+  const left = vi.fn();
+  whenSignedOut(left);
+  actAs('ann');
+  const who = currentUserHeader();
+  await expect(checkFetchError(reply(401, { error: 'Another profile is open now.', code: 'other_profile' }), who)).rejects.toThrow('Another profile');
+  expect(left).toHaveBeenCalledOnce();
+  left.mockClear();
+  actAs('bob');
+  await expect(checkFetchError(reply(401, { code: 'other_profile' }), who)).rejects.toThrow();
+  expect(left).not.toHaveBeenCalled();
 });

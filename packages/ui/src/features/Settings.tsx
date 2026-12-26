@@ -80,8 +80,17 @@ function Go({ to, icon, label, hint }: { to: string; icon: IconName; label: stri
 function useRead<T>(path: string): [T | null, string, () => Promise<void>] {
   const [got, setGot] = useState<T | null>(null);
   const [error, setError] = useState('');
-  const load = useCallback(async () => { try { setGot(await api<T>(path)); setError(''); } catch (err) { setError(messageOf(err)); } }, [path]);
-  useEffect(() => { void load(); }, [load]);
+  const seq = useRef(0);
+  const load = useCallback(async () => {
+    const mine = ++seq.current;
+    try {
+      const next = await api<T>(path);
+      if (mine === seq.current) { setGot(next); setError(''); }
+    } catch (err) {
+      if (mine === seq.current) setError(messageOf(err));
+    }
+  }, [path]);
+  useEffect(() => { void load(); return () => { seq.current += 1; }; }, [load]);
   return [got, error, load];
 }
 

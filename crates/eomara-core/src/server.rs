@@ -504,7 +504,7 @@ fn caller(app: &S, req: &Request) -> Option<String> {
             .and_then(|v| v.parse::<std::net::IpAddr>().ok());
         return Some(ip.map_or("at the tunnel".into(), |ip| format!("at {ip}")));
     }
-    (!is_local(name)).then(|| "at a proxy".into())
+    (!from_here(req.headers())).then(|| "at a proxy".into())
 }
 /// Whether the page was opened with an address of this very computer.
 pub fn from_here(h: &axum::http::HeaderMap) -> bool {
@@ -550,13 +550,22 @@ fn check(app: &S, req: &Request) -> Result<(), ApiError> {
         ));
     }
     if ![Method::GET, Method::HEAD, Method::OPTIONS].contains(req.method()) {
-        if let Some(o) = get(header::ORIGIN)
-            && o.split_once("://").map(|x| x.1) != Some(host.as_str())
-        {
-            return Err(ApiError::new(
-                403,
-                "Requests from another website are refused.",
-            ));
+        let over_https = req
+            .extensions()
+            .get::<ConnectInfo<crate::lan::Peer>>()
+            .is_some()
+            || get(header::HeaderName::from_static("x-forwarded-proto")).as_deref()
+                == Some("https");
+        if let Some(o) = get(header::ORIGIN) {
+            let valid = o.split_once("://").is_some_and(|(scheme, rest)| {
+                rest == host.as_str() && (scheme == "https" || (scheme == "http" && !over_https))
+            });
+            if !valid {
+                return Err(ApiError::new(
+                    403,
+                    "Requests from another website are refused.",
+                ));
+            }
         }
         if get(header::HeaderName::from_static("sec-fetch-site"))
             .is_some_and(|v| v != "same-origin" && v != "none")

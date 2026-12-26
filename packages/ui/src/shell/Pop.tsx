@@ -12,7 +12,7 @@ export function Pop({ label, face, className = '', panels, onKey, onClose, opene
   const close = (back = true) => { setOpen(false); onClose?.(); if (back) button.current?.focus(); };
   useEffect(() => {
     if (!open) return;
-    wrap.current?.querySelector<HTMLElement>('[role="menu"] [aria-checked="true"], ' + '[role="menu"] ' + ITEMS)?.focus();
+    (wrap.current?.querySelector<HTMLElement>('[role="menu"] [aria-checked="true"]') ?? wrap.current?.querySelector<HTMLElement>('[role="menu"] ' + ITEMS))?.focus();
     const beside = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node)) close(false); };
     document.addEventListener('pointerdown', beside);
     return () => document.removeEventListener('pointerdown', beside);

@@ -81,8 +81,13 @@ export function useTeam(id: string, open: number): Open {
   useEffect(() => {
     let over = false;
     let timer = 0;
+    let inFlight = false;
+    let rerun = false;
     if (now.current?.id !== id) { now.current = null; setTeam(null); setLive({}); setError(''); setGone(false); }
     const ask = async () => {
+      if (inFlight) { rerun = true; return; }
+      inFlight = true;
+      clearTimeout(timer);
       const mine = turn.current;
       try {
         const got = await api<(Team | { same: true }) & { live?: Record<string, Pulse> }>(`/api/teams/${id}?live=${open}${now.current ? `&since=${now.current.mark}` : ''}`);
@@ -95,7 +100,12 @@ export function useTeam(id: string, open: number): Open {
         if (over) return;
         if (err instanceof ApiError && err.status === 404) { setGone(true); return; }
         setError(messageOf(err));
+      } finally {
+        inFlight = false;
       }
+      if (over) return;
+      if (rerun) { rerun = false; void ask(); return; }
+      clearTimeout(timer);
       timer = window.setTimeout(ask, pause(now.current, document.hidden));
     };
     const seen = () => { if (!document.hidden) { clearTimeout(timer); void ask(); } };

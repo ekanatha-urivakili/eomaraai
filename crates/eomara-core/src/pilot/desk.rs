@@ -252,6 +252,10 @@ pub fn plain(name: &str) -> String {
         .or(n.strip_suffix(".exe"))
         .unwrap_or(&n);
     n.chars()
+        .map(|c| match c {
+            '-' | '_' | '.' | '/' => ' ',
+            _ => c,
+        })
         .filter(|c| c.is_alphanumeric() || *c == ' ')
         .collect::<String>()
         .split_whitespace()
@@ -448,7 +452,10 @@ fn entries(bar: &Element) -> Vec<(Entry, Element)> {
 }
 impl Real {
     #[cfg(target_os = "macos")]
-    fn menu_bar(&self, _: u32) -> Did<Element> {
+    fn menu_bar(&self, pid: u32) -> Did<Element> {
+        if !self.in_front(pid) {
+            return Err("Another window came to the front. Look again.".into());
+        }
         use xa11y::ShellSurfaceExt;
         xa11y::ShellSurface::by_kind(xa11y::ShellSurfaceKind::MenuBar, WAIT)
             .map(|s| s.as_element())
@@ -837,6 +844,9 @@ impl Desk for Real {
             .ok_or("This entry is not in the menus any more.")?;
         if !entry.enabled {
             return Err("This entry is switched off at the moment.".into());
+        }
+        if !self.in_front(pid) {
+            return Err("Another window came to the front. Look again.".into());
         }
         e.press().map_err(told)
     }

@@ -277,13 +277,22 @@ pub async fn run(api: &Api, cmd: PilotCmd) -> Res<()> {
             return Ok(());
         }
         PilotCmd::Remember { words: Some(w) } => {
-            let r = api
-                .post(
-                    "/api/pilot/tasks",
-                    json!({ "goal": format!("remember that {w}") }),
-                )
+            let note = w.trim();
+            if note.is_empty() {
+                return Err("Write what Pilot should remember.".into());
+            }
+            let p = api.get("/api/pilot").await?;
+            let mut l: Vec<String> = p["pilot"]["memory"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect();
+            l.push(note.to_string());
+            let v = api
+                .call(Method::PUT, "/api/pilot", Some(json!({ "memory": l })))
                 .await?;
-            println!("{}", safe(t(&r["said"])));
+            println!("{}", notes(&v["pilot"]));
             return Ok(());
         }
         PilotCmd::Forget { which } => {

@@ -292,7 +292,7 @@ pub async fn command(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Val
 }
 pub async fn file(
     State(app): State<S>,
-    u: User,
+    Here(u): Here,
     q: Query<HashMap<String, String>>,
 ) -> R<Json<Value>> {
     let get = |k: &str| q.get(k).map_or("", String::as_str);
@@ -304,7 +304,7 @@ pub async fn file(
     ))
 }
 /// Saves a file that the person edited. The old content is kept for an undo, like for a change of an agent.
-pub async fn save(State(app): State<S>, u: User, b: Body) -> R<Json<Value>> {
+pub async fn save(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Value>> {
     let f = tools::folder(&app, &u.id, &b.str("folder"))?;
     let args = json!({ "path": b.str("path"), "content": b.0["text"] });
     let (p, before, new) = tools::planned(&f.root, "write_file", &args)?;

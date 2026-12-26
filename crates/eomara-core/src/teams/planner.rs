@@ -77,7 +77,7 @@ fn drafts(v: &Value) -> (Vec<plan::Draft>, Vec<String>) {
 async fn write(app: &S, t: &Team, remark: &str) -> R<()> {
     let f = tools::folder(app, &t.user_id, &t.folder)?;
     let model = if t.options.model.is_empty() {
-        crate::models::for_work(app, &t.user_id, "agent")
+        crate::models::for_work(app, &t.user_id, crate::models::work_of("architect"))
             .filter(|m| check_cloud(Some(&f), m).is_ok())
             .unwrap_or_else(|| t.options.usual.clone())
     } else {
@@ -127,16 +127,12 @@ async fn write(app: &S, t: &Team, remark: &str) -> R<()> {
         messages: vec![Msg::user(ask)],
         schema: Some(schema()),
         effort,
-        max_tokens: Some(if info.provider.is_none() {
-            4000
-        } else {
-            16_000
-        }),
+        max_tokens: Some(if !is_cloud(&info.name) { 4000 } else { 16_000 }),
         ..Default::default()
     };
     for _ in 0..2 {
         let a = {
-            let _lane = if info.provider.is_none() {
+            let _lane = if !is_cloud(&info.name) {
                 Some(app.llm.take_lane().await)
             } else {
                 None

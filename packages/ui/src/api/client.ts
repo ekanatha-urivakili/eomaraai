@@ -39,5 +39,14 @@ export async function readReply<T>(request: Promise<Response>, signIn = false): 
   return data as T;
 }
 
+/** Handles 401/other_profile consistently for raw fetch() calls that stream or return binary data. */
+export async function checkFetchError(resp: Response, who: string): Promise<void> {
+  if (resp.ok) return;
+  const data = await resp.json().catch(() => null) as { error?: string; code?: string; mode?: string; passkey?: boolean; password?: boolean } | null;
+  if (resp.status === 401 && who === drawnFor) onSignedOut();
+  throw new ApiError(data?.error ?? `HTTP ${resp.status}`, resp.status, data?.code, data?.mode, data?.passkey, data?.password);
+}
+export const currentUserHeader = () => drawnFor;
+
 export const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
 export const newKey = () => crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);

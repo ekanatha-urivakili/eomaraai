@@ -297,7 +297,7 @@ impl User {
         {
             return Ok(());
         }
-        let passkey = !crate::passkeys::ids(app, &self.id, &self.host)?.is_empty();
+        let passkey = !crate::passkeys::ids_for_reauth(app, &self.id, &self.host)?.is_empty();
         if !self.password && !passkey {
             // Nothing that this address could ask for.
             self.here(app)?;
@@ -311,21 +311,24 @@ impl User {
             .code("reauth")
             .extra(json!({ "password": self.password, "passkey": passkey })))
     }
-    /// Whether this device may get a passkey. Without a password there is nothing to type on a phone that was just
-    /// paired. The code from the computer stands in for it, but only right after it was used, so that a phone that was
-    /// found unlocked later cannot keep a way in.
-    pub fn may_add_passkey(&self, app: &S) -> R<()> {
+    /// Whether this device may get a passkey. Returns `true` when allowed only via the one-time pairing bootstrap
+    /// window (a phone without a password right after pairing), and `false` when authorized via `recent()`.
+    pub fn may_add_passkey(&self, app: &S) -> R<bool> {
+        if self.recent(app).is_ok() {
+            return Ok(false);
+        }
         if self.far
             && !self.password
             && let Some(h) = &self.session
             && app.db.int(
-                "SELECT COUNT(*) FROM sessions WHERE token_hash=?1 AND created_at>?2",
+                "SELECT COUNT(*) FROM sessions WHERE token_hash=?1 AND created_at>?2 AND paired_passkey_used=0",
                 (h, after(-RECENT)),
             )? == 1
         {
-            return Ok(());
+            return Ok(true);
         }
-        self.recent(app)
+        self.recent(app)?;
+        Ok(false)
     }
     pub fn proved(&self, app: &S) -> R<()> {
         app.db.exec(
@@ -333,6 +336,9 @@ impl User {
             (self.session.clone().unwrap_or_default(), after(RECENT)),
         )?;
         Ok(())
+    }
+    pub(crate) fn session_hash(&self) -> Option<&str> {
+        self.session.as_deref()
     }
     pub fn admin(&self) -> R<()> {
         if self.is_admin {
@@ -438,12 +444,19 @@ impl Limits {
         Ok(())
     }
     pub fn failed(&self, who: &str) {
-        self.fails
-            .lock()
-            .unwrap()
-            .entry(who.into())
-            .or_insert((0, Instant::now()))
-            .0 += 1;
+        let mut f = self.fails.lock().unwrap();
+        if f.len() >= 4096 {
+            f.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(900));
+            if f.len() >= 4096
+                && let Some(oldest) = f
+                    .iter()
+                    .min_by_key(|(_, (_, at))| *at)
+                    .map(|(k, _)| k.clone())
+            {
+                f.remove(&oldest);
+            }
+        }
+        f.entry(who.into()).or_insert((0, Instant::now())).0 += 1;
     }
     pub fn good(&self, who: &str) {
         self.fails.lock().unwrap().remove(who);
@@ -469,6 +482,15 @@ fn session(app: &S, user: &str, h: &HeaderMap, proved: bool) -> R<String> {
 }
 pub fn signed_in(app: &S, id: &str, how: &str, h: &HeaderMap) -> R<Response> {
     enter(app, id, how, h, true, None)
+}
+pub(crate) fn signed_in_with_reauth(
+    app: &S,
+    id: &str,
+    how: &str,
+    h: &HeaderMap,
+    proved: bool,
+) -> R<Response> {
+    enter(app, id, how, h, proved, None)
 }
 fn enter(
     app: &S,
@@ -648,7 +670,8 @@ pub async fn profiles_list(State(app): State<S>, Here(_): Here) -> R<Json<Value>
     Ok(Json(json!({ "profiles": rows })))
 }
 
-pub async fn profile_create(State(app): State<S>, Here(_): Here, b: Body) -> R<Response> {
+pub async fn profile_create(State(app): State<S>, Here(u): Here, b: Body) -> R<Response> {
+    u.recent(&app)?;
     let email = valid_email(&b.str("email"))?;
     let is_admin = b.0["is_admin"].as_bool().unwrap_or(true);
     let id = new_id();
@@ -685,6 +708,9 @@ pub async fn profile_switch(
     Here(u): Here,
     Path(id): Path<String>,
 ) -> R<Response> {
+    if u.locked() {
+        u.recent(&app)?;
+    }
     let row = app
         .db
         .row(&format!("SELECT {USER_COLS} FROM users WHERE id=?1"), [&id])?
@@ -748,10 +774,16 @@ pub async fn lock(State(app): State<S>, Here(u): Here, h: HeaderMap, b: Body) ->
         true => String::new(),
         false => slow(move || hash_password(&password)).await??,
     };
-    app.db.exec(
-        "UPDATE users SET email=COALESCE(?2,email), password_hash=?3, auth_mode='protected', email_set=1 WHERE id=?1",
-        (&u.id, email, &hash),
-    )?;
+    app.db.tx(|t| {
+        t.execute(
+            "UPDATE users SET email=COALESCE(?2,email), password_hash=?3, auth_mode='protected', email_set=1 WHERE id=?1",
+            (&u.id, email, &hash),
+        )?;
+        for table in ["sessions", "pairing_codes"] {
+            t.execute(&format!("DELETE FROM {table} WHERE user_id=?1"), [&u.id])?;
+        }
+        Ok(())
+    })?;
     set_active_local_user(&app.db, &u.id)?;
     let codes = codes_for_step(&app, &u.id)?;
     enter(&app, &u.id, "auth.lock", &h, true, codes)

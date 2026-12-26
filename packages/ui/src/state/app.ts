@@ -383,13 +383,14 @@ const leaving = new Set<() => void>();
 /** Lets another store forget what belongs to the person who signs out. */
 export const beforeLeaving = (fn: () => void) => { leaving.add(fn); };
 export function leave(): void {
-  actAs('');
   clearTimeout(watchTimer);
   clearTimeout(saveTimer);
   lastPath.clear();
   early = {};
   for (const fn of leaving) fn();
-  app.set({ phase: 'signed-out', user: null, name: '', work: '', settings: 'loading', ...DEFAULT_DOCS, convs: null, models: null, skills: [], unread: 0, projects: null, canPost: false, ask: null, picture: null, shareId: '', posting: null, moving: null, projectForm: null, agentPreset: null, reviewPreset: null, pilotGoal: '' });
+  actAs('');
+  app.set({ phase: 'signed-out', user: null, name: '', work: '', settings: 'loading', prefs: DEFAULT_PREFS, ...DEFAULT_DOCS, convs: null, models: null, skills: [], unread: 0, projects: null, canPost: false, ask: null, picture: null, shareId: '', posting: null, moving: null, projectForm: null, agentPreset: null, agentRun: '', reviewPreset: null, pilotGoal: '' });
+  applyPrefs();
 }
 whenSignedOut(leave);
 /** Opens another profile. Nothing of the one before stays on the page. */

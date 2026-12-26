@@ -788,7 +788,7 @@ impl Llm {
     }
     /// How much text a model takes. For Ollama that is known once it is loaded, so this loads it.
     pub async fn context_of(&self, m: &Installed) -> usize {
-        if m.provider.is_some() {
+        if is_cloud(&m.name) {
             return m.context.min(150_000);
         }
         for load in [false, true] {

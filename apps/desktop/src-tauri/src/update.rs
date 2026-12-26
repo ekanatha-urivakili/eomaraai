@@ -79,6 +79,13 @@ pub fn prepare(folder: &Path, version: &str, file: &Path) -> Did<Next> {
         let bundle = bundle_of(&exe).ok_or("This is not an installed app.")?;
         unpack(file, version, &bundle)?
     } else {
+        if !file.is_file()
+            || !file
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        {
+            return Err("The downloaded installer is missing or not an executable.".into());
+        }
         file.to_path_buf()
     };
     Ok(Next {
@@ -89,10 +96,28 @@ pub fn prepare(folder: &Path, version: &str, file: &Path) -> Did<Next> {
 fn beside(bundle: &Path, what: &str) -> PathBuf {
     bundle.with_file_name(format!(".Eomara AI {what}.app"))
 }
+struct MountGuard(PathBuf);
+impl Drop for MountGuard {
+    fn drop(&mut self) {
+        let word = std::ffi::OsStr::new;
+        let _ = run(
+            "/usr/bin/hdiutil",
+            &[
+                word("detach"),
+                word("-quiet"),
+                word("-force"),
+                self.0.as_os_str(),
+            ],
+        );
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
 /// Copies the app out of the disk image to a place beside the old one, and looks whether it is what it should be.
 fn unpack(image: &Path, version: &str, bundle: &Path) -> Did<PathBuf> {
-    let (new, at) = (beside(bundle, "new"), image.with_file_name("image"));
+    let new = beside(bundle, "new");
+    let at = image.with_file_name(format!("image-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&new);
+    let _ = std::fs::remove_dir(&at);
     std::fs::create_dir_all(&at).map_err(|e| e.to_string())?;
     let word = std::ffi::OsStr::new;
     run(
@@ -107,19 +132,15 @@ fn unpack(image: &Path, version: &str, bundle: &Path) -> Did<PathBuf> {
             image.as_os_str(),
         ],
     )?;
-    let copied = run(
-        "/usr/bin/ditto",
-        &[at.join("Eomara AI.app").as_os_str(), new.as_os_str()],
-    );
-    let _ = run(
-        "/usr/bin/hdiutil",
-        &[
-            word("detach"),
-            word("-quiet"),
-            word("-force"),
-            at.as_os_str(),
-        ],
-    );
+    let _guard = MountGuard(at.clone());
+    let src = at.join("Eomara AI.app");
+    let copied = match std::fs::symlink_metadata(&src) {
+        Ok(m) if m.file_type().is_dir() => {
+            run("/usr/bin/ditto", &[src.as_os_str(), new.as_os_str()])
+        }
+        _ => Err("The disk image does not contain Eomara AI.app.".into()),
+    };
+    drop(_guard);
     let good = copied.and_then(|_| check(&new, version));
     if let Err(e) = good {
         let _ = std::fs::remove_dir_all(&new);
@@ -178,6 +199,9 @@ pub fn finish(next: &Next) {
             .spawn();
         if let Err(e) = setup {
             problem(&next.notes, &format!("The setup did not start: {e}"));
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = Command::new(exe).spawn();
+            }
         }
         return;
     }

@@ -43,7 +43,7 @@ const besideFits = () => matchMedia('(min-width: 1101px)').matches;
 
 let visit = 0; // changes whenever another chat opens, so that late answers can tell they are late
 let closeStream = () => {};
-const cancel = (id: string) => void fetch(`/api/generations/${id}/cancel`, { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+const cancel = (id: string) => void fetch(`/api/generations/${id}/cancel`, { method: 'POST', headers: asMe(), credentials: 'same-origin' }).catch(() => {});
 function letGo(): void {
   const { temporary, replyId } = chat.get();
   if (temporary && replyId) cancel(replyId); // nobody could read the rest of it

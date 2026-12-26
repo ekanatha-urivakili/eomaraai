@@ -1,6 +1,6 @@
 import { api, messageOf } from '../api/client';
 import type { Folder, FolderAccess, Workspace } from '../api/types';
-import { ask, beforeLeaving, toast } from './app';
+import { app, ask, beforeLeaving, toast } from './app';
 import { createStore } from './store';
 
 /** The project folders of the Mac that this person lets agents use. The gateway enforces it on every call. */
@@ -8,8 +8,13 @@ export const workspace = createStore<{ info: Workspace | null; error: string }>(
 beforeLeaving(() => workspace.set({ info: null, error: '' }));
 
 export async function refreshWorkspace(): Promise<void> {
-  try { workspace.set({ info: await api<Workspace>('/api/workspace'), error: '' }); }
-  catch (err) { workspace.set({ error: messageOf(err) }); }
+  const who = app.get().user?.id;
+  try {
+    const info = await api<Workspace>('/api/workspace');
+    if (app.get().user?.id === who) workspace.set({ info, error: '' });
+  } catch (err) {
+    if (app.get().user?.id === who) workspace.set({ error: messageOf(err) });
+  }
 }
 
 export async function allowFolder(path: string, access: FolderAccess, hours: number): Promise<Folder> {

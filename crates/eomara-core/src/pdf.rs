@@ -37,9 +37,13 @@ pub async fn make(_: crate::auth::User, b: Body) -> R<impl IntoResponse> {
         pictures.push(Picture::read(raw).ok_or_else(|| bad("The pictures must be JPEG."))?);
     }
     let title = b.str("title");
-    let (file, lost) = tokio::task::spawn_blocking(move || write(&title, &text, pictures))
-        .await
-        .map_err(|_| ApiError::new(500, "The PDF could not be written."))??;
+    let (file, lost) = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        tokio::task::spawn_blocking(move || write(&title, &text, pictures)),
+    )
+    .await
+    .map_err(|_| ApiError::new(504, "Writing the PDF took too long."))?
+    .map_err(|_| ApiError::new(500, "The PDF could not be written."))??;
     Ok((
         [
             (header::CONTENT_TYPE, "application/pdf".to_string()),
@@ -854,15 +858,28 @@ pub fn write(title: &str, markdown: &str, pictures: Vec<Picture>) -> R<(Vec<u8>,
 }
 /// The headings as a tree. The first object is the root, and `at` is its number.
 fn bookmarks(marks: &[(usize, Signs, usize, f64)], at: usize, first_page: usize) -> Vec<String> {
+    let marks = &marks[..marks.len().min(2000)];
     if marks.is_empty() {
         return vec![];
     }
     let id = |i: usize| at + 1 + i;
-    let parent: Vec<Option<usize>> = (0..marks.len())
-        .map(|i| (0..i).rev().find(|j| marks[*j].0 < marks[i].0))
-        .collect();
-    let children =
-        |p: Option<usize>| -> Vec<usize> { (0..marks.len()).filter(|i| parent[*i] == p).collect() };
+    let mut parent: Vec<Option<usize>> = Vec::with_capacity(marks.len());
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    for (i, (level, ..)) in marks.iter().enumerate() {
+        while stack.last().is_some_and(|(l, _)| *l >= *level) {
+            stack.pop();
+        }
+        parent.push(stack.last().map(|(_, idx)| *idx));
+        stack.push((*level, i));
+    }
+    let mut root_kids: Vec<usize> = Vec::new();
+    let mut kids: Vec<Vec<usize>> = vec![Vec::new(); marks.len()];
+    for (i, p) in parent.iter().enumerate() {
+        match p {
+            Some(p) => kids[*p].push(i),
+            None => root_kids.push(i),
+        }
+    }
     let mut desc = vec![0usize; marks.len()];
     for i in (0..marks.len()).rev() {
         if let Some(p) = parent[i] {
@@ -875,11 +892,23 @@ fn bookmarks(marks: &[(usize, Signs, usize, f64)], at: usize, first_page: usize)
     };
     let mut out = vec![format!(
         "<< /Type /Outlines{} >>",
-        ends(&children(None), marks.len())
+        ends(&root_kids, marks.len())
     )];
+    let mut sibling_pos = vec![0usize; marks.len()];
+    for (pos, &i) in root_kids.iter().enumerate() {
+        sibling_pos[i] = pos;
+    }
+    for list in &kids {
+        for (pos, &i) in list.iter().enumerate() {
+            sibling_pos[i] = pos;
+        }
+    }
     for (i, (_, title, page, y)) in marks.iter().enumerate() {
-        let kin = children(parent[i]);
-        let me = kin.iter().position(|k| *k == i).unwrap_or(0);
+        let kin = match parent[i] {
+            Some(p) => &kids[p],
+            None => &root_kids,
+        };
+        let me = sibling_pos[i];
         let mut o = format!(
             "<< /Title {} /Parent {} 0 R /Dest [{} 0 R /XYZ 0 {:.0} null]",
             literal(title),
@@ -893,7 +922,7 @@ fn bookmarks(marks: &[(usize, Signs, usize, f64)], at: usize, first_page: usize)
         if let Some(next) = kin.get(me + 1) {
             let _ = write!(o, " /Next {} 0 R", id(*next));
         }
-        o.push_str(&ends(&children(Some(i)), desc[i]));
+        o.push_str(&ends(&kids[i], desc[i]));
         o.push_str(" >>");
         out.push(o);
     }
@@ -1020,5 +1049,11 @@ mod tests {
             show("[docs](https://x.y)"),
             [("docs (https://x.y)".into(), Plain)]
         );
+    }
+    #[test]
+    fn many_headings_build_bookmarks_in_linear_time() {
+        let md = "# Heading\n".repeat(4000);
+        let (bytes, _) = write("Big", &md, vec![]).unwrap();
+        assert!(bytes.starts_with(b"%PDF-"));
     }
 }

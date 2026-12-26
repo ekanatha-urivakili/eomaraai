@@ -136,14 +136,42 @@ fn joined(before: &str, new: &str) -> String {
     format!("{before} {new}").trim().into()
 }
 
+struct MicGuard {
+    #[cfg(any(target_os = "macos", windows))]
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(any(target_os = "macos", windows))]
+    thread: Option<std::thread::Thread>,
+    #[cfg(not(any(target_os = "macos", windows)))]
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(not(any(target_os = "macos", windows)))]
+    child: std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>,
+}
+impl Drop for MicGuard {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(any(target_os = "macos", windows))]
+        if let Some(t) = self.thread.take() {
+            t.unpark();
+        }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        if let Ok(mut g) = self.child.lock()
+            && let Some(mut c) = g.take()
+        {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
 #[cfg(any(target_os = "macos", windows))]
-fn microphone(to: mpsc::UnboundedSender<Vec<f32>>) -> Res<()> {
+fn microphone(to: mpsc::UnboundedSender<Vec<f32>>) -> Res<MicGuard> {
     use cpal::{
         SampleFormat,
         traits::{DeviceTrait, HostTrait, StreamTrait},
     };
-    let (ready, is_ready) = std::sync::mpsc::channel::<Res<()>>();
-    // The stream belongs to the thread that made it, and lives as long as this program.
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_t = stop.clone();
+    let (ready, is_ready) = std::sync::mpsc::channel::<Res<std::thread::Thread>>();
+    // The stream belongs to the thread that made it, and drops when MicGuard is dropped.
     std::thread::spawn(move || {
         let begin =
             || -> Res<cpal::Stream> {
@@ -190,8 +218,8 @@ fn microphone(to: mpsc::UnboundedSender<Vec<f32>>) -> Res<()> {
         let s = begin().and_then(|s| s.play().map(|()| s).map_err(|e| e.to_string()));
         match s {
             Ok(_keep) => {
-                let _ = ready.send(Ok(()));
-                loop {
+                let _ = ready.send(Ok(std::thread::current()));
+                while !stop_t.load(std::sync::atomic::Ordering::Relaxed) {
                     std::thread::park();
                 }
             }
@@ -200,12 +228,16 @@ fn microphone(to: mpsc::UnboundedSender<Vec<f32>>) -> Res<()> {
             }
         }
     });
-    is_ready
+    let thread = is_ready
         .recv_timeout(Duration::from_secs(20))
-        .map_err(|_| "The microphone did not start.".to_string())?
+        .map_err(|_| "The microphone did not start.".to_string())??;
+    Ok(MicGuard {
+        stop,
+        thread: Some(thread),
+    })
 }
 #[cfg(not(any(target_os = "macos", windows)))]
-fn microphone(to: mpsc::UnboundedSender<Vec<f32>>) -> Res<()> {
+fn microphone(to: mpsc::UnboundedSender<Vec<f32>>) -> Res<MicGuard> {
     use std::{io::Read, process};
     let mut c = process::Command::new("arecord")
         .args(["-q", "-t", "raw", "-f", "S16_LE", "-c", "1", "-r"])
@@ -215,29 +247,39 @@ fn microphone(to: mpsc::UnboundedSender<Vec<f32>>) -> Res<()> {
         .spawn()
         .map_err(|_| "The program arecord is missing. Install the package alsa-utils.")?;
     let mut sound = c.stdout.take().ok_or("The microphone did not start.")?;
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_t = stop.clone();
+    let child = std::sync::Arc::new(std::sync::Mutex::new(Some(c)));
+    let child_t = child.clone();
     std::thread::spawn(move || {
         let (mut phrases, mut b) = (Phrases::default(), [0u8; FRAME * 2]);
-        while sound.read_exact(&mut b).is_ok() {
+        while !stop_t.load(std::sync::atomic::Ordering::Relaxed) && sound.read_exact(&mut b).is_ok()
+        {
             let s: Vec<f32> = b
                 .chunks(2)
                 .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
                 .collect();
             for p in phrases.hear(&s) {
-                let _ = to.send(p);
+                if to.send(p).is_err() {
+                    break;
+                }
             }
         }
-        let _ = c.wait();
+        if let Ok(mut g) = child_t.lock()
+            && let Some(mut c) = g.take()
+        {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
         eprintln!("The microphone has ended.");
     });
-    Ok(())
+    Ok(MicGuard { stop, child })
 }
 
 /// The words of a phrase, and whether they are a whole request already.
 async fn words(api: &Api, pcm: &[f32]) -> Res<(String, bool)> {
     let r = api
-        .http
-        .post(format!("{}/api/voice/transcriptions?for=pilot", api.base))
-        .bearer_auth(&api.token)
+        .req(reqwest::Method::POST, "/api/voice/transcriptions?for=pilot")
         .header("content-type", "audio/wav")
         .body(wav(pcm))
         .send()
@@ -376,7 +418,7 @@ pub async fn run(api: &Api, model: Option<String>) -> Res<()> {
         return Err("Pilot is off. Switch it on with: eomara pilot on".into());
     }
     let (to, mut phrases) = mpsc::unbounded_channel();
-    microphone(to)?;
+    let _mic = microphone(to)?;
     let (typed_to, mut typed) = mpsc::unbounded_channel::<String>();
     std::thread::spawn(move || {
         for l in std::io::stdin().lines().map_while(Result::ok) {

@@ -5,7 +5,7 @@ use crate::{
 };
 use ratatui::{
     Frame,
-    crossterm::event::{KeyCode, KeyEvent},
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
     layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::Line,
@@ -54,6 +54,7 @@ pub struct Board {
     pub id: String,
     pub page: Page,
     pub chosen: u64,
+    pub notice: Option<(bool, String)>,
     /// In a narrow window: the chosen task instead of the list.
     open: bool,
     up: usize,
@@ -119,6 +120,10 @@ impl Board {
         let shown = self.page.n == self.chosen && (self.wide || self.open);
         let n = self.chosen;
         let team = format!("/api/teams/{}", self.id);
+        self.notice = None;
+        let mod_held = k
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match k.code {
             KeyCode::Tab => Act::Chat(String::new()),
             KeyCode::Esc if self.open && !self.wide => {
@@ -141,14 +146,14 @@ impl Board {
                 self.up = 0;
                 Act::Nothing
             }
-            KeyCode::Char('p') => match t(&self.page.team["state"]) {
+            KeyCode::Char('p') if !mod_held => match t(&self.page.team["state"]) {
                 "running" => Act::Send(format!("{team}/pause"), json!({}), "Paused."),
                 "paused" | "stopped" => {
                     Act::Send(format!("{team}/start"), json!({}), "It goes on.")
                 }
                 _ => Act::Nothing,
             },
-            KeyCode::Char(c) if shown => match (c, self.page.can.clone()) {
+            KeyCode::Char(c) if shown && !mod_held => match (c, self.page.can.clone()) {
                 ('y' | 'n', Can::Answer { path, step, digest }) => {
                     self.page.can = Can::Nothing;
                     Act::Send(
@@ -337,13 +342,23 @@ impl Board {
             list(self, f, body);
         }
         let (says, asks) = self.hint();
-        let style = if asks {
-            Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)
-        } else {
-            Style::new().add_modifier(Modifier::DIM)
-        };
         debug_assert!(wide(&says) < 80);
-        f.render_widget(Line::styled(says, style), foot);
+        let (foot_text, style) = match &self.notice {
+            Some((true, msg)) => (
+                safe(msg),
+                Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+            ),
+            Some((false, msg)) => (safe(msg), Style::new().fg(Color::Green)),
+            None => (
+                says,
+                if asks {
+                    Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::new().add_modifier(Modifier::DIM)
+                },
+            ),
+        };
+        f.render_widget(Line::styled(foot_text, style), foot);
     }
 }
 
