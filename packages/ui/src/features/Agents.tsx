@@ -427,13 +427,13 @@ export function Agents() {
 function Decide({ busy, decide }: { busy: boolean; decide(yes: boolean, text: string): void }) {
   const [why, setWhy] = useState('');
   return (
-    <>
+    <form className="stack-sm" onSubmit={(e) => { e.preventDefault(); if (why.trim() && !busy) decide(false, why.trim()); }}>
       <input className="input" aria-label="What should it do instead?" placeholder="If not: what should it do instead? (optional)" maxLength={2000} value={why} onChange={(e) => setWhy(e.target.value)} />
       <div className="row">
         <button className="btn sm primary" type="button" disabled={busy || !!why.trim()} title={why.trim() ? 'Reject sends your correction' : undefined} onClick={() => decide(true, '')}>Approve</button>
         <button className="btn sm danger" type="button" disabled={busy} onClick={() => decide(false, why.trim())}>{why.trim() ? 'Reject and correct' : 'Reject'}</button>
       </div>
-    </>
+    </form>
   );
 }
 

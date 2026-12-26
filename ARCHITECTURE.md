@@ -938,7 +938,7 @@ An agent that guesses does the wrong thing neatly. So the person can be asked, c
 | Plan | `update_plan` keeps the steps of the agent in `runs.plan`, and the person sees them. An answer while steps are open is sent back once, with the list | 12 steps |
 | Notes about the project | `remember` only suggests a note. Later tasks in the folder read it after the person kept it | 30 kept and 10 waiting for each folder, 300 characters each |
 | Limit for tokens | The person sets it at the start, and a task that goes on takes it over with a new count. Tokens of helpers count too. When only one more answer fits, the agent is told to finish | 5,000 to 50,000,000. None unless it is set |
-| Record | When a run ends, the engine lists the changed files, the commands and how they ended, refused actions and open steps. It reads them from `run_steps`, not from the answer of the model | |
+| Record | When a run ends, the engine lists the changed files, commits, pushes, pull requests, commands and how they ended, refused actions and open steps. It reads them from `run_steps`, not from the answer of the model | |
 
 A question needs a client that can show it, so a client asks for it with `questions: true`. The web app does, also in the desktop window, and so does `eomara ask` in a terminal. VS Code, `eomara chat` and planned tasks do not, and their agents decide by themselves.
 

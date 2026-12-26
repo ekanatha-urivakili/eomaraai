@@ -3,8 +3,8 @@
 use crate::{
     app::S,
     err::{ApiError, R, bad},
-    guard::redact,
     llm::{ToolDef, s},
+    memory::secret_kind,
     tools::def,
 };
 use serde_json::{Value, json};
@@ -87,13 +87,13 @@ pub(crate) fn open_of(app: &S, run: &str) -> R<Vec<String>> {
 }
 
 // ---- words of the person ----
-/// What a person wrote to a task. A key in it would go to the model and into the steps, so it is not sent.
+/// What a person wrote to a task. A key or password in it would go to the model and into the steps, so it is not sent.
 pub(crate) fn words(text: &str) -> R<String> {
     let t = text.trim();
     if t.chars().count() > WORDS {
         return Err(bad(format!("Write at most {WORDS} characters.")));
     }
-    if let Some(kind) = redact(t).1.first() {
+    if let Some(kind) = secret_kind(t) {
         return Err(bad(format!(
             "This seems to contain a {kind}, so it was not sent to the agent."
         )));
@@ -155,7 +155,7 @@ pub(crate) fn used(app: &S, run: &str) -> R<i64> {
 /// For agents that help a task, whose tokens count for it.
 pub(crate) fn within_limit(app: &S, run: &str) -> R<()> {
     let over = app.db.int(
-        "SELECT COUNT(*) FROM runs WHERE id=?1 AND input_tokens+output_tokens>=token_limit",
+        "SELECT COUNT(*) FROM runs WHERE id=?1 AND token_limit IS NOT NULL AND input_tokens+output_tokens>=token_limit",
         [run],
     )?;
     if over == 0 {
@@ -179,6 +179,7 @@ pub(crate) fn record(steps: &[Value], plan: &Value, writes: bool) -> Vec<String>
     let mut out = vec![];
     let mut files: Vec<String> = vec![];
     let (mut commands, mut bad_ends) = (0, 0);
+    let (mut commits, mut pushes, mut prs) = (0, 0, 0);
     for x in steps.iter().filter(ran) {
         match x["tool"].as_str().unwrap_or("") {
             "edit_file" | "write_file" if !failed(x) => {
@@ -194,6 +195,9 @@ pub(crate) fn record(steps: &[Value], plan: &Value, writes: bool) -> Vec<String>
                     .is_some_and(|r| r.lines().next() == Some("exit code: 0"));
                 bad_ends += i32::from(!ok);
             }
+            "git_commit" if !failed(x) => commits += 1,
+            "git_push" if !failed(x) => pushes += 1,
+            "github_open_pr" if !failed(x) => prs += 1,
             _ => {}
         }
     }
@@ -215,6 +219,18 @@ pub(crate) fn record(steps: &[Value], plan: &Value, writes: bool) -> Vec<String>
         out.push(format!("Changed {named}{rest}"));
     } else if writes {
         out.push("Changed no file".into());
+    }
+    if commits > 0 {
+        out.push(format!("Made {}", many(commits, "one commit", "commits")));
+    }
+    if pushes > 0 {
+        out.push("Pushed to GitHub".into());
+    }
+    if prs > 0 {
+        out.push(format!(
+            "Opened {}",
+            many(prs, "a pull request", "pull requests")
+        ));
     }
     if commands > 0 {
         let c: String = many(commands, "One command ran", "commands ran");
@@ -274,6 +290,8 @@ mod tests {
     fn words_with_a_key_stay_here() {
         assert_eq!(words(" use tabs ").unwrap(), "use tabs");
         assert!(words("take sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789").is_err());
+        assert!(words("My password is hunter2").is_err());
+        assert!(words("api_key=secret123").is_err());
         assert!(words(&"x".repeat(2001)).is_err());
     }
     #[test]
@@ -318,6 +336,21 @@ mod tests {
         assert_eq!(
             record(&two, &json!([{ "text": "Test", "state": "todo" }]), true),
             ["Changed a.txt", "The plan has one step open"]
+        );
+        let repo = [
+            step("git_commit", "approved", "Committed abc123."),
+            step("git_push", "approved", "Error: rejected"),
+            step("git_push", "approved", "Pushed."),
+            step("github_open_pr", "approved", "Opened #1."),
+        ];
+        assert_eq!(
+            record(&repo, &Value::Null, true),
+            [
+                "Changed no file",
+                "Made one commit",
+                "Pushed to GitHub",
+                "Opened a pull request"
+            ]
         );
         assert!(record(&[step("read_file", "auto", "x")], &Value::Null, false).is_empty());
     }

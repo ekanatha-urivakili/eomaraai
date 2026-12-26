@@ -213,7 +213,7 @@ pub fn view(app: &S, user: &str, id: &str) -> R<Value> {
     if r["plan"].is_null() {
         r.as_object_mut().unwrap().remove("plan");
     }
-    r["suggested_notes"] = json!(notes::suggested(app, id)?);
+    r["suggested_notes"] = json!(notes::suggested(app, user, id)?);
     if r["state"] == "done" || r["state"] == "halted" {
         let writes = r["mode"] != "plan"
             && ROLES
@@ -249,11 +249,11 @@ pub(crate) fn says(tool: &str, a: &Value) -> String {
         "working_style" => "Learns how this project is worked on".into(),
         TELL => format!("Writes to task {}", a["task"]),
         steer::STEPS => match a["steps"].as_array() {
-            Some(l) => format!(
-                "Updates its plan: {} of {} done",
-                l.iter().filter(|x| x["state"] == "done").count(),
-                l.len()
-            ),
+            Some(l) => {
+                let left = l.iter().filter(|x| x["state"] != "dropped").count();
+                let done = l.iter().filter(|x| x["state"] == "done").count();
+                format!("Updates its plan: {done} of {left} done")
+            }
             None => "Updates its plan".into(),
         },
         steer::QUESTION => format!("Asks you: {}", t("question")),
@@ -1087,28 +1087,6 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
                 ));
                 continue;
             }
-            if let Some(f) = f.filter(|_| !checked && !last) {
-                checked = true;
-                let paths = changed_by(app, id)?;
-                if !paths.is_empty() {
-                    seq += 1;
-                    let found = check_work(app, task, f, seq, &paths, &reply.text).await?;
-                    stage(app, id, "working");
-                    if let Some(found) = found {
-                        messages.push(Msg {
-                            role: "assistant",
-                            content: reply.text,
-                            raw: reply.raw,
-                            ..Default::default()
-                        });
-                        messages.push(Msg::user(format!(
-                            "Another agent checked your changes. Look at each point yourself, correct what is right, and leave the rest. Then give your final answer again, with what you corrected.\n{}",
-                            wrap_untrusted("the check", &found)
-                        )));
-                        continue;
-                    }
-                }
-            }
             let mail = if last {
                 vec![]
             } else {
@@ -1145,26 +1123,52 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
                 continue;
             }
             // Small models call a failed test a success. They get one chance to look again, and the person is told in any case.
-            let Some(failed) = failing(app, id) else {
+            let failed = failing(app, id);
+            if let Some(failed) = &failed
+                && !asked
+                && !last
+            {
+                asked = true;
+                messages.push(Msg {
+                    role: "assistant",
+                    content: reply.text,
+                    raw: reply.raw,
+                    ..Default::default()
+                });
+                messages.push(Msg::user(format!(
+                    "The last command, {failed}. Read its output. If you can correct the cause, do it and run the command again. If not, answer again, and say in the first sentence that it failed and why."
+                )));
+                continue;
+            }
+            if let Some(f) = f.filter(|_| !checked && !last) {
+                checked = true;
+                let paths = changed_by(app, id)?;
+                if !paths.is_empty() {
+                    seq += 1;
+                    let found = check_work(app, task, f, seq, &paths, &reply.text).await?;
+                    stage(app, id, "working");
+                    if let Some(found) = found {
+                        messages.push(Msg {
+                            role: "assistant",
+                            content: reply.text,
+                            raw: reply.raw,
+                            ..Default::default()
+                        });
+                        messages.push(Msg::user(format!(
+                            "Another agent checked your changes. Look at each point yourself, correct what is right, and leave the rest. Then give your final answer again, with what you corrected.\n{}",
+                            wrap_untrusted("the check", &found)
+                        )));
+                        continue;
+                    }
+                }
+            }
+            let Some(failed) = failed else {
                 return Ok(reply.text.trim().to_string());
             };
-            if asked || last {
-                return Ok(format!(
-                    "{}\n\n**Note from Eomara AI:** the last command of this run, {failed}.",
-                    reply.text.trim()
-                ));
-            }
-            asked = true;
-            messages.push(Msg {
-                role: "assistant",
-                content: reply.text,
-                raw: reply.raw,
-                ..Default::default()
-            });
-            messages.push(Msg::user(format!(
-                "The last command, {failed}. Read its output. If you can correct the cause, do it and run the command again. If not, answer again, and say in the first sentence that it failed and why."
-            )));
-            continue;
+            return Ok(format!(
+                "{}\n\n**Note from Eomara AI:** the last command of this run, {failed}.",
+                reply.text.trim()
+            ));
         }
         messages.push(Msg {
             role: "assistant",

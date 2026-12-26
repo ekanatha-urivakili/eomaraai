@@ -83,11 +83,16 @@ export function FolderNotes({ folder, onClose }: { folder: Folder; onClose(): vo
   const [notes, setNotes] = useState<FolderNote[] | null>(null);
   const [text, setText] = useState('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const load = async () => { try { setNotes((await api<{ notes: FolderNote[] }>(`/api/workspace/folders/${folder.id}/notes`)).notes); setError(''); } catch (err) { setError(messageOf(err)); } };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { void load(); }, [folder.id]);
-  const act = async (what: () => Promise<unknown>) => { try { await what(); await load(); } catch (err) { setError(messageOf(err)); } };
-  const add = (e: React.FormEvent) => { e.preventDefault(); if (text.trim()) void act(async () => { await api(`/api/workspace/folders/${folder.id}/notes`, 'POST', { text: text.trim() }); setText(''); }); };
+  const act = async (what: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(true);
+    try { await what(); await load(); } catch (err) { setError(messageOf(err)); } finally { setBusy(false); }
+  };
+  const add = (e: React.FormEvent) => { e.preventDefault(); if (text.trim() && !busy) void act(async () => { await api(`/api/workspace/folders/${folder.id}/notes`, 'POST', { text: text.trim() }); setText(''); }); };
   return (
     <Modal title={'Notes for ' + folder.name} onClose={onClose}>
       <div className="dlg">
@@ -95,12 +100,12 @@ export function FolderNotes({ folder, onClose }: { folder: Folder; onClose(): vo
         <p className="muted small">Every agent task in this folder reads these. Agents can suggest one, and only you keep it.</p>
         <div className="group">
           {notes?.map((n) => <div key={n.id} className="cell"><span className="cell-main"><span className="as-written">{n.text}</span>{!n.kept && <small>Suggested by an agent. Not used yet</small>}</span>
-            {!n.kept && <button className="btn sm primary" type="button" onClick={() => void act(() => keep(n))}>Keep</button>}
-            <button className="icon-btn" type="button" aria-label={'Delete the note: ' + n.text} onClick={() => void act(() => drop(n))}><Icon name="trash" size="sm" /></button></div>)}
+            {!n.kept && <button className="btn sm primary" type="button" disabled={busy} onClick={() => void act(() => keep(n))}>Keep</button>}
+            <button className="icon-btn" type="button" disabled={busy} aria-label={'Delete the note: ' + n.text} onClick={() => void act(() => drop(n))}><Icon name="trash" size="sm" /></button></div>)}
           {notes && !notes.length && <div className="cell muted">No notes yet.</div>}
         </div>
         <form className="row" onSubmit={add}><input className="input grow" aria-label="New note" placeholder="For example: run the tests with make check" maxLength={300} value={text} onChange={(e) => setText(e.target.value)} />
-          <button className="btn sm" type="submit" disabled={!text.trim()}>Add</button></form>
+          <button className="btn sm" type="submit" disabled={busy || !text.trim()}>Add</button></form>
         {error && <p className="error" role="alert">{error}</p>}
         <div className="dlg-foot"><button className="btn" type="button" onClick={onClose}>Close</button></div>
       </div>

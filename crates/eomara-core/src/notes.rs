@@ -38,10 +38,10 @@ fn one(app: &S, user: &str, id: &str) -> R<Value> {
         .ok_or_else(|| gone("note"))
 }
 /// What a run suggested and nobody decided about yet.
-pub(crate) fn suggested(app: &S, run: &str) -> R<Vec<Value>> {
+pub(crate) fn suggested(app: &S, user: &str, run: &str) -> R<Vec<Value>> {
     app.db.rows(
-        &format!("{ROW} WHERE run_id=?1 AND kept=0 ORDER BY created_at, id"),
-        [run],
+        &format!("{ROW} WHERE run_id=?1 AND user_id=?2 AND kept=0 ORDER BY created_at, id"),
+        (run, user),
     )
 }
 fn room(all: &[Value]) -> R<()> {

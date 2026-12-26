@@ -1463,11 +1463,14 @@ async fn ask(api: &Api, body: Value) -> Res<()> {
                 } else {
                     ask_line("What should it do instead? (optional) ")?
                 };
-                api.post(
-                    &format!("{path}/approvals/{}", t(&p["step_id"])),
-                    json!({ "action_digest": p["action_digest"], "approved": yes, "text": why }),
-                )
-                .await?;
+                let body =
+                    json!({ "action_digest": p["action_digest"], "approved": yes, "text": why });
+                if let Err(e) = api
+                    .post(&format!("{path}/approvals/{}", t(&p["step_id"])), body)
+                    .await
+                {
+                    eprintln!("{}", safe(&e));
+                }
             }
             _ => tokio::time::sleep(Duration::from_millis(400)).await,
         }

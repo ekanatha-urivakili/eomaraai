@@ -53,6 +53,10 @@ async fn an_agent_asks_and_goes_on_with_the_answer() {
     assert_eq!(t.decide(&path, &r, true, "  ").await.0, 400);
     let key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
     assert_eq!(t.decide(&path, &r, true, key).await.0, 400);
+    assert_eq!(
+        t.decide(&path, &r, true, "My password is hunter2").await.0,
+        400
+    );
     assert_eq!(t.decide(&path, &r, true, "The last").await.0, 200);
     let r = t.until(&path, DONE).await;
     assert!(t.heard().contains("The person answers: The last"));
@@ -156,6 +160,12 @@ async fn words_reach_an_agent_while_it_works() {
     }
     let say = format!("{path}/say");
     assert_eq!(t.call("POST", &say, json!({ "text": " " })).await.0, 400);
+    assert_eq!(
+        t.call("POST", &say, json!({ "text": "My password is hunter2" }))
+            .await
+            .0,
+        400
+    );
     t.ok("POST", &say, json!({ "text": "Use tabs" })).await;
     let r = t.until(&path, DONE).await;
     assert_eq!(r["final_answer"], "With tabs.");
@@ -224,6 +234,56 @@ async fn a_plan_is_shown_and_its_open_steps_are_asked_about_once() {
     assert_eq!(
         r["record"],
         json!(["Changed no file", "The plan has one step open"])
+    );
+    // Dropped steps are not counted in the plan step summary.
+    t.answers([
+        plan("done", "dropped"),
+        json!({ "content": "Done without the dropped step." }),
+    ]);
+    let (_, r) = t.task(engineer(&f, json!({})), "done").await;
+    assert_eq!(r["steps"][0]["says"], "Updates its plan: 1 of 1 done");
+}
+#[tokio::test]
+async fn workflow_checks_after_open_plan_steps_are_addressed() {
+    let t = T::new().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let plan = |a: &str, b: &str| {
+        call(
+            "update_plan",
+            json!({ "steps": [{ "text": "Write", "state": a }, { "text": "Finish", "state": b }] }),
+        )
+    };
+    t.answers([
+        // 1. architect planner helper
+        json!({ "content": "1. Write b.txt\n2. Finish" }),
+        // 2. engineer sets plan with one open step and edits a file
+        plan("doing", "todo"),
+        call("write_file", json!({ "path": "b.txt", "content": "v1" })),
+        // 3. engineer tries to answer early -> should be reminded about open plan BEFORE check_work
+        json!({ "content": "First try." }),
+        // 4. engineer finishes its plan and answers again
+        plan("done", "done"),
+        json!({ "content": "All done." }),
+        // 5. code-reviewer helper runs now and passes
+        json!({ "content": "PASS" }),
+    ]);
+    let (_, r) = t
+        .task(engineer(&f, json!({ "workflow": true })), "done")
+        .await;
+    assert_eq!(r["final_answer"], "All done.");
+    let tools: Vec<&str> = r["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|x| x["tool"].as_str())
+        .collect();
+    // Second update_plan must happen BEFORE the workflow check step.
+    let second_plan = tools.iter().rposition(|&x| x == "update_plan").unwrap();
+    let check_pos = tools.iter().position(|&x| x == "workflow_check").unwrap();
+    assert!(
+        second_plan < check_pos,
+        "expected open plan reminder before workflow_check, got {tools:?}"
     );
 }
 #[tokio::test]

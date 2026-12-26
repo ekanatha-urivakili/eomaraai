@@ -56,6 +56,14 @@ fn all(app: &S, user: &str) -> R<Vec<Value>> {
 static PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:^|[^a-z0-9])(pass(word|code|phrase)|pwd|pin([ -]?(code|number))?|(?:(?:api|access|secret|private|auth|bearer)[ _-]?){1,3}(key|token))\s*((for|of|to)\s+(\S+\s+){1,3}?)?([:=]|is\b)\s*\S|(?:^|[^a-z0-9])(secret|token)\s*[:=]\s*\S").expect("pattern")
 });
+/// Detects known secret formats or natural-language password/token phrases.
+pub(crate) fn secret_kind(t: &str) -> Option<&'static str> {
+    redact(t)
+        .1
+        .first()
+        .copied()
+        .or_else(|| PASSWORD.is_match(t).then_some("password or key"))
+}
 pub(crate) fn checked(text: &str) -> R<String> {
     let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if t.is_empty() {
@@ -66,8 +74,7 @@ pub(crate) fn checked(text: &str) -> R<String> {
             "One entry can have at most {LONGEST} characters."
         )));
     }
-    let secret = redact(&t).1.first().copied();
-    if let Some(kind) = secret.or(PASSWORD.is_match(&t).then_some("password or key")) {
+    if let Some(kind) = secret_kind(&t) {
         return Err(bad(format!(
             "This seems to contain a {kind}, so it was not saved."
         )));
