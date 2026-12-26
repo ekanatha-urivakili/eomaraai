@@ -2825,10 +2825,32 @@ async fn videos_enforce_30s_limit_and_chain_vace_segments() {
         ok.contains("/api/uploads/") && ok.contains("\"done\":true"),
         "{ok}"
     );
-    let calls = seen.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0]["model"]["recipe"], "wan21-vace");
-    assert_eq!(calls[0]["vace_strength"], 1.0);
+    {
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["model"]["recipe"], "wan21-vace");
+        assert_eq!(calls[0]["vace_strength"], 1.0);
+    }
+    // GET /api/models reports active video model name
+    let m = t.ok("GET", "/api/models", Value::Null).await;
+    assert_eq!(m["video_model"], "Wan 2.1 VACE 1.3B");
+    // POST /api/videos/compose validates inputs and returns 404 for unknown upload id
+    let bad_req = t
+        .http
+        .post(format!("{}/api/videos/compose", t.base))
+        .json(&json!({ "video_id": "11111111-1111-1111-1111-111111111111" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(matches!(bad_req.status().as_u16(), 400 | 503));
+    let missing = t
+        .http
+        .post(format!("{}/api/videos/compose", t.base))
+        .json(&json!({ "video_id": "11111111-1111-1111-1111-111111111111", "captions": "Hello world" }))
+        .send()
+        .await
+        .unwrap();
+    assert!(matches!(missing.status().as_u16(), 404 | 503));
 }
 #[cfg(not(windows))] // the script is for a Mac
 #[tokio::test]

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, messageOf } from '../api/client';
-import { copyText, readPicture, saveFile } from '../lib/util';
+import { copyText, readAsDataURL, readPicture, saveFile } from '../lib/util';
 import { MoveDialog, ProjectDialog } from '../features/Projects';
 import { PostDialog } from '../features/Post';
-import { imageModel, uploadOf } from '../lib/media';
+import { altOf, imageModel, uploadOf } from '../lib/media';
 import { app, toast, type Ask, type Picture } from '../state/app';
-import { changePicture, chat } from '../state/chat';
+import { appendMediaMessage, changePicture, chat } from '../state/chat';
 import { useStore } from '../state/store';
 import { Icon, type IconName } from './Icon';
 
@@ -27,6 +27,7 @@ export function Modal({ title, onClose, className = '', children }: { title: str
 export function Dialogs() {
   const question = useStore(app, (s) => s.ask);
   const picture = useStore(app, (s) => s.picture);
+  const editingVideo = useStore(app, (s) => s.editingVideo);
   const shareId = useStore(app, (s) => s.shareId);
   const posting = useStore(app, (s) => s.posting);
   const moving = useStore(app, (s) => s.moving);
@@ -35,6 +36,7 @@ export function Dialogs() {
     <>
       {question && <Question key={question.title} question={question} />}
       {picture && <Viewer picture={picture} />}
+      {editingVideo && <VideoEditor video={editingVideo} />}
       {shareId && <Share id={shareId} />}
       {posting && <PostDialog picture={posting} />}
       {moving && <MoveDialog conv={moving} />}
@@ -76,11 +78,11 @@ function Viewer({ picture }: { picture: Picture }) {
   const temporary = useStore(chat, (s) => s.temporary); // it cannot make pictures
   const canChange = useStore(app, (s) => !!s.models?.images && !!imageModel(s.models, '', true)) && !temporary && !picture.src.startsWith('data:image/svg');
   const canPost = useStore(app, (s) => s.canPost) && !!uploadOf(picture.src);
-  const save = async () => {
+  const save = async (share: boolean) => {
     try {
       const blob = await readPicture(picture.src);
       const name = picture.alt.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60).replace(/^-+|-+$/g, '') || 'picture';
-      await saveFile(blob, name + '.' + (blob.type.split('/')[1] ?? 'png').replace('jpeg', 'jpg').replace('svg+xml', 'svg'));
+      await saveFile(blob, name + '.' + (blob.type.split('/')[1] ?? 'png').replace('jpeg', 'jpg').replace('svg+xml', 'svg'), share);
     } catch { toast('Could not save the picture.'); }
   };
   return (
@@ -89,9 +91,71 @@ function Viewer({ picture }: { picture: Picture }) {
         <button className="icon-btn" type="button" aria-label="Close" onClick={close}><Icon name="x" /></button>
         {canChange && <button className="icon-btn" type="button" aria-label="Change this picture" onClick={() => { close(); changePicture(picture.src, picture.alt).catch(() => toast('Could not attach the picture.')); }}><Icon name="pencil" /></button>}
         {canPost && <button className="btn sm" type="button" onClick={() => app.set({ picture: null, posting: picture })}>Post with Buffer</button>}
-        <button className="icon-btn" type="button" aria-label="Share or save" onClick={save}><Icon name="share" /></button>
+        <button className="icon-btn" type="button" aria-label="Download" onClick={() => void save(false)}><Icon name="download" /></button>
+        <button className="icon-btn" type="button" aria-label="Share or save" onClick={() => void save(true)}><Icon name="share" /></button>
       </div>
       <div className="viewer-stage"><img src={picture.src} alt={picture.alt} /></div>
+    </Modal>
+  );
+}
+
+function VideoEditor({ video }: { video: Picture }) {
+  const close = () => app.set({ editingVideo: null });
+  const [audioFile, setAudioFile] = useState<File | null>(null);
+  const [captions, setCaptions] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const videoId = uploadOf(video.src.replace(/\?type=video$/, ''));
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || !videoId) return;
+    if (!audioFile && !captions.trim()) { setError('Add an audio file, lyrics/captions, or both.'); return; }
+    setBusy(true); setError('');
+    try {
+      let audio = '';
+      if (audioFile) {
+        if (audioFile.size > 20 * 1024 * 1024) throw new Error('Audio file can be at most 20 MB.');
+        const dataUrl = await readAsDataURL(audioFile);
+        audio = dataUrl.slice(dataUrl.indexOf(',') + 1);
+      }
+      const res = await api<{ url: string }>('/api/videos/compose', 'POST', {
+        video_id: videoId,
+        ...(audio ? { audio, audio_name: audioFile!.name } : {}),
+        ...(captions.trim() ? { captions: captions.trim() } : {}),
+      });
+      const label = altOf(video.alt || 'video') + ' (edited)';
+      const added = await appendMediaMessage(`![${label}](${res.url}?type=video)`);
+      if (!added) {
+        const blob = await readPicture(res.url);
+        await saveFile(blob, 'video-edited.mp4', false);
+      }
+      toast(added ? 'Updated video added to chat.' : 'Updated video downloaded.');
+      close();
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="Add audio and captions" onClose={close}>
+      <form className="dlg" onSubmit={submit}>
+        <h2>Add audio &amp; captions</h2>
+        <video src={video.src} controls playsInline style={{ width: '100%', maxHeight: 220, borderRadius: 12, background: '#000' }} />
+        <label className="field">
+          Audio track (optional, MP3/WAV/M4A, max 20 MB)
+          <input className="input" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac" onChange={(e) => setAudioFile(e.target.files?.[0] ?? null)} />
+        </label>
+        <label className="field">
+          Lyrics or captions (optional)
+          <textarea className="input" rows={5} value={captions} onChange={(e) => setCaptions(e.target.value)} placeholder={'Plain lines (auto-timed), LRC ([00:04.50] line), or SRT'} />
+        </label>
+        {error && <p className="error" role="alert">{error}</p>}
+        <div className="dlg-foot">
+          <button className="btn" type="button" onClick={close}>Cancel</button>
+          <button className="btn primary" type="submit" disabled={busy || (!audioFile && !captions.trim())}>{busy ? 'Rendering…' : 'Apply to video'}</button>
+        </div>
+      </form>
     </Modal>
   );
 }

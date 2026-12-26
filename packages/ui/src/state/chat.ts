@@ -585,6 +585,18 @@ export async function changePicture(src: string, alt: string): Promise<void> {
   await attach([new File([blob], alt || 'picture', { type: blob.type })]);
 }
 
+/** Appends a newly edited video/media result into the current saved chat. */
+export async function appendMediaMessage(content: string): Promise<boolean> {
+  const { conv, revision, temporary } = chat.get();
+  if (!conv || temporary) return false;
+  const saved = await api<{ message: Message; revision: number }>(`/api/branches/${branchOf(conv)}/messages`, 'POST', {
+    role: 'assistant', content, expected_revision: revision || undefined,
+  });
+  chat.set((s) => ({ messages: [...s.messages, saved.message], revision: saved.revision }));
+  void refreshConvs();
+  return true;
+}
+
 // ---- Attachments ----
 
 export async function attach(files: File[]): Promise<void> {

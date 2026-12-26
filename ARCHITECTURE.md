@@ -406,7 +406,7 @@ This is a map, not a full list. All routes are in one place, `router` in `server
 | Reviews | `/api/reviews`, `/api/reviews/{id}/sarif`, `/api/reviews/{id}/findings/{fid}/apply` |
 | Tool servers | `/api/plugins`, `/api/plugins/{id}/tools`, `/api/plugins/{id}/sign-in`, `/api/connectors/catalog` |
 | Pilot | `/api/pilot`, `/api/pilot/tasks` |
-| Create | `/api/images/generations`, `/api/gifs/generations`, `/api/videos/generations`, `/api/voice/transcriptions`, `/api/studio/carousels`, `/api/buffer`, `/api/documents/pdf` |
+| Create | `/api/images/generations`, `/api/gifs/generations`, `/api/videos/generations`, `/api/videos/compose`, `/api/voice/transcriptions`, `/api/studio/carousels`, `/api/buffer`, `/api/documents/pdf` |
 | Person | `/api/settings`, `/api/notifications`, `/api/usage/report`, `/api/logs`, `/api/export`, `/api/import/chats`, `/api/inbox`, `/api/jobs` |
 | This computer | `/api/host`, `/api/host/desktop`, `/api/updates` |
 

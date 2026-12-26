@@ -64,7 +64,7 @@ export interface ModelList {
   default: string; models: string[]; installed: { name: string; capabilities?: string[]; provider?: string;
     efforts?: string[]; effort?: string; effort_by?: string }[]; // its levels, the usual one, and who makes them: model, thinking or guidance
   voice: boolean; // recordings can be turned into text
-  images: boolean; video: boolean; video_max_seconds?: number; image_models: { id: string; name: string; hint: string; edits: boolean }[];
+  images: boolean; video: boolean; video_model?: string | null; video_max_seconds?: number; video_compose?: boolean; image_models: { id: string; name: string; hint: string; edits: boolean }[];
   photo_edit: { match: string; except: string }; style_match: string; // which plain messages are about a picture
 }
 
