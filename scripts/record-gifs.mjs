@@ -137,6 +137,8 @@ const engine = spawn(join(root, 'target/release/eomarad'), {
 
 // ---- Helpers ----
 
+const captured = new Map();
+
 /** Takes pictures with snap() while it runs, and makes the GIF of them. */
 async function gif(name, seconds, scenes) {
   if (only.length && !only.includes(name)) return;
@@ -148,8 +150,60 @@ async function gif(name, seconds, scenes) {
     await page.screenshot({ path: file });
     frames.push(file);
   });
+  captured.set(name, frames);
   execFileSync('swift', [join(root, 'scripts/pngs-to-gif.swift'), join(outDir, `${name}.gif`), String(seconds), ...frames], { stdio: 'inherit' });
   console.log(`${name}.gif: ${frames.length} pictures`);
+}
+
+const logoDark = readFileSync(join(root, 'packages/ui/public/icons/logo-dark.svg'), 'utf8');
+
+/** Renders a branded intro or outro title card matching the target video dimensions. */
+async function renderCard(browser, file, { width, height, deviceScaleFactor = 1, badge, title, subtitle, footer }) {
+  const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor });
+  const p = await ctx.newPage();
+  const compact = width < 500;
+  await p.setContent(`<!doctype html><html><head><style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{width:100vw;height:100vh;display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#f8fafc;
+      background:radial-gradient(circle at 20% 20%,#1e3a8a 0%,#0f172a 48%,#090d16 100%);overflow:hidden}
+    .card{display:flex;flex-direction:column;align-items:center;text-align:center;gap:${compact ? 18 : 22}px;padding:${compact ? '36px 24px' : '48px 64px'};max-width:${compact ? '92%' : '82%'}}
+    .logo svg{width:${compact ? 220 : 340}px;height:auto;display:block}
+    .badge{display:inline-block;padding:7px 16px;border-radius:999px;font-size:${compact ? 12 : 14}px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;
+      color:#7dd3fc;background:rgba(56,189,248,.14);border:1px solid rgba(56,189,248,.35)}
+    h1{font-size:${compact ? 28 : 44}px;line-height:1.15;font-weight:800;letter-spacing:-.02em;color:#ffffff}
+    p{font-size:${compact ? 15 : 20}px;line-height:1.5;color:#cbd5e1;max-width:680px}
+    .foot{margin-top:${compact ? 8 : 14}px;font-size:${compact ? 13 : 16}px;font-weight:600;color:#93c5fd;letter-spacing:.01em}
+  </style></head><body><div class="card">
+    <div class="logo">${logoDark}</div>
+    ${badge ? `<div class="badge">${badge}</div>` : ''}
+    <h1>${title}</h1>
+    <p>${subtitle}</p>
+    ${footer ? `<div class="foot">${footer}</div>` : ''}
+  </div></body></html>`);
+  await pause(150);
+  await p.screenshot({ path: file });
+  await ctx.close();
+}
+
+/** Builds a social-media-ready H.264 MP4 video from captured app frames with branded intro/outro cards. */
+async function socialVideo(browser, outName, { width, height, deviceScaleFactor = 1, badge, title, subtitle, sources, secondsPerFrame = 1.6 }) {
+  const clipFrames = sources.flatMap((name) => captured.get(name) ?? []);
+  if (!clipFrames.length) return;
+  const dir = join(work, 'social', outName);
+  mkdirSync(dir, { recursive: true });
+  const intro = join(dir, 'intro.png');
+  const outro = join(dir, 'outro.png');
+  await renderCard(browser, intro, { width, height, deviceScaleFactor, badge, title, subtitle, footer: 'Local-first · Single Rust Binary · Ollama + SQLite' });
+  await renderCard(browser, outro, { width, height, deviceScaleFactor, badge: 'Open Source · MIT License', title: 'Try Eomara AI Today', subtitle: 'Installers for macOS & Windows · Web App · PWA · VS Code · CLI', footer: 'github.com/ekanatha-urivakili/eomaraai' });
+  const timeline = [];
+  let t = 0;
+  timeline.push({ file: intro, at: t }); t += 2.2;
+  for (const file of clipFrames) { timeline.push({ file, at: t }); t += secondsPerFrame; }
+  timeline.push({ file: outro, at: t }); t += 2.6;
+  const spec = join(dir, 'film.json');
+  writeFileSync(spec, JSON.stringify({ seconds: t, frames: timeline, sounds: [] }));
+  execFileSync('swift', ['-suppress-warnings', join(root, 'scripts/frames-to-mp4.swift'), spec, join(outDir, `${outName}.mp4`)], { stdio: 'inherit' });
+  console.log(`${outName}.mp4: ${t.toFixed(1)}s, ${timeline.length} scenes`);
 }
 const theme = async (page, name) => { await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, name); await pause(350); }; // a diagram is drawn again
 const go = async (page, path, heading) => { await page.goto(base + path); await page.getByRole('heading', { name: heading }).filter({ visible: true }).first().waitFor(); await pause(400); };
@@ -376,6 +430,7 @@ async function run() {
       await answered(page, 1); await snap(page);
       await send(page, 'Does anything leave this computer?'); await answered(page, 2); await snap(page);
       await theme(page, 'dark'); await snap(page);
+      await theme(page, 'midnight'); await snap(page);
       const second = page.getByRole('article', { name: 'You' }).last();
       await second.getByRole('button', { name: 'Delete message' }).hover(); await snap(page);
       await second.getByRole('button', { name: 'Delete message' }).click(); await page.getByRole('dialog').waitFor(); await snap(page);
@@ -394,6 +449,7 @@ async function run() {
       await page.getByRole('menuitem', { name: /^Effort/ }).click(); await pause(300); await snap(page);
       await page.getByRole('menuitemradio', { name: /^High/ }).click(); await pause(300); await snap(page);
       await page.getByRole('button', { name: 'Send' }).click(); await answered(page, 1); await page.locator('details.thinking summary, .thinking summary').first().click(); await pause(350); await snap(page);
+      await theme(page, 'sepia'); await snap(page);
       await theme(page, 'dark');
       await effort(page).click(); await page.getByRole('menuitemradio', { name: /claude-opus-5-6/ }).click(); await level(page); await theme(page, 'dark'); await snap(page);
       await page.getByRole('menuitemradio', { name: /^Low/ }).press('Escape');
@@ -412,6 +468,7 @@ async function run() {
       await page.getByRole('button', { name: 'Run agent' }).click();
       await active.locator('.stages [aria-current]').waitFor(); await see();
       await active.getByText('discount.js').first().waitFor(); await see();
+      await theme(page, 'midnight'); await see();
       await theme(page, 'dark');
       await active.getByText('That is corrected').first().waitFor({ timeout: 20_000 }); await see();
     });
@@ -430,11 +487,12 @@ async function run() {
       await result.waitFor({ timeout: 60_000 }); await result.getByRole('region', { name: 'What you asked for' }).waitFor({ timeout: 30_000 }); await pause(500); await snap(page);
       await result.getByRole('button', { name: 'Make a branch…' }).click(); await page.getByLabel('Name of the branch').waitFor(); await pause(300); await snap(page);
       await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      await theme(page, 'midnight');
       await result.getByRole('button', { name: 'Take into my folder' }).click(); await result.getByText('The result is in').waitFor(); await pause(400); await snap(page);
     });
 
     await gif('web-settings', 1.6, async (snap) => {
-      const views = [['appearance', 'light'], ['models', 'light'], ['usage', 'light'], ['notifications', 'dark'], ['privacy', 'dark'], ['wellbeing', 'dark'], ['code', 'dark']];
+      const views = [['appearance', 'light'], ['models', 'sepia'], ['usage', 'light'], ['notifications', 'dark'], ['privacy', 'midnight'], ['wellbeing', 'dark'], ['code', 'midnight']];
       await go(page, '/app/', 'Chats'); await theme(page, 'light');
       await page.getByRole('button', { name: 'Account', exact: true }).click(); await pause(300); await snap(page);
       for (const [part, look] of views) { await go(page, `/app/settings/${part}`, 'Settings'); await theme(page, look); await snap(page); }
@@ -455,6 +513,7 @@ async function run() {
       await page.getByRole('button', { name: /^Source 1: Refund policy/ }).first().click();
       await page.getByRole('dialog', { name: 'Source 1' }).waitFor(); await pause(350); await snap(page);
       await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+      await theme(page, 'sepia'); await pause(250); await snap(page);
       await theme(page, 'dark'); await pause(250);
       await send(page, 'Which volcanoes erupted yesterday?');
       await page.getByText(/Nothing in “Handbook” fits this question/).waitFor(); await pause(350); await snap(page);
@@ -467,39 +526,60 @@ async function run() {
       const goal = page.getByLabel('What to do');
       await goal.fill('Open Notes');
       await page.getByRole('button', { name: 'Do it' }).click();
-      await page.getByRole('alert').waitFor(); await pause(300); await snap(page);
-      await page.getByRole('button', { name: 'Yes, and always allow Notes' }).click();
-      await page.getByText('Done.', { exact: true }).waitFor(); await pause(300);
-      await page.getByRole('radio', { name: 'Ask for risky steps' }).click(); await pause(250);
+      const alert = page.getByRole('alert');
+      const done = page.getByText(/Notes is open\.|Done\./).first();
+      await alert.or(done).first().waitFor();
+      if (await alert.isVisible()) {
+        await pause(300); await snap(page);
+        await page.getByRole('button', { name: /Yes, and always allow Notes|Yes, do it/ }).first().click();
+        await done.waitFor();
+      } else {
+        await pause(300); await snap(page);
+      }
+      await pause(300);
+      await page.evaluate(() => fetch('/api/pilot', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'auto' }) })); await pause(250);
       await goal.fill('Write Buy milk into my note and save it');
       await page.getByRole('button', { name: 'Do it' }).click();
-      await page.getByText('The note is written and saved.').waitFor(); await pause(300); await snap(page);
+      const saved = page.getByText('The note is written and saved.');
+      await alert.or(saved).first().waitFor();
+      if (await alert.isVisible()) {
+        await pause(300); await snap(page);
+        await page.getByRole('button', { name: /Yes, and always allow Notes|Yes, do it/ }).first().click();
+      }
+      await saved.waitFor(); await pause(300); await snap(page);
       await theme(page, 'dark');
       await page.getByRole('button', { name: 'Start fresh' }).click();
       await goal.fill('Send a mail to Ann');
       await page.getByRole('button', { name: 'Do it' }).click();
-      await page.getByRole('alert').waitFor();
-      await page.getByRole('button', { name: 'Yes, do it' }).click();
-      await page.getByText('A spoken yes does not count for this step.').waitFor(); await pause(350); await snap(page);
+      const risky = page.getByText('A spoken yes does not count for this step.');
+      for (let i = 0; i < 3; i++) {
+        await alert.or(risky).first().waitFor();
+        if (await risky.isVisible()) break;
+        await page.getByRole('button', { name: /Yes, do it|Yes, and always allow/ }).first().click();
+        await pause(250);
+      }
+      await risky.waitFor(); await pause(350); await snap(page);
       await page.getByRole('alert').getByRole('button', { name: 'No' }).click();
+      await theme(page, 'midnight');
       await page.getByText('The mail is not sent, because you said no.').waitFor(); await pause(350); await snap(page);
     });
 
     // Everything is said, and nothing is typed. Only the plan of the model is prepared.
-    await gif('web-voice', 2, async (snap) => {
+    if (hears || only.includes('web-voice')) await gif('web-voice', 2, async (snap) => {
       if (!hears) throw new Error('This recording needs voice input: bash scripts/engines.sh voice');
       await page.evaluate(() => fetch('/api/pilot', { method: 'DELETE' }));
       await voiceFilm(web, 'voice-control', async (p, tell, action) => {
         await go(p, '/app/pilot', 'Pilot'); await theme(p, 'light'); action(); await pause(1200); await snap(p);
         await p.getByRole('button', { name: 'Practise first' }).click();
         await p.getByText('Practice computer: nothing real happens').waitFor();
-        await p.getByRole('radio', { name: 'Ask for risky steps' }).click(); await pause(400);
+        await p.evaluate(() => fetch('/api/pilot', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'auto' }) })); await pause(400);
         await p.getByRole('switch', { name: 'Keep listening' }).check();
         const asks = p.getByRole('alert'), wait = { timeout: 20_000 };
         await tell('Open Notes.', snap);
-        await asks.filter({ hasText: 'Opens Notes?' }).waitFor(wait); await snap(p);
-        await tell('Yes.', snap);
-        await p.getByText('Done.', { exact: true }).waitFor(wait);
+        const opened = p.getByText(/Notes is open\.|Done\./).first();
+        await asks.or(opened).first().waitFor(wait); await snap(p);
+        if (await asks.isVisible()) await tell('Yes.', snap);
+        await opened.waitFor(wait);
         await tell('Write milk and bread into my note and save it.', snap);
         const written = p.getByText('The note is written and saved.');
         await asks.or(written).first().waitFor(wait);
@@ -526,8 +606,9 @@ async function run() {
       await start('Refuse an empty name in greet.js.', 'Ask first');
       await active.getByRole('button', { name: 'Approve' }).waitFor(); await see();
       await active.getByRole('button', { name: 'Approve' }).click(); await active.getByText('refuses an empty one').first().waitFor(); await see();
-      await theme(page, 'dark'); await page.getByRole('heading', { name: 'Agents', level: 1 }).evaluate((el) => el.scrollIntoView());
+      await theme(page, 'midnight'); await page.getByRole('heading', { name: 'Agents', level: 1 }).evaluate((el) => el.scrollIntoView());
       await start('Write a README for this project.', 'Auto');
+      await theme(page, 'dark');
       await active.getByText('one line for each module').first().waitFor(); await see();
     });
 
@@ -537,17 +618,18 @@ async function run() {
       const finding = page.locator('.finding');
       await finding.waitFor();
       const see = async () => { await finding.evaluate((el) => el.scrollIntoView({ block: 'center' })); await pause(250); await snap(page); };
-      await see(); await theme(page, 'dark'); await see();
+      await see(); await theme(page, 'sepia'); await see(); await theme(page, 'dark'); await see();
       await finding.getByRole('button', { name: 'Apply' }).click(); await finding.getByText('applied', { exact: true }).waitFor(); await see();
     });
 
     await gif('web-create', 1.8, async (snap) => {
-      for (const name of ['light', 'dark']) { await go(page, '/app/create', 'Create'); await theme(page, name); await snap(page); }
+      for (const name of ['light', 'sepia', 'dark', 'midnight']) { await go(page, '/app/create', 'Create'); await theme(page, name); await snap(page); }
       await page.goto(`${base}/app/carousel/index.html`); await pause(900); await snap(page);
     });
 
     await gif('web-space-mcp', 1.5, async (snap) => {
       await go(page, '/app/space', 'Space'); await theme(page, 'light'); await snap(page);
+      await theme(page, 'sepia'); await snap(page);
       await page.locator('.sidebar nav a', { hasText: 'More' }).click(); await pause(450); await snap(page);
       await go(page, '/app/plugins', /Tool|Plugins|Connect/); await theme(page, 'dark'); await snap(page);
       await go(page, '/app/models', /Models/); await theme(page, 'midnight'); await snap(page);
@@ -556,11 +638,13 @@ async function run() {
     await gif('desktop-app', 1.8, async (snap) => {
       const inside = await web.newPage(), outside = await browser.newPage({ viewport: { width: 1120, height: 740 } });
       await tidy(inside); await inside.setViewportSize({ width: 1072, height: 656 });
-      for (const [name, path, heading] of [['light', chat, /./], ['light', '/app/agents', 'Agents'], ['light', '/app/settings/desktop', 'Settings'], ['dark', chat, /./], ['dark', '/app/code', 'Code review']]) {
+      for (const [name, path, heading] of [['light', chat, /./], ['sepia', '/app/agents', 'Agents'], ['light', '/app/settings/desktop', 'Settings'], ['dark', chat, /./], ['midnight', '/app/code', 'Code review']]) {
         await go(inside, path, heading); await theme(inside, name); await pause(500);
-        const dark = name === 'dark'; // the app refuses to be shown in a frame of another page, so the window has a picture of it
-        await outside.setContent(`<body style="margin:0;height:100vh;display:grid;place-items:center;background:${dark ? '#0f1117' : '#dfe3ea'}"><div style="border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px ${dark ? '#3a3d45' : '#c3c8d1'},0 22px 50px rgba(0,0,0,.35)">
-          <div style="height:32px;display:flex;align-items:center;gap:8px;padding:0 13px;background:${dark ? '#26272b' : '#eceef1'};font:600 13px -apple-system,sans-serif;color:${dark ? '#d5d7db' : '#3c4048'}">${['#ff5f57', '#febc2e', '#28c840'].map((c) => `<span style="width:12px;height:12px;border-radius:50%;background:${c}"></span>`).join('')}<span style="flex:1;text-align:center;margin-right:52px">Eomara AI</span></div>
+        const dark = name === 'dark' || name === 'midnight'; // the app refuses to be shown in a frame of another page, so the window has a picture of it
+        const bg = name === 'midnight' ? '#070b14' : name === 'dark' ? '#0f1117' : name === 'sepia' ? '#e7decb' : '#dfe3ea';
+        const bar = name === 'midnight' ? '#131b2e' : name === 'dark' ? '#26272b' : name === 'sepia' ? '#efe7d6' : '#eceef1';
+        await outside.setContent(`<body style="margin:0;height:100vh;display:grid;place-items:center;background:${bg}"><div style="border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px ${dark ? '#3a3d45' : '#c3c8d1'},0 22px 50px rgba(0,0,0,.35)">
+          <div style="height:32px;display:flex;align-items:center;gap:8px;padding:0 13px;background:${bar};font:600 13px -apple-system,sans-serif;color:${dark ? '#d5d7db' : '#3c4048'}">${['#ff5f57', '#febc2e', '#28c840'].map((c) => `<span style="width:12px;height:12px;border-radius:50%;background:${c}"></span>`).join('')}<span style="flex:1;text-align:center;margin-right:52px">Eomara AI</span></div>
           <img style="display:block" src="data:image/png;base64,${(await inside.screenshot()).toString('base64')}"></div>`);
         await outside.locator('img').evaluate((el) => el.decode()); await snap(outside);
       }
@@ -588,7 +672,7 @@ async function run() {
       await go(p, '/app/', 'Chats'); await theme(p, 'light'); await snap(p);
       await go(p, chat, /./); await theme(p, 'light'); await pause(500); await snap(p);
       await level(p); await snap(p); await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
-      await tab('Create'); await theme(p, 'dark'); await tab('Agents'); await tab('Space'); await tab('More');
+      await tab('Create'); await theme(p, 'sepia'); await snap(p); await theme(p, 'dark'); await tab('Agents'); await theme(p, 'midnight'); await tab('Space'); await tab('More');
       // Pilot works at the Mac, and the phone answers its question.
       await page.goto(`${base}/app/pilot`);
       const mac = (method, path, body) => page.evaluate(([method, path, body]) => fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then((r) => r.json()), [method, path, body]);
@@ -643,6 +727,51 @@ async function run() {
       } finally { tui.end(); }
       await tp.close();
     });
+
+    // Social-media-ready MP4 videos for each app surface (H.264, fast-start, branded intro/outro).
+    if (!only.length || only.includes('social')) {
+      await socialVideo(browser, 'social-web-app', {
+        width: 1180, height: 740,
+        badge: 'Web App · Light, Sepia, Dark & Midnight',
+        title: 'Local-First AI Chat, Agents & Studio',
+        subtitle: 'Streaming chat with Mermaid diagrams, Effort controls, autonomous coding agents, Teams, Knowledge RAG, Code Review & Create Studio.',
+        sources: ['web-chat', 'web-effort', 'web-agents', 'web-team', 'web-knowledge', 'web-code-review', 'web-create'],
+        secondsPerFrame: 1.25,
+      });
+      await socialVideo(browser, 'social-desktop-app', {
+        width: 1120, height: 740,
+        badge: 'Desktop App · macOS & Windows',
+        title: 'Native Tauri Desktop App',
+        subtitle: 'Single Rust daemon with menu bar controls, global shortcut, auto-updates, and Light, Sepia, Dark & Midnight themes.',
+        sources: ['desktop-app'],
+        secondsPerFrame: 2.0,
+      });
+      await socialVideo(browser, 'social-mobile-pwa', {
+        width: 393, height: 852, deviceScaleFactor: 1.5,
+        badge: 'Mobile PWA · iOS & Android',
+        title: 'Floating Liquid Glass Nav & Remote Safety Switch',
+        subtitle: 'Installable mobile PWA with effort controls, multi-theme support, and live Pilot approvals from your phone.',
+        sources: ['pwa-ios-nav'],
+        secondsPerFrame: 1.4,
+      });
+      await socialVideo(browser, 'social-vscode-extension', {
+        width: 1080, height: 700,
+        badge: 'VS Code Extension · Dark+ & Light+',
+        title: 'Local & Cloud AI Coding Right in VS Code',
+        subtitle: 'Chat, Auto & Turbo agent modes, Effort selector, Plan-Work-Check workflows, Knowledge collections, and inline code review.',
+        sources: ['vscode-extension'],
+        secondsPerFrame: 1.7,
+      });
+      await socialVideo(browser, 'social-cli-tui', {
+        width: 980, height: 660,
+        badge: 'CLI & Terminal TUI · Dark & Light',
+        title: 'Autonomous Agents & Interactive Chat in Your Terminal',
+        subtitle: 'Run eomara chat, eomara ask --workflow, eomara review, eomara team, and MCP server directly from the shell.',
+        sources: ['cli-tui'],
+        secondsPerFrame: 2.0,
+      });
+    }
+
     await web.close();
   } finally {
     await browser.close();

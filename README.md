@@ -43,6 +43,8 @@ Eomara AI runs as one fast, self-contained Rust binary (`eomarad`) backed by SQL
 - [Security](#-security-by-design)
 - [Development and testing](#-development--testing)
 - [Documentation](#-documentation)
+- [Contributing](#-contributing)
+- [Code of conduct](#-code-of-conduct)
 - [Open-source projects](#-open-source-projects--libraries)
 - [License](#-license)
 
@@ -109,12 +111,27 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 
 ## 🎬 Feature Showcase
 
-### 💬 AI Chat, Streaming, Thinking & Live Diagrams (Web — Light & Dark)
+### 📹 Shareable Demo Videos (By App)
+
+Ready-to-share H.264 MP4 walkthroughs with branded intro/outro cards for X, LinkedIn, Reddit, and Reels/Shorts:
+
+| App Surface | Themes Shown | Format | Video |
+|---|---|---|---|
+| **Web App** (Chat, Effort, Agents, Teams, Knowledge, Code Review, Create) | Light, Sepia, Dark, Midnight | Landscape (`1180×740`) | [▶ Watch Web App demo](docs/assets/social-web-app.mp4) |
+| **Desktop App** (macOS & Windows Tauri wrapper) | Light, Sepia, Dark, Midnight | Landscape (`1120×740`) | [▶ Watch Desktop App demo](docs/assets/social-desktop-app.mp4) |
+| **Mobile PWA** (iOS floating nav + Pilot remote approvals) | Light, Sepia, Dark, Midnight | Portrait (`590×1278`) | [▶ Watch Mobile PWA demo](docs/assets/social-mobile-pwa.mp4) |
+| **VS Code Extension** (Inline chat, Auto/Workflow, live fix) | Dark+, Light+ | Landscape (`1080×700`) | [▶ Watch VS Code demo](docs/assets/social-vscode-extension.mp4) |
+| **CLI & Terminal TUI** (`eomara ask`, `eomara chat`) | Dark, Light | Landscape (`980×660`) | [▶ Watch CLI & TUI demo](docs/assets/social-cli-tui.mp4) |
+| **Pilot Voice Control** (Spoken conversation with sound) | Light, Dark | Landscape (with audio) | [▶ Watch Voice Control demo](docs/assets/voice-control.mp4) |
+
+### 💬 AI Chat, Streaming, Thinking & Live Diagrams (Web — Light, Dark & Midnight)
 Stream answers with collapsible reasoning traces, syntax-highlighted code blocks, live Mermaid & draw.io architecture diagrams, branching/regeneration, document & image attachments, voice dictation, and semantic search. Delete any single message for good, yours or a reply, even while an answer is being written.
 
 <p align="center">
-  <img src="docs/assets/web-chat.gif" alt="Eomara AI Web Chat, Thinking and Mermaid Diagrams in Light and Dark themes" width="820" />
+  <img src="docs/assets/web-chat.gif" alt="Eomara AI Web Chat, Thinking and Mermaid Diagrams in Light, Dark and Midnight themes" width="820" />
 </p>
+
+<p align="center"><b><a href="docs/assets/social-web-app.mp4">▶ Watch the full Web App video</a></b></p>
 
 ### 🎚 Effort: How Much Work Goes into an Answer (every app)
 Open the menu beside the message box, choose a model, and choose its effort. A quick question needs little, a hard one deserves more time.
@@ -171,7 +188,7 @@ It needs a git repository. Tasks with a local model run one after the other, bec
 Group PDFs, Office files, folders, and notes into a collection under **More → Knowledge**, then pick it with the book button beside any chat. Hybrid keyword + semantic search finds the relevant passages, cites each statement with clickable `[1]` badges that open the exact passage, marks unsupported claims, and abstains without calling a model when nothing fits. Expose any collection to external agents (including LangGraph) via `eomara mcp-serve --knowledge NAME`.
 
 <p align="center">
-  <img src="docs/assets/web-knowledge.gif" alt="Eomara AI Knowledge: grounded answers with numbered sources and abstention in Light and Dark themes" width="820" />
+  <img src="docs/assets/web-knowledge.gif" alt="Eomara AI Knowledge: grounded answers with numbered sources and abstention in Light, Sepia and Dark themes" width="820" />
 </p>
 
 ### 🎙️ Voice Control: Operate Your Computer by Voice or Text with Pilot
@@ -229,14 +246,14 @@ Sending, deleting, buying and accepting always need a press of the button, becau
 The demo is a recording of the practice computer in Chrome. The voices are made by the system, the real Whisper heard the requests, and the steps of the model were prepared. On a Mac, opening real apps and websites was tried. Working **inside** real apps was tried on Linux, and **not yet on macOS or Windows**. The [guide](docs/KNOWLEDGE_AND_PILOT_GUIDE.md#control-your-computer-by-voice) has all steps, and what to do when something does not work.
 
 <p align="center">
-  <img src="docs/assets/web-pilot.gif" alt="Eomara AI Pilot operating apps step by step with approvals and safety rules in Light and Dark themes" width="820" />
+  <img src="docs/assets/web-pilot.gif" alt="Eomara AI Pilot operating apps step by step with approvals and safety rules in Light, Dark and Midnight themes" width="820" />
 </p>
 
 ### ⚙️ Settings, Usage and Wellbeing (Web, Desktop & PWA)
 Press your name at the foot of the sidebar, or <kbd>⌘</kbd> <kbd>,</kbd>. On a phone: **More → Settings**.
 
 <p align="center">
-  <img src="docs/assets/web-settings.gif" alt="The account menu and the settings of Eomara AI in light and dark" width="820" />
+  <img src="docs/assets/web-settings.gif" alt="The account menu and the settings of Eomara AI in Light, Sepia, Dark and Midnight themes" width="820" />
 </p>
 
 - **Account** — where you are signed in, and a button that signs out one device
@@ -250,43 +267,45 @@ Press your name at the foot of the sidebar, or <kbd>⌘</kbd> <kbd>,</kbd>. On a
 - **Code** — how much of the thinking and the steps you see, and what a new task begins with
 - **Desktop app** — start at login, the icon in the menu bar, the shortcut, where downloads go, and staying awake while an agent works
 
-### 🤖 Autonomous Coding Agents with Auto, Turbo & Diff Approvals (Web — Light & Dark)
+### 🤖 Autonomous Coding Agents with Auto, Turbo & Diff Approvals (Web — Light, Midnight & Dark)
 Grant explicit read or read/write access to specific project folders in Space. Run in **Ask**, **Accept edits**, **Plan**, **Auto**, or **Turbo** mode — with macOS `sandbox-exec` command sandboxing and one-click Undo checkpoints.
 
 <p align="center">
-  <img src="docs/assets/web-agents.gif" alt="Autonomous coding agents in Eomara AI with Auto and Turbo modes in Light and Dark themes" width="820" />
+  <img src="docs/assets/web-agents.gif" alt="Autonomous coding agents in Eomara AI with Auto and Turbo modes in Light, Midnight and Dark themes" width="820" />
 </p>
 
-### 🔍 AI Code Review & One-Click Fix (Web — Light & Dark)
+### 🔍 AI Code Review & One-Click Fix (Web — Light, Sepia & Dark)
 Review uncommitted changes or branch diffs with findings pinned strictly to real diff lines. Apply suggested fixes in one click and roll back anytime from the checkpoint list.
 
 <p align="center">
-  <img src="docs/assets/web-code-review.gif" alt="Code review in Eomara AI in Light and Dark themes" width="820" />
+  <img src="docs/assets/web-code-review.gif" alt="Code review in Eomara AI in Light, Sepia and Dark themes" width="820" />
 </p>
 
 ### 🐙 GitHub for a Time You Choose (Web)
 Connect GitHub and open a repository for 1 hour to 30 days; the key is erased when the time is over. Agents learn the working style, write unit, integration and Playwright tests, and commit, push and open pull requests, each after your approval. Review pull requests with the model you pick, and send the findings you agree with. The licence of a repository is explained when you open it.
 
-### 🎨 Create Studio & Carousel Studio (Web — Light & Dark)
+### 🎨 Create Studio & Carousel Studio (Web — Light, Sepia, Dark & Midnight)
 Generate pictures, style transfers, remixes, looping GIFs, and portrait videos locally — or draft, theme, edit, and export 1080×1350 slide decks in Carousel Studio.
 
 <p align="center">
-  <img src="docs/assets/web-create.gif" alt="Eomara AI Create Studio and Carousel Studio in Light and Dark themes" width="820" />
+  <img src="docs/assets/web-create.gif" alt="Eomara AI Create Studio and Carousel Studio in Light, Sepia, Dark and Midnight themes" width="820" />
 </p>
 
-### 🔌 Space, MCP Tool Servers, Models & Themes (Web — Light, Dark & Midnight)
+### 🔌 Space, MCP Tool Servers, Models & Themes (Web — Light, Sepia, Dark & Midnight)
 Manage project folders and documents in **Space**, connect **MCP Tool Servers**, configure local & cloud models, and customize appearance across Light, Dark, Midnight, Sepia, and High-Contrast themes.
 
 <p align="center">
-  <img src="docs/assets/web-space-mcp.gif" alt="Eomara AI Space, MCP Tool Servers and Themes" width="820" />
+  <img src="docs/assets/web-space-mcp.gif" alt="Eomara AI Space, MCP Tool Servers and Themes in Light, Sepia, Dark and Midnight" width="820" />
 </p>
 
-### 🖥 Desktop App (macOS & Windows — Light & Dark)
+### 🖥 Desktop App (macOS & Windows — Light, Sepia, Dark & Midnight)
 Native Tauri desktop wrapper around `eomarad` with the full local-first chat, autonomous agents (**Auto** & **Turbo**), code review, and creative studio experience. **Settings → Desktop app** has what a browser cannot do: start at login, an icon in the menu bar, a shortcut that opens the app from anywhere, a question where to save each download, and a computer that stays awake while an agent works.
 
 <p align="center">
-  <img src="docs/assets/desktop-app.gif" alt="Eomara AI Desktop App in Light and Dark themes" width="820" />
+  <img src="docs/assets/desktop-app.gif" alt="Eomara AI Desktop App in Light, Sepia, Dark and Midnight themes" width="820" />
 </p>
+
+<p align="center"><b><a href="docs/assets/social-desktop-app.mp4">▶ Watch the Desktop App video</a></b></p>
 
 ### 🧩 VS Code Extension (Light+ & Dark+)
 A quiet sidebar inside VS Code, with one message box and three dropdowns, for the mode, the model and the effort:
@@ -304,12 +323,16 @@ VS Code gives no sidebar access to the microphone, so voice dictation works in t
   <img src="docs/assets/vscode-extension.gif" alt="Eomara AI VS Code Extension in Dark+ and Light+ themes" width="820" />
 </p>
 
+<p align="center"><b><a href="docs/assets/social-vscode-extension.mp4">▶ Watch the VS Code Extension video</a></b></p>
+
 ### ⌨️ CLI & Interactive Terminal TUI (Dark & Light)
 Everything the VS Code extension does — autonomous coding (`--mode auto` / `--mode turbo`), interactive TUI (`eomara chat` with `/auto`, `/turbo`, `/workflow`, `/team`, `/effort`, `/knowledge`, `/pilot`, `/attach`, `/review`, `/model`), AI code review (`eomara review`), undo checkpoints (`eomara undo`), and MCP serving (`eomara mcp-serve`) — right from your terminal.
 
 <p align="center">
   <img src="docs/assets/cli-tui.gif" alt="Eomara AI CLI Setup and Interactive TUI in Dark and Light themes" width="820" />
 </p>
+
+<p align="center"><b><a href="docs/assets/social-cli-tui.mp4">▶ Watch the CLI &amp; TUI video</a></b></p>
 
 ---
 
@@ -318,8 +341,10 @@ Everything the VS Code extension does — autonomous coding (`--mode auto` / `--
 Eomara AI ships as a full Progressive Web App designed for iPhone and iPad. On mobile viewports (`<= 860px`), navigation switches to an **iOS floating Liquid Glass bottom navigation bar** (`Chats`, `Create`, `Agents`, `Space`, `More`) with translucent `backdrop-filter` blur, safe-area insets down to the real edge of the screen, scroll-aware compact scaling (while maintaining >= 44pt tap targets), and automatic hiding when the iOS keyboard opens.
 
 <p align="center">
-  <img src="docs/assets/pwa-ios-nav.gif" alt="Eomara AI Mobile PWA with iOS Floating Bottom Navigation Bar: chats, effort, agents, and a question of Pilot that is answered on the phone" width="340" />
+  <img src="docs/assets/pwa-ios-nav.gif" alt="Eomara AI Mobile PWA with iOS Floating Bottom Navigation Bar in Light, Sepia, Dark and Midnight themes" width="340" />
 </p>
+
+<p align="center"><b><a href="docs/assets/social-mobile-pwa.mp4">▶ Watch the Mobile PWA video (vertical format)</a></b></p>
 
 - **Your phone as the safety switch**: when Pilot works at the Mac, its questions show up on the phone too. Answer them there, or switch Pilot off.
 - **What stays at the computer**: connecting GitHub, the VS Code extension and command line, the terminal, and requests to Pilot work only at `http://localhost:5310/app/` on the computer itself. At any other address, those pages show a link that leads there.
@@ -586,6 +611,31 @@ npm run e2e
 - [SECURITY.md](SECURITY.md) — Security model, threat boundaries, and hardening details
 - [OBSERVABILITY.md](OBSERVABILITY.md) — OpenTelemetry tracing and local diagnostics
 - [AGENTS.md](AGENTS.md) — Engineering conventions and architectural invariants
+
+---
+
+## 🤝 Contributing
+
+Contributions are welcome — bug fixes, tests, documentation, cross-platform fixes (Windows/Linux), and new features.
+
+1. **Read the guide:** See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, coding rules, and testing requirements, and [AGENTS.md](AGENTS.md) for core architectural invariants.
+2. **Start with an issue:** For bug reports or feature proposals, use the [issue templates](https://github.com/ekanatha-urivakili/eomaraai/issues/new/choose). For larger changes, open an issue first to discuss scope.
+3. **Fork, branch, and test:**
+   ```bash
+   git checkout -b feat/short-description
+   cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+   cd packages/ui && npm test && npm run build
+   ```
+   Never run tests against `~/.local/share/eomara` — always isolate with `EOMARA_DATA` and a separate `EOMARA_PORT`.
+4. **Open a pull request:** Keep PRs focused, include a test for bug fixes, and fill out the [PR checklist](.github/PULL_REQUEST_TEMPLATE.md).
+
+**Reporting security issues:** Please **do not** open a public issue for security vulnerabilities. Report them privately via [GitHub Security Advisories](https://github.com/ekanatha-urivakili/eomaraai/security/advisories/new) and review [SECURITY.md](SECURITY.md) for the threat model and boundaries.
+
+---
+
+## 📜 Code of Conduct
+
+This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md) (v2.1). By participating in issues, pull requests, or discussions, you agree to uphold a welcoming, respectful, and harassment-free environment.
 
 ---
 

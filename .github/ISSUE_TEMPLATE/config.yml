@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability (do not open a public issue)
+    url: https://github.com/ekanatha-urivakili/eomaraai/security/advisories/new
+    about: Report security vulnerabilities privately via GitHub Security Advisories.
+  - name: Documentation & setup guide
+    url: https://github.com/ekanatha-urivakili/eomaraai/blob/main/README.md
+    about: Quickstart, downloads, CLI commands, and troubleshooting links.
