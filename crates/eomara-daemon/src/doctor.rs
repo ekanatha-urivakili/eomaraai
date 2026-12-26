@@ -258,7 +258,11 @@ async fn media(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
         r.say(
             Is::Off,
             "Pictures",
-            "are not set up. To add them: bash scripts/engines.sh flux",
+            if cfg!(windows) {
+                "are not set up. Put sd-server.exe and the FLUX.2 klein or Z-Image Turbo models in EOMARA_ENGINE (default: %LOCALAPPDATA%\\EomaraAI\\engine)"
+            } else {
+                "are not set up. To add them: bash scripts/engines.sh flux"
+            },
         );
     } else {
         r.say(Is::Good, "Pictures", &names.join(", "));
@@ -270,6 +274,8 @@ async fn media(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
         "GIFs and video",
         if video {
             "are ready"
+        } else if cfg!(windows) {
+            "are not set up. Put sd-server.exe and the Wan 2.1 models in EOMARA_ENGINE (default: %LOCALAPPDATA%\\EomaraAI\\engine)"
         } else {
             "are not set up. To add them: bash scripts/engines.sh video"
         },
@@ -279,6 +285,8 @@ async fn media(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
         "Voice",
         if voice {
             "is ready"
+        } else if cfg!(windows) {
+            "is not set up. Install whisper-cli.exe (or set EOMARA_WHISPER) and add ggml-small-q5_1.bin to models\\whisper in EOMARA_ENGINE"
         } else {
             "is not set up. To add it: bash scripts/engines.sh voice"
         },

@@ -73,6 +73,22 @@ pub fn home() -> PathBuf {
         .filter(|v| !v.is_empty())
         .map_or_else(|| ".".into(), PathBuf::from)
 }
+/// Where the media engine and models are kept without `EOMARA_ENGINE`.
+pub fn default_engine() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(d) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(d).join("EomaraAI").join("engine");
+    }
+    let home = home();
+    // The engines of the earlier app, which can still be in use there, are shared and not moved.
+    let place = |n: &str| home.join("Library/Application Support").join(n);
+    let (now, before) = (place("Eomara AI"), place("EminentAI"));
+    if before.exists() && !now.exists() {
+        before
+    } else {
+        now
+    }
+}
 /// Where everything is kept without `EOMARA_DATA`.
 pub fn default_data() -> PathBuf {
     match std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows)) {
@@ -104,17 +120,9 @@ impl Config {
     }
     pub fn from_env() -> Self {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
-        let home = home();
-        let engine = var("EOMARA_ENGINE").map(PathBuf::from).unwrap_or_else(|| {
-            // The engines of the earlier app, which can still be in use there, are shared and not moved.
-            let place = |n: &str| home.join("Library/Application Support").join(n);
-            let (now, before) = (place("Eomara AI"), place("EminentAI"));
-            if before.exists() && !now.exists() {
-                before
-            } else {
-                now
-            }
-        });
+        let engine = var("EOMARA_ENGINE")
+            .map(PathBuf::from)
+            .unwrap_or_else(default_engine);
         let port = var("EOMARA_PORT")
             .and_then(|p| p.parse().ok())
             .unwrap_or(5310);

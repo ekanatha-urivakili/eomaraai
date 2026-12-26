@@ -2,7 +2,7 @@ import { ApiError, api, asMe, messageOf, newKey } from '../api/client';
 import { describeFit, followStream, type Outcome, type Reply, type Step } from '../api/stream';
 import type { Conversation, FileRef, Message, Sources, Started, Thread } from '../api/types';
 import {
-  altOf, drawTextPage, imageModel, isMediaRequest, linksIn, photoForEngine, photoToChange, progressText, readJob, readLines, remixCount, remixText, requestText, resultText, titleOf,
+  altOf, drawTextPage, imageModel, isMediaRequest, linksIn, mediaSetupMessage, photoForEngine, photoToChange, progressText, readJob, readLines, remixCount, remixText, requestText, resultText, titleOf,
   type Job, type Line, type Pic, type Plan,
 } from '../lib/media';
 import { usedEffort } from '../lib/effort';
@@ -421,10 +421,10 @@ function objection(job: Job): string {
   const { models } = app.get();
   const many = job.examples.length;
   if (job.kind === 'video' || job.kind === 'gif') {
-    if (!models?.video) return 'Videos and GIFs are not set up yet: the video model of Eomara AI is not on this Mac.';
-  } else if (!models?.images) return 'Pictures are not set up yet: the picture engine of Eomara AI is not on this Mac.';
+    if (!models?.video) return mediaSetupMessage('video', models?.host_os);
+  } else if (!models?.images) return mediaSetupMessage('images', models?.host_os);
   if (job.kind === 'video' && many) return 'A video is made from text only. Remove the pictures first.';
-  if (job.photo && !imageModel(models, '', true)) return 'Changing a photo needs the FLUX.2 klein model, which is not on this Mac.';
+  if (job.photo && !imageModel(models, '', true)) return mediaSetupMessage('flux', models?.host_os);
   if (many && !modelCan(currentModel(), 'vision')) return `${currentModel()} cannot read pictures. Choose a model with vision.`;
   if (job.kind === 'remix') {
     if (!remixCount(job.prompt)) return 'A set can have 1 to 6 pictures.';

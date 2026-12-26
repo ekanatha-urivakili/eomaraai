@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import samples from '../api/samples.json';
 import type { Message, ModelList } from '../api/types';
-import { imageModel, isMediaRequest, photoToChange, progressText, readJob, readLines, remixCount, remixText, requestText, resultText, titleOf, type Line } from './media';
+import { hostName, imageModel, isMediaRequest, mediaSetupMessage, mediaShortSetupMessage, photoToChange, progressText, readJob, readLines, remixCount, remixText, requestText, resultText, titleOf, type Line } from './media';
 
 // The rules for plain messages are the ones of the gateway.
 const models: ModelList = { ...samples.models, images: true, image_models: [{ id: 'text', name: 'Text', hint: '', edits: false }, { id: 'photo', name: 'Photo', hint: '', edits: true }] };
@@ -74,5 +74,21 @@ describe('answers', () => {
     expect(progressText({ stage: 'new', percent: 9 })).toBe('Working');
     expect(titleOf(' a  boat ')).toBe('a boat');
     expect(titleOf('')).toBe('Pictures');
+  });
+
+  it('tailors media setup messages to the engine OS', () => {
+    expect(hostName('macos')).toBe('Mac');
+    expect(hostName('windows')).toBe('PC');
+    expect(hostName('linux')).toBe('computer');
+    expect(hostName(undefined)).toBe('computer');
+
+    expect(mediaSetupMessage('video', 'macos')).toContain('this Mac');
+    expect(mediaSetupMessage('video', 'macos')).toContain('bash scripts/engines.sh video');
+    expect(mediaSetupMessage('video', 'windows')).toContain('this PC');
+    expect(mediaSetupMessage('video', 'windows')).not.toMatch(/Mac|scripts\/engines\.sh/);
+    expect(mediaSetupMessage('images', 'windows')).toContain('sd-server.exe');
+    expect(mediaSetupMessage('flux', 'windows')).toContain('EOMARA_ENGINE');
+    expect(mediaShortSetupMessage('video', 'windows')).toBe('Not set up yet: the video engine of Eomara AI is not on this PC');
+    expect(mediaShortSetupMessage('images', 'linux')).toBe('Not set up yet: the picture engine of Eomara AI is not on this computer');
   });
 });

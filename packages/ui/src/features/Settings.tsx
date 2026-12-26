@@ -306,6 +306,13 @@ function BlockedSites() {
 function VoiceSettings() {
   const voice = useStore(app, (s) => s.voice);
   const ready = useStore(app, (s) => !!s.models?.voice);
+  const hostOs = useStore(app, (s) => s.models?.host_os);
+  const hostLabel = hostOs === 'macos' ? 'Mac' : hostOs === 'windows' ? 'PC' : 'computer';
+  const voiceSetupHint = hostOs === 'macos'
+    ? 'Not set up yet. On your Mac, run brew install whisper-cpp and add a Whisper model. The guide has the details.'
+    : hostOs === 'windows'
+      ? 'Not set up yet. On Windows, install whisper-cli.exe (or set EOMARA_WHISPER) and add ggml-small-q5_1.bin to models\\whisper in your EOMARA_ENGINE folder.'
+      : 'Not set up yet. Install whisper-cli from whisper.cpp (or set EOMARA_WHISPER) and add ggml-small-q5_1.bin to models/whisper in your EOMARA_ENGINE folder.';
   const [voices, setVoices] = useState(localVoices);
   useEffect(() => { // browsers load the list after the page
     if (!('speechSynthesis' in window)) return;
@@ -318,7 +325,7 @@ function VoiceSettings() {
     <section aria-label="Voice">
       <h2>Voice</h2>
       <div className="group">
-        <div className="cell"><Icon name="mic" /><span className="cell-main"><b>Voice input</b><small>{ready ? 'Ready. The Mac that runs this app turns speech into text, and keeps no recording.' : 'Not set up yet. On your Mac, run brew install whisper-cpp and add a Whisper model. The guide has the details.'}</small></span></div>
+        <div className="cell"><Icon name="mic" /><span className="cell-main"><b>Voice input</b><small>{ready ? `Ready. The ${hostLabel} that runs this app turns speech into text, and keeps no recording.` : voiceSetupHint}</small></span></div>
         <Switch label="Send after dictation" hint="Off: the words wait in the message box for you to check" on={voice.auto_send} change={(auto_send) => void save({ auto_send })} />
         <Switch label="Read replies aloud" hint="The answer to a dictated message" on={voice.read_replies} change={(read_replies) => void save({ read_replies })} />
         <Pick label="Voice" hint="Only voices that work on this device" value={voices.some((v) => v.name === voice.voice_name) ? voice.voice_name : ''} options={[['', 'Automatic'], ...voices.map((v) => [v.name, `${v.name} (${v.lang})`] as const)]} change={(voice_name) => void save({ voice_name })} />

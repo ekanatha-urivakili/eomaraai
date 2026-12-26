@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { mediaShortSetupMessage } from '../lib/media';
 import { Icon, type IconName } from '../shell/Icon';
 import { app, refreshModels } from '../state/app';
 import { startWith } from '../state/chat';
@@ -59,7 +60,7 @@ export function Create() {
               <Icon name={w.icon} />
               <span className="cell-main">
                 <b>{w.label}</b>
-                <small>{models && !models[w.needs] ? `Not set up yet: the ${w.needs === 'video' ? 'video' : 'picture'} engine of Eomara AI is not on this Mac` : w.hint}</small>
+                <small>{models && !models[w.needs] ? mediaShortSetupMessage(w.needs, models.host_os) : w.hint}</small>
               </span>
               <Icon name="chevron-r" size="sm" />
             </button>
