@@ -470,7 +470,7 @@ flowchart LR
     Pilot --> Apps
 ```
 
-The whole design is also drawn in draw.io: the [high-level design](docs/architecture/hld.html) on one page, and a [numbered sequence diagram for each use case](docs/architecture/README.md) of the web app, phone, desktop, command line, VS Code and MCP. How Knowledge and Pilot work inside, with numbered sequence diagrams, is in [docs/KNOWLEDGE_AND_PILOT.md](docs/KNOWLEDGE_AND_PILOT.md). How effort, large tasks and the settings work inside is in [ARCHITECTURE.md, section 0.6](ARCHITECTURE.md#06-rust-edition-effort-large-tasks-and-settings).
+The whole design is also drawn in draw.io: the [high-level design](docs/architecture/hld.html) on one page, and a [numbered sequence diagram for each use case](docs/architecture/README.md) of the web app, phone, desktop, command line, VS Code and MCP. How Knowledge and Pilot work inside, with numbered sequence diagrams, is in [docs/KNOWLEDGE_AND_PILOT.md](docs/KNOWLEDGE_AND_PILOT.md). [ARCHITECTURE.md](ARCHITECTURE.md) explains the whole app in one document: its parts, the API, models, agents, data, security and the reasons for the choices. There is also how [effort](ARCHITECTURE.md#74-effort), [large tasks](ARCHITECTURE.md#94-large-tasks-plan-work-check) and the [settings](ARCHITECTURE.md#122-settings-of-a-person) work inside.
 
 ### Repository Layout
 
@@ -528,6 +528,7 @@ npm run e2e
 
 ## 📚 Documentation
 
+- [ARCHITECTURE.md](ARCHITECTURE.md) — The architecture of the whole app, with a table of contents
 - [docs/STATUS.md](docs/STATUS.md) — Detailed feature matrix, setup recipes, and known limits
 - [docs/KNOWLEDGE_AND_PILOT_GUIDE.md](docs/KNOWLEDGE_AND_PILOT_GUIDE.md) — How to use Knowledge and Pilot, with questions and answers
 - [docs/architecture/](docs/architecture/README.md) — The high-level design on one page, and 95 numbered sequence diagrams for the use cases of every app, as draw.io files in HTML

@@ -1,5 +1,7 @@
 # Language Performance Comparison & Rust Architecture Document
 
+> **History.** This was the design before the Rust edition was built. [ARCHITECTURE.md](ARCHITECTURE.md) describes the app as it is, and its [section 14](ARCHITECTURE.md#14-decisions-and-differences-from-the-design) says what became different. The figures in part 1 were not measured in this project.
+
 ## Part 1: Language Performance Comparison (Rust vs. Go vs. Node.js vs. Python)
 
 Ranked by raw execution speed and memory efficiency, the order is **Rust > Go > Node.js > Python**.

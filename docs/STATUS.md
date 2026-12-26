@@ -275,8 +275,9 @@ bash scripts/engines.sh voice  # voice dictation only
 
 ## Different from the documents
 
-- `ARCHITECTURE.md` describes PostgreSQL, Redis and Docker. The Rust document replaces them with one program and SQLite, and this follows the Rust document.
-- `rusqlite` instead of `sqlx`, and two crates instead of six, to keep the code small.
+[ARCHITECTURE.md](../ARCHITECTURE.md#142-design-and-reality) compares the [first design for the Rust edition](../local_ai_coding_mcp_agent_architecture_rust_edition.md) with what was built, part by part. The largest differences:
+
+- `rusqlite` instead of `sqlx`, and two crates instead of eight, to keep the code small.
 - The command line talks to the engine over localhost with a token file, not a Unix socket.
 
 ## Known limits
