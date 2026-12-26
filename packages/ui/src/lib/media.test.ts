@@ -30,6 +30,11 @@ describe('commands', () => {
     expect(videoToMake('generate a new short video like this', withVideo, [], [], [said('user', '![clip](/api/uploads/550e8400-e29b-41d4-a716-446655440000?type=video)')])).toMatchObject({ kind: 'video', video: { name: 'clip', src: '/api/uploads/550e8400-e29b-41d4-a716-446655440000' } });
     expect(videoToMake('generate a new short video like this', { ...models, video: false }, [], [vid], [])).toBeNull();
     expect(videoToMake('explain how video compression works', withVideo, [], [vid], [])).toBeNull();
+    expect(videoToMake('make a summary of this video', withVideo, [], [vid], [])).toBeNull();
+    expect(videoToMake('create a short description of this video', withVideo, [], [vid], [])).toBeNull();
+    expect(videoToMake('could you make a 5-second video like this', withVideo, [], [vid], [])).toMatchObject({ video: vid });
+    const before = [said('user', '![clip](/api/uploads/550e8400-e29b-41d4-a716-446655440000?type=video)')];
+    expect(videoToMake('make a video like https://example.com/sample', withVideo, [], [], before)?.video).toBeUndefined();
   });
 
   it('says the same after it was saved and read again, so that Try again makes the same', () => {

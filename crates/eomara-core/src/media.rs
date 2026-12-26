@@ -6,6 +6,7 @@ use crate::{
     err::{ApiError, R, bad},
     http::Body,
     llm::{Image, Msg, Req, is_cloud, s},
+    reader,
 };
 use axum::{
     Json,
@@ -562,11 +563,11 @@ pub async fn videos(State(app): State<S>, u: User, b: Body) -> R<Response> {
     if styles.is_empty() {
         styles = examples(&b, "reference_images");
     }
-    let reference_video_id = b.0["reference_video_id"]
-        .as_str()
-        .map(str::trim)
-        .filter(|id| id.len() == 36)
-        .map(str::to_string);
+    let reference_video_id = match &b.0["reference_video_id"] {
+        Value::Null => None,
+        Value::String(id) if uuid::Uuid::parse_str(id.trim()).is_ok() => Some(id.trim().to_owned()),
+        _ => return Err(bad("Choose a saved video as the reference.")),
+    };
     if let Some(ref vid) = reference_video_id {
         let owns: i64 = app.db.int(
             "SELECT COUNT(*) FROM uploads WHERE id=?1 AND user_id=?2 AND media_type LIKE 'video/%'",
@@ -576,10 +577,16 @@ pub async fn videos(State(app): State<S>, u: User, b: Body) -> R<Response> {
             return Err(crate::err::gone("video"));
         }
     }
-    let mut reference_urls: Vec<String> = b.list("reference_urls").into_iter().take(3).collect();
-    for u_in_prompt in crate::web_context::extract_urls(&prompt) {
-        if !reference_urls.contains(&u_in_prompt) && reference_urls.len() < 3 {
-            reference_urls.push(u_in_prompt);
+    let mut reference_urls = vec![];
+    for candidate in b
+        .list("reference_urls")
+        .into_iter()
+        .chain(crate::web_context::extract_urls(&prompt))
+    {
+        for url in crate::web_context::extract_urls(&candidate) {
+            if !reference_urls.contains(&url) && reference_urls.len() < 3 {
+                reference_urls.push(url);
+            }
         }
     }
     Ok(make(
@@ -654,12 +661,10 @@ fn make(app: S, u: User, work: Work) -> Response {
         }
         if let Shape::Video { clips, context, reference_video_id, reference_urls, .. } = &work.shape {
             let mut combined_context = context.clone();
-            let mut ref_images: Vec<Image> = vec![];
-            for d in &work.styles {
-                if let Ok(img) = photo(d) {
-                    ref_images.push(img);
-                }
-            }
+            let needs_reference = !work.styles.is_empty() || reference_video_id.is_some() || !reference_urls.is_empty();
+            let mut got_reference = false;
+            let mut ref_images = attempt!(work.styles.iter().map(|data| photo(data)).collect::<R<Vec<Image>>>());
+            let mut reference_style = String::new();
             if reference_video_id.is_some() || !reference_urls.is_empty() {
                 from = 12;
                 yield line!(json!({ "progress": { "stage": "analyzing", "percent": 1 } }));
@@ -683,6 +688,7 @@ fn make(app: S, u: User, work: Work) -> Response {
                 if !reference_urls.is_empty() {
                     let items = crate::web_context::fetch_urls(&app, &u.id, reference_urls).await;
                     for item in items {
+                        got_reference |= !item.title.is_empty() || !item.description.is_empty() || !item.text.is_empty();
                         for img in item.llm_images(4usize.saturating_sub(ref_images.len())) {
                             ref_images.push(img);
                         }
@@ -694,9 +700,12 @@ fn make(app: S, u: User, work: Work) -> Response {
                 }
             }
             if !ref_images.is_empty()
-                && let Ok(m) = app.llm.pick(Some(&work.chat_model)).await
-                && m.capabilities.iter().any(|c| c == "vision")
             {
+                let picked = app.llm.pick(Some(&work.chat_model)).await.ok();
+                let Some(m) = reader::eyes(&app, picked.as_ref()).await else {
+                    yield line!(json!({ "error": "Choose a vision model to read the video or picture references." }));
+                    return;
+                };
                 from = 14;
                 yield line!(json!({ "progress": { "stage": "styling", "percent": 4 } }));
                 let ask = Msg {
@@ -711,10 +720,16 @@ fn make(app: S, u: User, work: Work) -> Response {
                         if !combined_context.is_empty() {
                             combined_context.push_str("\n\n");
                         }
-                        combined_context.push_str(&format!("Reference video style: {style}"));
+                        reference_style = crate::guard::wrap_untrusted("reference_video_style", &style);
+                        combined_context.push_str(&reference_style);
+                        got_reference = true;
                         yield line!(json!({ "style": style }));
                     }
                 }
+            }
+            if needs_reference && !got_reference {
+                yield line!(json!({ "error": "No readable reference was found. Try an uploaded picture, a short video, or a public link." }));
+                return;
             }
             if clips.len() > 1 || !combined_context.is_empty() {
                 from = from.max(8);
@@ -722,7 +737,14 @@ fn make(app: S, u: User, work: Work) -> Response {
                 let directed = async { direct_video(&app, &app.llm.pick(Some(&work.chat_model)).await?.name, &work.prompt, &combined_context, clips.len()).await }.await;
                 prompts = directed.unwrap_or_else(|e| {
                     tracing::warn!(event = "video_plan_failed", detail = %e.msg, "the video is made from the words of the person alone");
-                    fallback_video_prompts(&work.prompt, clips.len())
+                    let mut fallback = fallback_video_prompts(&work.prompt, clips.len());
+                    if !reference_style.is_empty() {
+                        for prompt in &mut fallback {
+                            prompt.push_str("\nVisual reference:\n");
+                            prompt.push_str(&reference_style);
+                        }
+                    }
+                    fallback
                 });
             }
         }

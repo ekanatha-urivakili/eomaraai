@@ -249,6 +249,8 @@ pub fn parse_html_meta(html: &str) -> (String, String, String, Option<String>, b
 /// Fetches a single public URL (social post, image, video, or web page) safely.
 pub async fn fetch_url(app: &S, user_id: &str, address: &str) -> R<WebItem> {
     let blocked = prefs::blocked_sites(app, user_id);
+    let target = url::Url::parse(address.trim()).map_err(|_| bad("The address is not valid."))?;
+    fetch::check(&target, &blocked)?;
     let platform = platform_of(address);
     let mut item = WebItem {
         url: address.trim().to_string(),
@@ -299,7 +301,7 @@ pub async fn fetch_url(app: &S, user_id: &str, address: &str) -> R<WebItem> {
     match fetch::get(address, MAX_MEDIA_BYTES, &blocked).await {
         Ok((bytes, content_type)) => {
             if let Some(mime) = sniff(&bytes) {
-                if mime.starts_with("image/") {
+                if mime.starts_with("image/") && bytes.len() <= MAX_IMAGE_BYTES {
                     item.images.push((bytes, mime.to_string()));
                     return Ok(item);
                 }
@@ -368,13 +370,16 @@ pub async fn fetch_url(app: &S, user_id: &str, address: &str) -> R<WebItem> {
 
 /// Fetches multiple URLs in order, returning all items that succeeded.
 pub async fn fetch_urls(app: &S, user_id: &str, urls: &[String]) -> Vec<WebItem> {
-    let mut out = vec![];
-    for u in urls.iter().take(MAX_URLS) {
-        if let Ok(item) = fetch_url(app, user_id, u).await {
-            out.push(item);
-        }
-    }
-    out
+    futures::future::join_all(urls.iter().take(MAX_URLS).map(|url| async {
+        tokio::time::timeout(Duration::from_secs(25), fetch_url(app, user_id, url))
+            .await
+            .ok()
+            .and_then(Result::ok)
+    }))
+    .await
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Lightweight public web search (DuckDuckGo HTML) for chat turns with web access enabled.
@@ -392,6 +397,11 @@ pub async fn search_web(app: &S, user_id: &str, query: &str) -> Vec<(String, Str
         return vec![];
     };
     parse_ddg_results(&String::from_utf8_lossy(&bytes))
+        .into_iter()
+        .filter(|(_, href, _)| {
+            url::Url::parse(href).is_ok_and(|url| fetch::check(&url, &blocked).is_ok())
+        })
+        .collect()
 }
 
 pub fn parse_ddg_results(html: &str) -> Vec<(String, String, String)> {
@@ -407,20 +417,30 @@ pub fn parse_ddg_results(html: &str) -> Vec<(String, String, String)> {
         .map(|c| clip(&fetch::html_text(&c[1]), 300))
         .collect();
     let mut out = vec![];
+    let base = url::Url::parse("https://html.duckduckgo.com/").expect("search base URL");
     for (i, c) in LINK_RE.captures_iter(html).take(5).enumerate() {
         let raw_href = crate::docs::unescape(&c[1]);
-        let href = url::Url::parse(&raw_href)
-            .ok()
-            .and_then(|u| {
-                u.query_pairs()
-                    .find(|(k, _)| k == "uddg")
-                    .map(|(_, v)| v.into_owned())
-            })
-            .unwrap_or(raw_href);
+        let Ok(mut href) = base.join(&raw_href) else {
+            continue;
+        };
+        if matches!(
+            href.host_str(),
+            Some("duckduckgo.com" | "html.duckduckgo.com")
+        ) && href.path() == "/l/"
+        {
+            let Some(target) = href
+                .query_pairs()
+                .find(|(k, _)| k == "uddg")
+                .and_then(|(_, v)| url::Url::parse(&v).ok())
+            else {
+                continue;
+            };
+            href = target;
+        }
         let title = clip(&fetch::html_text(&c[2]), 180);
         let snippet = snippets.get(i).cloned().unwrap_or_default();
-        if !title.is_empty() && (href.starts_with("http://") || href.starts_with("https://")) {
-            out.push((title, href, snippet));
+        if !title.is_empty() && fetch::check(&href, &[]).is_ok() {
+            out.push((title, href.to_string(), snippet));
         }
     }
     out
@@ -466,7 +486,7 @@ pub async fn extract_video_frames(ffmpeg: &Path, data: &[u8], media_type: &str) 
         .arg(&input)
         .args([
             "-vf",
-            "fps=0.5,scale='min(768,iw)':-2",
+            "fps=0.5,scale=768:768:force_original_aspect_ratio=decrease:force_divisible_by=2",
             "-frames:v",
             "3",
             "-q:v",
@@ -509,7 +529,7 @@ pub async fn extract_video_frames(ffmpeg: &Path, data: &[u8], media_type: &str) 
                 "-frames:v",
                 "1",
                 "-vf",
-                "scale='min(768,iw)':-2",
+                "scale=768:768:force_original_aspect_ratio=decrease:force_divisible_by=2",
                 "-q:v",
                 "4",
             ])
@@ -640,12 +660,12 @@ mod tests {
 
     #[test]
     fn parses_ddg_search_results() {
-        let html = r#"<a class="result__a" href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Frust-lang.org">Rust Lang</a>
+        let html = r#"<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Frust-lang.org%2F">Rust Lang</a>
                       <a class="result__snippet">Systems programming language</a>"#;
         let res = parse_ddg_results(html);
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].0, "Rust Lang");
-        assert_eq!(res[0].1, "https://rust-lang.org");
+        assert_eq!(res[0].1, "https://rust-lang.org/");
         assert_eq!(res[0].2, "Systems programming language");
     }
 }

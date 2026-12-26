@@ -2846,8 +2846,19 @@ async fn a_short_video_is_one_clip_of_the_length_that_was_asked_for() {
         let (s, r) = film(&t, json!({ "prompt": "waves", "duration": wrong })).await;
         assert_eq!(s, 400, "{wrong}: {r}");
     }
+    let (s, r) = film(
+        &t,
+        json!({ "prompt": "waves", "reference_video_id": "invalid" }),
+    )
+    .await;
+    assert!(s == 400 && r.contains("saved video"), "{s} {r}");
     let (s, r) = film(&t, json!({ "prompt": "12s waves" })).await;
     assert!(s == 503 && r.contains("ffmpeg"), "{s} {r}");
+    let data = base64::Engine::encode(&base64::prelude::BASE64_STANDARD, b"\0\0\0\x18ftypisom");
+    let upload = t.ok("POST", "/api/uploads", json!({ "data": data })).await;
+    let id = upload["url"].as_str().unwrap().rsplit('/').next().unwrap();
+    let (_, r) = film(&t, json!({ "prompt": "waves", "reference_video_id": id })).await;
+    assert!(r.contains("No readable reference"), "{r}");
     assert!(seen.lock().unwrap().is_empty());
     let (_, r) = film(&t, json!({ "prompt": "waves", "duration": 3 })).await;
     assert!(
@@ -9250,6 +9261,97 @@ async fn studio_templates_crud_isolation_and_ai_refine() {
     assert_eq!(patched["template"]["config"]["bg"], "#111827");
     assert_eq!(patched["template"]["config"]["frame"], "double");
     assert_eq!(patched["template"]["config"]["spiral"], true);
+
+    let path = format!("/api/studio/templates/{tid}");
+    let refine = format!("{path}/refine");
+    let instruction = json!({ "instruction": "Use dotted paper" });
+    t.replies([json!({ "content": r#"{"paper":"dots"}"# })]);
+    let refined = t.ok("POST", &refine, instruction.clone()).await;
+    assert_eq!(refined["template"]["config"]["paper"], "dots");
+    assert_eq!(refined["template"]["config"]["bg"], "#111827");
+    assert!(
+        t.f.asked
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("current_template")
+    );
+
+    t.replies([json!({ "content": r#"{"paper":"plain"}"# })]);
+    let temporary = t
+        .ok(
+            "POST",
+            "/api/chat/generations",
+            json!({
+                "messages": [{ "role": "user", "content": "Update my template to use plain paper" }]
+            }),
+        )
+        .await;
+    let _ = t.events(temporary["events_url"].as_str().unwrap()).await;
+    assert_eq!(
+        t.ok("GET", &path, Value::Null).await["template"],
+        refined["template"]
+    );
+
+    let other_template = t
+        .ok(
+            "POST",
+            "/api/studio/templates",
+            json!({
+                "name": "Classic Grid", "format": "square", "config": {}
+            }),
+        )
+        .await;
+    assert!(
+        eomara_core::carousel::find_template_for_user(
+            &t.app,
+            &t.app
+                .db
+                .text("SELECT id FROM users WHERE email=?1", ["a@example.test"])
+                .unwrap()
+                .unwrap(),
+            "Update my template"
+        )
+        .unwrap()
+        .is_none()
+    );
+    t.replies([json!({ "content": r#"{"name":"classic grid"}"# })]);
+    assert_eq!(
+        t.call("POST", &refine, json!({ "instruction": "Rename it" }))
+            .await
+            .0,
+        409
+    );
+    t.ok(
+        "DELETE",
+        &format!(
+            "/api/studio/templates/{}",
+            other_template["template"]["id"].as_str().unwrap()
+        ),
+        Value::Null,
+    )
+    .await;
+
+    // An AI result based on an older version must leave a concurrent manual save intact.
+    t.replies([json!({ "content": r#"{"paper": "plain"}"# })]);
+    *t.f.delay.lock().unwrap() = 250;
+    let asked = t.f.asked.lock().unwrap().len();
+    let request = t.call("POST", &refine, instruction);
+    let patch_while_running = async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while t.f.asked.lock().unwrap().len() == asked {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        t.ok("PATCH", &path, json!({ "format": "story" })).await
+    };
+    let (result, latest) = tokio::join!(request, patch_while_running);
+    assert_eq!(result.0, 409, "{result:?}");
+    assert_eq!(t.ok("GET", &path, Value::Null).await, latest);
 
     // 3. Another user cannot read or modify it (404, never 403)
     let other = client();

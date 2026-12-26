@@ -624,7 +624,7 @@ sequenceDiagram
 
 Dictation runs with whisper on this computer. For Pilot the speech model stays loaded for five minutes after the last words (`ears.rs`). Answers are read aloud with the voices of the device.
 
-Carousel Studio (`carousel.rs`, `features/studio`) stores text, saved editable templates (`studio_templates`, auto-saved and AI-refinable from Chat or Studio), and settings of slides, and the page draws them. Only a person can post to Buffer. No model and no agent reaches it.
+Carousel Studio (`carousel.rs`, `features/studio`) stores text, saved editable templates (`studio_templates`, auto-saved and AI-refinable from Chat or Studio), and settings of slides, and the page draws them. Studio debounces edits per template and saves them in order. AI refinement checks for edits made while the model was working. Chat saves templates only in regular conversations and asks for a name when an update is ambiguous. Only a person can post to Buffer. No model and no agent reaches it.
 
 ## 9. Agents
 
