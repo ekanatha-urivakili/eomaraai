@@ -620,7 +620,7 @@ sequenceDiagram
 
 `media.rs` starts `sd-server` for one job and ends it afterwards, because its models and the chat model do not fit into memory together. The answer is a stream of JSON lines with the progress. `EOMARA_IMAGE_URL` names a picture server of the person's own. It never gets videos or GIFs. A video has 1 to 30 seconds and is made of up to six clips of 5 seconds, of which the last can be shorter. For more than one clip, or when the chat has words before the request, the chat model first plans one look and what happens in each clip. When it cannot, the words of the person are used alone, and the log says so. Each clip gets the last frame of the one before it (`init_image`). Wan 2.1 VACE takes that as a reference for the look and not as its first frame, so a cut can be seen. `ffmpeg` joins the frames into MP4, or WebM without H.264. Without VACE or `ffmpeg`, a video has at most 5 seconds.
 
-`/api/videos/compose` adds a sound, captions or both to a saved video of the person and keeps the result as a new one. Captions are plain lines, LRC, SRT or WebVTT, and become part of the picture. The video keeps its length. `ffmpeg` runs once at a time for everyone, for at most two minutes.
+`/api/videos/compose` adds a sound, captions or both to a saved video of the person and keeps the result as a new one. Captions are plain lines, LRC, SRT or WebVTT, and become part of the picture. LRC cues follow timestamp order and end at the next cue or the end of the video. The video keeps its length. `ffmpeg` runs once at a time for everyone, for at most two minutes.
 
 Dictation runs with whisper on this computer. For Pilot the speech model stays loaded for five minutes after the last words (`ears.rs`). Answers are read aloud with the voices of the device.
 
@@ -938,7 +938,7 @@ An agent that guesses does the wrong thing neatly. So the person can be asked, c
 | Correction | A no can have a reason. The agent reads it and is told to do it in that way | 2,000 characters |
 | Words while it works | `POST /api/agent/runs/{id}/say`. The agent reads them before its next step. Words that came too late stay visible with a note that nobody read them | 10 waiting, 2,000 characters each |
 | Plan | `update_plan` keeps the steps of the agent in `runs.plan`, and the person sees them. An answer while steps are open is sent back once, with the list | 12 steps |
-| Notes about the project | `remember` only suggests a note. Later tasks in the folder read it after the person kept it | 30 kept and 10 waiting for each folder, 300 characters each |
+| Notes about the project | `remember` only suggests a note. Later tasks in the folder read it after the person kept it. The limit and each write are checked in one transaction | 30 kept and 10 waiting for each folder, 300 characters each |
 | Limit for tokens | The person sets it at the start, and a task that goes on takes it over with a new count. Tokens of helpers count too. When only one more answer fits, the agent is told to finish | 5,000 to 50,000,000. None unless it is set |
 | Record | When a run ends, the engine lists the changed files, commits, pushes, pull requests, commands and how they ended, refused actions and open steps. It reads them from `run_steps`, not from the answer of the model | |
 

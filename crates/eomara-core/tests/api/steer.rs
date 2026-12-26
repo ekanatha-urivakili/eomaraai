@@ -388,3 +388,41 @@ async fn text_from_outside_leaves_no_note_behind() {
     assert_eq!(r["steps"][1]["decision"], "denied");
     assert_eq!(r["suggested_notes"], json!([]));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_notes_respect_the_folder_limit() {
+    let t = T::new().await;
+    let d = repo();
+    let folder = t.folder(&d).await;
+    let path = format!("/api/workspace/folders/{}/notes", folder.as_str().unwrap());
+    let response = t.ok("GET", &path, Value::Null).await;
+    let limit = response["most"].as_u64().unwrap() as usize;
+    for i in 0..limit - 1 {
+        t.ok("POST", &path, json!({ "text": format!("Note {i}") }))
+            .await;
+    }
+    let responses = futures::future::join_all((0..16).map(|i| {
+        t.call(
+            "POST",
+            &path,
+            json!({ "text": format!("Concurrent note {i}") }),
+        )
+    }))
+    .await;
+    assert_eq!(
+        responses
+            .iter()
+            .filter(|(status, _)| *status == 201)
+            .count(),
+        1
+    );
+    assert_eq!(
+        responses
+            .iter()
+            .filter(|(status, _)| *status == 409)
+            .count(),
+        15
+    );
+    let response = t.ok("GET", &path, Value::Null).await;
+    assert_eq!(response["notes"].as_array().unwrap().len(), limit);
+}
