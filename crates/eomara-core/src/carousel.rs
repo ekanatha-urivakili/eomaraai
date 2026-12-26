@@ -368,7 +368,7 @@ fn one_carousel(app: &S, user: &str, id: &str) -> R<Value> {
 
 pub async fn list(State(app): State<S>, u: User) -> R<Json<Value>> {
     let rows = app.db.rows(
-        &format!("{CAROUSEL_ROW} WHERE user_id=?1 ORDER BY updated_at DESC LIMIT 100"),
+        &format!("{CAROUSEL_ROW} WHERE user_id=?1 ORDER BY updated_at DESC LIMIT {MOST_TEMPLATES}"),
         [&u.id],
     )?;
     Ok(Json(json!({ "carousels": rows })))
@@ -794,7 +794,7 @@ pub fn look_to_reference(name: &str, look: &look::Look) -> Value {
         .unwrap_or("none");
 
     let mut out = json!({
-        "name": clip(name, 60),
+        "name": short_name(name, 80),
         "bg": bg,
         "ink": ink,
         "accent": accent,
@@ -906,7 +906,7 @@ fn sanitize_template_config(v: &Value, fallback_name: &str) -> R<Value> {
         .unwrap_or(fallback_name);
 
     let mut out = json!({
-        "name": clip(name, 60),
+        "name": short_name(name, 80),
         "bg": bg,
         "ink": ink,
         "accent": accent,
@@ -953,13 +953,23 @@ fn one_template(app: &S, user: &str, id: &str) -> R<Value> {
 /// Lists all saved templates owned by `user` (newest updated first).
 pub fn user_templates(app: &S, user: &str) -> R<Vec<Value>> {
     app.db.rows(
-        &format!("{TEMPLATE_ROW} WHERE user_id=?1 ORDER BY updated_at DESC LIMIT 100"),
+        &format!("{TEMPLATE_ROW} WHERE user_id=?1 ORDER BY updated_at DESC LIMIT {MOST_TEMPLATES}"),
         [user],
     )
 }
 
-/// Inserts or updates a saved template for `user` by name, returning the saved row.
-pub fn upsert_template(
+/// A name on one line, without the remark that `clip` adds. A page can have a title of any length.
+pub(crate) fn short_name(text: &str, most: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = line.chars().take(most).collect();
+    short.trim_end().to_string()
+}
+
+/// How many templates one person can keep. The library shows all of them.
+const MOST_TEMPLATES: i64 = 100;
+
+/// Saves a new template. One that has the same name stays as it is, and the new one gets a number after its name.
+pub fn add_template(
     app: &S,
     user: &str,
     name: &str,
@@ -967,36 +977,48 @@ pub fn upsert_template(
     format: &str,
     config: &Value,
 ) -> R<Value> {
-    let name = named(name, 80, "The template name")?;
+    let wanted = named(name, 80, "The template name")?;
     let format = check_format(format).unwrap_or("portrait");
-    let clean = sanitize_template_config(config, &name)?;
-    let cfg_str = clean.to_string();
+    let mut clean = sanitize_template_config(config, &wanted)?;
     let src = clip(source.trim(), 200);
-    let ts = now();
-    let id = app.db.tx(|t| {
-        let existing: Option<String> = t
-            .query_row(
-                "SELECT id FROM studio_templates WHERE user_id=?1 AND lower(name)=lower(?2)",
-                (user, &name),
-                |r| r.get(0),
-            )
-            .ok();
-        if let Some(eid) = existing {
-            t.execute(
-                "UPDATE studio_templates SET name=?3, source=CASE WHEN ?4='' THEN source ELSE ?4 END, format=?5, config=?6, updated_at=?7 WHERE id=?1 AND user_id=?2",
-                (&eid, user, &name, &src, format, &cfg_str, &ts),
-            )?;
-            Ok(eid)
-        } else {
-            let nid = new_id();
-            t.execute(
-                "INSERT INTO studio_templates(id,user_id,name,source,format,config,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?7)",
-                (&nid, user, &name, &src, format, &cfg_str, &ts),
-            )?;
-            Ok(nid)
+    let (id, ts) = (new_id(), now());
+    app.db.tx(|t| {
+        let have: i64 = t.query_row(
+            "SELECT COUNT(*) FROM studio_templates WHERE user_id=?1",
+            [user],
+            |r| r.get(0),
+        )?;
+        if have >= MOST_TEMPLATES {
+            return Err(ApiError::new(
+                409,
+                format!("You have {MOST_TEMPLATES} templates. Delete one before you save another."),
+            ));
         }
+        let name = free_name(t, user, &wanted)?;
+        if name != wanted {
+            clean["name"] = json!(name);
+        }
+        t.execute(
+            "INSERT INTO studio_templates(id,user_id,name,source,format,config,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?7)",
+            (&id, user, &name, &src, format, clean.to_string(), &ts),
+        )?;
+        Ok(())
     })?;
     one_template(app, user, &id)
+}
+/// The name itself, or the first of "name (2)", "name (3)" and so on that no template of this person has.
+fn free_name(conn: &rusqlite::Connection, user: &str, wanted: &str) -> R<String> {
+    let mut name = wanted.to_string();
+    for n in 2.. {
+        if !name_is_used(conn, user, "", &name)? {
+            break;
+        }
+        let end = format!(" ({n})");
+        let most = 80 - end.len();
+        let start: String = wanted.chars().take(most).collect();
+        name = format!("{}{end}", start.trim_end());
+    }
+    Ok(name)
 }
 
 /// Resolves a name mentioned in the request, or an unnamed reference when only one template exists.
@@ -1013,22 +1035,28 @@ pub fn find_template_for_user(app: &S, user: &str, hint: &str) -> R<Option<Value
                     && !after.is_some_and(char::is_alphanumeric)
             })
     });
-    match (matched.next(), matched.next()) {
-        (Some(one), None) => Ok(Some(one.clone())),
-        (None, None) if all.len() == 1 && lower.contains("my template") => {
-            Ok(all.into_iter().next())
-        }
-        _ => Ok(None),
-    }
+    // "Sunset (2)" also contains "Sunset", so the longest name counts when it holds all the others.
+    let longest = matched
+        .clone()
+        .max_by_key(|t| t["name"].as_str().map_or(0, str::len));
+    let Some(best) = longest else {
+        let only = all.len() == 1 && lower.contains("my template");
+        return Ok(all.into_iter().next().filter(|_| only));
+    };
+    let name = best["name"].as_str().unwrap_or("").to_lowercase();
+    let clear = matched.all(|t| name.contains(&t["name"].as_str().unwrap_or("").to_lowercase()));
+    Ok(clear.then(|| best.clone()))
 }
 
-fn check_template_name(conn: &rusqlite::Connection, user: &str, id: &str, name: &str) -> R<()> {
-    let used: bool = conn.query_row(
+fn name_is_used(conn: &rusqlite::Connection, user: &str, id: &str, name: &str) -> R<bool> {
+    Ok(conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM studio_templates WHERE user_id=?1 AND lower(name)=lower(?2) AND id<>?3)",
         (user, name, id),
         |row| row.get(0),
-    )?;
-    if used {
+    )?)
+}
+fn check_template_name(conn: &rusqlite::Connection, user: &str, id: &str, name: &str) -> R<()> {
+    if name_is_used(conn, user, id, name)? {
         return Err(ApiError::new(
             409,
             "There is already a template with this name.",
@@ -1117,7 +1145,7 @@ pub async fn refine_template_with_model(
         .as_str()
         .and_then(|f| check_format(f).ok())
         .unwrap_or_else(|| current["format"].as_str().unwrap_or("portrait"));
-    let next_name = clip(next_name, 80);
+    let next_name = short_name(next_name, 80);
     merged["name"] = json!(next_name);
     let clean = sanitize_template_config(&merged, &next_name)?;
     let ts = now();
@@ -1193,7 +1221,7 @@ pub async fn template_create(State(app): State<S>, u: User, b: Body) -> R<Respon
         let look = look::of(&app, img.0, eyes.as_ref()).await?;
         let n = if b.str("name").trim().is_empty() {
             if !item.title.is_empty() {
-                clip(&item.title, 60)
+                short_name(&item.title, 60)
             } else {
                 format!("{} Template", item.platform)
             }
@@ -1217,7 +1245,7 @@ pub async fn template_create(State(app): State<S>, u: User, b: Body) -> R<Respon
         (name, b.str("source"), format, config)
     };
 
-    let saved = upsert_template(&app, &u.id, &name, &source, &format, &config)?;
+    let saved = add_template(&app, &u.id, &name, &source, &format, &config)?;
     Ok((StatusCode::CREATED, Json(json!({ "template": saved }))).into_response())
 }
 

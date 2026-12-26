@@ -81,6 +81,26 @@ test('an uploaded short video plays inside a saved chat', async ({ page }) => {
   await expect(reply(page)).toContainText('Reply from');
 });
 
+test('saving a theme twice keeps both templates', async ({ page }) => {
+  await signUp(page);
+  await page.goto('/app/create');
+  for (const n of [1, 2]) {
+    await page.getByRole('radio', { name: /Warm paper/ }).click();
+    const panel = page.getByRole('button', { name: 'Customize', exact: true }); // with an own template it has another name
+    await expect(panel).toBeVisible();
+    if ((await panel.getAttribute('aria-expanded')) !== 'true') await panel.click();
+    await page.getByRole('button', { name: 'Save as editable template' }).click();
+    await expect(page.getByRole('radio', { name: / Custom/ })).toHaveCount(n);
+  }
+  await expect(page.getByRole('radio', { name: / Custom \(2\)/ })).toHaveAttribute('aria-checked', 'true');
+});
+test('a link that cannot be read is named below the answer', async ({ page }) => {
+  await signUp(page);
+  if (narrow(page)) await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
+  await ask(page, 'What does http://127.0.0.1:9/secret say?');
+  await expect(page.getByText(/Links that were not read: http:\/\/127\.0\.0\.1:9\/secret \(This address is not on the public internet\)/)).toBeVisible();
+});
+
 test('rapid edits to two saved templates both reach the library', async ({ page }) => {
   await signUp(page);
   await page.goto('/app/create');

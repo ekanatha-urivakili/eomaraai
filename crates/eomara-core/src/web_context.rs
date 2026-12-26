@@ -76,20 +76,30 @@ pub fn platform_of(address: &str) -> Platform {
     }
 }
 
-/// Extracts up to `MAX_URLS` unique public http/https URLs from user text.
+/// The public http and https addresses in a text, each one once. A bracket belongs to an address only when it was opened in it,
+/// so `https://a.test/Rust_(language)` stays whole, and a link of Markdown or one in brackets ends where it should.
 pub fn extract_urls(text: &str) -> Vec<String> {
     static URL_RE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"https?://[^\s<>()\[\]"]+"#).expect("url regex"));
-    let mut out = vec![];
+        LazyLock::new(|| Regex::new(r#"(?i)https?://[^\s<>\[\]"“”]+"#).expect("url regex"));
+    let mut out: Vec<String> = vec![];
     for m in URL_RE.find_iter(text) {
-        let cleaned = m.as_str().trim_end_matches(|c: char| {
-            matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"')
+        let mut open = 0;
+        let end = m.as_str().find(|c: char| {
+            match c {
+                '(' => open += 1,
+                ')' => open -= 1,
+                _ => {}
+            }
+            open < 0
+        });
+        let cleaned = m.as_str()[..end.unwrap_or(m.len())].trim_end_matches(|c: char| {
+            matches!(
+                c,
+                '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '’' | '*' | '`' | '('
+            )
         });
         if url::Url::parse(cleaned).is_ok() && !out.iter().any(|x| x == cleaned) {
             out.push(cleaned.to_string());
-            if out.len() >= MAX_URLS {
-                break;
-            }
         }
     }
     out
@@ -130,6 +140,8 @@ pub struct WebItem {
     pub description: String,
     pub text: String,
     pub is_video: bool,
+    /// Whether the page has more text than was taken.
+    pub cut: bool,
     pub images: Vec<(Vec<u8>, String)>,
 }
 
@@ -338,6 +350,7 @@ pub async fn fetch_url(app: &S, user_id: &str, address: &str) -> R<WebItem> {
                 }
                 if item.text.is_empty() {
                     let body = fetch::html_text(&html);
+                    item.cut = body.len() > MAX_TEXT_CHARS;
                     item.text = clip(&body, MAX_TEXT_CHARS);
                 }
             }
@@ -368,18 +381,49 @@ pub async fn fetch_url(app: &S, user_id: &str, address: &str) -> R<WebItem> {
     Ok(item)
 }
 
-/// Fetches multiple URLs in order, returning all items that succeeded.
-pub async fn fetch_urls(app: &S, user_id: &str, urls: &[String]) -> Vec<WebItem> {
-    futures::future::join_all(urls.iter().take(MAX_URLS).map(|url| async {
-        tokio::time::timeout(Duration::from_secs(25), fetch_url(app, user_id, url))
-            .await
-            .ok()
-            .and_then(Result::ok)
+/// Reads the first links of a message. The others, and those that could not be read, come back with the reason.
+pub async fn fetch_urls(
+    app: &S,
+    user_id: &str,
+    urls: &[String],
+) -> (Vec<WebItem>, Vec<(String, String)>) {
+    let read = futures::future::join_all(urls.iter().take(MAX_URLS).map(|url| async move {
+        match tokio::time::timeout(Duration::from_secs(25), fetch_url(app, user_id, url)).await {
+            Ok(r) => r.map_err(|e| (url.clone(), e.msg)),
+            Err(_) => Err((url.clone(), "The address took too long to answer.".into())),
+        }
     }))
-    .await
-    .into_iter()
-    .flatten()
-    .collect()
+    .await;
+    let (mut items, mut unread) = (vec![], vec![]);
+    for r in read {
+        match r {
+            Ok(item) => items.push(item),
+            Err(e) => unread.push(e),
+        }
+    }
+    let more = format!("At most {MAX_URLS} links are read for one message.");
+    unread.extend(
+        urls.iter()
+            .skip(MAX_URLS)
+            .map(|u| (u.clone(), more.clone())),
+    );
+    (items, unread)
+}
+
+/// What a message looks for on the web. A search takes some words, not a pasted text, and never a secret.
+pub fn search_query(words: &str) -> String {
+    let (clean, _) = crate::guard::redact(words);
+    let mut out = String::new();
+    for w in clean.split_whitespace() {
+        if out.chars().count() + w.chars().count() >= 300 {
+            break;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(w);
+    }
+    out
 }
 
 /// Lightweight public web search (DuckDuckGo HTML) for chat turns with web access enabled.
@@ -412,13 +456,20 @@ pub fn parse_ddg_results(html: &str) -> Vec<(String, String, String)> {
     static SNIP_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?is)<a[^>]+class="result__snippet"[^>]*>(.*?)</a>"#).expect("ddg snippet")
     });
-    let snippets: Vec<String> = SNIP_RE
-        .captures_iter(html)
-        .map(|c| clip(&fetch::html_text(&c[1]), 300))
-        .collect();
     let mut out = vec![];
     let base = url::Url::parse("https://html.duckduckgo.com/").expect("search base URL");
-    for (i, c) in LINK_RE.captures_iter(html).take(5).enumerate() {
+    let found: Vec<regex::Captures> = LINK_RE.captures_iter(html).take(6).collect();
+    for (i, c) in found.iter().take(5).enumerate() {
+        // A result can come without a snippet. What stands before the next result belongs to this one.
+        let from = c.get(0).map_or(0, |m| m.end());
+        let to = found
+            .get(i + 1)
+            .and_then(|n| n.get(0))
+            .map_or(html.len(), |m| m.start());
+        let snippet = SNIP_RE
+            .captures(&html[from..to])
+            .map(|s| clip(&fetch::html_text(&s[1]), 300))
+            .unwrap_or_default();
         let raw_href = crate::docs::unescape(&c[1]);
         let Ok(mut href) = base.join(&raw_href) else {
             continue;
@@ -438,7 +489,6 @@ pub fn parse_ddg_results(html: &str) -> Vec<(String, String, String)> {
             href = target;
         }
         let title = clip(&fetch::html_text(&c[2]), 180);
-        let snippet = snippets.get(i).cloned().unwrap_or_default();
         if !title.is_empty() && fetch::check(&href, &[]).is_ok() {
             out.push((title, href.to_string(), snippet));
         }
@@ -457,7 +507,7 @@ pub fn wrap_search_results(query: &str, results: &[(String, String, String)]) ->
     wrap_untrusted("web_search", body.trim())
 }
 
-/// Extracts up to 3 representative JPEG keyframes from a local video byte buffer using ffmpeg.
+/// Takes up to 3 pictures out of a short video, spread over its whole length.
 /// Returns an empty list if ffmpeg is unavailable or the video cannot be decoded.
 pub async fn extract_video_frames(ffmpeg: &Path, data: &[u8], media_type: &str) -> Vec<Vec<u8>> {
     if !ffmpeg.is_file() || data.is_empty() {
@@ -476,81 +526,46 @@ pub async fn extract_video_frames(ffmpeg: &Path, data: &[u8], media_type: &str) 
     if tokio::fs::write(&input, data).await.is_err() {
         return vec![];
     }
-    let pattern = dir.0.join("kf_%02d.jpg");
+    let mut frames = vec![];
+    if let Some(secs) = crate::media::probe_duration(ffmpeg, &input).await {
+        for part in [1.0, 3.0, 5.0] {
+            let out = dir.0.join(format!("kf_{part}.jpg"));
+            frames.extend(frame_at(ffmpeg, &input, secs * part / 6.0, &out).await);
+        }
+    }
+    if frames.is_empty() {
+        frames.extend(frame_at(ffmpeg, &input, 0.0, &dir.0.join("first.jpg")).await);
+    }
+    frames
+}
+async fn frame_at(ffmpeg: &Path, input: &Path, secs: f64, out: &Path) -> Option<Vec<u8>> {
     let mut cmd = tokio::process::Command::new(ffmpeg);
     crate::tools::no_window(&mut cmd);
     let run = cmd
         .args(["-y", "-loglevel", "error"])
         .args(PLAIN_VIDEO)
-        .arg("-i")
-        .arg(&input)
+        .args(["-ss", &format!("{secs:.3}"), "-i"])
+        .arg(input)
         .args([
-            "-vf",
-            "fps=0.5,scale=768:768:force_original_aspect_ratio=decrease:force_divisible_by=2",
             "-frames:v",
-            "3",
+            "1",
+            "-vf",
+            "scale=768:768:force_original_aspect_ratio=decrease:force_divisible_by=2",
             "-q:v",
             "4",
         ])
-        .arg(&pattern)
+        .arg(out)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true)
-        .output();
-    let ok = tokio::time::timeout(Duration::from_secs(15), run)
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .is_some_and(|o| o.status.success());
-    if !ok {
-        return vec![];
+        .status();
+    let done = tokio::time::timeout(Duration::from_secs(10), run).await;
+    if !done.ok()?.ok()?.success() {
+        return None;
     }
-    let mut frames = vec![];
-    for i in 1..=3 {
-        let p = dir.0.join(format!("kf_{i:02}.jpg"));
-        if let Ok(bytes) = tokio::fs::read(&p).await
-            && !bytes.is_empty()
-        {
-            frames.push(bytes);
-        }
-    }
-    // Fallback: if the clip is very short (<2s) and fps=0.5 produced nothing, grab the first frame.
-    if frames.is_empty() {
-        let single = dir.0.join("first.jpg");
-        let mut cmd2 = tokio::process::Command::new(ffmpeg);
-        crate::tools::no_window(&mut cmd2);
-        let run2 = cmd2
-            .args(["-y", "-loglevel", "error"])
-            .args(PLAIN_VIDEO)
-            .arg("-i")
-            .arg(&input)
-            .args([
-                "-frames:v",
-                "1",
-                "-vf",
-                "scale=768:768:force_original_aspect_ratio=decrease:force_divisible_by=2",
-                "-q:v",
-                "4",
-            ])
-            .arg(&single)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        if tokio::time::timeout(Duration::from_secs(10), run2)
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .is_some_and(|o| o.status.success())
-            && let Ok(bytes) = tokio::fs::read(&single).await
-            && !bytes.is_empty()
-        {
-            frames.push(bytes);
-        }
-    }
-    frames
+    let bytes = tokio::fs::read(out).await.ok()?;
+    (sniff(&bytes) == Some("image/jpeg")).then_some(bytes)
 }
 
 #[cfg(test)]
@@ -650,6 +665,7 @@ mod tests {
             description: "Minimalist grid".into(),
             text: "Clean typography".into(),
             is_video: false,
+            cut: false,
             images: vec![],
         };
         let wrapped = item.wrapped_context();
@@ -667,5 +683,73 @@ mod tests {
         assert_eq!(res[0].0, "Rust Lang");
         assert_eq!(res[0].1, "https://rust-lang.org/");
         assert_eq!(res[0].2, "Systems programming language");
+    }
+
+    #[test]
+    fn brackets_belong_to_an_address_only_in_pairs() {
+        for (text, want) in [
+            (
+                "See https://en.wikipedia.org/wiki/Rust_(programming_language).",
+                "https://en.wikipedia.org/wiki/Rust_(programming_language)",
+            ),
+            ("[the page](https://a.test/x), and", "https://a.test/x"),
+            ("(https://a.test/x)", "https://a.test/x"),
+            ("[w](https://a.test/x_(y))text", "https://a.test/x_(y)"),
+            ("**https://a.test/x**", "https://a.test/x"),
+        ] {
+            assert_eq!(extract_urls(text), [want], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_result_without_a_snippet_does_not_take_the_next_one() {
+        let html = r#"<a class="result__a" href="https://a.test/">A</a>
+            <a class="result__a" href="https://b.test/">B</a><a class="result__snippet">About B</a>"#;
+        let r = parse_ddg_results(html);
+        assert_eq!((r[0].2.as_str(), r[1].2.as_str()), ("", "About B"));
+    }
+
+    #[test]
+    fn a_search_has_some_words_and_no_secret() {
+        let key = format!("sk-ant-{}", "a1B2c3D4e5".repeat(4));
+        let q = search_query(&format!(
+            "why is {key}\n refused? {}",
+            "long text ".repeat(200)
+        ));
+        assert!(q.starts_with("why is ") && q.contains("refused?"), "{q}");
+        assert!(!q.contains(&key) && q.len() <= 300, "{q}");
+    }
+
+    /// The colours of a video that is red, green and blue for 4 seconds each.
+    #[tokio::test]
+    async fn frames_come_from_the_whole_video() {
+        let Some((ffmpeg, dir)) = crate::media::test_ffmpeg() else {
+            return;
+        };
+        let video = dir.0.join("rgb.mp4");
+        let made = std::process::Command::new(&ffmpeg)
+            .args(["-y", "-loglevel", "error"])
+            .args(["-f", "lavfi", "-i", "color=red:s=64x64:d=4"])
+            .args(["-f", "lavfi", "-i", "color=lime:s=64x64:d=4"])
+            .args(["-f", "lavfi", "-i", "color=blue:s=64x64:d=4"])
+            .args(["-filter_complex", "concat=n=3:v=1", "-c:v", "mpeg4"])
+            .arg(&video)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let data = std::fs::read(&video).unwrap();
+        let frames = extract_video_frames(&ffmpeg, &data, "video/mp4").await;
+        let main: Vec<usize> = frames
+            .iter()
+            .map(|f| {
+                let p = image::load_from_memory(f)
+                    .unwrap()
+                    .to_rgb8()
+                    .get_pixel(9, 9)
+                    .0;
+                (0..3).max_by_key(|i| p[*i]).unwrap()
+            })
+            .collect();
+        assert_eq!(main, [0, 1, 2]);
     }
 }

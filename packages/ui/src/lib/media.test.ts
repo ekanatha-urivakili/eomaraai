@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import samples from '../api/samples.json';
 import type { Message, ModelList } from '../api/types';
-import { imageModel, isMediaRequest, photoToChange, progressText, readJob, readLines, recentWords, remixCount, remixText, requestText, resultText, titleOf, videoToMake, type Line } from './media';
+import { imageModel, isMediaRequest, linksIn, photoToChange, progressText, readJob, readLines, recentWords, remixCount, remixText, requestText, resultText, titleOf, videoToMake, type Line } from './media';
 
 // The rules for plain messages are the ones of the gateway.
 const models: ModelList = { ...samples.models, images: true, image_models: [{ id: 'text', name: 'Text', hint: '', edits: false }, { id: 'photo', name: 'Photo', hint: '', edits: true }] };
 const pic = (n: number) => ({ name: 'p' + n, src: '/api/uploads/' + n });
 const said = (role: string, content: string): Message => ({ id: content, role, content, status: 'complete', created_at: '' });
+
+it('finds whole links, also with brackets in them', () => {
+  expect(linksIn('See https://a.test/Rust_(language), [b](https://b.test/x) and (https://c.test). Again: https://b.test/x'))
+    .toEqual(['https://a.test/Rust_(language)', 'https://b.test/x', 'https://c.test']);
+  expect(linksIn('no link, and https:// is none')).toEqual([]);
+});
 
 describe('commands', () => {
   it('reads what to make', () => {

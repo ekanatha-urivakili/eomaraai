@@ -9390,3 +9390,152 @@ async fn studio_templates_crud_isolation_and_ai_refine() {
     let after = t.ok("GET", "/api/studio/templates", Value::Null).await;
     assert!(after["templates"].as_array().unwrap().is_empty());
 }
+
+impl T {
+    /// Sends one message, and returns every event of its reply.
+    async fn tell(&self, c: &str, b: Value) -> String {
+        let v = self.thread(c).await;
+        let mut b = b;
+        b["expected_revision"] = v["revision"].clone();
+        let g = self
+            .ok("POST", &format!("/api/branches/{c}/generations"), b)
+            .await;
+        self.every_event(&g).await
+    }
+    async fn templates(&self) -> Vec<Value> {
+        let l = self.ok("GET", "/api/studio/templates", Value::Null).await;
+        l["templates"].as_array().unwrap().clone()
+    }
+}
+#[tokio::test]
+async fn a_new_template_never_replaces_one_with_the_same_name() {
+    let t = T::new().await;
+    let save = async |name: &str, bg: &str| {
+        let b = json!({ "name": name, "config": { "bg": bg } });
+        t.ok("POST", "/api/studio/templates", b).await["template"].clone()
+    };
+    let first = save("Sunset", "#111111").await;
+    let second = save("sunset", "#eeeeee").await;
+    let long = "n".repeat(80);
+    save(&long, "#111111").await;
+    let other = save(&long, "#eeeeee").await;
+    assert_ne!(first["id"], second["id"]);
+    assert_eq!(second["name"], "sunset (2)");
+    assert_eq!(second["config"]["name"], "sunset (2)");
+    assert_eq!(other["name"], format!("{} (2)", "n".repeat(76)));
+    let all = t.templates().await;
+    let kept = all.iter().find(|x| x["id"] == first["id"]).unwrap();
+    assert_eq!(kept["config"]["bg"], "#111111", "{all:?}");
+    // The longer name is not taken for the shorter one.
+    let user = t.app.db.text("SELECT id FROM users", []).unwrap().unwrap();
+    let find = |hint: &str| {
+        eomara_core::carousel::find_template_for_user(&t.app, &user, hint)
+            .unwrap()
+            .map(|x| x["id"].clone())
+    };
+    assert_eq!(
+        find("Update the template Sunset (2)"),
+        Some(second["id"].clone())
+    );
+    // They belong to the export, as the other things of the studio.
+    let e = t.ok("GET", "/api/export", Value::Null).await;
+    assert_eq!(e["studio_templates"].as_array().unwrap().len(), 4);
+    assert!(e["studio_templates"][0]["config"]["bg"].is_string());
+    // More than the library shows are refused, and none is hidden.
+    for n in 4..100 {
+        save(&format!("T{n}"), "#111111").await;
+    }
+    let one_more = json!({ "name": "One more", "config": {} });
+    let (s, r) = t.call("POST", "/api/studio/templates", one_more).await;
+    assert_eq!(s, 409, "{r}");
+    assert_eq!(t.templates().await.len(), 100);
+}
+#[tokio::test]
+async fn a_chat_saves_a_look_as_a_template_only_when_it_is_asked_to() {
+    let t = T::new().await;
+    t.can_see();
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let up = t.ok("POST", "/api/uploads", json!({ "data": png })).await;
+    let with = |text: &str| json!({ "content": format!("{text}\n\n![p]({})", up["url"].as_str().unwrap()) });
+    for n in 1..=2 {
+        let c = t.chat().await;
+        t.replies([look_reply()]);
+        let e = t.tell(&c, with("Save this as a carousel template")).await;
+        assert!(e.contains("Created and saved"), "{e}");
+        assert_eq!(t.templates().await.len(), n, "the first one was replaced");
+    }
+    // These are for the model, and no template is made or changed by them.
+    let before = t.templates().await;
+    for text in [
+        "Create a carousel about autumn hikes",
+        "Use this template to write a letter to my landlord",
+        "Make an email template from this screenshot",
+        "Edit this email template so that it sounds friendlier",
+    ] {
+        let c = t.chat().await;
+        t.f.asked.lock().unwrap().clear();
+        t.replies([json!({ "content": "Written by the model." })]);
+        let e = t.tell(&c, with(text)).await;
+        assert!(e.contains("Written") && e.contains("model."), "{text}: {e}");
+        assert!(!t.f.asked.lock().unwrap().is_empty(), "{text}");
+    }
+    assert_eq!(t.templates().await, before);
+    // Two could be meant here, so it asks.
+    let c = t.chat().await;
+    let e = t
+        .tell(&c, json!({ "content": "Update my template to be darker" }))
+        .await;
+    assert!(e.contains("Which saved Carousel Studio template"), "{e}");
+    // Without any saved one, the words can only mean something else.
+    for x in before {
+        let path = format!("/api/studio/templates/{}", x["id"].as_str().unwrap());
+        t.ok("DELETE", &path, Value::Null).await;
+    }
+    let c = t.chat().await;
+    t.replies([json!({ "content": "Written by the model." })]);
+    let e = t
+        .tell(&c, json!({ "content": "Update my template to be darker" }))
+        .await;
+    assert!(!e.contains("Which saved"), "{e}");
+}
+#[tokio::test]
+async fn what_could_not_be_read_on_the_web_is_told_to_the_person_and_the_model() {
+    let t = T::new().await;
+    let asked = |t: &T| t.f.asked.lock().unwrap().last().unwrap().to_string();
+    // An address of this computer is refused, so no test goes to the internet.
+    let c = t.chat().await;
+    let e = t
+        .tell(
+            &c,
+            json!({ "content": "What does http://127.0.0.1:9/a_(b) say?" }),
+        )
+        .await;
+    assert!(
+        e.contains("\"unread_links\":[\"http://127.0.0.1:9/a_(b) ("),
+        "{e}"
+    );
+    assert!(asked(&t).contains("could not be opened"), "{}", asked(&t));
+    // Only three are read, and the fourth is not passed over in silence.
+    let many: Vec<String> = (1..=4).map(|n| format!("http://127.0.0.1:9/{n}")).collect();
+    let c = t.chat().await;
+    let e = t.tell(&c, json!({ "content": many.join(" ") })).await;
+    assert!(e.contains("/4 (At most 3 links"), "{e}");
+    // The search engine is blocked here, so the search brings nothing.
+    t.ok(
+        "PUT",
+        "/api/settings",
+        json!({ "sites": { "blocked": ["duckduckgo.com"] } }),
+    )
+    .await;
+    let c = t.chat().await;
+    let e = t
+        .tell(&c, json!({ "content": "Who won today?", "web": true }))
+        .await;
+    assert!(e.contains("\"search_empty\":true"), "{e}");
+    assert!(asked(&t).contains("brought nothing"), "{}", asked(&t));
+    // Nothing of this stands below an answer that needed no web.
+    let c = t.chat().await;
+    let e = t.tell(&c, json!({ "content": "Hello" })).await;
+    assert!(!e.contains("unread_links") && !e.contains("search_empty"));
+    assert!(!asked(&t).contains("could not be opened"));
+}

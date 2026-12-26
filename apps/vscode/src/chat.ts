@@ -552,8 +552,10 @@ export class Chat implements vscode.WebviewViewProvider {
         if (e.name === 'progress' && e.data.stage === 'writing') step = `Writing part ${e.data.at} of ${e.data.of}: ${e.data.label}`;
         if (e.name === 'progress' && e.data.stage === 'reading') step = `Reading page ${e.data.at} of ${e.data.of}: ${e.data.name}`;
         if (e.name === 'context') {
-          const leftOut = Number(e.data.dropped_messages ?? 0) + Number(e.data.dropped_files ?? 0);
-          if (leftOut > 0 || e.data.cut) step = 'Some earlier context did not fit the model window.';
+          const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+          const out = list(e.data.unread_files), links = list(e.data.unread_links);
+          if (Number(e.data.dropped_messages ?? 0) > 0 || out.length) step = `Did not fit the model: ${out.join(', ') || 'earlier messages'}.`;
+          if (links.length) step = `Links that were not read: ${links.join('; ')}.`;
         }
         if (e.name === 'error') throw new Error(String(e.data.error ?? 'The model gave no answer.'));
         this.post({ type: 'part', content: answer.content, thinking: answer.thinking, step });

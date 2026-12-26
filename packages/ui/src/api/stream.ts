@@ -80,8 +80,11 @@ function pageRanges(pages: number[]): string {
 
 export function describeFit(fit: Fit): string {
   const parts = (fit.excerpts ?? []).map((x) => `${x.name} was excerpted to fit context${x.pages ? ` (pages ${pageRanges(x.pages)})` : ''}.`);
-  if (fit.unread_files) parts.push(`${fit.unread_files.join(', ')} did not fit.`);
+  if (fit.unread_files?.length) parts.push(`${fit.unread_files.join(', ')} did not fit.`);
   if (fit.unread_pages?.length) parts.push(`These pages are pictures that were not read: ${fit.unread_pages.join('; ')}. A model with vision can read them, up to 60 for each question.`);
+  if (fit.unread_videos?.length) parts.push(`No model looked at ${fit.unread_videos.join(', ')}. That needs a model with vision, and ffmpeg.`);
+  if (fit.unread_links?.length) parts.push(`Links that were not read: ${fit.unread_links.join('; ')}.`);
+  if (fit.search_empty) parts.push('The web search brought nothing, so this answer comes from the model alone.');
   if (fit.dropped_messages) parts.push(`${fit.dropped_messages} oldest message(s) did not fit${fit.recalled_messages ? `; parts of ${fit.recalled_messages} earlier message(s) were looked up for this answer` : ''}.`);
   if (fit.shortened_messages) parts.push(`A long earlier message was shortened${fit.recalled_messages && !fit.dropped_messages ? ', and the parts that match were looked up for this answer' : ''}.`);
   const { memories = 0, past_chats: chats = [] } = fit;

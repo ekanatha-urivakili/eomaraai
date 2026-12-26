@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for taking the time to report a bug!
-        **Security vulnerabilities should NOT be reported here.** See [SECURITY.md](../../SECURITY.md).
+        **Security vulnerabilities should NOT be reported here.** See [SECURITY.md](https://github.com/ekanatha-urivakili/eomaraai/blob/main/SECURITY.md).
   - type: textarea
     id: summary
     attributes:

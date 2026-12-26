@@ -390,7 +390,7 @@ export function leave(): void {
   early = {};
   for (const fn of leaving) fn();
   actAs('');
-  app.set({ phase: 'signed-out', user: null, name: '', work: '', settings: 'loading', prefs: DEFAULT_PREFS, ...DEFAULT_DOCS, convs: null, models: null, skills: [], unread: 0, projects: null, canPost: false, ask: null, picture: null, shareId: '', posting: null, moving: null, projectForm: null, agentPreset: null, agentRun: '', reviewPreset: null, pilotGoal: '' });
+  app.set({ phase: 'signed-out', user: null, name: '', work: '', settings: 'loading', prefs: DEFAULT_PREFS, ...DEFAULT_DOCS, convs: null, models: null, skills: [], unread: 0, projects: null, canPost: false, ask: null, picture: null, editingVideo: null, shareId: '', posting: null, moving: null, projectForm: null, agentPreset: null, agentRun: '', reviewPreset: null, pilotGoal: '' });
   applyPrefs();
 }
 whenSignedOut(leave);

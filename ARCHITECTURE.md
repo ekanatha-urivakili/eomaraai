@@ -418,7 +418,7 @@ This is a map, not a full list. All routes are in one place, `router` in `server
 |---|---|
 | `snapshot` | The answer so far |
 | `progress` | What happens before or beside the text: queued, loading, reading a page, searching, the part of a document |
-| `context` | What did not fit or was added: shortened files, dropped or recalled messages, memories, pages that nobody could read |
+| `context` | What did not fit or was added: shortened files, dropped or recalled messages, memories, pages, videos and links that nobody could read, and a web search that brought nothing |
 | `sources` | The passages from a collection, and after the answer the result of the check |
 | `document` | The answer is a document, so the app opens it at the side |
 | `thinking`, `token` | Parts of the thoughts and of the answer, about thirty times a second |
@@ -620,11 +620,11 @@ sequenceDiagram
 
 `media.rs` starts `sd-server` for one job and ends it afterwards, because its models and the chat model do not fit into memory together. The answer is a stream of JSON lines with the progress. `EOMARA_IMAGE_URL` names a picture server of the person's own. It never gets videos or GIFs. A video has 1 to 30 seconds and is made of up to six clips of 5 seconds, of which the last can be shorter. For more than one clip, or when the chat has words before the request, the chat model first plans one look and what happens in each clip. When it cannot, the words of the person are used alone, and the log says so. Each clip gets the last frame of the one before it (`init_image`). Wan 2.1 VACE takes that as a reference for the look and not as its first frame, so a cut can be seen. `ffmpeg` joins the frames into MP4, or WebM without H.264. Without VACE or `ffmpeg`, a video has at most 5 seconds.
 
-`/api/videos/compose` adds a sound, captions or both to a saved video of the person and keeps the result as a new one. Captions are plain lines, LRC, SRT or WebVTT, and become part of the picture. LRC cues follow timestamp order and end at the next cue or the end of the video. The video keeps its length. `ffmpeg` runs once at a time for everyone, for at most two minutes.
+`/api/videos/compose` adds a sound, captions or both to a saved video of the person and keeps the result as a new one. Captions are plain lines, LRC, SRT or WebVTT, and become part of the picture. LRC cues follow timestamp order and end at the next cue or the end of the video. A line can have several times, and lines at the same time stand below each other. Times are never shown as words: when no cue fits into the video, the request is refused. The length comes from `ffprobe`, and without it from `ffmpeg`, which reads the file to its end. The video keeps its length. `ffmpeg` runs once at a time for everyone, for at most two minutes.
 
 Dictation runs with whisper on this computer. For Pilot the speech model stays loaded for five minutes after the last words (`ears.rs`). Answers are read aloud with the voices of the device.
 
-Carousel Studio (`carousel.rs`, `features/studio`) stores text, saved editable templates (`studio_templates`, auto-saved and AI-refinable from Chat or Studio), and settings of slides, and the page draws them. Studio debounces edits per template and saves them in order. AI refinement checks for edits made while the model was working. Chat saves templates only in regular conversations and asks for a name when an update is ambiguous. Only a person can post to Buffer. No model and no agent reaches it.
+Carousel Studio (`carousel.rs`, `features/studio`) stores text, saved editable templates (`studio_templates`, auto-saved and AI-refinable from Chat or Studio), and settings of slides, and the page draws them. Studio debounces edits per template and saves them in order. AI refinement checks for edits made while the model was working. A new template never replaces one with the same name: it gets a number, such as “Sunset (2)”. One person can keep 100. Chat saves templates only in regular conversations, and only when the message asks to keep the look of a picture, video or link. It changes one when the first line of the message names it, asks for a name when several could be meant, and leaves templates of other kinds, such as for an email, to the model. Only a person can post to Buffer. No model and no agent reaches it.
 
 ## 9. Agents
 

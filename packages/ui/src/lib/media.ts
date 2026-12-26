@@ -18,6 +18,7 @@ export interface TextPage { title: string; lines: string[] }
 export interface Line {
   error?: string; done?: boolean; progress?: Progress; url?: string; style?: string; plan?: Plan;
   picture?: { index: number; image: string }; text_page?: TextPage; notebook?: boolean;
+  unread_links?: string[];
 }
 
 const COMMAND = /^\/(generate-images?|style-images|generate-gifs?|generate-video|remix-images)(?=\s|$)\s*/i;
@@ -77,7 +78,15 @@ export function remixCount(text: string): number {
   const n = m ? WORDS.indexOf(m[1]!.toLowerCase()) + 1 || Number(m[1]) : 4;
   return n >= 1 && n <= 6 ? n : 0;
 }
-export const linksIn = (text: string) => text.match(/https?:\/\/[^\s<>"]+/g) ?? [];
+/** The web addresses in a text. As in the engine, a bracket belongs to one only when it was opened in it. */
+export function linksIn(text: string): string[] {
+  const found = (text.match(/https?:\/\/[^\s<>[\]"“”]+/gi) ?? []).map((link) => {
+    let open = 0;
+    const end = [...link].findIndex((c) => { open += c === '(' ? 1 : c === ')' ? -1 : 0; return open < 0; });
+    return (end < 0 ? link : [...link].slice(0, end).join('')).replace(/[.,;:!?'’*`(]+$/, '');
+  });
+  return [...new Set(found)].filter((link) => URL.canParse(link));
+}
 
 // ---- Texts ----
 
