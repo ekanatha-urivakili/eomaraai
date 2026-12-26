@@ -241,6 +241,17 @@ async fn models(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
         &format!("{} is missing. Run: ollama pull {}", cfg.model, cfg.model),
     );
 }
+/// The script for the engines runs only on a Mac. Elsewhere the files are put in place by hand.
+fn how_to_add(what: &str) -> String {
+    if cfg!(target_os = "macos") {
+        return format!("To add: bash scripts/engines.sh {what}");
+    }
+    let folder = eomara_core::app::default_engine();
+    format!(
+        "docs/STATUS.md lists the files for {what}. They go into the folder that EOMARA_ENGINE names, or {}",
+        folder.display()
+    )
+}
 async fn media(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
     let names: Vec<String> = media::image_models(cfg)
         .iter()
@@ -258,29 +269,29 @@ async fn media(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
         r.say(
             Is::Off,
             "Pictures",
-            "are not set up. To add them: bash scripts/engines.sh flux",
+            &format!("are not set up. {}", how_to_add("flux")),
         );
     } else {
         r.say(Is::Good, "Pictures", &names.join(", "));
     }
     let (video, voice) = (media::has_video(cfg), media::can_hear(cfg));
-    let max_secs = media::max_video_seconds(cfg);
     let is = |x: bool| if x { Is::Good } else { Is::Off };
-    let video_msg = if max_secs > media::CLIP_SECS {
-        format!("are ready (Wan 2.1 VACE, up to {max_secs}s)")
-    } else if video {
-        "are ready (up to 5s; run bash scripts/engines.sh video for 30s VACE)".to_string()
-    } else {
-        "are not set up. To add them: bash scripts/engines.sh video".to_string()
-    };
-    r.say(is(video), "GIFs and video", &video_msg);
+    r.say(
+        is(video),
+        "GIFs and video",
+        &if video {
+            "are ready".to_string()
+        } else {
+            format!("are not set up. {}", how_to_add("video"))
+        },
+    );
     r.say(
         is(voice),
         "Voice",
-        if voice {
-            "is ready"
+        &if voice {
+            "is ready".to_string()
         } else {
-            "is not set up. To add it: bash scripts/engines.sh voice"
+            format!("is not set up. {}", how_to_add("voice"))
         },
     );
 }

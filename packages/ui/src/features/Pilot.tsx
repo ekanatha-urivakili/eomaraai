@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ApiError, api, messageOf } from '../api/client';
 import type { AgentRun, PilotState } from '../api/types';
 import { answerOf, atThisComputer, echo, enough, goesOn, joined } from '../lib/pilot';
+import { voiceSetupMessage } from '../lib/setup';
 import { readStored, store as keep } from '../lib/util';
 import { Icon } from '../shell/Icon';
 import { app, groupModels, labelOf, navigate, providerOf, routeOf, toast } from '../state/app';
@@ -62,11 +63,12 @@ const SAY = [
 ] as const;
 function ByVoice({ open }: { open: boolean }) {
   const ready = useStore(app, (s) => !!s.models?.voice);
+  const hostOs = useStore(app, (s) => s.models?.host_os);
   return (
     <details className="card by-voice" open={open}>
       <summary><b>How to control this computer by voice</b></summary>
       <ol className="faq-steps">
-        <li>{ready ? 'Voice input is ready on this computer.' : <>Get voice input once, about 0.2 GB: run <code>bash scripts/engines.sh voice</code> in the folder of Eomara AI, and start it again.</>}</li>
+        <li>{ready ? 'Voice input is ready on this computer.' : voiceSetupMessage(hostOs)}</li>
         <li>Press <b>Practise first</b> and try it on pretend apps. Then press <b>Use my real apps</b>. Opening apps and websites works at once. For pressing and writing in them, a Mac needs your permission under Privacy &amp; Security. From macOS 26 on these are two: Accessibility, and Screen &amp; System Audio Recording.</li>
         <li>Press the round microphone button, speak, and pause. It stops by itself when you are done. The browser asks for the microphone the first time.</li>
         <li>Switch on <b>Keep listening</b> to speak at any time, also while it works or talks. “Stop” ends the task. “Stop listening”, or five minutes without a word, ends the listening.</li>

@@ -724,7 +724,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'images-voice-mac',
     q: 'What do pictures and voice input need?',
-    a: 'Pictures need the engine and the models in ~/Library/Application Support/Eomara AI. Voice needs only whisper-cli and a Whisper model, about 0.2 GB, and works without the picture engine. The command below gets both for voice. Everything runs on this Mac and stops when it is not used.',
+    a: 'Pictures need the engine and the models in ~/Library/Application Support/Eomara AI, or on Windows in %LOCALAPPDATA%\\EomaraAI\\engine. Voice needs only whisper-cli and a Whisper model, about 0.2 GB, and works without the picture engine. On a Mac, the command below gets both for voice. On Windows and Linux you put the files in place yourself: docs/STATUS.md lists them. Everything runs on this computer and stops when it is not used.',
     code: 'bash scripts/engines.sh voice',
     tags: ['images', 'gifs', 'video', 'voice', 'whisper'],
   },

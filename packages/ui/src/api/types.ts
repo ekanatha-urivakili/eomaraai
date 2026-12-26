@@ -65,6 +65,7 @@ export interface ModelList {
     efforts?: string[]; effort?: string; effort_by?: string }[]; // its levels, the usual one, and who makes them: model, thinking or guidance
   voice: boolean; // recordings can be turned into text
   images: boolean; video: boolean; video_max_seconds?: number; image_models: { id: string; name: string; hint: string; edits: boolean }[];
+  host_os?: string; // OS running the engine: 'macos', 'windows', 'linux', etc.
   photo_edit: { match: string; except: string }; style_match: string; // which plain messages are about a picture
 }
 
@@ -111,7 +112,7 @@ export type AgentMode = 'ask' | 'edits' | 'plan' | 'auto' | 'turbo';
 
 export interface Changes { branch: string; diff: string; truncated: boolean; writable: boolean; files: { path: string; state: string; staged: boolean }[] }
 export interface PlannedTask { id: string; name: string; agent: string; model: string; folder: string; folder_id: string; goal: string; days: string; at: string; zone: string; enabled: boolean; last_error?: string; effort?: string }
-export interface HostInfo { os: string; editors: { id: string; name: string; installed: string | null }[]; extension: boolean; cli: { installed: boolean; path: string; on_path: boolean }; sandbox: boolean }
+export interface HostInfo { os: string; editors: { id: string; name: string; installed: string | null; outdated: boolean }[]; extension: boolean; version: string; cli: { installed: boolean; path: string; on_path: boolean }; sandbox: boolean }
 export interface LocalModels {
   up: boolean; memory_gb: number; can_manage: boolean; work: string[]; installed: { name: string; size: number; on: boolean; fits: boolean; loaded: boolean; about: string | null }[];
   pulls: { name: string; status: string; done: number; total: number; error: string | null; ended: boolean }[];
