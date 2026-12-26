@@ -742,7 +742,7 @@ impl Llm {
         self.list("ollama")
             .await
             .ok()
-            .and_then(|l| l.into_iter().next())
+            .and_then(|l| l.into_iter().find(|m| !is_cloud(&m.name)))
             .ok_or_else(|| {
                 ApiError::new(
                     503,

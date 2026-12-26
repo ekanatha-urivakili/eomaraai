@@ -103,6 +103,37 @@ test('Carousel Studio auto-fits pasted text, switches themes, drafts with AI, sa
   expect(pdf.subarray(0, 8).toString('utf8')).toBe('%PDF-1.4');
 });
 
+test('Carousel Studio themes and slide previews work with the keyboard', async ({ page }) => {
+  await signUp(page);
+  await page.goto('/app/create');
+  await page.getByLabel('Carousel content').fill('# Tea\n\n## Water\nHeat the water.\n\n## Timing\nSteep for two minutes.');
+
+  const chosen = page.getByRole('radio', { checked: true });
+  const themes = page.getByRole('radiogroup', { name: 'Carousel themes' });
+  await expect(themes.locator('[tabindex="0"]')).toHaveCount(1);
+  await chosen.press('ArrowRight');
+  await expect(themes.getByRole('radio').nth(1)).toBeFocused();
+  await expect(themes.getByRole('radio').nth(1)).toHaveAttribute('aria-checked', 'true');
+
+  const slides = page.getByRole('tablist', { name: 'Slides' });
+  await expect(slides.getByRole('tab')).toHaveCount(3);
+  await expect(slides.locator('[tabindex="0"]')).toHaveCount(1);
+  await slides.getByRole('tab', { name: 'Slide 1' }).press('ArrowLeft');
+  const last = slides.getByRole('tab', { name: 'Slide 3', selected: true });
+  await expect(last).toBeFocused();
+  await expect(page.getByRole('tabpanel', { name: 'Slide 3' })).toBeVisible();
+  await last.press('Tab');
+  await expect(page.getByRole('tabpanel', { name: 'Slide 3' })).toBeFocused();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (narrow(page)) {
+    const format = page.getByRole('group', { name: 'Aspect ratio' }).getByRole('button').first();
+    expect((await format.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  } else {
+    await page.setViewportSize({ width: 1060, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+});
+
 test('chats go out as a file and come in again', async ({ page }) => {
   await signUp(page);
   await ask(page, 'hello walrus');

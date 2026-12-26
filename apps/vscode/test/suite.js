@@ -76,6 +76,42 @@ async function all() {
   assert.equal((await chat.task('write turbo.txt: x', 'turbo')).state, 'done', chat.error);
   assert.equal(existsSync(made.replace('made', 'turbo')), true);
 
+  // Hold the launch response until New Chat starts another task. The old run must be cancelled on arrival.
+  chat.agent.forget();
+  const fetch = global.fetch;
+  let release, launched;
+  const held = new Promise((resolve) => { release = resolve; });
+  const started = new Promise((resolve) => { launched = resolve; });
+  global.fetch = async (url, init) => {
+    const response = await fetch(url, init);
+    if (String(url).endsWith('/api/agent/runs') && init?.method === 'POST'
+        && JSON.parse(init.body).goal === 'write abandoned.txt: x') {
+      launched((await response.clone().json()).id);
+      await held;
+    }
+    return response;
+  };
+  try {
+    const old = chat.task('write abandoned.txt: x', 'ask');
+    const id = await started;
+    chat.newChat();
+    const next = chat.task('write kept.txt: x', 'ask');
+    await until(() => chat.agent.run?.pending_approval, 'the new task asks');
+    const keep = chat.agent.run.id;
+    release();
+    assert.equal(await old, undefined);
+    assert.equal(chat.agent.run?.id, keep);
+    const { api } = require('../out/engine.js');
+    const run = await api(`/api/agent/runs/${id}`);
+    assert.equal(run.state, 'halted');
+    await chat.agent.decide(true);
+    assert.equal((await next).state, 'done');
+    assert.equal(existsSync(made.replace('made', 'abandoned')), false);
+  } finally {
+    release();
+    global.fetch = fetch;
+  }
+
   // Model catalog refresh and file attachment handling (including secret file blocking).
   const catalog = await chat.refreshModels();
   assert.ok(catalog.models.length >= 1, 'models loaded from engine');

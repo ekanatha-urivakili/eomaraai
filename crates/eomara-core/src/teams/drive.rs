@@ -509,8 +509,8 @@ fn test_first(app: &S, t: &Team, live: &Arc<Live>) {
     });
 }
 /// What git ignores and the tests need, such as installed packages.
-async fn bring(app: &S, t: &Team, root: &Path, copy: &Path) {
-    let failed = ready::bring(root, copy, &t.options.bring).await;
+async fn bring(app: &S, t: &Team, root: &Path, copy: &Path) -> R<()> {
+    let failed = ready::bring(root, copy, &t.options.bring).await?;
     if !failed.is_empty() {
         tell(
             app,
@@ -520,6 +520,7 @@ async fn bring(app: &S, t: &Team, root: &Path, copy: &Path) {
             &format!("Could not be brought along: {}", failed.join(", ")),
         );
     }
+    Ok(())
 }
 async fn team_copy(app: &S, t: &Team, root: &Path) -> R<PathBuf> {
     if let Some(w) = t
@@ -532,7 +533,7 @@ async fn team_copy(app: &S, t: &Team, root: &Path) -> R<PathBuf> {
     }
     let (base, tree) = states(t)?;
     let at = join::copy(app, root, &format!("{}-team", tail(&t.id)), base, tree).await?;
-    bring(app, t, root, &at).await;
+    bring(app, t, root, &at).await?;
     app.db.exec(
         "UPDATE teams SET worktree=?2 WHERE id=?1",
         (&t.id, at.display().to_string()),
@@ -625,7 +626,7 @@ async fn launched(app: &S, t: &Team, c: &Card, all: &[Card], f: &tools::Folder) 
                 tree,
             )
             .await?;
-            bring(app, t, &f.root, &at).await;
+            bring(app, t, &f.root, &at).await?;
             join::keep(&f.root, &t.id, &format!("{}-start", c.n), tree).await?;
             app.db.exec(
                 "UPDATE cards SET worktree=?2, start_tree=?3, result_tree=NULL WHERE id=?1",
@@ -1049,20 +1050,26 @@ async fn put_together(app: &S, t: &Team, c: &Card, live: &Live) -> R<()> {
         {
             if !tools::sandboxed() && !check::allowed(c, &new) {
                 join::reset(&copy, head).await?;
-                join::keep(&root, &t.id, &c.n.to_string(), &new).await?;
-                app.db
-                    .exec("UPDATE cards SET result_tree=?2 WHERE id=?1", (&c.id, &new))?;
-                return to(
-                    app,
-                    t,
-                    c,
-                    "review",
-                    &format!(
-                        "Look at the merged change, then the tests run: {}. This system has no fence around commands, so they can reach your other files.",
-                        t.options.tests.join(" ")
-                    ),
-                    "tests_ask",
+                join::keep(&root, &t.id, &format!("{}-tests", c.n), &new).await?;
+                let mut checks: Vec<_> = c
+                    .checks
+                    .iter()
+                    .filter(|x| x["kind"] == "allowed")
+                    .cloned()
+                    .collect();
+                checks.push(json!({ "kind": "merged_tests", "from": head, "tree": new }));
+                let why = format!(
+                    "Look at the merged change, then the tests run: {}. This system has no fence around commands, so they can reach your other files.",
+                    t.options.tests.join(" ")
                 );
+                let changed = app.db.exec(
+                    "UPDATE cards SET state='review', why=?2, why_code='tests_ask', checks=?3, updated_at=?4 WHERE id=?1 AND state='checking'",
+                    (&c.id, &why, json!(checks).to_string(), now()),
+                )?;
+                if changed > 0 {
+                    tell(app, &t.id, Some(&c.id), "review", &why);
+                }
+                return Ok(());
             }
             app.teams
                 .stage(&c.id, "Runs the tests together with the others");

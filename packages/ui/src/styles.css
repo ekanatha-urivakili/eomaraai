@@ -747,6 +747,7 @@ html[data-motion="reduced"] .talk-btn.recording { animation: none; }
 .studio-thumb-title { font-size: .82rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .studio-thumb-layout { font-size: .72rem; color: var(--muted); }
 .studio-thumb.active .studio-thumb-num, .studio-thumb.active .studio-thumb-layout { color: var(--badge-ink); }
+.studio-thumb:focus-visible, .studio-theme-card:focus-visible { outline-offset: -3px; }
 .studio-export-bar { display: flex; flex-wrap: wrap; gap: 8px; }
 .studio-export-bar .btn { min-height: 40px; padding: 0 14px; font-size: .88rem; }
 
@@ -818,13 +819,16 @@ html[data-motion="reduced"] .talk-btn.recording { animation: none; }
   .studio-formats { flex-wrap: wrap; min-width: 0; max-width: 100%; }
   .studio-bar-themes { flex: 1 1 100%; }
   .studio-bar-actions { margin-left: auto; flex-wrap: wrap; }
-  .studio-bar-themes { order: 1; }
 }
 @media (max-width: 1180px) {
   .studio-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 860px) {
   .page.studio-page { padding: calc(16px + var(--safe-t)) max(16px, var(--safe-r)) calc(28px + var(--bar)) max(16px, var(--safe-l)); }
+}
+@media (max-width: 520px) {
+  .studio-bar-themes { flex-direction: column; align-items: stretch; }
+  .studio-format-btn { min-height: 44px; }
 }
 
 /* ---- Teams ---- */

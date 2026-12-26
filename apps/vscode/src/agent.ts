@@ -37,9 +37,11 @@ export class Agent implements vscode.Disposable {
     const mine = ++this.gen;
     this.show();
     try {
-      this.folder = await this.reviews.folder();
-      if (!this.folder || (mode !== 'plan' && !(await this.reviews.allowChanges(this.folder)))) return;
+      const folder = await this.reviews.folder();
+      if (mine !== this.gen || !folder || (mode !== 'plan' && !(await this.reviews.allowChanges(folder)))) return;
       await vscode.workspace.saveAll(false);
+      if (mine !== this.gen) return;
+      this.folder = folder;
       const started = await api<Run>('/api/agent/runs', 'POST', {
         agent: 'engineer',
         goal,
@@ -52,7 +54,10 @@ export class Agent implements vscode.Disposable {
         ...(knowledge ? { knowledge_id: knowledge } : {}),
         ...(files?.length ? { files } : {}),
       });
-      if (mine !== this.gen) return;
+      if (mine !== this.gen) {
+        await this.cancel(started.id);
+        return;
+      }
       this.run = started;
       const runId = started.id;
       let shown = '';
@@ -80,21 +85,29 @@ export class Agent implements vscode.Disposable {
   /** Opens the change that waits, as a diff in the editor. */
   async diff() {
     const p = this.run?.pending_approval;
-    if (!p || !this.folder || !['write_file', 'edit_file'].includes(p.tool)) return;
+    const folder = this.folder;
+    if (!p || !folder || !['write_file', 'edit_file'].includes(p.tool)) return;
+    const mine = this.gen;
     const path = String(p.args.path ?? '');
-    const read = async () => new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.file(join(this.folder!.path, path))));
+    const read = async () => new TextDecoder().decode(await vscode.workspace.fs.readFile(vscode.Uri.file(join(folder.path, path))));
     const before = await read().catch(() => '');
+    if (mine !== this.gen) return;
     const after = p.tool === 'write_file' ? String(p.args.content ?? '') : before.split(String(p.args.old_text)).join(String(p.args.new_text)); // it occurs once, the engine checked
     await vscode.commands.executeCommand('vscode.diff', this.proposed.hold(path, 'before', before), this.proposed.hold(path, 'after', after), `${path} (proposed)`, { preview: true, preserveFocus: true });
   }
   async decide(approved: boolean) {
-    const p = this.run?.pending_approval;
-    if (!p) return;
-    this.run = await api<Run>(`/api/agent/runs/${this.run!.id}/approvals/${p.step_id}`, 'POST', { approved, action_digest: p.action_digest });
+    const run = this.run;
+    const p = run?.pending_approval;
+    if (!run || !p) return;
+    const mine = this.gen;
+    const updated = await api<Run>(`/api/agent/runs/${run.id}/approvals/${p.step_id}`, 'POST', { approved, action_digest: p.action_digest });
+    if (mine !== this.gen) return;
+    this.run = updated;
     this.show();
   }
-  async stop() { if (this.run && this.going) await api(`/api/agent/runs/${this.run.id}/cancel`, 'POST', {}); }
-  forget() { this.gen++; this.going = false; this.run = undefined; }
+  private cancel(id: string) { return api(`/api/agent/runs/${id}/cancel`, 'POST', {}); }
+  async stop() { if (this.run && this.going) await this.cancel(this.run.id); }
+  forget() { this.gen++; this.going = false; this.run = undefined; this.proposed.clear(); }
   async pickFile(): Promise<string | undefined> {
     const folder = await this.reviews.folder();
     if (!folder) return;

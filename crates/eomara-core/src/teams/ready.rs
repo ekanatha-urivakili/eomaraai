@@ -74,7 +74,8 @@ fn fits(root: &Path, p: &str) -> bool {
         && tools::resolve(root, p).is_ok_and(|x| x.exists())
 }
 /// Brings them into a copy. On a Mac this takes no space, because the disk shares what is the same. Returns what failed.
-pub async fn bring(root: &Path, copy: &Path, list: &[String]) -> Vec<String> {
+pub async fn bring(root: &Path, copy: &Path, list: &[String]) -> R<Vec<String>> {
+    let copy = tools::real(copy)?;
     let mut failed = vec![];
     for p in list {
         let (from, to) = (root.join(p), copy.join(p));
@@ -83,49 +84,61 @@ pub async fn bring(root: &Path, copy: &Path, list: &[String]) -> Vec<String> {
         if !ignored || !fits(root, p) || to.exists() {
             continue;
         }
+        if !tools::resolve(&copy, p).is_ok_and(|resolved| resolved == to) {
+            failed.push(p.clone());
+            continue;
+        }
         if let Some(d) = to.parent() {
             let _ = std::fs::create_dir_all(d);
         }
         if !cloned(&from, &to).await {
             failed.push(p.clone());
         } else {
-            strip_unsafe(root, &to);
+            let copy = copy.clone();
+            let cleaned = tokio::task::spawn_blocking(move || {
+                strip_unsafe(&copy, &to)?;
+                Ok::<_, std::io::Error>(to.exists())
+            })
+            .await
+            .map_err(crate::err::internal)??;
+            if !cleaned {
+                failed.push(p.clone());
+            }
         }
     }
-    failed
+    Ok(failed)
 }
-/// Removes nested secret files or symlinks escaping `root` from a brought-in directory or file.
-fn strip_unsafe(root: &Path, target: &Path) {
-    let real_root = tools::real(root).unwrap_or_else(|_| root.to_path_buf());
+/// Retains links between files in the worktree, such as package-manager binaries.
+fn strip_unsafe(copy: &Path, target: &Path) -> std::io::Result<()> {
     let mut stack = vec![target.to_path_buf()];
     while let Some(path) = stack.pop() {
-        let Ok(meta) = std::fs::symlink_metadata(&path) else {
-            continue;
-        };
-        let rel = path.strip_prefix(target).unwrap_or(&path);
-        if tools::is_secret(&path) || tools::is_secret(rel) {
-            let _ = if meta.is_dir() && !meta.file_type().is_symlink() {
-                std::fs::remove_dir_all(&path)
-            } else {
-                std::fs::remove_file(&path)
-            };
-            continue;
-        }
-        if meta.file_type().is_symlink() {
-            let inside = tools::real(&path).is_ok_and(|r| r.starts_with(&real_root));
-            if !inside {
-                let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir_all(&path));
-            }
-            continue;
-        }
-        if meta.is_dir()
-            && let Ok(rd) = std::fs::read_dir(&path)
+        let meta = std::fs::symlink_metadata(&path)?;
+        let rel = path.strip_prefix(copy).unwrap_or(&path);
+        let link = meta.file_type().is_symlink();
+        let closed = tools::is_secret(rel)
+            || rel
+                .components()
+                .any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(".git"));
+        if closed
+            || (link
+                && rel
+                    .to_str()
+                    .is_none_or(|rel| tools::resolve(copy, rel).is_err()))
         {
-            for entry in rd.flatten() {
-                stack.push(entry.path());
+            if link {
+                std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path))?;
+            } else if meta.is_dir() {
+                std::fs::remove_dir_all(&path)?;
+            } else {
+                std::fs::remove_file(&path)?;
+            }
+        } else if meta.is_dir() {
+            for entry in std::fs::read_dir(&path)? {
+                stack.push(entry?.path());
             }
         }
     }
+    Ok(())
 }
 async fn cloned(from: &Path, to: &Path) -> bool {
     let (from, to): (PathBuf, PathBuf) = (from.into(), to.into());
@@ -133,7 +146,7 @@ async fn cloned(from: &Path, to: &Path) -> bool {
     let tries: Vec<(&str, Vec<&str>)> = if from.is_dir() {
         vec![(
             "robocopy",
-            vec!["/E", "/XJ", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"],
+            vec!["/E", "/XJ", "/SL", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"],
         )]
     } else {
         return std::fs::copy(&from, &to).is_ok();
@@ -162,6 +175,35 @@ async fn cloned(from: &Path, to: &Path) -> bool {
         let _ = std::fs::remove_dir_all(&to);
     }
     false
+}
+
+#[cfg(all(test, unix))]
+mod link_tests {
+    use super::*;
+
+    #[test]
+    fn copied_packages_keep_their_local_launchers() {
+        let temp = std::env::temp_dir().join(crate::db::new_id());
+        let copy = temp.join("copy");
+        let packages = copy.join("node_modules");
+        std::fs::create_dir_all(packages.join(".bin")).unwrap();
+        std::fs::write(packages.join("runner"), "runner").unwrap();
+        std::fs::write(packages.join(".env"), "fixture").unwrap();
+        std::fs::write(temp.join("outside"), "fixture").unwrap();
+        std::os::unix::fs::symlink("../runner", packages.join(".bin/runner")).unwrap();
+        std::os::unix::fs::symlink("../.env", packages.join(".bin/private")).unwrap();
+        std::os::unix::fs::symlink("../../../outside", packages.join(".bin/outside")).unwrap();
+        let copy = tools::real(&copy).unwrap();
+        let packages = copy.join("node_modules");
+        let result = strip_unsafe(&copy, &packages);
+        let runner = std::fs::read_to_string(packages.join(".bin/runner"));
+        let removed = [".env", ".bin/private", ".bin/outside"]
+            .map(|p| !packages.join(p).is_symlink() && !packages.join(p).exists());
+        std::fs::remove_dir_all(temp).unwrap();
+        result.unwrap();
+        assert_eq!(runner.unwrap(), "runner");
+        assert_eq!(removed, [true; 3]);
+    }
 }
 /// The command that most projects of this form use for their tests. The person confirms it before it runs.
 pub fn suggested(root: &Path) -> Option<String> {

@@ -513,8 +513,16 @@ fn digest_now(t: &Team) -> Value {
 }
 /// Which change the person looks at. An answer to another one does not count.
 fn digest(c: &Card) -> Option<String> {
-    let (a, b) = (c.start_tree.as_ref()?, c.result_tree.as_ref()?);
+    let (a, b) = changes_for_confirmation(c)?;
     Some(crate::keys::sha(format!("{a}\n{b}"))[..16].into())
+}
+fn changes_for_confirmation(c: &Card) -> Option<(&str, &str)> {
+    if c.why_code.as_deref() == Some("tests_ask")
+        && let Some(check) = c.checks.iter().find(|x| x["kind"] == "merged_tests")
+    {
+        return Some((check["from"].as_str()?, check["tree"].as_str()?));
+    }
+    Some((c.start_tree.as_deref()?, c.result_tree.as_deref()?))
 }
 fn small(app: &S, t: &Team) -> R<Value> {
     let l = cards(app, &t.id)?;
@@ -604,13 +612,16 @@ pub async fn changes(
         Some(n) => {
             let c = card_of(&app, &id, n)?;
             // While it is at work, its copy is newer than what the board knows.
-            let to = match (&c.worktree, &c.start_tree) {
-                (Some(w), Some(from)) if c.at().open() => {
-                    Some(join::capture(&app, std::path::Path::new(w), from).await?)
-                }
-                _ => c.result_tree.clone(),
+            let (from, to) = match (&c.worktree, &c.start_tree) {
+                (Some(w), Some(from)) if c.at().open() => (
+                    Some(from.clone()),
+                    Some(join::capture(&app, std::path::Path::new(w), from).await?),
+                ),
+                _ => changes_for_confirmation(&c).map_or((None, None), |(from, to)| {
+                    (Some(from.into()), Some(to.into()))
+                }),
             };
-            (c.start_tree.clone(), to, digest(&c))
+            (from, to, digest(&c))
         }
         None => (
             t.taken_tree
@@ -1672,6 +1683,8 @@ pub async fn card_do(
                 .code("stale_change"));
             }
             if c.why_code.as_deref() == Some("tests_ask") {
+                let (_, tree) =
+                    changes_for_confirmation(&c).ok_or_else(|| bad("The change is missing."))?;
                 // Only the tests are allowed, and only for this change. Keep any prior allowed tree for this card.
                 let mut l: Vec<Value> = c
                     .checks
@@ -1679,12 +1692,14 @@ pub async fn card_do(
                     .filter(|x| x["kind"] == "allowed")
                     .cloned()
                     .collect();
-                l.push(json!({ "kind": "allowed", "tree": c.result_tree }));
-                app.db.exec(
-                    "UPDATE cards SET checks=?2 WHERE id=?1",
-                    (&c.id, json!(l).to_string()),
+                l.push(json!({ "kind": "allowed", "tree": tree }));
+                let changed = app.db.exec(
+                    "UPDATE cards SET checks=?2, state='checking', why=NULL, why_code=NULL, updated_at=?3 WHERE id=?1 AND state='review' AND why_code='tests_ask' AND checks=?4",
+                    (&c.id, json!(l).to_string(), now(), json!(c.checks).to_string()),
                 )?;
-                set("checking", "")?;
+                if changed == 0 {
+                    return not_now("This task does not wait for you now.");
+                }
                 tell(&app, &id, Some(&c.id), "accept", "You allowed the tests");
                 touched(&app, &id)?;
                 drive::wake(&app, &id);

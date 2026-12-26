@@ -137,15 +137,7 @@ export class Chat implements vscode.WebviewViewProvider {
         else void this.ask(text, m.context !== false);
       }
       if (m.type === 'stop') { this.stop?.abort(); void this.guard(() => this.agent.stop()); }
-      if (m.type === 'new') {
-        this.stop?.abort();
-        void this.guard(() => this.agent.stop());
-        this.agent.forget();
-        this.messages = [];
-        this.attachments = [];
-        this.error = '';
-        this.show();
-      }
+      if (m.type === 'new') this.newChat();
       if (m.type === 'approve' || m.type === 'reject') void this.guard(() => this.agent.decide(m.type === 'approve'));
       if (m.type === 'diff') void this.guard(() => this.agent.diff());
       if (m.type === 'effort') void this.guard(() => this.setEffort(m.effort ?? ''));
@@ -362,6 +354,16 @@ export class Chat implements vscode.WebviewViewProvider {
     }
   }
 
+  newChat() {
+    this.stop?.abort();
+    void this.guard(() => this.agent.stop());
+    this.agent.forget();
+    this.messages = [];
+    this.attachments = [];
+    this.error = '';
+    this.show();
+  }
+
   /** Deletes one message. A reply or task that is still going on for it stops. */
   async remove(id: string): Promise<void> {
     const at = this.messages.findIndex((m) => m.id === id);
@@ -370,7 +372,11 @@ export class Chat implements vscode.WebviewViewProvider {
     const going = at >= this.messages.findLastIndex((m) => m.role === 'user');
     this.messages = this.messages.filter((m) => m !== gone);
     if (going) this.stop?.abort();
-    if (going && this.agent.busy) await this.agent.stop();
+    if (going && this.agent.busy) {
+      const stopped = this.agent.stop();
+      this.agent.forget();
+      await stopped;
+    }
     else if (gone.run && gone.run === this.agent.run?.id) this.agent.forget(); // or the next task would go on from it
     this.show();
   }
@@ -385,14 +391,16 @@ export class Chat implements vscode.WebviewViewProvider {
     this.messages.push(asked);
     this.show();
     await this.guard(async () => {
-      const run = await this.agent.start(goal, mode, attachedFiles, workflow, this.knowledge);
-      if (!run) this.messages = this.messages.filter((m) => m !== asked);
-      if (!run || !this.messages.includes(asked)) { this.agent.forget(); return; } // deleted, or another chat was begun meanwhile
+      const run = await this.agent.start(goal, mode, attachedFiles, workflow, this.knowledge).catch((err: unknown) => {
+        if (this.messages.includes(asked)) throw err;
+      });
+      if (!this.messages.includes(asked)) return;
+      if (!run) { this.messages = this.messages.filter((m) => m !== asked); return; }
       asked.run = run.id;
       this.messages.push({ id: newId(), run: run.id, role: 'assistant', content: run.final_answer ?? `Stopped: ${run.halt_reason ?? 'no answer'}`, mode });
     });
     this.show();
-    return this.agent.run;
+    return asked.run ? this.agent.run : undefined;
   }
 
   private state() {
