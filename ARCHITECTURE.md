@@ -618,7 +618,7 @@ sequenceDiagram
 
 ### 8.6 Pictures, video and speech
 
-`media.rs` starts `sd-server` for one job and ends it afterwards, because its models and the chat model do not fit into memory together. The answer is a stream of JSON lines with the progress. `EOMARA_IMAGE_URL` names a picture server of the person's own.
+`media.rs` starts `sd-server` for one job and ends it afterwards, because its models and the chat model do not fit into memory together. The answer is a stream of JSON lines with the progress. `EOMARA_IMAGE_URL` names a picture server of the person's own. For video, Wan 2.1 VACE 1.3B chains up to six 5-second clips (up to 30 seconds total) in one request: while the chat model is still loaded, it plans a shared visual style and per-clip beats from the prompt and conversation context, then `sd-server` renders each 5-second segment conditioned on the previous clip's final frame (`init_image`, `vace_strength: 1.0`), and `ffmpeg` joins the frames into a single MP4/WebM clip.
 
 Dictation runs with whisper on this computer. For Pilot the speech model stays loaded for five minutes after the last words (`ears.rs`). Answers are read aloud with the voices of the device.
 

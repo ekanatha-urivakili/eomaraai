@@ -9,7 +9,7 @@ import { usedEffort } from '../lib/effort';
 import { mostMB } from '../lib/files';
 import { withDiagram } from '../lib/document';
 import { forModel } from '../lib/temporary';
-import { picturesIn, preparePicture, readAsDataURL, readPicture } from '../lib/util';
+import { picturesIn, preparePicture, readAsDataURL, readPicture, withoutPictures } from '../lib/util';
 import { afterChange, afterDelete, app, ask, beforeLeaving, currentModel, installed, modelCan, navigate, patchConv, refreshConvs, refreshModels, refreshPlugins, refreshProjects, toast } from './app';
 import { createStore } from './store';
 
@@ -512,7 +512,7 @@ async function make(asked: Job, again = false): Promise<boolean> {
     let ended = false;
     await readLines(resp, async (line: Line) => {
       if (line.error) throw new Error(line.error);
-      if (line.progress) change({ job: { ...state.job!, percent: line.progress.percent, detail: progressText(line.progress) } });
+      if (line.progress) change({ job: { ...state.job!, percent: line.progress.percent, detail: progressText(line.progress, job.kind) } });
       if (line.style) look = line.style;
       if (line.plan) plan = line.plan;
       if (line.url) clip = line.url;
@@ -537,10 +537,28 @@ async function make(asked: Job, again = false): Promise<boolean> {
 
 const labelFor = (job: Job) => (job.photo ? 'Changing the photo' : { image: 'Making pictures', gif: 'Making GIFs. Keep the app open', remix: 'Making a new set', video: 'Making the video. Keep the app open' }[job.kind]);
 
+function videoContext(): string {
+  const recent = chat.get().messages.slice(-7, -1)
+    .map((m) => `${m.role}: ${withoutPictures(m.content).trim()}`)
+    .filter((s) => !s.endsWith(':'));
+  return recent.join('\n').slice(-2000);
+}
+
 async function requestFor(job: Job): Promise<{ path: string; body: Record<string, unknown> }> {
   const { models, prefs } = app.get();
   const model = imageModel(models, prefs.image_model, !!job.photo)?.id;
-  if (job.kind === 'video') return { path: '/api/videos/generations', body: { prompt: job.prompt } };
+  if (job.kind === 'video') {
+    const context = videoContext();
+    return {
+      path: '/api/videos/generations',
+      body: {
+        prompt: job.prompt,
+        chat_model: currentModel(),
+        ...(job.duration ? { duration: job.duration } : {}),
+        ...(context ? { context } : {}),
+      },
+    };
+  }
   // All examples share the context of the chat model, so more of them are sent smaller.
   const examples = [];
   for (const p of job.examples.slice(0, 4)) examples.push(await photoForEngine(p.src, job.examples.length > 2 ? 640 : 1024));

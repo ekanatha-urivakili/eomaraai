@@ -10,7 +10,7 @@ const WAYS: { label: string; hint: string; icon: IconName; prompt: string; needs
   { label: 'In the style of', hint: 'Attach up to 4 examples and say what to draw', icon: 'spark', prompt: '/style-images ', needs: 'images' },
   { label: 'Remix a set', hint: 'From pictures or a link, in another theme', icon: 'grid', prompt: '/remix-images ', needs: 'images' },
   { label: 'GIF', hint: 'Up to three loops of about 2 seconds', icon: 'refresh', prompt: '/generate-gifs ', needs: 'video' },
-  { label: 'Video', hint: 'A 5 second portrait clip', icon: 'arrow-up', prompt: '/generate-video ', needs: 'video' },
+  { label: 'Video', hint: 'A portrait clip up to 30 seconds (e.g. /generate-video 15s ...)', icon: 'arrow-up', prompt: '/generate-video ', needs: 'video' },
 ];
 
 type StudioMode = 'carousel' | 'media';

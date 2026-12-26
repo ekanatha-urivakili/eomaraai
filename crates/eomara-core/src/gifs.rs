@@ -43,7 +43,7 @@ pub fn encode(avi: &[u8]) -> R<Vec<u8>> {
 }
 
 /// The JPEG frames of an AVI file. A damaged file gives fewer frames.
-fn avi_frames(avi: &[u8]) -> Vec<&[u8]> {
+pub(crate) fn avi_frames(avi: &[u8]) -> Vec<&[u8]> {
     let mut out = vec![];
     let Some(at) = avi.windows(4).position(|w| w == b"movi") else {
         return out;

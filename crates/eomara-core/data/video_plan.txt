@@ -1,0 +1,7 @@
+Plan a continuous video made of exactly {count} connected 5-second clips. Each clip continues directly from the final frame of the clip before it.
+
+What the user asks for: {wish}
+{context}
+Fill the fields like this:
+- visual_bible: 1 or 2 sentences locking the shared look across every clip: subject appearance, setting, lighting, color palette, lens and mood. Keep it concrete and visual.
+- segments: exactly {count}, in chronological order, each describing 5 seconds of continuous motion and camera movement that flows naturally from the previous clip. Name concrete actions and visible details, not abstract feelings. Do not repeat the visual_bible or mention clip numbers.

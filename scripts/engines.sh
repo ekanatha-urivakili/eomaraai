@@ -12,7 +12,7 @@ Usage: bash scripts/engines.sh [flux] [z-image] [voice] [video]
   flux      FLUX.2 Klein 4B images        about 5.3 GB
   z-image   Z-Image Turbo images          about 6.7 GB
   voice     Whisper small, voice input    about 0.2 GB
-  video     Wan 2.1 1.3B, 5 second clips, about 6.5 GB (not part of "all")
+  video     Wan 2.1 VACE 1.3B, up to 30s clips, about 7.9 GB (not part of "all")
 
 With no arguments it sets up images and voice, about 9.7 GB (the two image models share a 2.5 GB file).
 USAGE
@@ -100,15 +100,23 @@ if [ "$want_z" -eq 1 ]; then
 fi
 
 if [ "$want_video" -eq 1 ]; then
-  echo "Wan 2.1 1.3B video"
-  get "$HF/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors" \
-    "$MODELS/diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors" be531024cd9018cb5b48c40cfbb6a6191645b1c792eb8bf4f8c1c6e10f924dc5
+  echo "Wan 2.1 VACE 1.3B video"
+  get "$HF/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files/diffusion_models/wan2.1_vace_1.3B_fp16.safetensors" \
+    "$MODELS/diffusion_models/wan2.1_vace_1.3B_fp16.safetensors" 640ccc0577e6a5d4bb15cd91b11b699ef914fc55f126c5a1c544e152130784f2
   get "$HF/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_S.gguf" \
     "$MODELS/text_encoders/umt5-xxl-encoder-Q4_K_S.gguf" 4a3176f32fd70c0a335b4419fcbf8c86cc875e23498c0fc06f5b4aa0930889e0
   get "https://raw.githubusercontent.com/madebyollin/taehv/9055eee0391548d1787938d040a161cbe396bf98/safetensors/taew2_1.safetensors" \
     "$MODELS/vae_approx/taew2_1.safetensors" 04766eac0221b5390b985ae3fdcca652cbb4b1e8b82b28ea7ff89dfad1b1a93f
   get "$HF/Kijai/WanVideo_comfy/resolve/8260d429d19fd7a72304cad059160b95d843913f/LoRAs/Wan2_1_self_forcing_1_3B/Wan2_1_self_forcing_dmd_1_3B_lora_rank_32_fp16.safetensors" \
     "$MODELS/loras/wan_self_forcing_1.3B.safetensors" c873cfe2f60d77d6e7fb787ce3ba728e19fbb958f21bf5d5da0ddfe7c37649db
+  if command -v ffmpeg >/dev/null 2>&1 || [ -x /opt/homebrew/bin/ffmpeg ]; then
+    echo "  [OK] ffmpeg is already here"
+  elif command -v brew >/dev/null 2>&1; then
+    echo "  [GET] ffmpeg (for stitching clips longer than 5 seconds)"
+    brew install ffmpeg
+  else
+    echo "  [WARN] ffmpeg is needed for videos longer than 5 seconds. Install Homebrew (https://brew.sh) and run: brew install ffmpeg" >&2
+  fi
 fi
 
 if [ "$want_voice" -eq 1 ]; then

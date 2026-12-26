@@ -2755,6 +2755,81 @@ async fn pictures_can_come_from_an_own_server() {
         "{b}"
     );
 }
+
+#[tokio::test]
+async fn videos_enforce_30s_limit_and_chain_vace_segments() {
+    use base64::Engine as _;
+    let eng = Dir(temp().join(eomara_core::db::new_id()));
+    for f in [
+        "diffusion_models/wan2.1_vace_1.3B_fp16.safetensors",
+        "text_encoders/umt5-xxl-encoder-Q4_K_S.gguf",
+        "vae_approx/taew2_1.safetensors",
+        "loras/wan_self_forcing_1.3B.safetensors",
+    ] {
+        let p = eng.0.join("models").join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"stub").unwrap();
+    }
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let s1 = seen.clone();
+    let webm = base64::engine::general_purpose::STANDARD.encode(b"\x1a\x45\xdf\xa3webmdata");
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let r = axum::Router::new()
+        .route(
+            "/sdcpp/v1/vid_gen",
+            post(move |Json(b): Json<Value>| {
+                let s1 = s1.clone();
+                async move {
+                    let mut list = s1.lock().unwrap();
+                    list.push(b);
+                    Json(json!({ "id": format!("v{}", list.len()) }))
+                }
+            }),
+        )
+        .route(
+            "/sdcpp/v1/jobs/{id}",
+            get(move || {
+                let webm = webm.clone();
+                async move { Json(json!({ "status": "completed", "result": { "b64_json": webm } })) }
+            }),
+        );
+    tokio::spawn(async move { axum::serve(l, r).await.unwrap() });
+    let eng_dir = eng.0.clone();
+    let t = T::with(move |c| {
+        c.engine = Some(eng_dir);
+        c.images_url = Some(url);
+    })
+    .await;
+    // Reject durations over 30s
+    let over = t
+        .http
+        .post(format!("{}/api/videos/generations", t.base))
+        .json(&json!({ "prompt": "waves", "duration": 45 }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(over.status().as_u16(), 400);
+    // 5s request uses wan21-vace recipe and succeeds
+    let ok = t
+        .http
+        .post(format!("{}/api/videos/generations", t.base))
+        .json(&json!({ "prompt": "waves at sunset", "duration": 5 }))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        ok.contains("/api/uploads/") && ok.contains("\"done\":true"),
+        "{ok}"
+    );
+    let calls = seen.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["model"]["recipe"], "wan21-vace");
+    assert_eq!(calls[0]["vace_strength"], 1.0);
+}
 #[cfg(not(windows))] // the script is for a Mac
 #[tokio::test]
 async fn phones_get_https_with_the_made_certificate() {

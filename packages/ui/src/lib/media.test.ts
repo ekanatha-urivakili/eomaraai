@@ -17,6 +17,7 @@ describe('commands', () => {
     expect(readJob('/generate-gifs a wave', models)?.kind).toBe('gif');
     expect(readJob('/remix-images retro', models, [pic(1)])?.kind).toBe('remix');
     expect(readJob('/generate-video', models)).toEqual({ kind: 'video', prompt: '', examples: [] });
+    expect(readJob('/generate-video 20s rain on glass', models)).toEqual({ kind: 'video', prompt: '20s rain on glass', duration: 20, examples: [] });
     for (const text of ['generate an image', '/generate-imagery x', 'about /generate-image', '/architecture a shop']) expect([readJob(text, models), isMediaRequest(text)]).toEqual([null, false]);
   });
 
@@ -71,6 +72,8 @@ describe('answers', () => {
 
   it('names stages and chats', () => {
     expect(progressText({ stage: 'drawing', step: 2, steps: 4, picture: 1, pictures: 3, percent: 9 })).toBe('Picture 1 of 3 · Drawing, step 2 of 4');
+    expect(progressText({ stage: 'drawing', step: 2, steps: 4, picture: 2, pictures: 6, percent: 35 }, 'video')).toBe('Clip 2 of 6 · Drawing, step 2 of 4');
+    expect(progressText({ stage: 'stitching', percent: 98 }, 'video')).toBe('Joining the video clips');
     expect(progressText({ stage: 'new', percent: 9 })).toBe('Working');
     expect(titleOf(' a  boat ')).toBe('a boat');
     expect(titleOf('')).toBe('Pictures');

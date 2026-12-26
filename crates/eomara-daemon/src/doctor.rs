@@ -264,16 +264,16 @@ async fn media(r: &mut Report, cfg: &Config, http: &reqwest::Client) {
         r.say(Is::Good, "Pictures", &names.join(", "));
     }
     let (video, voice) = (media::has_video(cfg), media::can_hear(cfg));
+    let max_secs = media::max_video_seconds(cfg);
     let is = |x: bool| if x { Is::Good } else { Is::Off };
-    r.say(
-        is(video),
-        "GIFs and video",
-        if video {
-            "are ready"
-        } else {
-            "are not set up. To add them: bash scripts/engines.sh video"
-        },
-    );
+    let video_msg = if max_secs > media::CLIP_SECS {
+        format!("are ready (Wan 2.1 VACE, up to {max_secs}s)")
+    } else if video {
+        "are ready (up to 5s; run bash scripts/engines.sh video for 30s VACE)".to_string()
+    } else {
+        "are not set up. To add them: bash scripts/engines.sh video".to_string()
+    };
+    r.say(is(video), "GIFs and video", &video_msg);
     r.say(
         is(voice),
         "Voice",

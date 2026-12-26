@@ -304,7 +304,7 @@ bash scripts/engines.sh voice  # voice dictation only
 - Text from a scanned page comes from a model. A small one can misread a word, and it describes drawings in its own words. The fonts and sizes of a picture are estimates. A font that is not on this computer is replaced by a similar one in the slides.
 - The old Word format `.doc` is not read. Save it as `.docx`.
 - A PDF that the app writes has only the letters of western Europe. The app says so when others are missing, and Markdown keeps all of them. A PDF from the terminal or from VS Code has the diagrams as text.
-- Pictures, chats and agents take turns, because they do not fit into 16 GB together. In tests a picture took about 22 seconds, a GIF about one minute, and a video about seven minutes. The rest of the app waits during that time.
+- Pictures, chats and agents take turns, because they do not fit into 16 GB together. In tests a picture took about 22 seconds, a GIF about one minute, and a 5-second video a few minutes (longer chained Wan 2.1 VACE videos up to 30 seconds scale proportionally per 5-second clip). The rest of the app waits during that time.
 - On an iPhone, only that the app loads was tried, not each feature. Safari on a Mac was not tested. Windows was tested only by GitHub, on a server without a person in front of it: the tests, the installer, and that the installed app answers.
 - Windows has no sandbox for commands. An approved command there can do all that you can do, and the app says so before you approve it.
 - The terminal on the Project page runs one line at a time. Programs that ask questions, such as `vim`, do not work in it.
