@@ -1684,10 +1684,10 @@ async fn a_branch_has_one_commit_for_each_task() {
     let (t, _at) = apart().await;
     let d = repo();
     std::fs::write(d.0.join(".env"), "KEY=1\n").unwrap();
-    git_in(&d.0, &["add", "-f", ".env"]);
-    git_in(&d.0, &["commit", "-qm", "a secret"]);
     git_in(&d.0, &["config", "user.name", "Pat"]);
     git_in(&d.0, &["config", "user.email", "pat@example.com"]);
+    git_in(&d.0, &["add", "-f", ".env"]);
+    git_in(&d.0, &["commit", "-qm", "a secret"]);
     let f = t.folder(&d).await;
     std::fs::write(d.0.join("mine.txt"), "not committed\n").unwrap();
     let (head, before) = (
@@ -1821,4 +1821,36 @@ async fn a_stopped_team_needs_nobody() {
     assert_eq!(t.ok("GET", "/api/needs-you", Value::Null).await["count"], 0);
     let v = t.ok("GET", &p, Value::Null).await;
     assert_eq!(card(&v, 1)["state"], "review");
+}
+/// An agent that did its task and then repeats itself is stopped, and its change is checked. Without a second agent that reads
+/// it, the person has to look.
+#[tokio::test]
+async fn work_before_a_loop_is_checked_and_not_thrown_away() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    *t.f.script.lock().unwrap() = Some(Box::new(|b| {
+        if checks(b) {
+            return Some(verdict(&["met"], json!([])));
+        }
+        let wrote = b["messages"]
+            .as_array()?
+            .iter()
+            .any(|m| m["role"] == "tool");
+        Some(if wrote {
+            call("list_files", json!({}))
+        } else {
+            call("write_file", json!({ "path": "new.txt", "content": "x" }))
+        })
+    }));
+    let task = json!([{ "title": "Make new.txt", "points": ["It is there"] }]);
+    let (p, _) = t.team(&f, task.clone(), json!({})).await;
+    let v = t.ends(&p, "finished").await;
+    assert_eq!(card(&v, 1)["state"], "done");
+    assert!(v["events"].to_string().contains("began to repeat itself"));
+    t.take(&p, &v).await;
+    std::fs::remove_file(d.0.join("new.txt")).unwrap();
+    let (p, _) = t.team(&f, task, json!({ "second": false })).await;
+    let v = t.until(&p, |v| card(v, 1)["state"] == "stuck").await;
+    assert_eq!(card(&v, 1)["why_code"], "loop");
 }

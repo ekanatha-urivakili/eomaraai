@@ -220,6 +220,49 @@ pub fn one_chain(l: &[Draft]) -> bool {
         })
 }
 
+/// Whether a text names this file, and not another one whose name ends the same way.
+fn names(text: &str, file: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || "_-/".contains(c);
+    text.match_indices(file)
+        .any(|(i, _)| !text[..i].ends_with(part) && !text[i + file.len()..].starts_with(part))
+}
+/// Models forget that a task needs the file that another one makes: its tests, for example. Without this order its copy does
+/// not have the file, and the task can only fail. Only files count that are not in the project yet.
+pub fn ordered(l: &mut [Draft], root: &Path) -> Vec<String> {
+    let mut said = vec![];
+    for i in 0..l.len() {
+        for j in 0..l.len() {
+            if i == j || l[i].needs.contains(&(j + 1)) {
+                continue;
+            }
+            let text = format!("{}\n{}", l[i].title, l[i].detail);
+            let Some(file) = l[j]
+                .paths
+                .iter()
+                .find(|p| !root.join(p).exists() && !l[i].paths.contains(p) && names(&text, p))
+            else {
+                continue;
+            };
+            let words = format!(
+                "Task {} begins after task {}, because it needs {file}.",
+                i + 1,
+                j + 1
+            );
+            let mut needs: Vec<Vec<usize>> = l
+                .iter()
+                .map(|d| d.needs.iter().map(|n| n - 1).collect())
+                .collect();
+            needs[i].push(j);
+            if circles(&needs).is_empty() {
+                l[i].needs.push(j + 1);
+                l[i].needs.sort_unstable();
+                said.push(words);
+            }
+        }
+    }
+    said
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +339,39 @@ mod tests {
             l.len() == MOST && l[11].detail.contains("Also: T14") && said[0].contains("the last 4")
         );
         assert!(tidy(vec![d(" ", &[])], &root()).0.is_empty());
+    }
+    #[test]
+    fn a_task_waits_for_the_file_that_it_names() {
+        let t = |title: &str, path: &str, needs: &[usize]| Draft {
+            paths: vec![path.into()],
+            ..d(title, needs)
+        };
+        let mut l = vec![
+            t("Create `discount.py`", "discount.py", &[]),
+            t("Create report.py, and use src/lib.rs", "report.py", &[]),
+            t(
+                "Create `test_discount.py` for `discount.py`.",
+                "test_discount.py",
+                &[],
+            ),
+            t("Test report.py", "test_report.py", &[2]),
+            t("Change src/lib.rs", "src/lib.rs", &[]),
+        ];
+        let said = ordered(&mut l, &root());
+        let needs: Vec<_> = l.iter().map(|d| d.needs.clone()).collect();
+        // The library is there already, so nobody waits for the task that changes it.
+        assert_eq!(needs, [vec![], vec![], vec![1], vec![2], vec![]]);
+        assert_eq!(
+            said,
+            ["Task 3 begins after task 1, because it needs discount.py."]
+        );
+        // Two that name each other: only the first one waits.
+        let mut l = vec![
+            t("a.py for b.py", "a.py", &[]),
+            t("b.py for a.py", "b.py", &[]),
+        ];
+        ordered(&mut l, &root());
+        assert_eq!((&l[0].needs, &l[1].needs), (&vec![2], &vec![]));
     }
     #[test]
     fn a_chain_is_seen() {
