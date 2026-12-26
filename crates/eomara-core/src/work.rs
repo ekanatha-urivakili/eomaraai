@@ -200,7 +200,7 @@ fn at(app: &S, user: &str, folder: &str, run: &str) -> R<(Folder, Value)> {
     if run.is_empty() {
         return Ok((tools::folder(app, user, folder)?, Value::Null));
     }
-    crate::agents::not_of_a_team(app, run)?;
+    crate::agents::not_of_a_team(app, user, run)?;
     let r = app
         .db
         .row(
@@ -426,7 +426,7 @@ pub async fn bring(State(app): State<S>, u: User, Part(id): Part<String>) -> R<J
 }
 pub async fn discard(State(app): State<S>, u: User, Part(id): Part<String>) -> R<Json<Value>> {
     let r = crate::agents::view(&app, &u.id, &id)?;
-    crate::agents::not_of_a_team(&app, &id)?;
+    crate::agents::not_of_a_team(&app, &u.id, &id)?;
     let Some(tree) = r["worktree"].as_str() else {
         return Err(bad("This task has no copy of its own."));
     };

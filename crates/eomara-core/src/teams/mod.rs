@@ -1100,6 +1100,10 @@ pub async fn change(State(app): State<S>, u: User, Part(id): Part<String>, b: Bo
     same_rev(&t, &b.0)?;
     let mut o = options(t.options.clone(), &b.0["options"])?;
     o.no_limit |= b.0["options"]["tokens"] == 0;
+    if !o.model.is_empty() && o.model != t.options.model {
+        let f = tools::folder(&app, &u.id, &t.folder)?;
+        agents::check_cloud(Some(&f), &o.model)?;
+    }
     let name = if b.has("name") {
         text(&b, "name", 1, 80)?
     } else {
@@ -1311,6 +1315,8 @@ pub async fn next_round(State(app): State<S>, u: User, Part(id): Part<String>, b
 }
 /// Puts the result into the folder of the person. Only what they saw: `digest` names it.
 pub async fn take(State(app): State<S>, u: User, Part(id): Part<String>, b: Body) -> J {
+    let live = app.teams.of(&id);
+    let _one = live.join.lock().await;
     let t = team_of(&app, &u.id, &id)?;
     if t.open() && b.0["early"] != true {
         return Err(ApiError::new(
@@ -1339,10 +1345,8 @@ pub async fn take(State(app): State<S>, u: User, Part(id): Part<String>, b: Body
             bad("This folder is read only. Allow changes on the Folders page.").code("read_only"),
         );
     }
-    let live = app.teams.of(&id);
-    let _one = live.join.lock().await;
     let done = join::take(&app, &f.root, from, to).await?;
-    app.db.exec("UPDATE teams SET taken_tree=team_tree, taken_at=?2, state=CASE WHEN state IN ('running','paused') THEN state ELSE 'taken' END WHERE id=?1", (&id, now()))?;
+    app.db.exec("UPDATE teams SET taken_tree=?2, taken_at=?3, state=CASE WHEN state IN ('running','paused') THEN state ELSE 'taken' END WHERE id=?1", (&id, to, now()))?;
     touched(&app, &id)?;
     tell(
         &app,
@@ -1394,6 +1398,10 @@ pub async fn remove(State(app): State<S>, u: User, Part(id): Part<String>) -> J 
         .code("in_use"));
     }
     app.db.tx(|x| {
+        x.execute(
+            "DELETE FROM checkpoints WHERE run_id IN (SELECT id FROM runs WHERE card_id IN (SELECT id FROM cards WHERE team_id=?1))",
+            [&id],
+        )?;
         x.execute(
             "DELETE FROM runs WHERE card_id IN (SELECT id FROM cards WHERE team_id=?1)",
             [&id],
@@ -1540,7 +1548,8 @@ pub async fn card_change(
             )
             .code("working"));
         }
-        let root = tools::folder(&app, &u.id, &t.folder)?.root;
+        let folder = tools::folder(&app, &u.id, &t.folder)?;
+        let root = folder.root.clone();
         let mut v = json!({ "title": c.title, "detail": c.detail, "role": c.role, "model": c.model, "effort": c.effort, "paths": c.paths, "points": c.points });
         for k in &what[..7] {
             if b.has(k) {
@@ -1549,6 +1558,9 @@ pub async fn card_change(
         }
         let mut d: Draft =
             serde_json::from_value(v).map_err(|_| bad("The task is not in the right form."))?;
+        if let Some(m) = &d.model {
+            agents::check_cloud(Some(&folder), m)?;
+        }
         d.needs = if b.has("needs") {
             places(&all, &b.0["needs"])?
         } else {
@@ -1559,6 +1571,16 @@ pub async fn card_change(
                 .collect()
         };
         let (d, _) = checked(&all, at, d, &root)?;
+        let target_later = b.0["later"].as_bool().unwrap_or(state == At::Later);
+        if !target_later
+            && d.needs
+                .iter()
+                .any(|n| all.get(n - 1).is_some_and(|x| x.state == "later"))
+        {
+            return Err(
+                bad("A task in this round cannot wait for a task under Later.").code("later"),
+            );
+        }
         app.db.exec("UPDATE cards SET title=?2,detail=?3,role=?4,model=?5,effort=?6,paths=?7,points=?8,updated_at=?9 WHERE id=?1",
             (&c.id, &d.title, &d.detail, &d.role, &d.model, &d.effort, json!(d.paths).to_string(), json!(d.points).to_string(), now()))?;
         needs_put(&app, &id, &c.id, &all, &d.needs)?;
@@ -1566,6 +1588,19 @@ pub async fn card_change(
     if let Some(later) = b.0["later"].as_bool() {
         if !matches!(state, At::Proposed | At::Todo | At::Later) {
             return Err(ApiError::new(409, "This task has begun already.").code("working"));
+        }
+        if later {
+            let needed = app.db.int(
+                "SELECT COUNT(*) FROM cards c JOIN card_needs n ON n.card_id=c.id WHERE n.needs_id=?1 AND c.state NOT IN ('dropped','later','done')",
+                [&c.id],
+            )?;
+            if needed > 0 {
+                return Err(ApiError::new(
+                    409,
+                    "Another task in this round depends on this task. Remove that dependency first.",
+                )
+                .code("needed"));
+            }
         }
         let state = match (later, t.state.as_str()) {
             (true, _) => "later",
@@ -1637,10 +1672,18 @@ pub async fn card_do(
                 .code("stale_change"));
             }
             if c.why_code.as_deref() == Some("tests_ask") {
-                // Only the tests are allowed, and only for this change. What they say still counts.
-                let l = json!([{ "kind": "allowed", "tree": c.result_tree }]).to_string();
-                app.db
-                    .exec("UPDATE cards SET checks=?2 WHERE id=?1", (&c.id, l))?;
+                // Only the tests are allowed, and only for this change. Keep any prior allowed tree for this card.
+                let mut l: Vec<Value> = c
+                    .checks
+                    .iter()
+                    .filter(|x| x["kind"] == "allowed")
+                    .cloned()
+                    .collect();
+                l.push(json!({ "kind": "allowed", "tree": c.result_tree }));
+                app.db.exec(
+                    "UPDATE cards SET checks=?2 WHERE id=?1",
+                    (&c.id, json!(l).to_string()),
+                )?;
                 set("checking", "")?;
                 tell(&app, &id, Some(&c.id), "accept", "You allowed the tests");
                 touched(&app, &id)?;
@@ -1734,7 +1777,7 @@ pub async fn card_do(
             }
             set("dropped", "")?;
             // Others that need it wait for a decision, and not for ever.
-            let l = app.db.rows("SELECT c.id FROM cards c JOIN card_needs n ON n.card_id=c.id WHERE n.needs_id=?1 AND c.state='todo'", [&c.id])?;
+            let l = app.db.rows("SELECT c.id FROM cards c JOIN card_needs n ON n.card_id=c.id WHERE n.needs_id=?1 AND c.state IN ('proposed','todo')", [&c.id])?;
             for x in l {
                 app.db.exec("UPDATE cards SET state='stuck', why_code='needs', why=?2, updated_at=?3 WHERE id=?1", (s(&x["id"]), format!("It needs task {}, which was left out", c.n), now()))?;
             }

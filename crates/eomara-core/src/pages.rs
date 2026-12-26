@@ -44,10 +44,13 @@ pub fn draw(data: &[u8], page: usize, longest: u32) -> Option<RgbImage> {
     let pdf = open(data)?;
     let p = pdf.pages().get(page)?;
     let (w, h) = p.render_dimensions();
-    if !(w > 0.0 && h > 0.0) {
+    if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
         return None;
     }
     let scale = longest as f32 / w.max(h);
+    if !(scale.is_finite() && scale > 0.0) {
+        return None;
+    }
     let map = hayro::render(
         p,
         &RenderCache::new(),
@@ -274,6 +277,7 @@ pub fn drawn(data: &[u8], pages: &[usize]) -> HashMap<usize, Drawn> {
     };
     pages
         .iter()
+        .take(2000)
         .map(|i| {
             let mut w = Watcher::default();
             watch(&pdf, *i, &mut w);

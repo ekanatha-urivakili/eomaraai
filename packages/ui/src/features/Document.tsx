@@ -18,7 +18,7 @@ function SaveButtons({ text, pdf }: { text: string; pdf: boolean }) {
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState<{ text: string; blob: Blob; name: string; note: string } | null>(null);
   const alive = useRef(true);
-  useEffect(() => () => { alive.current = false; }, []);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const asPdf = async () => {
     setBusy(true);
     try {

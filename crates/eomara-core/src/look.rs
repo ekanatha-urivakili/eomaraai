@@ -823,7 +823,8 @@ pub async fn of(app: &S, data: Vec<u8>, eyes: Option<&Installed>) -> R<Look> {
     let mut look = pages::guarded(move || measure(d))
         .await
         .ok_or_else(|| crate::err::bad("The look of this file cannot be read."))?;
-    let Some(eyes) = eyes.filter(|_| look.picture) else {
+    let Some(eyes) = eyes.filter(|m| look.picture && m.capabilities.iter().any(|c| c == "vision"))
+    else {
         return Ok(look);
     };
     let first = pages::guarded(move || {

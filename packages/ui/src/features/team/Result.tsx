@@ -9,6 +9,7 @@ import type { Do } from './TeamPage';
 export function Result({ team, act, busy }: { team: Team; act: Do; busy: boolean }) {
   const [by, setBy] = useState<'all' | 'task'>('all');
   const [seen, setSeen] = useState('');
+  useEffect(() => { setSeen(''); }, [team.digest]);
   const [branch, setBranch] = useState(false);
   const top = useRef<HTMLElement>(null), was = useRef(team.state);
   // The changes go away when they are taken, and the page would stay far below the words that say it worked.

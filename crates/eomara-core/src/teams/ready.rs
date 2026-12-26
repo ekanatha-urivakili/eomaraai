@@ -88,9 +88,44 @@ pub async fn bring(root: &Path, copy: &Path, list: &[String]) -> Vec<String> {
         }
         if !cloned(&from, &to).await {
             failed.push(p.clone());
+        } else {
+            strip_unsafe(root, &to);
         }
     }
     failed
+}
+/// Removes nested secret files or symlinks escaping `root` from a brought-in directory or file.
+fn strip_unsafe(root: &Path, target: &Path) {
+    let real_root = tools::real(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut stack = vec![target.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let rel = path.strip_prefix(target).unwrap_or(&path);
+        if tools::is_secret(&path) || tools::is_secret(rel) {
+            let _ = if meta.is_dir() && !meta.file_type().is_symlink() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            continue;
+        }
+        if meta.file_type().is_symlink() {
+            let inside = tools::real(&path).is_ok_and(|r| r.starts_with(&real_root));
+            if !inside {
+                let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir_all(&path));
+            }
+            continue;
+        }
+        if meta.is_dir()
+            && let Ok(rd) = std::fs::read_dir(&path)
+        {
+            for entry in rd.flatten() {
+                stack.push(entry.path());
+            }
+        }
+    }
 }
 async fn cloned(from: &Path, to: &Path) -> bool {
     let (from, to): (PathBuf, PathBuf) = (from.into(), to.into());
@@ -98,7 +133,7 @@ async fn cloned(from: &Path, to: &Path) -> bool {
     let tries: Vec<(&str, Vec<&str>)> = if from.is_dir() {
         vec![(
             "robocopy",
-            vec!["/E", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"],
+            vec!["/E", "/XJ", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"],
         )]
     } else {
         return std::fs::copy(&from, &to).is_ok();
@@ -121,7 +156,7 @@ async fn cloned(from: &Path, to: &Path) -> bool {
             .kill_on_drop(true);
         let done = tokio::time::timeout(Duration::from_secs(300), c.status()).await;
         let most = if cfg!(windows) { 7 } else { 0 };
-        if matches!(done, Ok(Ok(st)) if st.code().is_some_and(|c| c <= most)) {
+        if matches!(done, Ok(Ok(st)) if st.code().is_some_and(|c| (0..=most).contains(&c))) {
             return true;
         }
         let _ = std::fs::remove_dir_all(&to);
@@ -353,13 +388,23 @@ pub fn tests_of(v: &Value) -> R<Option<Vec<String>>> {
         Value::Null => Ok(None),
         Value::String(t) => check::command(t).map(Some),
         Value::Array(l) => {
-            let l: Vec<String> = l.iter().map(s).collect();
-            if l.first()
+            if l.len() > 40 {
+                return Err(bad("The test command is too long.").code("command"));
+            }
+            let mut out = Vec::with_capacity(l.len());
+            for item in l {
+                let Some(part) = item.as_str() else {
+                    return Err(bad("Each part of the test command must be text.").code("command"));
+                };
+                out.push(part.to_string());
+            }
+            if out
+                .first()
                 .is_some_and(|p| p.starts_with('-') || p.trim().is_empty())
             {
                 return Err(bad("The test command must begin with a program.").code("command"));
             }
-            Ok(Some(l))
+            Ok(Some(out))
         }
         _ => Err(bad("The test command must be a text.").code("command")),
     }

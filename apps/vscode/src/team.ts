@@ -1,5 +1,6 @@
 // The team of agents in the side bar: what each task does, what needs the person, and the differences in the editor.
 // Plans are changed on the page of the app, so there is no second place for them.
+import { isAbsolute, relative } from 'node:path';
 import * as vscode from 'vscode';
 import { api, effort, model } from './engine';
 import type { Reviews } from './review';
@@ -95,14 +96,19 @@ export class Teams implements vscode.Disposable, vscode.TreeDataProvider<Node> {
     const open = vscode.workspace.workspaceFolders?.filter((f) => f.uri.scheme === 'file') ?? [];
     if (!open.length) return;
     const { realpath } = await import('node:fs/promises');
-    const here = await Promise.all(open.map((f) => realpath(f.uri.fsPath).catch(() => f.uri.fsPath)));
-    return (await api<{ teams: { id: string; folder: string }[] }>('/api/teams')).teams.find((t) => here.includes(t.folder))?.id;
+    const norm = (p: string) => process.platform === 'win32' ? p.toLowerCase() : p;
+    const here = (await Promise.all(open.map((f) => realpath(f.uri.fsPath).catch(() => f.uri.fsPath)))).map(norm);
+    return (await api<{ teams: { id: string; folder: string }[] }>('/api/teams')).teams.find((t) => here.includes(norm(t.folder)))?.id;
+  }
+  private needsCount(t?: Team): number {
+    if (!t) return 0;
+    return t.cards.filter((c) => c.column === 'needs').length + (t.state === 'paused' && t.why_code ? 1 : 0);
   }
   private set(t?: Team) {
-    const before = this.team?.id === t?.id ? this.of('needs').length : 0;
+    const before = this.team?.id === t?.id ? this.needsCount(this.team) : 0;
     this.team = t;
     this.changed.fire(undefined);
-    const needs = this.of('needs').length + (t?.state === 'paused' && t.why_code ? 1 : 0), works = this.of('working').length;
+    const needs = this.needsCount(t), works = this.of('working').length;
     this.view.description = t ? `${t.name}, ${t.done} of ${t.all} done` : undefined;
     this.view.message = t && t.state !== 'running' ? t.says : undefined;
     this.view.badge = needs ? { value: needs, tooltip: `${needs} ${needs === 1 ? 'thing needs' : 'things need'} you` } : undefined;
@@ -183,7 +189,7 @@ export class Teams implements vscode.Disposable, vscode.TreeDataProvider<Node> {
     const digest = c.run_id ? await this.differences(`Task ${n}`, n) : undefined;
     if (c.column !== 'needs') { if (!digest) void vscode.window.showInformationMessage(`${c.title}: ${c.why ?? c.says}`); return; }
     const review = c.state === 'review';
-    const yes = !review ? 'Try Again' : c.why_code ? 'Take It As It Is' : 'It Is Good', back = 'Say What to Do', drop = 'Leave It Out';
+    const yes = !review ? 'Try Again' : c.why_code === 'tests_ask' ? 'Run the tests' : c.why_code ? 'Take It As It Is' : 'It Is Good', back = 'Say What to Do', drop = 'Leave It Out';
     const pick = await vscode.window.showWarningMessage(`${c.n} ${c.title}: ${c.why ?? c.says}`, ...(review && !digest ? [] : [yes]), back, drop);
     const at = `/cards/${n}`;
     if (pick === yes) await this.send(review ? `${at}/accept` : `${at}/retry`, review ? { digest } : {});
@@ -206,7 +212,7 @@ export class Teams implements vscode.Disposable, vscode.TreeDataProvider<Node> {
     await this.refresh();
   }
   /** Opens the change of a task or of the whole team, each file before and after. Returns the digest of what was shown. */
-  private async differences(title: string, card?: number): Promise<string | undefined> {
+  private async differences(title: string, card?: number, tries = 0): Promise<string | undefined> {
     const base = `/api/teams/${this.team!.id}/changes?${card ? `card=${card}&` : ''}`;
     const { files, digest } = await api<{ files: Changed[]; digest: string }>(base);
     if (!files.length) return;
@@ -215,7 +221,13 @@ export class Teams implements vscode.Disposable, vscode.TreeDataProvider<Node> {
     for (const f of files.slice(0, 60)) {
       const s = await api<{ before: string; after: string; digest: string }>(`${base}sides=1&path=${encodeURIComponent(f.path)}`).catch(() => null); // a file that may hold secrets is not shown
       if (!s) continue;
-      if (s.digest !== digest) return this.differences(title, card); // the task went on in between
+      if (s.digest !== digest) {
+        if (tries >= 3) {
+          void vscode.window.showInformationMessage('The task is still changing files. Try again in a moment.');
+          return undefined;
+        }
+        return this.differences(title, card, tries + 1); // the task went on in between
+      }
       const side = (name: 'before' | 'after') => this.shown.hold(f.path, `${name}-${card ?? 'all'}-${digest}`, s[name]);
       sides.push([vscode.Uri.joinPath(folder, f.path), f.state === 'new' ? undefined : side('before'), f.state === 'deleted' ? undefined : side('after')]);
     }
@@ -230,7 +242,11 @@ export class Teams implements vscode.Disposable, vscode.TreeDataProvider<Node> {
     if (!digest) return;
     const pick = await vscode.window.showInformationMessage(`Take the result of ${t.done} ${t.done === 1 ? 'task' : 'tasks'} into your folder? Nothing is committed.`, 'Take It');
     if (pick !== 'Take It') return;
-    const dirty = vscode.workspace.textDocuments.filter((d) => d.isDirty && d.uri.scheme === 'file' && d.uri.fsPath.startsWith(t.folder.path));
+    const inside = (file: string) => {
+      const rel = relative(t.folder.path, file);
+      return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+    };
+    const dirty = vscode.workspace.textDocuments.filter((d) => d.isDirty && d.uri.scheme === 'file' && inside(d.uri.fsPath));
     if (dirty.length) {
       if (await vscode.window.showWarningMessage('Some files are not saved.', { modal: true, detail: dirty.map((d) => vscode.workspace.asRelativePath(d.uri)).join('\n') }, 'Save and Take') !== 'Save and Take') return;
       for (const d of dirty) if (!(await d.save())) throw new Error('A file could not be saved, so nothing was taken.');

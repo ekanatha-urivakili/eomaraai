@@ -330,6 +330,39 @@ async fn turn(app: &S, id: &str, live: &Arc<Live>) -> R<bool> {
         return Ok(true);
     }
 
+    let mut blocked_any = false;
+    for c in l
+        .iter()
+        .filter(|c| c.round == Some(t.round) && At::read(&c.state) == At::Todo)
+    {
+        if let Some(bad_dep) =
+            c.needs
+                .iter()
+                .find_map(|dep_id| match l.iter().find(|x| x.id == *dep_id) {
+                    None => Some("It needs a task that no longer exists.".to_string()),
+                    Some(x) if x.state == "dropped" => {
+                        Some(format!("It needs task {}, which was left out.", x.n))
+                    }
+                    Some(x) if At::read(&x.state) == At::Later => {
+                        Some(format!("It needs task {}, which was moved to Later.", x.n))
+                    }
+                    _ => None,
+                })
+        {
+            let n = app.db.exec(
+                "UPDATE cards SET state='stuck', why_code='needs', why=?2, updated_at=?3 WHERE id=?1 AND state='todo'",
+                (&c.id, &bad_dep, now()),
+            )?;
+            if n > 0 {
+                tell(app, &t.id, Some(&c.id), "stuck", &bad_dep);
+                blocked_any = true;
+            }
+        }
+    }
+    if blocked_any {
+        return Ok(true);
+    }
+
     let now_: Vec<&Card> = l
         .iter()
         .filter(|c| c.round == Some(t.round) || At::read(&c.state) == At::Later)
@@ -355,7 +388,7 @@ async fn turn(app: &S, id: &str, live: &Arc<Live>) -> R<bool> {
     let limits = limits(app, &t, &board).await?;
     for m in rules::next(&board, &limits) {
         match m {
-            Move::Start(i) => start(app, &t, now_[i], &l, &f).await?,
+            Move::Start(i) => start(app, &t, now_[i], &l, &f, live).await?,
             Move::Passed(i) => {
                 app.db.exec(
                     "UPDATE cards SET passed=passed+1 WHERE id=?1",
@@ -518,7 +551,7 @@ fn tail(id: &str) -> &str {
 }
 
 /// Gives a task to an agent.
-async fn start(app: &S, t: &Team, c: &Card, all: &[Card], f: &tools::Folder) -> R<()> {
+async fn start(app: &S, t: &Team, c: &Card, all: &[Card], f: &tools::Folder, live: &Live) -> R<()> {
     let n = app.db.exec(
         "UPDATE cards SET state='working', why=NULL, why_code=NULL, run_id=NULL, tries=tries+1, passed=0, updated_at=?2 WHERE id=?1 AND state='todo'",
         (&c.id, now()),
@@ -526,10 +559,38 @@ async fn start(app: &S, t: &Team, c: &Card, all: &[Card], f: &tools::Folder) -> 
     if n == 0 {
         return Ok(());
     }
-    match launched(app, t, c, all, f).await {
+    let halt = live.halting();
+    let res = tokio::select! {
+        biased;
+        () = halt.cancelled() => {
+            let _ = app.db.exec(
+                "UPDATE cards SET state='todo', updated_at=?2 WHERE id=?1 AND state='working' AND run_id IS NULL",
+                (&c.id, now()),
+            );
+            return Ok(());
+        }
+        r = launched(app, t, c, all, f) => r,
+    };
+    match res {
         Ok(run) => {
-            app.db
-                .exec("UPDATE cards SET run_id=?2 WHERE id=?1", (&c.id, &run))?;
+            let attached = app.db.tx(|tx| {
+                let running: i64 = tx.query_row(
+                    "SELECT COUNT(*) FROM teams WHERE id=?1 AND state='running'",
+                    [&t.id],
+                    |r| r.get(0),
+                )?;
+                if running == 0 {
+                    return Ok(0usize);
+                }
+                Ok(tx.execute(
+                    "UPDATE cards SET run_id=?2 WHERE id=?1 AND state='working'",
+                    (&c.id, &run),
+                )?)
+            })?;
+            if attached == 0 {
+                app.runs.cancel(&run);
+                return Ok(());
+            }
             tell(
                 app,
                 &t.id,
@@ -573,6 +634,13 @@ async fn launched(app: &S, t: &Team, c: &Card, all: &[Card], f: &tools::Folder) 
             (at, tree.to_string())
         }
     };
+    let still_running = app.db.int(
+        "SELECT COUNT(*) FROM teams t JOIN cards c ON c.team_id=t.id WHERE t.id=?1 AND t.state='running' AND c.id=?2 AND c.state='working'",
+        (&t.id, &c.id),
+    )? > 0;
+    if !still_running {
+        return Err(crate::err::ApiError::new(409, "The team was stopped.").code("stopped"));
+    }
     let more = told(app, t, c, all, (&copy, &from), again, is_cloud(&model)).await?;
     let goal = if c.detail.trim().is_empty() || c.detail.starts_with(c.title.trim_end_matches('…'))
     {
@@ -979,6 +1047,23 @@ async fn put_together(app: &S, t: &Team, c: &Card, live: &Live) -> R<()> {
             && !t.options.tests.is_empty()
             && t.options.tests_at_start.as_deref() != Some("failing")
         {
+            if !tools::sandboxed() && !check::allowed(c, &new) {
+                join::reset(&copy, head).await?;
+                join::keep(&root, &t.id, &c.n.to_string(), &new).await?;
+                app.db
+                    .exec("UPDATE cards SET result_tree=?2 WHERE id=?1", (&c.id, &new))?;
+                return to(
+                    app,
+                    t,
+                    c,
+                    "review",
+                    &format!(
+                        "Look at the merged change, then the tests run: {}. This system has no fence around commands, so they can reach your other files.",
+                        t.options.tests.join(" ")
+                    ),
+                    "tests_ask",
+                );
+            }
             app.teams
                 .stage(&c.id, "Runs the tests together with the others");
             let (ok, text) = check::tests(app, t, Some(c), &copy).await?;
@@ -997,24 +1082,31 @@ async fn put_together(app: &S, t: &Team, c: &Card, live: &Live) -> R<()> {
             }
         }
     }
-    let n = app.db.exec(
-        "UPDATE cards SET state='done', why=NULL, why_code=NULL, joined_tree=?2, updated_at=?3 WHERE id=?1 AND state='checking'",
-        (&c.id, &new, now()),
-    )?;
-    if n == 0 {
+    join::keep(&root, &t.id, "team", &new).await?;
+    // A branch has one commit for each task, so each state on the way needs a name too.
+    join::keep(&root, &t.id, &format!("joined-{}", c.n), &new).await?;
+    let ts = now();
+    let committed = app.db.tx(|tx| {
+        let n = tx.execute(
+            "UPDATE cards SET state='done', why=NULL, why_code=NULL, joined_tree=?2, updated_at=?3 WHERE id=?1 AND state='checking'",
+            (&c.id, &new, &ts),
+        )?;
+        if n == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            "UPDATE teams SET team_tree=?2, updated_at=?3 WHERE id=?1",
+            (&t.id, &new, &ts),
+        )?;
+        Ok(true)
+    })?;
+    if !committed {
         // It was left out at the last moment. The copy goes back to what counts.
         if let Some(w) = &t.worktree {
             join::reset(Path::new(w), head).await?;
         }
         return Ok(());
     }
-    join::keep(&root, &t.id, "team", &new).await?;
-    // A branch has one commit for each task, so each state on the way needs a name too.
-    join::keep(&root, &t.id, &format!("joined-{}", c.n), &new).await?;
-    app.db.exec(
-        "UPDATE teams SET team_tree=?2, updated_at=?3 WHERE id=?1",
-        (&t.id, &new, now()),
-    )?;
     let text = match files.len() {
         0 => "Done, without a change".into(),
         1 => "Done. 1 file changed".into(),

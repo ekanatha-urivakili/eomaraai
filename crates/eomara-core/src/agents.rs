@@ -294,10 +294,10 @@ pub(crate) struct Managed {
 const PATIENCE: i64 = 1800;
 const PATIENCE_OF_TEAMS: i64 = 86_400;
 /// Work of a team is changed only through the team.
-pub(crate) fn not_of_a_team(app: &S, run: &str) -> R<()> {
+pub(crate) fn not_of_a_team(app: &S, user: &str, run: &str) -> R<()> {
     let n = app.db.int(
-        "SELECT COUNT(*) FROM runs WHERE id=?1 AND card_id IS NOT NULL",
-        [run],
+        "SELECT COUNT(*) FROM runs WHERE id=?1 AND user_id=?2 AND card_id IS NOT NULL",
+        (run, user),
     )?;
     if n == 0 {
         return Ok(());
@@ -310,7 +310,7 @@ pub(crate) fn not_of_a_team(app: &S, run: &str) -> R<()> {
 }
 /// Starts a run and returns its id.
 pub async fn launch(app: &S, user: &str, b: &Body) -> R<String> {
-    not_of_a_team(app, &b.str("parent"))?;
+    not_of_a_team(app, user, &b.str("parent"))?;
     launch_for(app, user, b, None).await
 }
 pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Managed>) -> R<String> {
@@ -868,7 +868,7 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
             ));
         }
         let reply = {
-            let _lane = if info.provider.is_none() {
+            let _lane = if !crate::llm::is_cloud(&info.name) {
                 Some(app.llm.take_lane().await)
             } else {
                 None
@@ -1222,7 +1222,7 @@ pub(crate) async fn help(
             messages.push(Msg::user("Answer now with what you know, without a tool."));
         }
         let reply = {
-            let _lane = if info.provider.is_none() {
+            let _lane = if !crate::llm::is_cloud(&info.name) {
                 Some(app.llm.take_lane().await)
             } else {
                 None
@@ -1252,15 +1252,14 @@ pub(crate) async fn help(
         });
         for call in reply.calls {
             // The permission is read again, as for any other call.
-            let done = match tools::again(app, user, f) {
-                Err(e) => Err(e),
-                Ok(_) if !tools::defs("read").iter().any(|d| d.name == call.name) => {
-                    Err(bad("There is no such tool."))
-                }
-                Ok(f) if call.name == "search_codebase" => {
-                    tools::search_code(app, user, &f, &s(&call.args["query"])).await
-                }
-                Ok(f) => tools::read_tool(&f, &call.name, &call.args).await,
+            let fresh = tools::again(app, user, f)?;
+            check_cloud(Some(&fresh), model)?;
+            let done = if !tools::defs("read").iter().any(|d| d.name == call.name) {
+                Err(bad("There is no such tool."))
+            } else if call.name == "search_codebase" {
+                tools::search_code(app, user, &fresh, &s(&call.args["query"])).await
+            } else {
+                tools::read_tool(&fresh, &call.name, &call.args).await
             };
             messages.push(Msg {
                 role: "tool",
@@ -1427,7 +1426,7 @@ async fn act(
             Err(e) => return refuse(told(e)?),
         };
         if let Err(e) = check_cloud(Some(&current), model) {
-            return refuse(e.msg);
+            return Err(e.into());
         }
         Some(current)
     } else {
@@ -1581,7 +1580,7 @@ async fn act(
             Err(e) => return refuse(told(e)?),
         };
         if let Err(e) = check_cloud(Some(&current), model) {
-            return refuse(e.msg);
+            return Err(e.into());
         }
         if change && !current.writable {
             return refuse("This folder is read only for agents.".into());
@@ -1614,16 +1613,20 @@ async fn act(
                 if there != before {
                     return Err(bad("The file was changed in the meantime. Read it again."));
                 }
-                tools::write(
-                    app,
-                    user,
-                    Some(id),
-                    f,
-                    &p,
-                    before.as_deref(),
-                    &new,
-                    &call.name,
-                )?;
+                if task.card.is_some() {
+                    tools::write_raw(f, &p, &new)?;
+                } else {
+                    tools::write(
+                        app,
+                        user,
+                        Some(id),
+                        f,
+                        &p,
+                        before.as_deref(),
+                        &new,
+                        &call.name,
+                    )?;
+                }
                 let path = s(&call.args["path"]);
                 if !asked && crate::repo::names_packages(&path) {
                     app.notify(user, "agent", &format!("An agent changed {path}"), "It names the packages of the project. Check the licence of each new one before you share the code.", Some(("agent_run", id)));
@@ -1902,7 +1905,7 @@ pub async fn undo(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Js
         "SELECT run_id FROM checkpoints WHERE id=?1 AND user_id=?2",
         (&id, &u.id),
     )?;
-    not_of_a_team(&app, &run.unwrap_or_default())?;
+    not_of_a_team(&app, &u.id, &run.unwrap_or_default())?;
     Ok(Json(json!({ "path": tools::undo(&app, &u.id, &id)? })))
 }
 

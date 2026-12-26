@@ -128,6 +128,7 @@ async fn serve() -> Result<(), String> {
             stop.stopping.store(true, Ordering::Relaxed);
             stop.gens.cancel_all(); // what was written so far is saved
             stop.runs.cancel_all();
+            stop.ears.stop().await;
             tokio::spawn(async {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 std::process::exit(0);

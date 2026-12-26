@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { api, messageOf } from '../../api/client';
 import { USUAL } from '../../lib/access';
 import { Icon } from '../../shell/Icon';
@@ -54,13 +54,24 @@ export function Start() {
     void api<{ passes: Kind[] }>('/api/teams/passes').then((r) => setPasses(r.passes), () => undefined);
   }, []);
   const at = folder?.id ?? '';
+  const lookSeq = useRef(0);
   const look = useCallback(async () => {
-    if (!at) { setReady(null); return; }
-    try { setReady(await api<Ready>(`/api/teams/ready?folder=${encodeURIComponent(at)}&model=${encodeURIComponent(model)}`)); setTrouble(''); }
-    catch (err) { setReady(null); setTrouble(messageOf(err)); }
+    const seq = ++lookSeq.current;
+    if (!at) { setReady(null); setTrouble(''); return; }
+    setReady(null);
+    try {
+      const got = await api<Ready>(`/api/teams/ready?folder=${encodeURIComponent(at)}&model=${encodeURIComponent(model)}`);
+      if (seq !== lookSeq.current) return;
+      setReady(got);
+      setTrouble('');
+    } catch (err) {
+      if (seq !== lookSeq.current) return;
+      setReady(null);
+      setTrouble(messageOf(err));
+    }
   }, [at, model]);
   // access, ended and cloud: what a button here may have changed
-  useEffect(() => { void look(); }, [look, folder?.access, folder?.ended, folder?.cloud_allowed]);
+  useEffect(() => { void look(); return () => { lookSeq.current += 1; }; }, [look, folder?.access, folder?.ended, folder?.cloud_allowed]);
   useEffect(() => { setTests(null); setBring(null); }, [at]);
 
   const findings = (ready?.findings ?? []).filter((f) => !(review && ['read_only', 'team_there', 'no_tools'].includes(f.code)));
@@ -133,7 +144,7 @@ export function Start() {
           {folder && !ready && !trouble && <p className="small muted"><span className="spinner" /> Looking at the folder…</p>}
           {ready && !stops.length && <p className="small ready-line"><Icon name="check" size="sm" />Ready</p>}
           {findings.map((f) => (
-            <div key={f.code} className={'finding' + (f.stops ? ' stops' : '')}><span className="small">{f.text}</span>
+            <div key={f.code} className={'ready-finding' + (f.stops ? ' stops' : '')}><span className="small">{f.text}</span>
               {f.code === 'unsaved' ? <label className="small"><input type="checkbox" checked={is.unsaved} onChange={(e) => setIs({ ...is, unsaved: e.target.checked })} /> Include them</label>
                 : f.fix && info?.can_manage !== false && <button className="btn sm" type="button" onClick={() => void fix(f.code, f.team)}>{f.fix}</button>}</div>
           ))}

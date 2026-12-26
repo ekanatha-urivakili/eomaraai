@@ -373,13 +373,16 @@ impl Api {
         let token = std::fs::read_to_string(cfg.data.join("cli.token"))
             .map_err(|_| "The engine was never started here. Run `eomara serve` first.")?;
         Ok(Self {
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .map_err(|e| e.to_string())?,
             base: format!("http://127.0.0.1:{}", cfg.port),
             token: token.trim().into(),
             email: email.filter(|e| !e.trim().is_empty()),
         })
     }
-    async fn call(&self, m: Method, path: &str, body: Option<Value>) -> Res<Value> {
+    fn req(&self, m: Method, path: &str) -> reqwest::RequestBuilder {
         let mut r = self
             .http
             .request(m, format!("{}{path}", self.base))
@@ -387,6 +390,10 @@ impl Api {
         if let Some(ref e) = self.email {
             r = r.header("x-eomara-email", e.trim());
         }
+        r
+    }
+    async fn call(&self, m: Method, path: &str, body: Option<Value>) -> Res<Value> {
+        let mut r = self.req(m, path);
         if let Some(b) = body {
             r = r.json(&b);
         }
@@ -992,7 +999,10 @@ async fn standalone(cfg: Config, folder: &PathBuf, cloud: bool) -> Res<Api> {
         .await
         .map_err(|e| e.to_string())?;
     let api = Api {
-        http: reqwest::Client::new(),
+        http: reqwest::Client::builder()
+            .no_proxy()
+            .build()
+            .map_err(|e| e.to_string())?,
         base: format!("http://{}", l.local_addr().map_err(|e| e.to_string())?),
         token: app.cli_token.clone(),
         email: None,

@@ -1,5 +1,5 @@
 import { diagramAsJpeg, isDiagram } from '../markdown/draw';
-import { ApiError, asMe } from '../api/client';
+import { asMe, checkFetchError, currentUserHeader } from '../api/client';
 import { saveFile } from './util';
 
 // A long answer as a document: its name, and saving it as Markdown or PDF.
@@ -54,8 +54,9 @@ export async function makePdf(text: string, draw = diagramAsJpeg): Promise<{ blo
   }
   markdown += clean.slice(last);
   const title = titleOfDocument(clean);
+  const who = currentUserHeader();
   const resp = await fetch('/api/documents/pdf', { method: 'POST', credentials: 'same-origin', headers: { ...asMe(), 'Content-Type': 'application/json' }, body: JSON.stringify({ title, markdown, pictures }) });
-  if (!resp.ok) throw new ApiError(((await resp.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${resp.status}`, resp.status);
+  await checkFetchError(resp, who);
   const left = Number(resp.headers.get('x-left-out'));
   const note = [
     failed ? `${failed} diagram${failed > 1 ? 's' : ''} could not be drawn and ${failed > 1 ? 'are' : 'is'} in the PDF as text.` : '',

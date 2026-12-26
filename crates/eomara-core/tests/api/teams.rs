@@ -1854,3 +1854,37 @@ async fn work_before_a_loop_is_checked_and_not_thrown_away() {
     let v = t.until(&p, |v| card(v, 1)["state"] == "stuck").await;
     assert_eq!(card(&v, 1)["why_code"], "loop");
 }
+
+#[tokio::test]
+async fn dropping_proposed_dependency_and_moving_needed_card_to_later_never_deadlock() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let v = t
+        .ok(
+            "POST",
+            "/api/teams",
+            json!({
+                "folder": f,
+                "goal": "g",
+                "kind": "own",
+                "tasks": [
+                    { "title": "Base task" },
+                    { "title": "Dependent task", "needs": [1] }
+                ],
+                "options": { "mode": "edits" }
+            }),
+        )
+        .await;
+    let p = team_path(&v);
+    // Moving card 1 to Later while card 2 depends on it is refused.
+    let (s, b) = t
+        .call("PATCH", &format!("{p}/cards/1"), json!({ "later": true }))
+        .await;
+    assert_eq!((s, b["code"].as_str()), (409, Some("needed")), "{b}");
+    // Dropping proposed card 1 immediately marks proposed dependent card 2 as stuck so start cannot deadlock.
+    let v = t.ok("POST", &format!("{p}/cards/1/drop"), json!({})).await;
+    assert_eq!(card(&v, 1)["state"], "dropped");
+    assert_eq!(card(&v, 2)["state"], "stuck");
+    assert_eq!(card(&v, 2)["why_code"], "needs");
+}

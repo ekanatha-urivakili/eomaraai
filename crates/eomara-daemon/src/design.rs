@@ -34,9 +34,7 @@ pub async fn save(api: &Api, text: &str, p: &Path) -> Res<String> {
     free(p)?;
     let (data, note) = if is_pdf(p) {
         let r = api
-            .http
-            .post(format!("{}/api/documents/pdf", api.base))
-            .bearer_auth(&api.token)
+            .req(reqwest::Method::POST, "/api/documents/pdf")
             .json(&json!({ "title": title(text), "markdown": text, "pictures": [] }))
             .send()
             .await

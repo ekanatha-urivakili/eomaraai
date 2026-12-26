@@ -101,15 +101,19 @@ impl View {
             return Do::Board(b.key(k));
         }
         match k.code {
-            KeyCode::Tab if self.team.is_some() => self.on_board = true,
+            KeyCode::Tab if self.team.is_some() && self.wait.is_none() => self.on_board = true,
             KeyCode::PageUp => self.up += 10,
             KeyCode::PageDown => self.up = self.up.saturating_sub(10),
-            // While an agent waits, only a clear y allows. Other letters do nothing, so that typing cannot allow by accident.
+            // While an agent waits, only a clear y allows. Backspace / Ctrl-U still work so the user can clear stray input.
             KeyCode::Char('y') if self.wait.is_some() && self.input.is_empty() && !ctrl => {
                 return Do::Answer(self.wait.take().expect("some"), true);
             }
             KeyCode::Char('n') | KeyCode::Esc if self.wait.is_some() => {
                 return Do::Answer(self.wait.take().expect("some"), false);
+            }
+            KeyCode::Char('u') if self.wait.is_some() && ctrl => self.input.clear(),
+            KeyCode::Backspace if self.wait.is_some() => {
+                self.input.pop();
             }
             _ if self.wait.is_some() => {}
             KeyCode::Esc if self.busy => return Do::Stop,
@@ -209,7 +213,11 @@ impl View {
         });
         let (says, style) = if self.wait.is_some() {
             (
-                "Allow this once?  y = yes   n = no",
+                if self.input.is_empty() {
+                    "Allow this once?  y = yes   n = no"
+                } else {
+                    "Allow this once?  Clear input (Ctrl-U) then y = yes, or n = no"
+                },
                 Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
             )
         } else if self.busy {
@@ -322,12 +330,20 @@ pub async fn events(
     on: &mut (dyn FnMut(&str, &Value) + Send),
 ) -> Res<bool> {
     let r = api
-        .http
-        .get(format!("{}/api/generations/{id}/events", api.base))
-        .bearer_auth(&api.token)
+        .req(
+            reqwest::Method::GET,
+            &format!("/api/generations/{id}/events"),
+        )
         .send()
         .await
         .map_err(|_| "The engine does not answer.")?;
+    if !r.status().is_success() {
+        let v: Value = r.json().await.unwrap_or_default();
+        return Err(v["error"]
+            .as_str()
+            .unwrap_or("The engine refused the request.")
+            .into());
+    }
     let (mut body, mut held) = (r.bytes_stream(), Vec::<u8>::new());
     loop {
         let part = tokio::select! {
@@ -597,9 +613,12 @@ async fn keep_up(
                 // The same trouble is said once, not every second.
                 Err(e) if e != said => {
                     said.clone_from(&e);
-                    Ev::Say(Who::Problem, e)
+                    if to.send(Ev::Say(Who::Problem, e)).is_err() {
+                        return;
+                    }
+                    continue;
                 }
-                Err(_) => Ev::Step(String::new()),
+                Err(_) => continue,
             };
             if to.send(e).is_err() {
                 return;
@@ -644,16 +663,28 @@ async fn team(
     if rest.is_empty() {
         return Ok(Ev::Open(newest().await?));
     }
-    let mut words = rest.splitn(3, ' ');
-    if let (Some(what @ ("back" | "tell")), Some(Ok(n)), Some(text)) = (
-        words.next(),
-        words.next().map(str::parse::<u64>),
-        words.next(),
-    ) {
+    let first = rest.split_whitespace().next().unwrap_or("");
+    if matches!(first, "back" | "tell") {
+        let mut parts = rest.split_whitespace();
+        let what = parts.next().unwrap_or("");
+        let n_str = parts.next().unwrap_or("");
+        let n = n_str
+            .parse::<u64>()
+            .map_err(|_| format!("Usage: /team {what} TASK_NUMBER MESSAGE"))?;
+        let text = rest
+            .strip_prefix(what)
+            .unwrap_or("")
+            .trim_start()
+            .strip_prefix(n_str)
+            .unwrap_or("")
+            .trim();
+        if text.is_empty() {
+            return Err(format!("Usage: /team {what} TASK_NUMBER MESSAGE"));
+        }
         let id = newest().await?;
         api.post(
             &format!("/api/teams/{id}/cards/{n}/{what}"),
-            json!({ "text": text.trim() }),
+            json!({ "text": text }),
         )
         .await?;
         return Ok(Ev::Open(id));
@@ -698,8 +729,15 @@ pub async fn run(
         }
     });
     // This also puts the terminal back in order when the program crashes.
+    struct PasteGuard;
+    impl Drop for PasteGuard {
+        fn drop(&mut self) {
+            let _ = execute!(std::io::stdout(), DisableBracketedPaste);
+        }
+    }
     let mut term = ratatui::try_init().map_err(|e| e.to_string())?;
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
+    let _paste_guard = PasteGuard;
     let mut stop = CancellationToken::new();
     let mut here: Option<String> = None;
     // Which team and which task the board shows, and whether somebody looks at it.
@@ -713,7 +751,9 @@ pub async fn run(
             break Ok(());
         };
         match e {
-            Ev::Term(Event::Paste(p)) if v.wait.is_none() => v.input.push_str(&safe(&p)),
+            Ev::Term(Event::Paste(p)) if v.wait.is_none() && !v.on_board => {
+                v.input.push_str(&safe(&p))
+            }
             Ev::Term(Event::Key(k)) => match v.key(k) {
                 Do::Nothing => {}
                 Do::Quit => break Ok(()),
@@ -879,18 +919,35 @@ pub async fn run(
                             let (path, to) = (rest.to_string(), to.clone());
                             tokio::spawn(async move {
                                 let p = path.clone();
-                                match tokio::task::spawn_blocking(move || std::fs::read_to_string(&p))
-                                    .await
-                                {
+                                let res = tokio::task::spawn_blocking(move || -> Res<String> {
+                                    let pb = std::path::Path::new(&p);
+                                    if eomara_core::tools::is_secret(pb)
+                                        || eomara_core::tools::real(pb).is_ok_and(|r| {
+                                            eomara_core::tools::is_secret(&r)
+                                        })
+                                    {
+                                        return Err(format!(
+                                            "Skipped {p}: secret files stay off prompts."
+                                        ));
+                                    }
+                                    let meta = std::fs::metadata(pb)
+                                        .map_err(|e| format!("Could not read {p}: {e}"))?;
+                                    if meta.len() > 1_048_576 {
+                                        return Err(format!(
+                                            "Skipped {p}: file exceeds 1 MB limit."
+                                        ));
+                                    }
+                                    std::fs::read_to_string(pb)
+                                        .map_err(|e| format!("Could not read {p}: {e}"))
+                                })
+                                .await;
+                                match res {
                                     Ok(Ok(body)) => {
                                         let clipped: String = body.chars().take(16_000).collect();
                                         let _ = to.send(Ev::Attached(path, clipped));
                                     }
-                                    Ok(Err(e)) => {
-                                        let _ = to.send(Ev::Say(
-                                            Who::Problem,
-                                            format!("Could not read {path}: {e}"),
-                                        ));
+                                    Ok(Err(msg)) => {
+                                        let _ = to.send(Ev::Say(Who::Problem, msg));
                                     }
                                     Err(e) => {
                                         let _ = to.send(Ev::Say(
@@ -1114,7 +1171,14 @@ pub async fn run(
                 v.attached_count = attached.len();
                 v.say(Who::Note, format!("Attached {path}."));
             }
-            Ev::Say(w, text) => v.say(w, text),
+            Ev::Say(w, text) => {
+                if v.on_board
+                    && let Some(b) = &mut v.team
+                {
+                    b.notice = Some((w == Who::Problem, text.clone()));
+                }
+                v.say(w, text);
+            }
             Ev::Ask(w, text) => {
                 v.say(Who::Note, text);
                 v.up = 0;
@@ -1175,19 +1239,25 @@ pub async fn run(
 }
 
 fn is_secret_path(path: &str) -> bool {
-    let norm = path.replace('\\', "/").to_lowercase();
-    let base = norm.rsplit('/').next().unwrap_or(&norm);
-    (base.starts_with(".env") && base != ".env.example")
-        || base.starts_with("id_")
-        || base.ends_with(".pem")
-        || base.ends_with(".key")
-        || base.ends_with(".p12")
-        || base.ends_with(".pfx")
-        || base.starts_with("credentials")
-        || norm.contains("/secrets/")
-        || norm.starts_with("secrets/")
-        || norm.contains("/secret/")
-        || norm.starts_with("secret/")
+    let secret_dir = |p: &std::path::Path| {
+        let mut it = p.components().peekable();
+        while let Some(c) = it.next() {
+            if it.peek().is_some()
+                && matches!(
+                    c.as_os_str().to_string_lossy().to_lowercase().as_str(),
+                    "secret" | "secrets"
+                )
+            {
+                return true;
+            }
+        }
+        false
+    };
+    let pb = std::path::Path::new(path);
+    eomara_core::tools::is_secret(pb)
+        || secret_dir(pb)
+        || eomara_core::tools::real(pb)
+            .is_ok_and(|r| eomara_core::tools::is_secret(&r) || secret_dir(&r))
 }
 
 #[cfg(test)]
@@ -1261,6 +1331,16 @@ mod tests {
             matches!(press(&mut v, KeyCode::Char('y')), Do::Nothing),
             "typed before the question came"
         );
+        // Tab cannot obscure an active approval, and Ctrl-U clears stray input so y works.
+        v.team = Some(Board::new("t1"));
+        assert!(matches!(press(&mut v, KeyCode::Tab), Do::Nothing));
+        assert!(!v.on_board);
+        v.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert!(v.input.is_empty());
+        assert!(matches!(
+            press(&mut v, KeyCode::Char('y')),
+            Do::Answer(_, true)
+        ));
     }
     #[test]
     fn control_codes_never_reach_the_screen() {
@@ -1297,6 +1377,10 @@ mod tests {
         assert!(is_secret_path("config/.env.local"));
         assert!(is_secret_path("keys/server.pem"));
         assert!(is_secret_path("secrets/token.txt"));
+        assert!(is_secret_path(".ssh/config"));
+        assert!(is_secret_path("cli.token"));
+        assert!(is_secret_path("keys.env"));
+        assert!(is_secret_path("secrets.json"));
         assert!(!is_secret_path(".env.example"));
         assert!(!is_secret_path("src/main.rs"));
     }

@@ -530,7 +530,10 @@ pub fn open(app: &S, user: &str, id_or_name: &str, model: Option<&str>) -> R<Col
         if !c.cloud {
             return Err(locked(format!("The collection “{}”", c.name)));
         }
-        if let Some(f) = app.db.text("SELECT f.name FROM folders f WHERE NOT f.cloud_allowed AND EXISTS(SELECT 1 FROM knowledge_sources s WHERE s.knowledge_id=?1 AND s.folder_id=f.id) LIMIT 1", [&c.id])? {
+        if let Some(f) = app.db.text(
+            "SELECT f.name FROM folders f WHERE NOT f.cloud_allowed AND (EXISTS(SELECT 1 FROM knowledge_sources s WHERE s.knowledge_id=?1 AND s.folder_id=f.id) OR EXISTS(SELECT 1 FROM knowledge_folders kf WHERE kf.knowledge_id=?1 AND kf.folder_id=f.id)) LIMIT 1",
+            [&c.id],
+        )? {
             return Err(locked(format!("The folder “{f}” in this collection")));
         }
     }
@@ -795,11 +798,11 @@ pub async fn add(State(app): State<S>, u: User, Path(id): Path<String>, b: Body)
     let id = open(&app, &u.id, &id, None)?.id;
     if b.has("folder_id") {
         let f = tools::folder(&app, &u.id, &b.str("folder_id"))?;
-        read_folders(&app, &u.id, &id, vec![f.id.clone()])?;
         app.db.exec(
             "INSERT OR IGNORE INTO knowledge_folders(knowledge_id,folder_id) VALUES(?1,?2)",
             (&id, &f.id),
         )?;
+        read_folders(&app, &u.id, &id, vec![f.id.clone()])?;
         return Ok((
             StatusCode::ACCEPTED,
             Json(json!({ "knowledge": view(&app, &u.id, &id)? })),

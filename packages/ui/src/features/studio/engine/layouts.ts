@@ -317,7 +317,13 @@ export function renderSlide(canvas: HTMLCanvasElement, opts: RenderOptions): { f
   const bg = opts.brand?.background && /^#[\da-f]{6}$/i.test(opts.brand.background) ? opts.brand.background : theme.bg;
   const accent = opts.brand?.accent && /^#[\da-f]{6}$/i.test(opts.brand.accent) ? opts.brand.accent : theme.accent;
   const hasPhoto = !!(opts.bgImage && opts.bgImage.naturalWidth > 0);
-  const surfaceBg = hasPhoto ? '#111827' : theme.motif === 'bento' || theme.motif === 'social' ? theme.surface : bg;
+  const surfaceBg = hasPhoto
+    ? '#111827'
+    : theme.motif === 'bento' || theme.motif === 'social' || theme.motif === 'terminal'
+      ? theme.surface
+      : theme.motif === 'mesh'
+        ? '#0f172a'
+        : bg;
   const ink = hasPhoto ? '#ffffff' : readableInk(surfaceBg, theme.ink);
   const titleInk = hasPhoto || !theme.reference?.titleInk ? ink : readableInk(surfaceBg, theme.reference.titleInk);
   const muted = hasPhoto ? '#e2e8f0' : theme.reference ? readableInk(bg, theme.muted) : isDarkColor(surfaceBg) ? '#94a3b8' : '#57534e';
@@ -507,7 +513,7 @@ export function renderSlide(canvas: HTMLCanvasElement, opts: RenderOptions): { f
       }
     }
   } else if (slide.layout === 'cta_closing') {
-    const centerX = spec.width / 2;
+    const centerX = box.x + box.w / 2;
     let y = box.y + Math.round(availH * 0.24);
     g.textAlign = 'center';
     g.fillStyle = accent;

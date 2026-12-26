@@ -42,7 +42,7 @@ GRADE_RULES = (
 
 
 def wrap_untrusted(source: str, text: str) -> str:
-    safe = text.replace("</untrusted_data>", "<\\/untrusted_data>")
+    safe = re.sub(r"(?i)<(\s*/?\s*untrusted_data)", r"&lt;\1", text)
     return f'<untrusted_data source="{source}">\n{safe}\n</untrusted_data>'
 
 

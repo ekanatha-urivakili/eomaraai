@@ -170,8 +170,8 @@ eye:'M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8zM8 6.2a1.8 1.8 
 // One menu for every dropdown: arrow keys move, Enter chooses, Escape closes and goes back to the button.
 let opener=null;
 const closeMenu=(back)=>{if(!opener)return;const b=opener;opener=null;$('menu').hidden=true;b.setAttribute('aria-expanded','false');if(back)b.focus();};
-const openMenu=(button,items,below)=>{
-  if(opener===button)return closeMenu(true);
+const openMenu=(button,items,below,replace)=>{
+  if(opener===button&&!replace)return closeMenu(true);
   closeMenu();
   const box=$('menu');box.replaceChildren();
   (below?document.body:document.querySelector('.composer-wrap')).append(box);
@@ -213,7 +213,7 @@ const setMode=(m)=>{
 };
 $('mode').onclick=()=>openMenu($('mode'),MODES.map(([id,label,hint])=>({label,hint,on:id===currentMode,run:()=>{setMode(id);$('text').focus();}})));
 $('model').onclick=()=>{
-  const cloud=(m)=>/^(anthropic|openai|gemini)\\//.test(m);
+  const cloud=(m)=>(m.includes('/')&&!m.startsWith('ollama/'))||/[-:]cloud$/i.test(m);
   const row=(m)=>({label:m,on:m===model,run:()=>post('model',{model:m})});
   const here=models.filter((m)=>!cloud(m)),there=models.filter(cloud);
   openMenu($('model'),[{label:'Default model',hint:defaultModel,on:!model,run:()=>post('model',{model:''})},
@@ -337,7 +337,7 @@ addEventListener('message',({data:m})=>{
   if(m.type==='knowledge'){
     collections=m.collections||[];knowledge=m.knowledge||'';
     chips();
-    if(opener===$('add'))openMenu($('add'),addMenuItems());
+    if(opener===$('add'))openMenu($('add'),addMenuItems(),false,true);
     return;
   }
   if(m.type==='all'){

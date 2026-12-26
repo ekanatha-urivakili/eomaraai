@@ -47,7 +47,20 @@ export interface ModelCatalog {
 const newId = () => randomBytes(6).toString('hex');
 const MOST = 60_000;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-const SECRET_RE = /(^|\/)(\.env(?!\.example$)[^/]*|id_[a-z0-9]+|[^/]*\.(pem|key|p12|pfx)|credentials[^/]*|secrets?\/.*)$/i;
+const SECRET_DIRS = new Set(['.ssh', '.aws', '.gnupg', 'secret', 'secrets']);
+const SECRET_NAMES = new Set([
+  '.netrc',
+  '.npmrc',
+  '.pypirc',
+  '.git-credentials',
+  'keys.env',
+  'cli.token',
+  'secret.key',
+  'secrets.json',
+  'secrets.yaml',
+  'secrets.yml',
+]);
+const SECRET_EXTS = ['.pem', '.key', '.p12', '.pfx', '.keystore', '.jks', '.kdbx'];
 const IMAGE_EXT: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -57,7 +70,18 @@ const IMAGE_EXT: Record<string, string> = {
 };
 
 export function isSecretPath(name: string): boolean {
-  return SECRET_RE.test(name.replace(/\\/g, '/'));
+  const parts = name.replace(/\\/g, '/').split('/').filter(Boolean);
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i]!.toLowerCase();
+    const last = i === parts.length - 1;
+    if (!last && SECRET_DIRS.has(seg)) return true;
+    if (SECRET_NAMES.has(seg)) return true;
+    if (seg.startsWith('.env') && seg !== '.env.example' && seg !== '.env.sample' && seg !== '.env.template') return true;
+    if (seg.startsWith('id_') && !seg.endsWith('.pub')) return true;
+    if (seg.startsWith('credentials')) return true;
+    if (SECRET_EXTS.some((ext) => seg.endsWith(ext))) return true;
+  }
+  return false;
 }
 
 export class Chat implements vscode.WebviewViewProvider {
@@ -147,11 +171,14 @@ export class Chat implements vscode.WebviewViewProvider {
       }
       if (m.type === 'transcribe' && m.wavBase64) {
         void this.guard(async () => {
-          const bytes = Buffer.from(m.wavBase64!, 'base64');
-          const text = await this.transcribe(bytes);
-          this.post({ type: 'voiceResult', text });
-        }).catch(() => {
-          this.post({ type: 'voiceResult', text: '' });
+          try {
+            const bytes = Buffer.from(m.wavBase64!, 'base64');
+            const text = await this.transcribe(bytes);
+            this.post({ type: 'voiceResult', text });
+          } catch (err) {
+            this.post({ type: 'voiceResult', text: '' });
+            throw err;
+          }
         });
       }
       if (m.type === 'review') void vscode.commands.executeCommand('eomara.review');
@@ -256,7 +283,7 @@ export class Chat implements vscode.WebviewViewProvider {
   async readAttachmentUri(uri: vscode.Uri): Promise<Attachment | undefined> {
     const rel = vscode.workspace.asRelativePath(uri, false);
     const name = rel && !rel.startsWith('..') ? rel : basename(uri.fsPath);
-    if (isSecretPath(name)) {
+    if (isSecretPath(uri.fsPath) || isSecretPath(name)) {
       this.error = `Skipped ${name}: secret files stay off prompts.`;
       return undefined;
     }
@@ -504,6 +531,10 @@ export class Chat implements vscode.WebviewViewProvider {
         if (e.name === 'sources') answer.sources = e.data as unknown as Sources; // shown below the answer when it ends
         if (e.name === 'progress' && e.data.stage === 'writing') step = `Writing part ${e.data.at} of ${e.data.of}: ${e.data.label}`;
         if (e.name === 'progress' && e.data.stage === 'reading') step = `Reading page ${e.data.at} of ${e.data.of}: ${e.data.name}`;
+        if (e.name === 'context') {
+          const leftOut = Number(e.data.dropped_messages ?? 0) + Number(e.data.dropped_files ?? 0);
+          if (leftOut > 0 || e.data.cut) step = 'Some earlier context did not fit the model window.';
+        }
         if (e.name === 'error') throw new Error(String(e.data.error ?? 'The model gave no answer.'));
         this.post({ type: 'part', content: answer.content, thinking: answer.thinking, step });
         if (['done', 'cancelled'].includes(e.name)) break;

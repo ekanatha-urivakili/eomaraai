@@ -69,7 +69,8 @@ export function Board({ team, live, act }: { team: Team; live: Record<string, Pu
 
 /** What happens in a task this second. */
 export function Now({ c, pulse }: { c: Card; pulse?: Pulse }) {
-  const still = useStore(app, (s) => s.prefs.motion) === 'reduce';
+  const motion = useStore(app, (s) => s.prefs.motion);
+  const still = motion === 'reduced' || (motion === 'system' && matchMedia('(prefers-reduced-motion: reduce)').matches);
   if (c.column !== 'working') return <span className="small task-says">{c.says}</span>;
   const now = !pulse ? c.says : pulse.what === 'Writes' || pulse.what === 'Thinks' ? `${pulse.what}, ${pulse.chars.toLocaleString('en')} characters` : pulse.what;
   return (

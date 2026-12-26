@@ -178,8 +178,14 @@ fn around(x: f64, y: f64, w: f64, h: f64) -> (f64, f64, f64, f64, bool) {
         below,
     )
 }
+static LATEST_MARK: std::sync::LazyLock<Mutex<serde_json::Value>> =
+    std::sync::LazyLock::new(|| Mutex::new(serde_json::Value::Null));
+
 /// Draws the frame, or takes it away. It lets every click through and never gets the keyboard.
 fn draw(app: &AppHandle, mark: &serde_json::Value) {
+    if let Ok(mut g) = LATEST_MARK.lock() {
+        *g = mark.clone();
+    }
     let old = app.get_webview_window("frame");
     let n = |k: &str| mark[k].as_f64();
     let (Some(x), Some(y), Some(w), Some(h)) = (n("x"), n("y"), n("w"), n("h")) else {
@@ -189,21 +195,22 @@ fn draw(app: &AppHandle, mark: &serde_json::Value) {
         return;
     };
     let Some(f) = old else { return };
-    let (left, top, wide, high, below) = around(x, y, w, h);
-    // macOS counts in points, Windows in the dots of the screen.
-    if cfg!(target_os = "macos") {
-        let _ = f.set_size(tauri::LogicalSize::new(wide, high));
-        let _ = f.set_position(tauri::LogicalPosition::new(left, top));
+    // macOS counts in logical points; Windows reports physical pixels, so convert to logical pixels for CSS & layout.
+    let scale = if cfg!(target_os = "macos") {
+        1.0
     } else {
-        let _ = f.set_size(tauri::PhysicalSize::new(wide, high));
-        let _ = f.set_position(tauri::PhysicalPosition::new(left, top));
-    }
+        f.scale_factor().unwrap_or(1.0).max(0.5)
+    };
+    let (lx, ly, lw, lh) = (x / scale, y / scale, w / scale, h / scale);
+    let (left, top, wide, high, below) = around(lx, ly, lw, lh);
+    let _ = f.set_size(tauri::LogicalSize::new(wide, high));
+    let _ = f.set_position(tauri::LogicalPosition::new(left, top));
     // The text goes in as text, never as markup.
     let _ = f.eval(format!(
-        "document.body.className={};document.getElementById('says').textContent={};document.getElementById('box').style.right='auto';document.getElementById('box').style.width='{}px'",
+        "if(document.getElementById('says')){{document.body.className={};document.getElementById('says').textContent={};document.getElementById('box').style.right='auto';document.getElementById('box').style.width='{}px'}}",
         serde_json::json!(if below { "below" } else { "" }),
         mark["text"],
-        w
+        lw
     ));
     let _ = f.show();
 }
@@ -211,6 +218,7 @@ fn frame(app: &AppHandle) {
     if app.get_webview_window("frame").is_some() {
         return;
     }
+    let handle = app.clone();
     let made = WebviewWindowBuilder::new(app, "frame", WebviewUrl::App("frame.html".into()))
         .title("Eomara AI, Pilot")
         .transparent(true)
@@ -223,6 +231,17 @@ fn frame(app: &AppHandle) {
         .focused(false)
         .focusable(false)
         .visible(false)
+        .on_page_load(move |_, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                let mark = LATEST_MARK
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or(serde_json::Value::Null);
+                if mark.is_object() {
+                    draw(&handle, &mark);
+                }
+            }
+        })
         .build()
         .and_then(|w| w.set_ignore_cursor_events(true));
     if let Err(e) = made {
@@ -739,7 +758,7 @@ fn main() {
                         let v = ask_engine(&token, "GET", "/api/updates", "").unwrap_or_default();
                         let _ = newer.set_text(update_entry(&v));
                     }
-                    if n % 5 == 0 {
+                    if n.is_multiple_of(5) {
                         let v = ask_engine(&token, "GET", "/api/needs-you", "").unwrap_or_default();
                         let _ = team.set_text(team_entry(&v));
                     }

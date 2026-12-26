@@ -553,7 +553,7 @@ pub async fn patch(
         u.here(&app)?;
     }
     check(&b)?;
-    if b.has("config") || b.has("secrets") {
+    if (old["transport"] != "builtin" && !off) || b.has("config") || b.has("secrets") {
         u.recent(&app)?;
     }
     if b.has("name") {
@@ -605,6 +605,7 @@ pub async fn patch(
 }
 pub async fn delete(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
     u.admin()?;
+    u.recent(&app)?;
     let p = plugin(&app, &u.id, &id)?;
     if p["transport"] == "builtin" {
         return Err(bad("Buffer stays in the list. Disconnect it instead."));
@@ -675,6 +676,7 @@ pub async fn permit(
     if p["transport"] == "stdio" {
         u.here(&app)?;
     }
+    u.recent(&app)?;
     let list = b.0["tools"]
         .as_array()
         .filter(|l| l.len() <= 1000)

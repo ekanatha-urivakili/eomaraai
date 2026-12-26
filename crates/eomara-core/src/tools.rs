@@ -223,8 +223,8 @@ pub fn resolve(root: &Path, rel: &str) -> R<PathBuf> {
     }
     if inside
         .components()
-        .next()
-        .is_some_and(|c| c.as_os_str() == ".git")
+        .chain(given.components())
+        .any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case(".git"))
     {
         return Err(bad("The inside of .git is closed. Use the git tools."));
     }
@@ -245,15 +245,10 @@ pub(crate) fn walk(root: &Path, at: &Path) -> impl Iterator<Item = PathBuf> {
         .require_git(false)
         .follow_links(false)
         .filter_entry(|e| {
-            ![
-                "node_modules",
-                ".git",
-                "target",
-                "dist",
-                ".venv",
-                "__pycache__",
-            ]
-            .contains(&e.file_name().to_string_lossy().as_ref())
+            let name = e.file_name().to_string_lossy();
+            !name.eq_ignore_ascii_case(".git")
+                && !["node_modules", "target", "dist", ".venv", "__pycache__"]
+                    .contains(&name.as_ref())
         })
         .build()
         .flatten()
@@ -511,6 +506,16 @@ pub fn write(
         return Err(e);
     }
     Ok(id)
+}
+/// Writes a file inside a team worktree without recording a main-folder Undo checkpoint.
+pub fn write_raw(f: &Folder, p: &Path, new: &str) -> R<()> {
+    if !f.writable {
+        return Err(bad("This folder is read only for agents."));
+    }
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    swap(p, new.as_bytes())
 }
 fn swap(p: &Path, data: &[u8]) -> R<()> {
     let tmp = p.with_file_name(format!(
@@ -1167,6 +1172,15 @@ mod tests {
                 .search("user name", 1, &Near::new())
                 .contains("a.rs")
         );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn nested_and_uppercase_git_dirs_are_closed() {
+        let d = dir();
+        std::fs::create_dir_all(d.join("sub/.git/hooks")).unwrap();
+        assert!(resolve(&d, "sub/.git/hooks/pre-commit").is_err());
+        assert!(resolve(&d, ".GIT/config").is_err());
+        assert!(resolve(&d, "sub/.Git/config").is_err());
         std::fs::remove_dir_all(d).unwrap();
     }
     #[test]

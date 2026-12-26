@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { api, asMe, messageOf } from '../../api/client';
+import { api, asMe, checkFetchError, currentUserHeader, messageOf } from '../../api/client';
 import { Icon } from '../../shell/Icon';
 import { app, toast } from '../../state/app';
 import { useStore } from '../../state/store';
@@ -75,6 +75,7 @@ export function CarouselStudio() {
   const [kits, setKits] = useState<BrandKit[]>([]);
   const [activeKitId, setActiveKitId] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [showBrand, setShowBrand] = useState(false);
   const [showSaved, setShowSaved] = useState(false);
   const fromChat = useStore(studio, (s) => s.file);
@@ -86,6 +87,9 @@ export function CarouselStudio() {
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const kitInitializedRef = useRef(false);
+  useEffect(() => () => abortRef.current?.abort(), []);
   const currentSlide = slides[active] ?? slides[0] ?? null;
   const spec = FORMATS[format];
   const theme = themeOf(themeId, brand);
@@ -103,15 +107,18 @@ export function CarouselStudio() {
       setSavedList(cRes.carousels ?? []);
       const list = kRes.brand_kits ?? [];
       setKits(list);
-      const def = list.find((k) => k.is_default);
-      if (def && !activeKitId) {
-        setActiveKitId(def.id);
-        setBrand((b) => ({ ...DEFAULT_BRAND, ...b, ...def.config }));
+      if (!kitInitializedRef.current) {
+        kitInitializedRef.current = true;
+        const def = list.find((k) => k.is_default);
+        if (def) {
+          setActiveKitId(def.id);
+          setBrand((b) => ({ ...DEFAULT_BRAND, ...b, ...def.config }));
+        }
       }
     } catch {
       /* optional offline tolerance */
     }
-  }, [activeKitId]);
+  }, []);
 
   useEffect(() => {
     void refreshLibrary();
@@ -239,6 +246,7 @@ export function CarouselStudio() {
     setAiBusy(true);
     setStatus(aiSource === 'brief' ? 'Drafting structured slides with the model…' : 'Fetching current trends…');
     try {
+      const who = currentUserHeader();
       const resp = await fetch('/api/carousel', {
         method: 'POST',
         headers: { ...asMe(), 'Content-Type': 'application/json' },
@@ -252,13 +260,14 @@ export function CarouselStudio() {
           tone: aiTone,
         }),
       });
+      await checkFetchError(resp, who);
       const data = (await resp.json().catch(() => ({}))) as {
         slides?: { title: string; lines: string[]; url?: string }[];
         label?: string;
         error?: string;
       };
-      if (!resp.ok || !data.slides?.length) {
-        throw new Error(data.error || `HTTP ${resp.status}`);
+      if (!data.slides?.length) {
+        throw new Error(data.error || 'No slides were returned.');
       }
       const next: Slide[] = data.slides.map((s, i, arr) => ({
         id: `ai-${i + 1}`,
@@ -317,28 +326,42 @@ export function CarouselStudio() {
   };
 
   const downloadZip = async () => {
-    if (!slides.length) return;
+    if (!slides.length || exporting) return;
+    setExporting(true);
     setStatus('Rendering PNG bundle…');
-    const pngs = await renderAllSlides('image/png');
-    const slug = (title || 'carousel').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'carousel';
-    const zipBytes = buildZip(
-      pngs.map((bytes, i) => ({
-        name: `${slug}-slide-${String(i + 1).padStart(2, '0')}.png`,
-        bytes,
-      })),
-    );
-    triggerDownload(zipBytes, `${slug}-slides.zip`, 'application/zip');
-    setStatus(`Downloaded ${slides.length} PNGs (${spec.width} × ${spec.height}) as ZIP.`);
+    try {
+      const pngs = await renderAllSlides('image/png');
+      const slug = (title || 'carousel').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'carousel';
+      const zipBytes = buildZip(
+        pngs.map((bytes, i) => ({
+          name: `${slug}-slide-${String(i + 1).padStart(2, '0')}.png`,
+          bytes,
+        })),
+      );
+      triggerDownload(zipBytes, `${slug}-slides.zip`, 'application/zip');
+      setStatus(`Downloaded ${slides.length} PNGs (${spec.width} × ${spec.height}) as ZIP.`);
+    } catch (err) {
+      setStatus('Could not export ZIP: ' + messageOf(err));
+    } finally {
+      setExporting(false);
+    }
   };
 
   const downloadPdf = async () => {
-    if (!slides.length) return;
+    if (!slides.length || exporting) return;
+    setExporting(true);
     setStatus('Building LinkedIn PDF…');
-    const jpegs = await renderAllSlides('image/jpeg');
-    const pdfBytes = buildSlidesPdf(jpegs.map((jpegBytes) => ({ jpegBytes, width: spec.width, height: spec.height })));
-    const slug = (title || 'carousel').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'carousel';
-    triggerDownload(pdfBytes, `${slug}-carousel.pdf`, 'application/pdf');
-    setStatus(`Exported ${slides.length}-page LinkedIn PDF.`);
+    try {
+      const jpegs = await renderAllSlides('image/jpeg');
+      const pdfBytes = buildSlidesPdf(jpegs.map((jpegBytes) => ({ jpegBytes, width: spec.width, height: spec.height })));
+      const slug = (title || 'carousel').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'carousel';
+      triggerDownload(pdfBytes, `${slug}-carousel.pdf`, 'application/pdf');
+      setStatus(`Exported ${slides.length}-page LinkedIn PDF.`);
+    } catch (err) {
+      setStatus('Could not export PDF: ' + messageOf(err));
+    } finally {
+      setExporting(false);
+    }
   };
 
   const downloadCurrentPng = () => {
@@ -394,6 +417,7 @@ export function CarouselStudio() {
     setFormat(c.format);
     const kit = kits.find((k) => k.id === c.brand_kit_id);
     if (kit) { setActiveKitId(kit.id); setBrand({ ...DEFAULT_BRAND, ...kit.config }); }
+    else { setActiveKitId(''); setBrand({ ...DEFAULT_BRAND }); }
     const lost = c.theme_id === 'reference' && !kit?.config.reference;
     setThemeId(lost ? 'editorial' : themeOf(c.theme_id, kit?.config).id);
     setDensity(c.density);
@@ -477,6 +501,7 @@ export function CarouselStudio() {
                 <button
                   key={f.id}
                   type="button"
+                  aria-pressed={format === f.id}
                   className={'studio-format-btn' + (format === f.id ? ' active' : '')}
                   title={f.platforms}
                   onClick={() => setFormat(f.id)}
@@ -799,10 +824,10 @@ export function CarouselStudio() {
             <div className="studio-pane-head">
               <h3>Edit Slide {active + 1} of {slides.length}</h3>
               <div className="row">
-                <button type="button" className="btn sm" onClick={() => moveSlide(-1)} disabled={active === 0} title="Move left">←</button>
-                <button type="button" className="btn sm" onClick={() => moveSlide(1)} disabled={active >= slides.length - 1} title="Move right">→</button>
-                <button type="button" className="btn sm" onClick={addSlide} title="Add slide">+</button>
-                <button type="button" className="btn sm danger" onClick={removeSlide} disabled={slides.length <= 1} title="Remove slide">✕</button>
+                <button type="button" className="btn sm" onClick={() => moveSlide(-1)} disabled={active === 0} title="Move left" aria-label="Move slide left">←</button>
+                <button type="button" className="btn sm" onClick={() => moveSlide(1)} disabled={active >= slides.length - 1} title="Move right" aria-label="Move slide right">→</button>
+                <button type="button" className="btn sm" onClick={addSlide} disabled={slides.length >= MOST_SLIDES} title="Add slide" aria-label="Add slide">+</button>
+                <button type="button" className="btn sm danger" onClick={removeSlide} disabled={slides.length <= 1} title="Remove slide" aria-label="Remove slide">✕</button>
               </div>
             </div>
 
@@ -850,6 +875,55 @@ export function CarouselStudio() {
               </label>
             )}
 
+            {currentSlide.layout === 'comparison_split' && (
+              <div className="pair">
+                <div className="stack-sm">
+                  <label className="field">
+                    <span className="small">Left heading</span>
+                    <input
+                      className="input sm-select"
+                      aria-label="Left column heading"
+                      value={currentSlide.leftTitle ?? ''}
+                      onChange={(e) => updateSlide({ leftTitle: e.target.value })}
+                      placeholder="Before"
+                    />
+                  </label>
+                  <label className="field">
+                    <span className="small">Left points</span>
+                    <textarea
+                      className="input studio-slide-body"
+                      aria-label="Left column points"
+                      rows={4}
+                      value={(currentSlide.leftLines ?? []).join('\n')}
+                      onChange={(e) => updateSlide({ leftLines: e.target.value.split('\n') })}
+                    />
+                  </label>
+                </div>
+                <div className="stack-sm">
+                  <label className="field">
+                    <span className="small">Right heading</span>
+                    <input
+                      className="input sm-select"
+                      aria-label="Right column heading"
+                      value={currentSlide.rightTitle ?? ''}
+                      onChange={(e) => updateSlide({ rightTitle: e.target.value })}
+                      placeholder="After"
+                    />
+                  </label>
+                  <label className="field">
+                    <span className="small">Right points</span>
+                    <textarea
+                      className="input studio-slide-body"
+                      aria-label="Right column points"
+                      rows={4}
+                      value={(currentSlide.rightLines ?? []).join('\n')}
+                      onChange={(e) => updateSlide({ rightLines: e.target.value.split('\n') })}
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
             {currentSlide.layout === 'quote_callout' && (
               <label className="field">
                 <span className="small">Attribution</span>
@@ -858,11 +932,11 @@ export function CarouselStudio() {
             )}
 
             <div className="row" style={{ alignItems: 'center' }}>
-              <label className="btn sm" style={{ cursor: 'pointer' }}>
+              <button type="button" className="btn sm" onClick={() => photoInputRef.current?.click()}>
                 <Icon name="image" size="sm" />
                 <span>Slide photo</span>
-                <input type="file" accept="image/*" hidden onChange={onPhotoUpload} />
-              </label>
+              </button>
+              <input ref={photoInputRef} type="file" accept="image/*" hidden aria-label="Slide photo" onChange={onPhotoUpload} />
               {currentSlide.imageDataUrl && (
                 <button type="button" className="btn sm danger" onClick={() => updateSlide({ imageDataUrl: undefined })}>
                   Remove photo
@@ -916,10 +990,10 @@ export function CarouselStudio() {
 
         {/* Export & Save Toolbar */}
         <div className="studio-export-bar">
-          <button type="button" className="btn primary" disabled={!slides.length} onClick={() => void downloadZip()}>
+          <button type="button" className="btn primary" disabled={!slides.length || exporting} onClick={() => void downloadZip()}>
             <Icon name="download" size="sm" /> Download All (.zip)
           </button>
-          <button type="button" className="btn" disabled={!slides.length} onClick={() => void downloadPdf()}>
+          <button type="button" className="btn" disabled={!slides.length || exporting} onClick={() => void downloadPdf()}>
             LinkedIn PDF
           </button>
           <button type="button" className="btn" disabled={!slides.length} onClick={downloadCurrentPng}>

@@ -8711,3 +8711,249 @@ async fn a_long_text_becomes_slides_in_parts_and_nothing_of_it_is_cut() {
             .all(|a| a["messages"].to_string().len() / 3 < 8192)
     );
 }
+
+#[tokio::test]
+async fn locked_admin_cannot_bypass_reauth_via_profile_create_or_switch_and_lock_revokes_prior_sessions()
+ {
+    let t = T::fresh(phone_host).await;
+    // A paired phone and an unredeemed pairing code exist before the profile is locked.
+    let phone_before = paired(&t).await;
+    let old_code = t.ok("POST", "/api/auth/pair", json!({})).await["code"].clone();
+    let local = client();
+    let (s, _) = t
+        .here(
+            &local,
+            "POST",
+            "/api/auth/lock",
+            json!({ "email": "owner@example.test", "password": "test-password-1" }),
+        )
+        .await;
+    assert_eq!(s, 200);
+    // Pre-lock paired session and unredeemed pairing code are both revoked by locking.
+    assert_eq!(
+        from_phone(&t, &phone_before, "GET", "/api/auth/me", Value::Null)
+            .await
+            .0,
+        401
+    );
+    assert_eq!(
+        from_phone(
+            &t,
+            &client(),
+            "POST",
+            "/api/auth/pair/redeem",
+            json!({ "code": old_code })
+        )
+        .await
+        .0,
+        401
+    );
+    // Expire the locked admin's reauth window: profile_create and profile_switch must require reauth.
+    t.app
+        .db
+        .exec(
+            "UPDATE sessions SET reauth_until='2020-01-01T00:00:00.000Z'",
+            [],
+        )
+        .unwrap();
+    let (s, b) = t
+        .here(
+            &local,
+            "POST",
+            "/api/profiles",
+            json!({ "email": "sneaky@example.test" }),
+        )
+        .await;
+    assert_eq!((s, &b["code"]), (403, &json!("reauth")), "{b}");
+}
+
+#[tokio::test]
+async fn paired_phone_passkey_cannot_escalate_to_reauth_or_second_passkey() {
+    let t = T::fresh(phone_host).await;
+    let mac = Finger::new(11);
+    let phone_key = Finger::new(12);
+    let phone_key2 = Finger::new(13);
+    let local = client();
+    let (s, b) = touch(
+        &t,
+        &local,
+        "localhost",
+        "/api/auth/passkeys",
+        json!({ "name": "Mac" }),
+        |o, at| mac.make(o, at),
+    )
+    .await;
+    assert_eq!(s, 201, "{b}");
+    let (s, b) = t
+        .here(
+            &local,
+            "POST",
+            "/api/auth/lock",
+            json!({ "email": "passkey-only@example.test" }),
+        )
+        .await;
+    assert_eq!(s, 200, "{b}");
+    // Pair a phone from the locked passkey-only profile.
+    let code = t.here(&local, "POST", "/api/auth/pair", json!({})).await.1["code"].clone();
+    let phone = client();
+    assert_eq!(
+        from_phone(
+            &t,
+            &phone,
+            "POST",
+            "/api/auth/pair/redeem",
+            json!({ "code": code })
+        )
+        .await
+        .0,
+        200
+    );
+    // Phone can add one bootstrap passkey right after pairing.
+    let (s, b) = touch(
+        &t,
+        &phone,
+        "phone.example.test",
+        "/api/auth/passkeys",
+        json!({ "name": "Phone" }),
+        |o, at| phone_key.make(o, at),
+    )
+    .await;
+    assert_eq!(s, 201, "{b}");
+    // A second passkey in the same pairing session is refused.
+    let (s, _) = touch(
+        &t,
+        &phone,
+        "phone.example.test",
+        "/api/auth/passkeys",
+        json!({ "name": "Phone 2" }),
+        |o, at| phone_key2.make(o, at),
+    )
+    .await;
+    assert_eq!(s, 403);
+    // The pairing-enrolled passkey cannot satisfy reauth/passkey.
+    let (s, _) = from_phone(
+        &t,
+        &phone,
+        "POST",
+        "/api/auth/reauth/passkey/options",
+        json!({}),
+    )
+    .await;
+    assert_eq!(s, 400);
+    // Signing in fresh with the paired passkey still succeeds for chat, but cannot change sensitive settings.
+    let fresh_phone = client();
+    let (s, b) = touch(
+        &t,
+        &fresh_phone,
+        "phone.example.test",
+        "/api/auth/login/passkey",
+        json!({}),
+        |o, _| phone_key.show(o, PHONE),
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    let (s, _) = from_phone(
+        &t,
+        &fresh_phone,
+        "PUT",
+        "/api/profile/email",
+        json!({ "email": "thief@example.test" }),
+    )
+    .await;
+    assert_eq!(s, 403);
+}
+
+#[tokio::test]
+async fn remote_session_cannot_edit_workspace_files_and_proxy_headers_enforce_rate_limits() {
+    let t = T::fresh(phone_host).await;
+    let d = repo();
+    std::fs::write(d.0.join("notes.txt"), "hello").unwrap();
+    let f = t
+        .ok(
+            "POST",
+            "/api/workspace/folders",
+            json!({ "path": d.0.to_str().unwrap(), "access": "write" }),
+        )
+        .await["folder"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let phone = paired(&t).await;
+    // File editor read and write are localhost-only (Here).
+    let (s, b) = from_phone(
+        &t,
+        &phone,
+        "GET",
+        &format!("/api/workspace/file?folder={f}&path=notes.txt"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!((s, &b["code"]), (403, &json!("only_here")), "{b}");
+    let (s, b) = from_phone(
+        &t,
+        &phone,
+        "PUT",
+        "/api/workspace/file",
+        json!({ "folder": f, "path": "notes.txt", "text": "pwned", "hash": "x" }),
+    )
+    .await;
+    assert_eq!((s, &b["code"]), (403, &json!("only_here")), "{b}");
+    // A reverse proxy forwarding X-Forwarded-For with Host: localhost still hits the 10-signup cap.
+    let c = client();
+    let mut last = 0;
+    for i in 0..12 {
+        let r = c
+            .post(format!("{}/api/auth/register", t.base))
+            .header("host", "localhost:5999")
+            .header("x-forwarded-for", "203.0.113.9")
+            .json(&json!({ "email": format!("proxy{i}@example.test"), "password": "test-password-1" }))
+            .send()
+            .await
+            .unwrap();
+        last = r.status().as_u16();
+    }
+    assert_eq!(last, 429);
+}
+
+#[tokio::test]
+async fn local_only_folder_blocks_cloud_collection_immediately() {
+    let t = T::new().await;
+    let d = repo();
+    let f = t
+        .ok(
+            "POST",
+            "/api/workspace/folders",
+            json!({ "path": d.0.to_str().unwrap(), "access": "read", "cloud_allowed": false }),
+        )
+        .await["folder"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let k = t
+        .ok(
+            "POST",
+            "/api/knowledge",
+            json!({ "name": "Cloud Col", "cloud_allowed": true }),
+        )
+        .await["knowledge"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Attach the empty local-only folder (no knowledge_sources rows yet); knowledge::open must already reject cloud models.
+    let (s, _) = t
+        .call(
+            "POST",
+            &format!("/api/knowledge/{k}/sources"),
+            json!({ "folder_id": f }),
+        )
+        .await;
+    assert_eq!(s, 202);
+    let user_id = t.ok("GET", "/api/auth/me", Value::Null).await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let err = eomara_core::knowledge::open(&t.app, &user_id, &k, Some("openai/gpt-5"))
+        .err()
+        .expect("local folder must block cloud model immediately");
+    assert_eq!(err.code, Some("cloud_locked"));
+}

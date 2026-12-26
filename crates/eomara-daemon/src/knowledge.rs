@@ -113,6 +113,24 @@ pub async fn run(api: &Api, cmd: KnowledgeCmd) -> Res<()> {
                     last = Some(wait(api, t(&k["id"])).await?);
                     continue;
                 }
+                if eomara_core::tools::is_secret(&p)
+                    || eomara_core::tools::real(&p)
+                        .is_ok_and(|real| eomara_core::tools::is_secret(&real))
+                {
+                    return Err(format!(
+                        "Skipped {}: files that may hold secrets are not added to Knowledge.",
+                        p.display()
+                    ));
+                }
+                let meta = std::fs::metadata(&p)
+                    .map_err(|e| format!("Could not read {}: {e}", p.display()))?;
+                if meta.len() > eomara_core::docs::MAX_FILE as u64 {
+                    return Err(format!(
+                        "Skipped {}: file exceeds the {} MB limit.",
+                        p.display(),
+                        eomara_core::docs::MAX_FILE / (1024 * 1024)
+                    ));
+                }
                 let file = p.file_name().unwrap_or_default().to_string_lossy();
                 let bytes = std::fs::read(&p)
                     .map_err(|e| format!("Could not read {}: {e}", p.display()))?;

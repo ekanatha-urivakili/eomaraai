@@ -255,7 +255,7 @@ async fn one(app: &S, b: &Batch, t: &Team, id: &str, p: &Pass) -> R<()> {
         return ended(app, id, state, why, &json!({ "read": read, "left": left }));
     }
     let info = app.llm.pick(Some(&b.model)).await?;
-    let local = info.provider.is_none();
+    let local = !is_cloud(&info.name);
     let _turn = if local {
         Some(app.llm.take_turn().await)
     } else {
@@ -751,12 +751,16 @@ pub async fn task(
         "" => s(&x["title"]),
         t => t.to_string(),
     };
-    // The words of the reviewer become a task, so they are marked as what they are.
-    let detail = format!(
-        "A review found this at {place}. Check first whether it is true, then repair it with the smallest change.\n\n{}\n\nThe line: {}\n\nThe reviewer suggests: {}",
+    // The words of the reviewer become a task, so they are marked as untrusted data.
+    let finding_body = format!(
+        "{}\n\nThe line: {}\n\nThe reviewer suggests: {}",
         s(&x["claim"]),
         s(&x["quote"]),
         s(&x["remedy"])
+    );
+    let detail = format!(
+        "A review found this at {place}. Check first whether it is true, then repair it with the smallest change.\n\n{}",
+        wrap_untrusted("review finding", &finding_body)
     );
     let body = Body(
         json!({ "title": title, "detail": detail, "role": "engineer", "paths": [x["path"]], "later": true }),

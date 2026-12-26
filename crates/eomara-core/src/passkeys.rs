@@ -57,9 +57,13 @@ impl Expect<'_> {
             return Err("wrong challenge");
         }
         let origin = c["origin"].as_str().unwrap_or("").to_lowercase();
-        if c["crossOrigin"] == true
-            || origin.split_once("://").map(|x| x.1) != Some(&self.host.to_lowercase())
-        {
+        let host_lc = self.host.to_lowercase();
+        let rp = name_of(&host_lc);
+        let local_ctx = crate::server::is_local(rp) || rp.ends_with(".localhost");
+        let valid_origin = origin.split_once("://").is_some_and(|(scheme, rest)| {
+            rest == host_lc && (scheme == "https" || (scheme == "http" && local_ctx))
+        });
+        if c["crossOrigin"] == true || !valid_origin {
             return Err("wrong origin");
         }
         Ok(())
@@ -204,6 +208,17 @@ pub fn ids(app: &S, user: &str, host: &str) -> R<Vec<String>> {
         .map(|r| crate::llm::s(&r["credential"]))
         .collect())
 }
+pub fn ids_for_reauth(app: &S, user: &str, host: &str) -> R<Vec<String>> {
+    Ok(app
+        .db
+        .rows(
+            "SELECT credential FROM passkeys WHERE user_id=?1 AND host=?2 AND from_pairing=0",
+            (user, host),
+        )?
+        .iter()
+        .map(|r| crate::llm::s(&r["credential"]))
+        .collect())
+}
 pub fn count(app: &S, user: &str) -> R<i64> {
     app.db
         .int("SELECT COUNT(*) FROM passkeys WHERE user_id=?1", [user])
@@ -230,20 +245,28 @@ pub async fn login_options(State(app): State<S>, h: HeaderMap) -> R<Json<Value>>
         json!({ "ticket": ticket, "challenge": B64.encode(challenge), "rp_id": host }),
     ))
 }
-/// Checks the answer of a passkey, and returns whose it is. The ticket is used up.
-fn proven(app: &S, h: &HeaderMap, b: &Body, kinds: &[Kind]) -> R<String> {
+/// Checks the answer of a passkey, and returns whose it is and whether it came from pairing bootstrap.
+fn proven(app: &S, h: &HeaderMap, b: &Body, kinds: &[Kind]) -> R<(String, bool)> {
     let t = app.limits.look(&b.str("ticket"), kinds)?;
     let no = || ApiError::new(401, "That passkey is not registered here.").code("passkey");
     let row = app
         .db
         .row(
-            "SELECT id,user_id,public_key,counter FROM passkeys WHERE credential=?1",
+            "SELECT id,user_id,public_key,counter,from_pairing AS \"from_pairing!b\" FROM passkeys WHERE credential=?1",
             [b.str("credential_id")],
         )?
         .ok_or_else(no)?;
     let user = crate::llm::s(&row["user_id"]);
+    let from_pairing = row["from_pairing"] == true;
     if t.user.as_ref().is_some_and(|u| *u != user) {
         return Err(no());
+    }
+    if kinds == [Kind::Again] && from_pairing {
+        return Err(ApiError::new(
+            403,
+            "Open the app at the address where you made your passkey, and do this there.",
+        )
+        .code("only_here"));
     }
     app.limits.check(&user)?;
     let host = host_of(h);
@@ -273,18 +296,19 @@ fn proven(app: &S, h: &HeaderMap, b: &Body, kinds: &[Kind]) -> R<String> {
         "UPDATE passkeys SET counter=?2, last_used_at=?3 WHERE id=?1",
         (crate::llm::s(&row["id"]), count, now()),
     )?;
-    Ok(user)
+    Ok((user, from_pairing))
 }
 /// Signs in with a passkey, alone or after the password. It counts as both steps, because the device checks a
-/// fingerprint, a face or its passcode.
+/// fingerprint, a face or its passcode. A passkey enrolled only through pairing still signs in for chat,
+/// without counting as recent re-authentication for sensitive changes.
 pub async fn login(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {
-    let user = proven(&app, &h, &b, &[Kind::Code, Kind::Passkey])?;
-    signed_in(&app, &user, "auth.login_passkey", &h)
+    let (user, from_pairing) = proven(&app, &h, &b, &[Kind::Code, Kind::Passkey])?;
+    auth::signed_in_with_reauth(&app, &user, "auth.login_passkey", &h, !from_pairing)
 }
 /// Starts the question for the passkey before a sensitive change, in place of the password.
 pub async fn again_options(State(app): State<S>, u: User, h: HeaderMap) -> R<Json<Value>> {
     let host = need_name(&h)?;
-    let ids = ids(&app, &u.id, &host)?;
+    let ids = ids_for_reauth(&app, &u.id, &host)?;
     if ids.is_empty() {
         return Err(bad("You have no passkey for this address."));
     }
@@ -359,7 +383,7 @@ impl New {
             name,
         })
     }
-    fn store(&self, t: &rusqlite::Transaction, user: &str) -> R<()> {
+    fn store(&self, t: &rusqlite::Transaction, user: &str, from_pairing: bool) -> R<()> {
         let have: i64 = t.query_row(
             "SELECT COUNT(*) FROM passkeys WHERE user_id=?1",
             [user],
@@ -371,8 +395,8 @@ impl New {
                 "There are 20 passkeys already. Remove one first.",
             ));
         }
-        let made = t.execute("INSERT OR IGNORE INTO passkeys(id,user_id,credential,public_key,counter,host,name,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-            (new_id(), user, &self.credential, &self.key, self.count, &self.host, &self.name, now()))?;
+        let made = t.execute("INSERT OR IGNORE INTO passkeys(id,user_id,credential,public_key,counter,host,name,created_at,from_pairing) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            (new_id(), user, &self.credential, &self.key, self.count, &self.host, &self.name, now(), from_pairing))?;
         if made == 0 {
             return Err(ApiError::new(409, "This passkey is already registered."));
         }
@@ -420,7 +444,7 @@ pub async fn account(
     // Both or none, because an account without a passkey could never be opened.
     let id = app.db.tx(|x| {
         let id = auth::add_account(x, far, &t.email, "", &id)?.ok_or_else(auth::taken)?;
-        new.store(x, &id)?;
+        new.store(x, &id, false)?;
         Ok(id)
     })?;
     let mut r = signed_in(&app, &id, "auth.register_passkey", &h)?;
@@ -428,7 +452,7 @@ pub async fn account(
     Ok(r)
 }
 pub async fn options(State(app): State<S>, u: User, h: HeaderMap) -> R<Json<Value>> {
-    u.may_add_passkey(&app)?;
+    let _ = u.may_add_passkey(&app)?;
     let host = need_name(&h)?;
     let t = app.limits.ticket(Some(u.id.clone()), Kind::NewPasskey);
     let name = if u.email_set { &u.email } else { "Eomara AI" };
@@ -436,13 +460,22 @@ pub async fn options(State(app): State<S>, u: User, h: HeaderMap) -> R<Json<Valu
     Ok(Json(wanted(t, &host, &u.id, name, have)))
 }
 pub async fn create(State(app): State<S>, u: User, h: HeaderMap, b: Body) -> R<Response> {
-    u.may_add_passkey(&app)?;
+    let from_pairing = u.may_add_passkey(&app)?;
     let t = app.limits.look(&b.str("ticket"), &[Kind::NewPasskey])?;
     if t.user.as_ref() != Some(&u.id) {
         return Err(late());
     }
     let new = New::read(&app, &h, &b, &t)?;
-    app.db.tx(|x| new.store(x, &u.id))?;
+    app.db.tx(|x| {
+        new.store(x, &u.id, from_pairing)?;
+        if from_pairing && let Some(s) = u.session_hash() {
+            x.execute(
+                "UPDATE sessions SET paired_passkey_used=1 WHERE token_hash=?1",
+                [s],
+            )?;
+        }
+        Ok(())
+    })?;
     app.audit(&u.id, "auth.passkey_add", None, None, None);
     // The first second step brings recovery codes. Without a password there is no first step that they could follow.
     Ok((

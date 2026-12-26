@@ -25,6 +25,7 @@ export function CardPanel({ c, team, pulse, act, busy, close }: { c: Card; team:
   const [note, setNote] = useState('');
   const [edit, setEdit] = useState(false);
   const [seen, setSeen] = useState('');
+  useEffect(() => { setSeen(''); }, [c.digest]);
   const models = useStore(app, (s) => s.models);
   const keys = useStore(app, (s) => s.prefs.single_keys);
   const works = c.column === 'working' || (c.column === 'needs' && c.state === 'working');
@@ -48,7 +49,7 @@ export function CardPanel({ c, team, pulse, act, busy, close }: { c: Card; team:
   useEffect(() => {
     if (!keys || !pending) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || (e.target instanceof HTMLElement && e.target.closest('input, textarea, select'))) return;
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.repeat || document.querySelectorAll('dialog[open]').length > 1 || (e.target instanceof HTMLElement && e.target.closest('input, textarea, select'))) return;
       const key = e.key.toLowerCase();
       if (key === 'y' || key === 'n') { e.preventDefault(); void decide(key === 'y'); }
     };

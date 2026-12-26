@@ -13,7 +13,13 @@ beforeLeaving(() => pilotStore.set({ pilot: null, task: null, error: '' }));
 
 const take = (got: { pilot: PilotState }) => pilotStore.set({ pilot: got.pilot, error: '' });
 export async function loadPilot(): Promise<void> {
-  try { take(await api<{ pilot: PilotState }>('/api/pilot')); } catch (err) { pilotStore.set({ error: messageOf(err) }); }
+  const who = app.get().user?.id;
+  try {
+    const got = await api<{ pilot: PilotState }>('/api/pilot');
+    if (app.get().user?.id === who) take(got);
+  } catch (err) {
+    if (app.get().user?.id === who) pilotStore.set({ error: messageOf(err) });
+  }
 }
 export async function savePilot(b: Partial<PilotState>): Promise<boolean> {
   try { take(await api<{ pilot: PilotState }>('/api/pilot', 'PUT', b)); return true; } catch (err) { toast(messageOf(err)); return false; }

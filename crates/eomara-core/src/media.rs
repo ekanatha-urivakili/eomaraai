@@ -747,7 +747,9 @@ impl Running {
                 ),
             ));
         }
-        let child = tokio::process::Command::new(dir.join("bin/sd-server"))
+        let mut cmd = tokio::process::Command::new(dir.join("bin/sd-server"));
+        crate::tools::no_window(&mut cmd);
+        let child = cmd
             .arg("--model-dir")
             .arg(&models)
             .args(["--listen-ip", "127.0.0.1", "--listen-port"])
@@ -771,6 +773,7 @@ impl Running {
         let mut me = Self {
             child: Some(child),
             http: reqwest::Client::builder()
+                .no_proxy()
                 .timeout(Duration::from_secs(60))
                 .build()
                 .map_err(crate::err::internal)?,
@@ -888,7 +891,7 @@ const REQUESTS: &str = "Open Notes. Open VS Code. Open example.org in Chrome. Ty
 /// With `for=pilot` the words are expected to be a request. Then “type” is not heard as “typed by”, and a noise is heard as nothing.
 pub async fn transcribe(
     State(app): State<S>,
-    _u: User,
+    u: User,
     Query(q): Query<HashMap<String, String>>,
     data: Bytes,
 ) -> R<Json<Value>> {
@@ -898,7 +901,9 @@ pub async fn transcribe(
     if !data.starts_with(b"RIFF") || data.len() < 100 {
         return Err(bad("Send a WAV recording."));
     }
-    let pilot = q.get("for").map(String::as_str) == Some("pilot");
+    let pilot = q.get("for").map(String::as_str) == Some("pilot")
+        && u.admin().is_ok()
+        && u.here(&app).is_ok();
     // Pilot hears “stop” also while a model works for it, so these few words do not wait for the lane. The speech model is small.
     if pilot
         && let Some(server) = crate::ears::server_beside(&program)
@@ -915,7 +920,9 @@ pub async fn transcribe(
     std::fs::create_dir_all(&dir.0)?;
     let wav = dir.0.join("a.wav");
     tokio::fs::write(&wav, &data).await?;
-    let run = tokio::process::Command::new(program)
+    let mut cmd = tokio::process::Command::new(program);
+    crate::tools::no_window(&mut cmd);
+    let run = cmd
         .arg("-m")
         .arg(model)
         .args(["-l", "auto", "-nt", "-np", "-sns"])

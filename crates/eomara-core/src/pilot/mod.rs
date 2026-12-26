@@ -905,8 +905,12 @@ fn simple(goal: &str, spoken: bool) -> Option<Wish> {
     let trimmed = |ends: &[&str]| {
         let mut r = rest.trim().to_string();
         for e in [" please", " app", " button", " key", " link", " tab"] {
-            if ends.contains(&e.trim()) && r.to_lowercase().ends_with(e) {
-                r.truncate(r.len() - e.len());
+            if ends.contains(&e.trim())
+                && let Some(at) = r.len().checked_sub(e.len())
+                && r.is_char_boundary(at)
+                && r[at..].eq_ignore_ascii_case(e)
+            {
+                r.truncate(at);
             }
         }
         for a in ["the ", "The "] {
@@ -1388,6 +1392,14 @@ impl Session<'_> {
                 if want.trim().is_empty() {
                     (Act::Menus(seen.pid), Verdict::Go, json!({}))
                 } else {
+                    let c = choice(self.app, &self.task.user);
+                    if !self.is_allowed(&c, &seen.app) {
+                        return Err(No::Told(
+                            "Pilot has not been allowed in this app yet. Look at the window or call menu without entry first."
+                                .into(),
+                        ));
+                    }
+                    self.hands_off().await?;
                     let pid = seen.pid;
                     let all = self
                         .on(move |d| d.front(pid).and_then(|()| d.menus(pid)))
@@ -1705,7 +1717,13 @@ impl Session<'_> {
                         app.db
                             .exec("UPDATE runs SET tainted=1 WHERE id=?1", [&task.id])?;
                     }
-                    Ok(wrap_untrusted("the menus", &clip(&lines.join("\n"), 8000)))
+                    let joined = lines.join("\n");
+                    let body = if self.cloud {
+                        guard::redact(&joined).0
+                    } else {
+                        joined
+                    };
+                    Ok(wrap_untrusted("the menus", &clip(&body, 8000)))
                 }
                 Err(e) => refused(&args, e),
             };
@@ -1736,8 +1754,9 @@ impl Session<'_> {
                     ""
                 }
             );
-            save(&args, &digest, decision, Some(&guard::redact(&did).0))?;
-            return Ok(did);
+            let safe = guard::redact(&did).0;
+            save(&args, &digest, decision, Some(&safe))?;
+            return Ok(if self.cloud { safe } else { did });
         }
         if let Some(m) = &mark {
             app.pilot.now.mark(m.clone(), Duration::from_secs(2));
@@ -1901,26 +1920,42 @@ impl Session<'_> {
                     ));
                 }
                 let same = |i: usize| again(&old, &now, i).map_err(No::Told);
+                let front_err = "Another window came to the front. Look again.";
                 match act {
                     Act::Press(i, how) => {
                         let i = same(i)?;
-                        self.on(move |d| match how {
-                            Click::One => d.press(i),
-                            how => d.click(i, how),
+                        self.on(move |d| {
+                            if how != Click::One && !d.in_front(pid) {
+                                return Err(front_err.into());
+                            }
+                            match how {
+                                Click::One => d.press(i),
+                                how => d.click(i, how),
+                            }
                         })
                         .await?;
                     }
                     Act::Drag(i, j) => {
                         let (i, j) = (same(i)?, same(j)?);
-                        self.on(move |d| d.drag(i, j)).await?;
+                        self.on(move |d| {
+                            if !d.in_front(pid) {
+                                return Err(front_err.into());
+                            }
+                            d.drag(i, j)
+                        })
+                        .await?;
                     }
                     Act::Menu(path) => {
                         if now.app != old.app || now.window != old.window {
-                            return Err(No::Told(
-                                "Another window came to the front. Look again.".into(),
-                            ));
+                            return Err(No::Told(front_err.into()));
                         }
-                        self.on(move |d| d.choose(pid, &path)).await?;
+                        self.on(move |d| {
+                            if !d.in_front(pid) {
+                                return Err(front_err.into());
+                            }
+                            d.choose(pid, &path)
+                        })
+                        .await?;
                     }
                     Act::At(x, y, was) => {
                         // The frame that Pilot drew for the question takes a moment to go away.
@@ -1939,7 +1974,13 @@ impl Session<'_> {
                                 "The window looks different at this place now, so nothing was pressed. Look again.".into(),
                             ));
                         }
-                        self.on(move |d| d.click_at(x, y)).await?;
+                        self.on(move |d| {
+                            if !d.in_front(pid) {
+                                return Err(front_err.into());
+                            }
+                            d.click_at(x, y)
+                        })
+                        .await?;
                     }
                     Act::Here(text) => {
                         if now.app != old.app
@@ -1950,12 +1991,24 @@ impl Session<'_> {
                                 "The cursor is not where it was. Look again.".into(),
                             ));
                         }
-                        self.on(move |d| d.type_here(&text)).await?;
+                        self.on(move |d| {
+                            if !d.in_front(pid) {
+                                return Err(front_err.into());
+                            }
+                            d.type_here(&text)
+                        })
+                        .await?;
                     }
                     Act::Write(i, text, replace) => {
                         let i = same(i)?;
                         let i = self.with_cursor(&now, i).await?;
-                        self.on(move |d| d.write(i, &text, replace)).await?;
+                        self.on(move |d| {
+                            if !d.in_front(pid) {
+                                return Err(front_err.into());
+                            }
+                            d.write(i, &text, replace)
+                        })
+                        .await?;
                     }
                     Act::Scroll(i, down) => {
                         let i = i.map(same).transpose()?;
@@ -1964,9 +2017,7 @@ impl Session<'_> {
                     Act::Key(k) => {
                         // Keys go to whatever has the cursor, so the app and window have to match and focus must not be on a password field.
                         if now.app != old.app || now.window != old.window {
-                            return Err(No::Told(
-                                "Another window came to the front. Look again.".into(),
-                            ));
+                            return Err(No::Told(front_err.into()));
                         }
                         if now.nodes.iter().any(|n| n.password && n.focused) {
                             return Err(No::Told(
@@ -1974,7 +2025,13 @@ impl Session<'_> {
                                     .into(),
                             ));
                         }
-                        self.on(move |d| d.key(&k)).await?;
+                        self.on(move |d| {
+                            if !d.in_front(pid) {
+                                return Err(front_err.into());
+                            }
+                            d.key(&k)
+                        })
+                        .await?;
                     }
                     Act::Look
                     | Act::Open(_)
@@ -3039,5 +3096,7 @@ mod tests {
         assert!(silent(&v), "the frame of a window says nothing");
         v.nodes.extend([n("button", "Save"), n("button", "Print")]);
         assert!(!silent(&v));
+        // Multi-byte Unicode Kelvin sign (\u{212A} -> "k") must never panic on suffix truncation.
+        let _ = simple("press x \u{212A}ey", false);
     }
 }

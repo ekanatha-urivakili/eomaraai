@@ -110,7 +110,7 @@ pub struct Reading<'a> {
 /// The answer for each point and the cases, and whether the whole change was read. Nothing when the answer has no form.
 pub async fn read(app: &S, id: &str, r: Reading<'_>) -> R<Option<(Vec<Value>, bool)>> {
     let info = app.llm.pick(Some(r.model)).await?;
-    let local = info.provider.is_none();
+    let local = !is_cloud(&info.name);
     // Another task may be in the middle of its work with the local model.
     let _turn = if local {
         Some(app.llm.take_turn().await)
@@ -181,12 +181,14 @@ pub async fn read(app: &S, id: &str, r: Reading<'_>) -> R<Option<(Vec<Value>, bo
     Ok(None)
 }
 /// The model that reads: the one for reviews when this folder may use it, otherwise the one of the task.
-fn reader(app: &S, t: &Team, c: &Card) -> String {
+fn reader(app: &S, t: &Team, c: &Card) -> R<String> {
+    let f = tools::folder(app, &t.user_id, &t.folder)?;
     let own = model_of(app, t, c);
-    let f = tools::folder(app, &t.user_id, &t.folder).ok();
-    crate::models::for_work(app, &t.user_id, "review")
-        .filter(|m| t.options.model.is_empty() && check_cloud(f.as_ref(), m).is_ok())
-        .unwrap_or(own)
+    let chosen = crate::models::for_work(app, &t.user_id, "review")
+        .filter(|m| t.options.model.is_empty() && check_cloud(Some(&f), m).is_ok())
+        .unwrap_or(own);
+    check_cloud(Some(&f), &chosen)?;
+    Ok(chosen)
 }
 fn save(app: &S, c: &Card, l: &[Value]) -> R<()> {
     app.db.exec(
@@ -256,8 +258,9 @@ pub async fn work(
         &c.points
     };
     let diff = join::diff(root, from, tree, None).await?;
+    let model = reader(app, t, c)?;
     let r = Reading {
-        model: &reader(app, t, c),
+        model: &model,
         task: format!("{}\n{}", c.title, clip(&c.detail, 2000)),
         points,
         diff: &diff,
@@ -267,15 +270,10 @@ pub async fn work(
     let Some((l, whole)) = read(app, &t.id, r).await? else {
         out.push(json!({ "kind": "point", "text": "", "state": "unclear", "why": "The second agent gave no answer that could be read.", "place": "", "repair": "" }));
         save(app, c, &out)?;
-        // Tests that passed are a better proof than this one.
-        return Ok(if passed == Some(true) {
-            Next::Good
-        } else {
-            Next::Look(
-                "Nothing could check this change. Look at it.".into(),
-                "unclear",
-            )
-        });
+        return Ok(Next::Look(
+            "Nothing could check this change. Look at it.".into(),
+            "unclear",
+        ));
     };
     let some = |state: &str| {
         l.iter()
@@ -311,7 +309,7 @@ pub async fn work(
             "cut",
         ));
     }
-    if unclear > 0 && passed != Some(true) {
+    if unclear > 0 {
         let first = out
             .iter()
             .find(|x| x["state"] == "unclear")

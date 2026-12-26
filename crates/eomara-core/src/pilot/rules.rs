@@ -27,10 +27,12 @@ const CLOSED: &[&str] = &[
     "terminal",
     "code",
     "code oss",
+    "code insiders",
     "vscodium",
     "cursor",
     "zed",
     "xcode",
+    "pwsh",
     "settings",
     "passwords",
     "console",
@@ -73,9 +75,21 @@ const CLOSED_PART: &[&str] = &[
     "powershell",
     "command prompt",
     "visual studio",
+    "code insiders",
+    "code oss",
+    "xcode",
+    "zed preview",
+    "cursor nightly",
     "intellij",
     "pycharm",
     "webstorm",
+    "clion",
+    "goland",
+    "rider",
+    "rubymine",
+    "phpstorm",
+    "datagrip",
+    "rustrover",
     "android studio",
     "sublime text",
     "windsurf",
@@ -86,6 +100,13 @@ const CLOSED_PART: &[&str] = &[
     "lastpass",
     "dashlane",
     "keepass",
+    "nordpass",
+    "enpass",
+    "roboform",
+    "strongbox",
+    "authpass",
+    "macpass",
+    "authy",
     "proton pass",
     "seahorse",
     "password",
@@ -127,7 +148,7 @@ pub fn own(app: &str) -> bool {
 }
 /// An address that a model wishes for. It leaves the computer, and could carry away what stood in a window.
 pub fn site(url: &str, goal: &str) -> Verdict {
-    if !guard::redact(url).1.is_empty() {
+    if guard::check_address(url).is_err() {
         return Verdict::No("The address looks like it holds something private.".into());
     }
     match meant(url, goal) {
@@ -636,5 +657,33 @@ mod tests {
         assert!(is_risky(key(&combo("enter").unwrap())));
         assert!(is_risky(key(&combo("cmd+v").unwrap())));
         assert_eq!(key(&combo("cmd+s").unwrap()), Verdict::Go);
+    }
+    #[test]
+    fn hyphenated_editors_variants_and_encoded_secrets_are_blocked() {
+        for app in [
+            "Code-OSS",
+            "Visual-Studio-Code",
+            "Code - Insiders",
+            "Sublime-Text",
+            "System-Settings",
+            "Xcode-beta",
+            "Zed Preview",
+            "Cursor Nightly",
+            "pwsh.exe",
+            "CLion",
+            "RustRover",
+            "NordPass",
+            "Strongbox",
+        ] {
+            assert!(closed(app, "").is_some(), "expected {app} to stay closed");
+        }
+        assert!(is_no(site(
+            "https://example.com/?m=ann%40example.org",
+            "open example.com"
+        )));
+        assert!(is_no(site(
+            "https://example.com/?d=postgres%3A%2F%2Fu%3Ap%40h%2Fdb",
+            "open example.com"
+        )));
     }
 }

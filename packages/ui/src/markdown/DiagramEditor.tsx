@@ -22,7 +22,7 @@ export function DiagramEditor({ code, save, close }: { code: string; save(file: 
   const latest = useRef({ save, close });
   latest.current = { save, close };
   const mounted = useRef(true);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     const hear = async (e: MessageEvent<Said>) => {
       if (!frame.current || e.source !== frame.current.contentWindow || !e.data || typeof e.data !== 'object') return;

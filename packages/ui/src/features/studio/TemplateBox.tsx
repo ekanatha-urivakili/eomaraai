@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { asMe, messageOf } from '../../api/client';
+import { asMe, checkFetchError, currentUserHeader, messageOf } from '../../api/client';
 import { TEMPLATES } from '../../lib/files';
 import { readLines, type Line } from '../../lib/media';
 import { readAsDataURL } from '../../lib/util';
@@ -17,6 +17,7 @@ export function TemplateBox({ model, done }: { model: string; done: (t: Template
   const [state, setState] = useState('');
   const [error, setError] = useState('');
   const stop = useRef<AbortController | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => () => stop.current?.abort(), []);
 
   const run = async (source: { file_id: string } | { name: string; data: string }) => {
@@ -25,6 +26,7 @@ export function TemplateBox({ model, done }: { model: string; done: (t: Template
     setError('');
     setState('Looking at the colours and fonts…');
     try {
+      const who = currentUserHeader();
       const resp = await fetch('/api/studio/template', {
         method: 'POST',
         headers: { ...asMe(), 'Content-Type': 'application/json' },
@@ -32,7 +34,7 @@ export function TemplateBox({ model, done }: { model: string; done: (t: Template
         signal: control.signal,
         body: JSON.stringify({ ...source, with_text: withText, model }),
       });
-      if (!resp.ok) throw new Error(((await resp.json().catch(() => ({}))) as { error?: string }).error || `HTTP ${resp.status}`);
+      await checkFetchError(resp, who);
       let made: Template | undefined;
       await readLines(resp, async (line) => {
         const t = line as Told;
@@ -62,10 +64,10 @@ export function TemplateBox({ model, done }: { model: string; done: (t: Template
       <p className="small muted">Takes the colours, fonts and paper of a PDF, a picture, a Word or PowerPoint file, a web page or a style sheet. A font that is not on this computer is replaced by a similar one.</p>
       <div className="row" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
         {file && <button type="button" className="btn sm primary" disabled={!!state} onClick={() => void run({ file_id: file.id })}>Use {file.name}</button>}
-        <label className={'btn sm' + (file ? '' : ' primary')} style={{ cursor: 'pointer' }} aria-disabled={!!state}>
+        <button type="button" className={'btn sm' + (file ? '' : ' primary')} disabled={!!state} onClick={() => fileInput.current?.click()}>
           Choose a file
-          <input type="file" hidden aria-label="Template file" disabled={!!state} accept={TEMPLATES} onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ''; }} />
-        </label>
+        </button>
+        <input ref={fileInput} type="file" hidden aria-label="Template file" disabled={!!state} accept={TEMPLATES} onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ''; }} />
         <label className="row small" style={{ alignItems: 'center', cursor: 'pointer' }}>
           <input type="checkbox" checked={withText} disabled={!!state} onChange={(e) => setWithText(e.target.checked)} />
           Bring its text into the slides too

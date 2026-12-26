@@ -119,8 +119,21 @@ function Talk({ pilot, here, save, small }: { pilot: PilotState; here: boolean; 
   useEffect(() => { void all(); }, [all]);
   useEffect(() => { // a request can come from another window or the command line too
     const id = active ? run!.id : '';
-    const t = setInterval(() => { if (id) api<AgentRun>('/api/agent/runs/' + id).then(put, () => undefined); else if (!document.hidden) void all(); }, id ? 350 : 4000);
-    return () => clearInterval(t);
+    let live = true;
+    let timer = 0;
+    const step = async () => {
+      try {
+        if (id) {
+          const next = await api<AgentRun>('/api/agent/runs/' + id);
+          if (live) put(next);
+        } else if (!document.hidden) {
+          await all();
+        }
+      } catch { /* ignore transient poll errors */ }
+      if (live) timer = window.setTimeout(step, id ? 350 : 4000);
+    };
+    timer = window.setTimeout(step, id ? 350 : 4000);
+    return () => { live = false; clearTimeout(timer); };
   }, [active, run?.id, all]);
 
   const start = async (text: string, by?: 'voice') => {

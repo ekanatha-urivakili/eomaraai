@@ -150,12 +150,13 @@ fn pdf(data: Vec<u8>) -> R<Doc> {
     let found = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem_by_pages(&data))
         .ok()
         .and_then(Result::ok);
-    let count = pages::count(&data).max(found.as_ref().map_or(0, Vec::len));
-    if count == 0 {
+    let total = pages::count(&data).max(found.as_ref().map_or(0, Vec::len));
+    if total == 0 {
         return Err(bad(
             "The PDF cannot be read. It may be protected or damaged.",
         ));
     }
+    let count = total.min(2000);
     let texts: Vec<String> = (0..count)
         .map(|i| {
             found
@@ -171,6 +172,7 @@ fn pdf(data: Vec<u8>) -> R<Doc> {
     let drawn = pages::drawn(&data, &few);
     let mut doc = Doc {
         media: "application/pdf",
+        cut: total > count,
         ..Default::default()
     };
     for (i, t) in texts.iter().enumerate() {
@@ -210,10 +212,11 @@ impl Parts {
         let zip = zip::ZipArchive::new(Cursor::new(data)).ok()?;
         let mut names: Vec<String> = zip
             .file_names()
+            .take(10_000)
             .filter_map(|n| n.ok())
             .map(|n| n.to_string())
             .collect();
-        names.sort_by_key(|n| (n.len(), n.clone())); // slide2 comes before slide10
+        names.sort_by(|a, b| (a.len(), a.as_str()).cmp(&(b.len(), b.as_str()))); // slide2 comes before slide10
         Some(Self {
             zip,
             left: 64 << 20,
@@ -309,6 +312,10 @@ fn office(ext: &str, data: Vec<u8>) -> R<Doc> {
     } else if has(&z, "META-INF/container.xml") {
         doc.media = "application/epub+zip";
         for name in z.names.clone() {
+            if doc.text.len() > MAX_TEXT || z.left == 0 {
+                doc.cut = true;
+                break;
+            }
             if [".xhtml", ".html", ".htm"]
                 .iter()
                 .any(|e| name.ends_with(e))

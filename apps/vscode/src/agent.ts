@@ -26,6 +26,7 @@ export class Agent implements vscode.Disposable {
   private proposed = new Proposed();
   private registered = vscode.workspace.registerTextDocumentContentProvider('eomara', this.proposed);
   private going = false;
+  private gen = 0;
   constructor(private reviews: Reviews, private show: () => void) {}
   dispose() { this.registered.dispose(); }
   get busy() { return this.going; }
@@ -33,12 +34,13 @@ export class Agent implements vscode.Disposable {
   async start(goal: string, mode: Mode, files?: { name: string; text: string }[], workflow = false, knowledge = ''): Promise<Run | undefined> {
     if (this.going) return;
     this.going = true;
+    const mine = ++this.gen;
     this.show();
     try {
       this.folder = await this.reviews.folder();
       if (!this.folder || (mode !== 'plan' && !(await this.reviews.allowChanges(this.folder)))) return;
       await vscode.workspace.saveAll(false);
-      this.run = await api<Run>('/api/agent/runs', 'POST', {
+      const started = await api<Run>('/api/agent/runs', 'POST', {
         agent: 'engineer',
         goal,
         mode,
@@ -50,17 +52,30 @@ export class Agent implements vscode.Disposable {
         ...(knowledge ? { knowledge_id: knowledge } : {}),
         ...(files?.length ? { files } : {}),
       });
+      if (mine !== this.gen) return;
+      this.run = started;
+      const runId = started.id;
       let shown = '';
       const pollMs = mode === 'turbo' ? 250 : mode === 'auto' ? 450 : 700;
-      while (!['done', 'halted'].includes(this.run.state)) {
+      let current = started;
+      while (!['done', 'halted'].includes(current.state)) {
         this.show();
-        const p = this.run.pending_approval;
+        const p = current.pending_approval;
         if (p && p.step_id !== shown) { shown = p.step_id; await this.diff().catch(() => {}); }
         await new Promise((next) => setTimeout(next, pollMs));
-        this.run = await api<Run>(`/api/agent/runs/${this.run.id}`);
+        if (mine !== this.gen || !this.run) return;
+        current = await api<Run>(`/api/agent/runs/${runId}`);
+        if (mine !== this.gen || !this.run) return;
+        this.run = current;
       }
-      return this.run;
-    } finally { this.going = false; this.proposed.clear(); this.show(); }
+      return current;
+    } finally {
+      if (mine === this.gen) {
+        this.going = false;
+        this.proposed.clear();
+        this.show();
+      }
+    }
   }
   /** Opens the change that waits, as a diff in the editor. */
   async diff() {
@@ -79,7 +94,7 @@ export class Agent implements vscode.Disposable {
     this.show();
   }
   async stop() { if (this.run && this.going) await api(`/api/agent/runs/${this.run.id}/cancel`, 'POST', {}); }
-  forget() { this.run = undefined; }
+  forget() { this.gen++; this.going = false; this.run = undefined; }
   async pickFile(): Promise<string | undefined> {
     const folder = await this.reviews.folder();
     if (!folder) return;
