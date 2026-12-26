@@ -5,7 +5,7 @@
 use crate::{
     app::S,
     auth::User,
-    db::{new_id, now},
+    db::{new_id, now, rows},
     err::{ApiError, R, bad, gone},
     guard::wrap_untrusted,
     http::Body,
@@ -26,16 +26,22 @@ const MOST: usize = 30;
 const WAITING: usize = 10;
 
 const ROW: &str = "SELECT id,folder_id,text,run_id AS \"run_id!o\",kept AS \"kept!b\",created_at FROM folder_notes";
-fn of_folder(app: &S, user: &str, folder: &str) -> R<Vec<Value>> {
-    app.db.rows(
+fn of_folder(conn: &rusqlite::Connection, user: &str, folder: &str) -> R<Vec<Value>> {
+    rows(
+        conn,
         &format!("{ROW} WHERE user_id=?1 AND folder_id=?2 ORDER BY kept, created_at, id"),
         (user, folder),
     )
 }
-fn one(app: &S, user: &str, id: &str) -> R<Value> {
-    app.db
-        .row(&format!("{ROW} WHERE id=?1 AND user_id=?2"), (id, user))?
-        .ok_or_else(|| gone("note"))
+fn one(conn: &rusqlite::Connection, user: &str, id: &str) -> R<Value> {
+    rows(
+        conn,
+        &format!("{ROW} WHERE id=?1 AND user_id=?2"),
+        (id, user),
+    )?
+    .into_iter()
+    .next()
+    .ok_or_else(|| gone("note"))
 }
 /// What a run suggested and nobody decided about yet.
 pub(crate) fn suggested(app: &S, user: &str, run: &str) -> R<Vec<Value>> {
@@ -53,9 +59,15 @@ fn room(all: &[Value]) -> R<()> {
         format!("This folder has {MOST} notes already. Delete one first."),
     ))
 }
-fn add(app: &S, user: &str, folder: &str, text: &str, run: Option<&str>) -> R<String> {
+fn add(
+    conn: &rusqlite::Connection,
+    user: &str,
+    folder: &str,
+    text: &str,
+    run: Option<&str>,
+) -> R<String> {
     let id = new_id();
-    app.db.exec(
+    conn.execute(
         "INSERT INTO folder_notes(id,user_id,folder_id,text,run_id,kept,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?7)",
         (&id, user, folder, text, run, run.is_none(), now()),
     )?;
@@ -76,21 +88,23 @@ pub(crate) fn suggest(
         ));
     }
     let text = checked(text)?;
-    let all = of_folder(app, user, folder)?;
-    if all.iter().any(|n| alike(&s(&n["text"]), &text)) {
-        return Ok("There is a note that says this already.".into());
-    }
-    if all.iter().filter(|n| n["kept"] == false).count() >= WAITING {
-        return Err(bad(
-            "Too many suggestions wait for the person. Say it in your answer.",
-        ));
-    }
-    add(app, user, folder, &text, Some(run))?;
-    Ok("Suggested. The person decides whether it is kept.".into())
+    app.db.tx(|tx| {
+        let all = of_folder(tx, user, folder)?;
+        if all.iter().any(|n| alike(&s(&n["text"]), &text)) {
+            return Ok("There is a note that says this already.".into());
+        }
+        if all.iter().filter(|n| n["kept"] == false).count() >= WAITING {
+            return Err(bad(
+                "Too many suggestions wait for the person. Say it in your answer.",
+            ));
+        }
+        add(tx, user, folder, &text, Some(run))?;
+        Ok("Suggested. The person decides whether it is kept.".into())
+    })
 }
 /// The kept notes, as a part of the instructions of a task.
 pub(crate) fn for_prompt(app: &S, user: &str, folder: &str) -> R<String> {
-    let l: Vec<String> = of_folder(app, user, folder)?
+    let l: Vec<String> = of_folder(&app.db.lock(), user, folder)?
         .iter()
         .filter(|n| n["kept"] == true)
         .map(|n| format!("- {}", s(&n["text"])))
@@ -107,7 +121,7 @@ pub(crate) fn for_prompt(app: &S, user: &str, folder: &str) -> R<String> {
 pub async fn list(State(app): State<S>, u: User, Path(folder): Path<String>) -> R<Json<Value>> {
     crate::agents::folder_view(&app, &u.id, &folder)?;
     Ok(Json(
-        json!({ "notes": of_folder(&app, &u.id, &folder)?, "most": MOST }),
+        json!({ "notes": of_folder(&app.db.lock(), &u.id, &folder)?, "most": MOST }),
     ))
 }
 pub async fn create(
@@ -118,14 +132,12 @@ pub async fn create(
 ) -> R<Response> {
     let f = s(&crate::agents::folder_view(&app, &u.id, &folder)?["id"]);
     let text = checked(&b.str("text"))?;
-    let all = of_folder(&app, &u.id, &f)?;
-    room(&all)?;
-    let id = add(&app, &u.id, &f, &text, None)?;
-    Ok((
-        StatusCode::CREATED,
-        Json(json!({ "note": one(&app, &u.id, &id)? })),
-    )
-        .into_response())
+    let note = app.db.tx(|tx| {
+        room(&of_folder(tx, &u.id, &f)?)?;
+        let id = add(tx, &u.id, &f, &text, None)?;
+        one(tx, &u.id, &id)
+    })?;
+    Ok((StatusCode::CREATED, Json(json!({ "note": note }))).into_response())
 }
 /// Keeps a suggestion, or changes the words. Changed words are the person's own, so they are kept too.
 pub async fn change(
@@ -134,23 +146,26 @@ pub async fn change(
     Path(id): Path<String>,
     b: Body,
 ) -> R<Json<Value>> {
-    let n = one(&app, &u.id, &id)?;
-    let text = if b.has("text") {
-        checked(&b.str("text"))?
-    } else if b.0["kept"] == true {
-        s(&n["text"])
-    } else {
-        return Err(bad("Give the new text, or kept: true."));
-    };
-    if n["kept"] == false {
-        room(&of_folder(&app, &u.id, &s(&n["folder_id"]))?)?;
-    }
-    app.db.exec(
-        "UPDATE folder_notes SET text=?3, kept=1, updated_at=?4 WHERE id=?1 AND user_id=?2",
-        (&id, &u.id, text, now()),
-    )?;
+    let note = app.db.tx(|tx| {
+        let n = one(tx, &u.id, &id)?;
+        let text = if b.has("text") {
+            checked(&b.str("text"))?
+        } else if b.0["kept"] == true {
+            s(&n["text"])
+        } else {
+            return Err(bad("Give the new text, or kept: true."));
+        };
+        if n["kept"] == false {
+            room(&of_folder(tx, &u.id, &s(&n["folder_id"]))?)?;
+        }
+        tx.execute(
+            "UPDATE folder_notes SET text=?3, kept=1, updated_at=?4 WHERE id=?1 AND user_id=?2",
+            (&id, &u.id, text, now()),
+        )?;
+        one(tx, &u.id, &id)
+    })?;
     app.audit(&u.id, "folder.note", None, Some("kept"), None);
-    Ok(Json(json!({ "note": one(&app, &u.id, &id)? })))
+    Ok(Json(json!({ "note": note })))
 }
 pub async fn remove(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
     let n = app.db.exec(

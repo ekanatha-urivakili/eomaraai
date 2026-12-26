@@ -231,7 +231,7 @@ pub fn video_seconds(prompt: &str, asked: Option<u64>) -> R<u32> {
     }
     if let Some(n) = SHORT.captures(prompt).and_then(|c| {
         let n: u64 = c.get(1).or(c.get(2))?.as_str().parse().ok()?;
-        (!(40..=90).contains(&n) || n % 10 != 0).then_some(n) // the 40s to the 90s are decades
+        (!(40..=90).contains(&n) || !n.is_multiple_of(10)).then_some(n) // the 40s to the 90s are decades
     }) {
         return fits(n);
     }
@@ -1095,16 +1095,17 @@ pub(crate) fn build_ass(raw: &str, duration_secs: f64) -> Option<String> {
                 }
             }
         }
-        if !timed.is_empty() {
-            for i in 0..timed.len() {
-                let start = timed[i].0;
-                let end = timed
-                    .get(i + 1)
-                    .map(|x| x.0)
-                    .unwrap_or((start + 4.0).max(duration))
-                    .max(start + 0.5);
-                cues.push((start, end, timed[i].1.clone()));
+        timed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (i, (start, text)) in timed.iter().enumerate() {
+            let end = timed
+                .get(i + 1)
+                .map_or(duration, |next| next.0.min(duration));
+            if end > *start {
+                cues.push((*start, end, text.clone()));
             }
+        }
+        if cues.is_empty() && !timed.is_empty() {
+            return None;
         }
     }
     if cues.is_empty() {
@@ -1744,6 +1745,10 @@ mod tests {
         assert!(plain.contains("Second \\{bold\\} line"));
         let lrc = super::build_ass("[00:01.50] Hello\n[00:04.00] World", 10.0).unwrap();
         assert!(lrc.contains("Dialogue: 0,0:00:01.50,0:00:04.00,Default,,0,0,0,,Hello"));
+        let close = super::build_ass("[00:01.25] Second\n[00:01.00] First", 2.0).unwrap();
+        assert!(close.contains("0:00:01.00,0:00:01.25,Default,,0,0,0,,First"));
+        assert!(close.contains("0:00:01.25,0:00:02.00,Default,,0,0,0,,Second"));
+        assert!(super::build_ass("[00:03.00] Past the end", 2.0).is_none());
         let srt =
             super::build_ass("1\n00:00:02,000 --> 00:00:05,500\nLine A\nLine B\n", 10.0).unwrap();
         assert!(srt.contains("Dialogue: 0,0:00:02.00,0:00:05.50,Default,,0,0,0,,Line A\\NLine B"));
