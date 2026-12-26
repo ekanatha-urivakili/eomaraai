@@ -24,7 +24,7 @@ Never test against the data in `~/.local/share/eomara`. Set `EOMARA_DATA` to a t
 - `apps/vscode`: extension for VS Code. `npm test` runs it in a real VS Code with its own profile
 - `apps/desktop`: Tauri window around the engine, with a Cargo workspace of its own. `build.sh` makes the installers, and `.github/workflows/installers.yml` builds and tries them on macOS and Windows
 - The engine must compile and pass its tests on Windows too: no `std::os::unix` without `#[cfg(unix)]`, and paths through `tools::real`
-- `ARCHITECTURE.md` describes the earlier Go app. `local_ai_coding_mcp_agent_architecture_rust_edition.md` is the target. `docs/STATUS.md` says what is built.
+- `ARCHITECTURE.md` describes the whole app as it is built. Update it in the same change when a module, a flow, a table or a limit changes. `local_ai_coding_mcp_agent_architecture_rust_edition.md` is the first design, kept as history. `docs/STATUS.md` says what works and what is missing
 
 ## Rules for code
 

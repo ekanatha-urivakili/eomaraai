@@ -304,3 +304,11 @@ Every model called a PDF of 11 scanned pages empty. Only the text layer was read
 - [x] Phase 5: `teams/ending.rs` makes a branch with one commit for each task from the kept states, after the person saw and changed the words. A committed file with secrets, which no copy has, stays in each commit. Under the result: how long the team waited, what was corrected and what was done again. `eomara team branch`, a dialog in the web app with a way to a pull request through the GitHub engineer, three diagrams in `docs/architecture`, and `web-team.gif`
 - [x] Found while everything was tried end to end, and repaired with tests: a stopped team still asked for the person, tests were planned beside the file that they test, and an agent that repeated itself after its work was done lost that work
 - [ ] One agent against a team (12.5), only a small sample so far: two goals with `qwen3.5:9b` on this Mac. Goal 1: one agent 190 s and 70,000 tokens, the team 259 s and 108,000, both reached it. Before the repairs the team did not. Goal 2: one agent 190 s and 127,000 tokens, reached. But one of its own test files does not run. The team 381 s and 151,000, not reached: its plan changed `order.py` to `order_total.py`. Its last check named the missing test file, not the wrong name, and called two right things wrong. So with a small local model one agent with "Plan, work, check" is the better choice. The ten goals, and a large cloud model, are still to be measured
+
+## Twenty-first part: one architecture document for the whole app (26 Dec 2026)
+
+Branch `docs/architecture-rust`. The owner asked to bring the design for the Rust edition into `ARCHITECTURE.md`, with a table of contents, for the whole project.
+
+- [x] `ARCHITECTURE.md` written anew from the code: system, processes, modules, API, models, chat, agents, teams, data, security, settings, tests and releases. Section 14 compares the first design with what was built
+- [x] The plan of the Go app, which was in this file, is in the history of git (commit `3968a6b`). The first design for the Rust edition stays as a file, with a note at its top
+- [x] `AGENTS.md`, `README.md`, `docs/STATUS.md` and `docs/architecture/README.md` point to the new document

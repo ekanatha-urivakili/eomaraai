@@ -1,5 +1,7 @@
 # The design in diagrams
 
+The same design in words, with the reasons, is in [ARCHITECTURE.md](../../ARCHITECTURE.md).
+
 | Page | What it shows |
 |---|---|
 | [hld.html](hld.html) | The high-level design on one page. The explanation of each number is on the right |
