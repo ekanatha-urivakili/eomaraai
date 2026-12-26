@@ -255,6 +255,41 @@ pub async fn diff(root: &Path, from: &str, to: &str, path: Option<&str>) -> R<St
     }
     Ok(tools::filter_diff_secrets(&git(root, &a).await?))
 }
+/// The state with the committed files that may hold secrets as they are in `base`. No state of a team has them, so a commit
+/// of such a state alone would delete them.
+pub async fn with_secrets(app: &S, root: &Path, tree: &str, base: &str) -> R<String> {
+    let l = names(&git(root, &["ls-tree", "-r", "-z", base]).await?)?;
+    let there: BTreeSet<String> =
+        names(&git(root, &["ls-tree", "-r", "--name-only", "-z", tree]).await?)?
+            .into_iter()
+            .collect();
+    let back: Vec<String> = l
+        .iter()
+        .filter_map(|x| {
+            let (what, path) = x.split_once('\t')?;
+            let mut w = what.split(' ');
+            let (mode, _, id) = (w.next()?, w.next()?, w.next()?);
+            (is_secret(Path::new(path)) && !there.contains(path))
+                .then(|| format!("{mode},{id},{path}"))
+        })
+        .collect();
+    if back.is_empty() {
+        return Ok(tree.into());
+    }
+    let index = scratch(app, "index")?;
+    git_index(root, &index.0, &["read-tree", tree]).await?;
+    for some in back.chunks(200) {
+        let mut a = vec!["update-index", "--add"];
+        for x in some {
+            a.extend(["--cacheinfo", x]);
+        }
+        git_index(root, &index.0, &a).await?;
+    }
+    Ok(git_index(root, &index.0, &["write-tree"])
+        .await?
+        .trim()
+        .into())
+}
 /// One file in a state. A state that does not have it gives an empty text.
 pub async fn text(root: &Path, tree: &str, path: &str, there: bool) -> R<String> {
     if !there {

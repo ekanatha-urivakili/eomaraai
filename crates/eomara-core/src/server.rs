@@ -263,6 +263,10 @@ pub fn router(app: S) -> Router {
         .route("/teams/{id}/changes", get(teams::changes))
         .route("/teams/{id}/take", post(teams::take))
         .route("/teams/{id}/copies", delete(teams::clean))
+        .route(
+            "/teams/{id}/branch",
+            get(teams::ending::look).post(teams::ending::make),
+        )
         .route("/teams/{id}/cards", post(teams::card_new))
         .route("/teams/{id}/cards/{card}", patch(teams::card_change))
         .route("/teams/{id}/cards/{card}/{what}", post(teams::card_do))

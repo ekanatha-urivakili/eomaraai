@@ -75,6 +75,7 @@ Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 - **Five Ways to Work** — **Ask first**, **Accept edits**, **Plan first**, **Auto** (autonomous edits + safe sandboxed commands), and **Turbo** (fastest direct autonomous execution). Tasks run side by side, in a separate git worktree if you like, on a schedule, in VS Code, or from the CLI.
 - **Effort You Choose** — Low, Medium, High, Extra or Max for each chat, task and kind of work, from one menu beside the model. Each model gets the nearest level that it has, and every answer says which one it used.
 - **Plan, Work, Check** — For a large task, one agent plans, one works, and a third checks the changes before you get the result.
+- **Teams of Agents** — Give a goal to several agents. A plan that you can change, a board that says what each one does, tests and a second look at every change, and one result that you take into your folder. In every app, with local or cloud models.
 - **Settings in One Place** — Usage, look, effort, notifications, privacy, wellbeing, code and the desktop app, with a search over all of them.
 - **Architecture Documents** — Ask for the architecture of a system and get HLD, LLD with numbered sequence diagrams, data model, APIs and detailed phases, in a live preview beside the chat. Save it as **Markdown** or **PDF**, and change any diagram with the drawing surface of **draw.io**.
 - **Memory You Control** — Facts you tell it (`/remember`) and matching parts of earlier chats help in new ones. Everything is listed, editable and local, and cloud models get none of it unless you say so.
@@ -129,6 +130,22 @@ One agent reads the folder and makes a plan. The agent that you chose does the w
 </p>
 
 Tick **Plan, work, check** in Agents, choose it from the effort menu of a chat, switch it on in the **`+`** menu of VS Code, or use `eomara ask --workflow "…"` and `/workflow …` in the terminal.
+
+### 👥 Teams: Several Agents on One Goal (every app)
+Write what you want. A model splits it into tasks, and you change the plan or write the tasks yourself. Each agent works in its own copy of the project. The engine runs your tests, a second agent reads each change, and only good work is put together. Your folder stays as it is until you take the result, or make a branch with one commit for each task.
+
+<p align="center">
+  <img src="docs/assets/web-team.gif" alt="A team of agents in Eomara AI: a goal, the plan, the board, the result point by point, and a branch with one commit for each task" width="820" />
+</p>
+
+| App | Where |
+|---|---|
+| Web app, desktop app, PWA | **Agents → Team**. Questions of agents come first, and a notification opens them |
+| VS Code | **Eomara AI: Give a Team a Goal**, the list in the sidebar, and the status bar |
+| Command line | `eomara team "…"`, `eomara team watch`, `eomara team take`, `eomara team branch` |
+| Terminal app | `/team Add vouchers to the shop`, and `/team` for the board |
+
+It needs a git repository. Tasks with a local model run one after the other, because one model fills the memory of a normal Mac. With a cloud model three run at once. A team uses clearly more tokens than one agent, so keep it for work with several parts. A team never commits, pushes or opens a pull request by itself.
 
 ### 📚 Knowledge: Grounded Answers from Your Documents (Web, Desktop, PWA, CLI, VS Code & MCP)
 Group PDFs, Office files, folders, and notes into a collection under **More → Knowledge**, then pick it with the book button beside any chat. Hybrid keyword + semantic search finds the relevant passages, cites each statement with clickable `[1]` badges that open the exact passage, marks unsupported claims, and abstains without calling a model when nothing fits. Expose any collection to external agents (including LangGraph) via `eomara mcp-serve --knowledge NAME`.
@@ -375,6 +392,12 @@ eomara pilot on --practice          # a pretend computer, to try it out
 eomara pilot do "Open Notes and write Buy milk"
 eomara pilot set opening ask        # ask before apps and websites open. free: without asking
 eomara pilot listen                 # talk to it, until Ctrl-C
+
+# Several agents on one goal
+eomara team "Customers can pay with a voucher"
+eomara team watch                   # the board, until the team has finished
+eomara team take                    # put the result into the folder, without a commit
+eomara team branch                  # or a branch with one commit for each task
 
 # MCP tool servers and diagnostics
 eomara mcp list

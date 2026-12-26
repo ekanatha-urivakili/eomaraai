@@ -1669,3 +1669,127 @@ async fn a_file_of_a_change_is_shown_before_and_after() {
         assert_eq!(code, 404, "{other}");
     }
 }
+/// One commit for each task, and first what the person had not committed. A committed file with secrets is in no copy, and must
+/// still be in the branch.
+#[tokio::test]
+async fn a_branch_has_one_commit_for_each_task() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    std::fs::write(d.0.join(".env"), "KEY=1\n").unwrap();
+    git_in(&d.0, &["add", "-f", ".env"]);
+    git_in(&d.0, &["commit", "-qm", "a secret"]);
+    git_in(&d.0, &["config", "user.name", "Pat"]);
+    git_in(&d.0, &["config", "user.email", "pat@example.com"]);
+    let f = t.folder(&d).await;
+    std::fs::write(d.0.join("mine.txt"), "not committed\n").unwrap();
+    let (head, before) = (
+        git_in(&d.0, &["rev-parse", "HEAD"]),
+        git_in(&d.0, &["status", "--porcelain"]),
+    );
+    plays(
+        &t,
+        vec![
+            does("Task A", &[("a1.txt", "a\n")], "Done"),
+            does("Task B", &[("b1.txt", "b\n")], "Done"),
+            does("Task C", &[], "Nothing to do"),
+        ],
+    );
+    let (p, _) = t
+        .team(
+            &f,
+            json!(["Task A", "Task B", "Task C"]),
+            json!({ "second": false }),
+        )
+        .await;
+    let path = format!("{p}/branch");
+    let (code, _) = t.call("GET", &path, Value::Null).await;
+    assert!(code == 409 || code == 400, "not while it works: {code}");
+    t.ends(&p, "finished").await;
+    let v = t.ok("GET", &path, Value::Null).await;
+    let words: Vec<_> = v["commits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(words, ["Changes from before", "Task A", "Task B"], "{v}");
+    assert_eq!(v["author"], "Pat <pat@example.com>");
+    // Looking makes nothing.
+    assert!(!git_in(&d.0, &["branch"]).contains("eomara"));
+    for (body, code) in [
+        (json!({ "name": "good", "digest": "old" }), 409),
+        (json!({ "name": "-x", "digest": v["digest"] }), 400),
+        (json!({ "name": "a..b", "digest": v["digest"] }), 400),
+        (
+            json!({ "name": "good", "digest": v["digest"], "messages": ["one"] }),
+            400,
+        ),
+    ] {
+        assert_eq!(t.call("POST", &path, body.clone()).await.0, code, "{body}");
+    }
+    let r = t.ok("POST", &path, json!({ "name": "shop", "digest": v["digest"], "messages": ["Before", "First\n\nWith a text", "Second"] })).await;
+    assert_eq!(r["branch"]["commits"], 3);
+    assert_eq!(
+        git_in(&d.0, &["log", "--format=%an %s", "shop", "-3"]).trim(),
+        "Pat Second\nPat First\nPat Before"
+    );
+    assert_eq!(
+        git_in(&d.0, &["show", "--format=", "--name-only", "shop"]).trim(),
+        "b1.txt"
+    );
+    assert_eq!(
+        git_in(&d.0, &["show", "--format=", "--name-only", "shop~2"]).trim(),
+        "mine.txt"
+    );
+    assert_eq!(
+        git_in(&d.0, &["show", "shop:.env"]).trim(),
+        "KEY=1",
+        "the branch deletes no secret file"
+    );
+    assert_eq!(git_in(&d.0, &["rev-parse", "shop~3"]), head);
+    // The folder, its branch and its index are as before.
+    assert_eq!(git_in(&d.0, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git_in(&d.0, &["status", "--porcelain"]), before);
+    assert_eq!(
+        t.call(
+            "POST",
+            &path,
+            json!({ "name": "shop", "digest": v["digest"] })
+        )
+        .await
+        .0,
+        409
+    );
+}
+/// At the end the page says what held the team up.
+#[tokio::test]
+async fn the_end_says_what_held_the_team_up() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    plays(&t, vec![does("Task A", &[("a1.txt", "a\n")], "Done")]);
+    let (p, _) = t
+        .team(
+            &f,
+            json!(["Task A"]),
+            json!({ "second": false, "mode": "ask" }),
+        )
+        .await;
+    let v = t.until(&p, |v| !v["cards"][0]["asks"].is_null()).await;
+    assert_eq!(v["held"], json!([]), "not while it works");
+    let (run, a) = (
+        v["cards"][0]["run_id"].as_str().unwrap(),
+        &v["cards"][0]["asks"],
+    );
+    t.ok(
+        "POST",
+        &format!(
+            "/api/agent/runs/{run}/approvals/{}",
+            a["step_id"].as_str().unwrap()
+        ),
+        json!({ "action_digest": a["action_digest"], "approved": true }),
+    )
+    .await;
+    let v = t.ends(&p, "finished").await;
+    assert_eq!(v["held"], json!(["Agents asked you 1 time"]));
+}

@@ -162,6 +162,16 @@ enum TeamCmd {
     },
     /// The next round, with the tasks under Later
     Next { id: Option<String> },
+    /// Make a branch of the result, with one commit for each task. Your folder stays as it is
+    Branch {
+        id: Option<String>,
+        /// The name of the branch
+        #[arg(long)]
+        name: Option<String>,
+        /// Make it without a question
+        #[arg(long)]
+        yes: bool,
+    },
     /// The changes of the result, or with --card of one task
     Diff {
         id: Option<String>,
@@ -515,6 +525,9 @@ pub async fn run(api: &Api, data: &Path, a: TeamArgs) -> Res<()> {
             let v = api.post(&format!("{}/next", path(&id)), json!({})).await?;
             confirm(api, &id, &v, false, false).await?;
         }
+        TeamCmd::Branch { id, name, yes } => {
+            branch(api, &find(api, id.as_deref()).await?, name, yes).await?;
+        }
         TeamCmd::Diff { id, card } => {
             let p = path(&find(api, id.as_deref()).await?);
             let v = api
@@ -855,6 +868,9 @@ async fn result(api: &Api, id: &str, v: &Value) -> Res<()> {
         v["all"]
     ));
     files(&c);
+    for h in list(&v["held"]) {
+        out(&format!("  {}", t(h)));
+    }
     for _ in list(&v["reviews"])
         .take(1)
         .filter(|r| r["state"] == "running")
@@ -978,6 +994,33 @@ async fn take(api: &Api, id: &str) -> Res<()> {
             .await?;
         say(&v);
     }
+    Ok(())
+}
+/// Shows the commits, asks, and makes them.
+async fn branch(api: &Api, id: &str, name: Option<String>, yes: bool) -> Res<()> {
+    let path = format!("/api/teams/{id}/branch");
+    let v = api.get(&path).await?;
+    let name = name.unwrap_or_else(|| t(&v["name"]).into());
+    out(&format!("Branch {name}, by {}", t(&v["author"])));
+    for c in list(&v["commits"]) {
+        out(&format!(
+            "  {}   ({} file{})",
+            t(&c["message"]),
+            c["files"],
+            if c["files"] == 1 { "" } else { "s" }
+        ));
+    }
+    note("It stays on this computer. No hooks run, and nothing is signed.");
+    if !yes && !ask_yes("Make this branch?")? {
+        return Ok(());
+    }
+    let v = api
+        .post(&path, json!({ "name": name, "digest": v["digest"] }))
+        .await?;
+    out(&format!(
+        "Made. Look at it with: git log -p {}",
+        t(&v["branch"]["name"])
+    ));
     Ok(())
 }
 async fn log(api: &Api, id: &str, card: Option<u64>, follow: bool) -> Res<()> {

@@ -58,8 +58,21 @@ test('a team gets from a goal to a result in the folder', async ({ page }, info)
   await expect(result.locator('.diff .add').filter({ hasText: '+changed by hand' })).toBeVisible();
   await expect(result.getByRole('region', { name: 'What you asked for' })).toContainText('Both files are there');
   expect(await fits(page)).toBe(true);
+  // A branch with one commit for each task. Its words can be changed, and the folder stays as it is.
+  await result.getByRole('button', { name: 'Make a branch…' }).click();
+  const branch = page.getByRole('dialog', { name: 'Make a branch' });
+  await branch.getByLabel('Name of the branch').fill('two files');
+  await branch.getByRole('button', { name: 'Make the branch' }).click();
+  await expect(branch.getByRole('alert')).toContainText('Git does not allow this name');
+  await branch.getByLabel('Name of the branch').fill('two-files');
+  await branch.getByLabel(/^Task 2/).fill('The second file');
+  expect(await fits(page)).toBe(true);
+  await branch.getByRole('button', { name: 'Make the branch' }).click();
+  await expect(branch).toContainText('two-files has 2 commits');
+  await branch.getByRole('button', { name: 'Done' }).click();
   await result.getByRole('button', { name: 'Take into my folder' }).click();
   await expect(result).toContainText('Nothing is committed.');
+  await expect(result.getByText('The result is in')).toBeInViewport();
 
   // The task still says what it did.
   await page.getByText('The tasks', { exact: true }).click();

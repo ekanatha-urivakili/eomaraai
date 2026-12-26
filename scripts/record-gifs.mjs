@@ -29,7 +29,7 @@ writeFileSync(join(repo, 'package.json'), '{ "name": "shop", "type": "module" }\
 writeFileSync(join(repo, 'greet.js'), 'export function greet(name) {\n  return `Hello, ${name}!`;\n}\n');
 writeFileSync(join(repo, 'invoice.js'), invoice(RIGHT));
 const git = (...a) => execFileSync('git', ['-c', 'user.name=Dev', '-c', 'user.email=dev@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: repo });
-git('init', '-q', '-b', 'main'); git('add', '.'); git('commit', '-qm', 'First version');
+git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Dev'); git('config', 'user.email', 'dev@example.com'); git('add', '.'); git('commit', '-qm', 'First version');
 writeFileSync(join(repo, 'invoice.js'), invoice(WRONG));
 
 // ---- The stand-in for Ollama ----
@@ -39,6 +39,18 @@ const ANSWERS = [
   [/rate limit/i, 'Take a **token bucket** for each tenant.\n\n| | Token bucket | Sliding window |\n|---|---|---|\n| Short bursts | allowed, up to a limit | refused |\n| Memory for each tenant | two numbers | one entry for each request |\n\nDecide first what happens when the store is down: let requests through, or refuse them.'],
   [/refunds/i, 'Refunds are paid within **14 days** after the request [1]. Standard shipping is free on orders over 50 euros [1].'],
   [/leave/i, 'By default, **nothing**. A message goes to a cloud only when:\n\n1. you stored a key for that company, and\n2. you chose one of its models, such as `anthropic/…`.\n\nA key alone never moves a local chat.'],
+];
+// A team: the plan of the model, and what the agent of each task does.
+const TEAM = { goal: 'Customers can pay with a voucher', points: ['A voucher takes its amount off the total', 'The total never goes below zero', 'A wrong code is refused'], tasks: [
+  { title: 'Look up a voucher', detail: 'Find a voucher by its code, and refuse a wrong one.', role: 'engineer', needs: [], paths: ['voucher.js'], points: ['A wrong code is refused'] },
+  { title: 'Take the voucher off the total', detail: 'Use the voucher when the customer pays.', role: 'engineer', needs: [1], paths: ['checkout.js'], points: ['The total never goes below zero'] },
+  { title: 'Test the vouchers', detail: 'Test a right code, a wrong code and a voucher above the total.', role: 'test-writer', needs: [1, 2], paths: ['voucher.test.js'], points: ['Each of the three cases has a test'] },
+] };
+const writes = (n, path, content, answer) => ({ goal: new RegExp(`It is task ${n}\\.`), steps: [['list_files', { path: '.' }], ['read_file', { path: 'invoice.js' }], ['write_file', { path, content }]], answer });
+const TEAM_WORK = [
+  writes(1, 'voucher.js', "const vouchers = new Map([['WELCOME', 10]]);\n\nexport function voucher(code) {\n  const amount = vouchers.get(code.trim().toUpperCase());\n  if (!amount) throw new Error('There is no such voucher');\n  return amount;\n}\n", '`voucher(code)` finds the amount, and refuses a wrong code.'),
+  writes(2, 'checkout.js', "import { total } from './invoice.js';\nimport { voucher } from './voucher.js';\n\nexport function pay(lines, tax, code) {\n  const sum = total(lines, tax);\n  return code ? Math.max(0, sum - voucher(code)) : sum;\n}\n", '`pay` takes the voucher off, and never goes below zero.'),
+  writes(3, 'voucher.test.js', "import assert from 'node:assert/strict';\nimport test from 'node:test';\nimport { voucher } from './voucher.js';\n\ntest('a right code gives its amount', () => assert.equal(voucher('welcome'), 10));\ntest('a wrong code is refused', () => assert.throws(() => voucher('NOPE')));\n", 'The cases have a test.'),
 ];
 // The workflow comes first, because its plan and its check also hold the words of the task.
 const AGENTS = [
@@ -79,7 +91,11 @@ const demo = createServer(async (req, res) => {
   const body = JSON.parse(raw), said = body.messages.filter((m) => m.role === 'user').map((m) => m.content).join('\n'), last = body.messages.at(-1).content;
   if (!body.stream && !body.format) return json({ model: body.model, message: { role: 'assistant', content: /volcanoes/i.test(said) ? 'volcanoes erupted' : 'How a request travels' }, done: true });
   const line = (message, more = {}) => res.write(JSON.stringify({ model: body.model, message: { role: 'assistant', content: '', ...message }, done: false, ...more }) + '\n');
-  if (body.format) {
+  if (body.format?.properties?.tasks) {
+    await pause(900); line({ content: JSON.stringify({ goal_points: TEAM.points, tasks: TEAM.tasks.map((t) => ({ ...t, trouble: '' })) }) });
+  } else if (body.format?.properties?.cases) {
+    await pause(500); line({ content: JSON.stringify({ points: Array.from({ length: body.format.properties.points.minItems }, (_, i) => ({ number: i + 1, state: 'met', place: ['checkout.js:6', 'checkout.js:6', 'voucher.js:5'][i], why: 'The code does it, and a test covers it.', repair: '' })), cases: [] }) });
+  } else if (body.format) {
     line({ content: JSON.stringify({ findings: !said.includes(WRONG.trim()) ? [] : [{ line: 3, end_line: 3, severity: 'high', category: 'correctness', title: 'The tax rate is added to the amount', explanation: 'The rate itself, such as 0.2, is added once more after the tax. Every total is too high.', original: WRONG, replacement: RIGHT }] }) });
   } else if (body.tools?.some((t) => t.function.name === 'open_app')) {
     const mail = /mail/i.test(said);
@@ -89,10 +105,10 @@ const demo = createServer(async (req, res) => {
     if (step) line({ tool_calls: [{ function: { name: step[0], arguments: step[1] } }] });
     else line({ content: mail ? 'The mail is not sent, because you said no.' : 'The note is written and saved.' });
   } else if (body.tools) {
-    const task = AGENTS.find((a) => a.goal.test(said)) ?? AGENTS[0];
+    const task = TEAM_WORK.find((a) => a.goal.test(said)) ?? AGENTS.find((a) => a.goal.test(said)) ?? AGENTS[0];
     const checked = task.checked && said.includes('Another agent checked your changes');
     const step = [...task.steps, ...(checked ? task.checked : [])][body.messages.filter((m) => m.role === 'tool').length];
-    await pause(task.checked || task.goal.multiline ? 700 : 250);
+    await pause(TEAM_WORK.includes(task) ? 1100 : task.checked || task.goal.multiline ? 700 : 250);
     if (step) line({ tool_calls: [{ function: { name: step[0], arguments: step[1] } }] }); else line({ content: checked ? task.final : task.answer });
   } else {
     if (body.think) for (const word of THOUGHTS.split(/(?<= )/)) { line({ thinking: word }); await pause(12); }
@@ -398,6 +414,23 @@ async function run() {
       await active.getByText('discount.js').first().waitFor(); await see();
       await theme(page, 'dark');
       await active.getByText('That is corrected').first().waitFor({ timeout: 20_000 }); await see();
+    });
+
+    await gif('web-team', 2, async (snap) => {
+      await go(page, '/app/agents/team', 'Agents'); await theme(page, 'light');
+      await page.getByLabel('Is the folder ready').getByText('Ready').first().waitFor();
+      await page.getByLabel('What should be done?').fill(TEAM.goal);
+      await page.getByRole('radio', { name: /^Feature/ }).check(); await pause(400); await snap(page);
+      await page.getByRole('button', { name: 'Make a plan' }).click();
+      await page.getByRole('button', { name: 'Start 3 tasks' }).waitFor({ timeout: 20_000 }); await pause(300); await snap(page);
+      await page.getByRole('button', { name: 'Start 3 tasks' }).click();
+      await page.getByText('0 of 3 done').waitFor(); await page.locator('.column.working li').first().waitFor({ timeout: 20_000 }); await pause(1500); await snap(page);
+      await page.getByText('1 of 3 done').waitFor({ timeout: 30_000 }); await theme(page, 'dark'); await page.locator('.column.working li').first().waitFor({ timeout: 20_000 }); await pause(1500); await snap(page);
+      const result = page.getByRole('region', { name: 'Result' });
+      await result.waitFor({ timeout: 60_000 }); await result.getByRole('region', { name: 'What you asked for' }).waitFor({ timeout: 30_000 }); await pause(500); await snap(page);
+      await result.getByRole('button', { name: 'Make a branch…' }).click(); await page.getByLabel('Name of the branch').waitFor(); await pause(300); await snap(page);
+      await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      await result.getByRole('button', { name: 'Take into my folder' }).click(); await result.getByText('The result is in').waitFor(); await pause(400); await snap(page);
     });
 
     await gif('web-settings', 1.6, async (snap) => {
