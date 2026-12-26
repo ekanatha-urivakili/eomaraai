@@ -639,7 +639,10 @@ mod tests {
         }
         let there = |p: &str| std::fs::read(team.join(p));
         assert_eq!(there("p.bin").unwrap(), binary);
-        assert_eq!(there("latin.txt").unwrap(), latin);
+        // Git for Windows writes other ends of lines. The byte that is no UTF-8 must stay.
+        let mut one = there("latin.txt").unwrap();
+        one.retain(|b| *b != b'\r');
+        assert_eq!(one, latin);
         assert!(there("schön und gut.txt").is_err());
         let both = A.replace("one", "1").replace("seven", "7");
         let text = String::from_utf8(there("a.txt").unwrap()).unwrap();
