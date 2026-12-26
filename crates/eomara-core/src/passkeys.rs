@@ -467,14 +467,10 @@ pub async fn create(State(app): State<S>, u: User, h: HeaderMap, b: Body) -> R<R
     }
     let new = New::read(&app, &h, &b, &t)?;
     app.db.tx(|x| {
-        new.store(x, &u.id, from_pairing)?;
-        if from_pairing && let Some(s) = u.session_hash() {
-            x.execute(
-                "UPDATE sessions SET paired_passkey_used=1 WHERE token_hash=?1",
-                [s],
-            )?;
+        if from_pairing {
+            u.consume_passkey_bootstrap(x)?;
         }
-        Ok(())
+        new.store(x, &u.id, from_pairing)
     })?;
     app.audit(&u.id, "auth.passkey_add", None, None, None);
     // The first second step brings recovery codes. Without a password there is no first step that they could follow.

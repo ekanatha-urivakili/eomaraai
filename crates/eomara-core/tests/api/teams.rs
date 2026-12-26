@@ -875,6 +875,32 @@ impl T {
             else {
                 return v;
             };
+            if c["why"]
+                .as_str()
+                .is_some_and(|why| why.contains("merged change"))
+            {
+                let marked = c["checks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|check| check["kind"] == "merged_tests")
+                    .unwrap();
+                let stored = self
+                    .app
+                    .db
+                    .row(
+                        "SELECT result_tree FROM cards WHERE id=?1",
+                        [c["id"].as_str().unwrap()],
+                    )
+                    .unwrap()
+                    .unwrap();
+                assert_ne!(marked["tree"], stored["result_tree"], "{c:#}");
+                let preview = self
+                    .ok("GET", &format!("{p}/changes?card={}", c["n"]), Value::Null)
+                    .await;
+                assert_eq!(preview["digest"], c["digest"]);
+                assert_eq!(preview["files"], c["files"], "{preview:#}");
+            }
             self.ok(
                 "POST",
                 &format!("{p}/cards/{}/accept", c["n"]),

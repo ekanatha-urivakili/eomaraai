@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { api, asMe, checkFetchError, currentUserHeader, messageOf } from '../../api/client';
 import { Icon } from '../../shell/Icon';
 import { app, toast } from '../../state/app';
@@ -36,9 +36,29 @@ const DEFAULT_BRAND: BrandKitConfig = {
 /** As many slides as a post on the networks can have, and as the engine keeps. */
 const MOST_SLIDES = 20;
 const MOST_TEXT = 32768;
+function selectWithKeys(event: KeyboardEvent<HTMLButtonElement>) {
+  const buttons = Array.from(event.currentTarget.parentElement?.querySelectorAll('button') ?? []);
+  const at = buttons.indexOf(event.currentTarget);
+  let next: number;
+  switch (event.key) {
+    case 'ArrowLeft': next = (at + buttons.length - 1) % buttons.length; break;
+    case 'ArrowRight': next = (at + 1) % buttons.length; break;
+    case 'ArrowUp': case 'ArrowDown':
+      if (event.currentTarget.getAttribute('role') !== 'radio') return;
+      next = (at + buttons.length + (event.key === 'ArrowUp' ? -1 : 1)) % buttons.length;
+      break;
+    case 'Home': next = 0; break;
+    case 'End': next = buttons.length - 1; break;
+    default: return;
+  }
+  event.preventDefault();
+  buttons[next]?.focus();
+  buttons[next]?.click();
+}
 const TONES = ['executive', 'educational', 'storytelling', 'technical', 'punchy'] as const;
 
 export function CarouselStudio() {
+  const slidePreview = useId();
   const models = useStore(app, (s) => s.models);
   const user = useStore(app, (s) => s.user);
 
@@ -524,6 +544,8 @@ export function CarouselStudio() {
                   type="button"
                   role="radio"
                   aria-checked={themeId === t.id}
+                  tabIndex={themeId === t.id ? 0 : -1}
+                  onKeyDown={selectWithKeys}
                   title={`${t.name} — ${t.tagline}`}
                   className={'studio-theme-card' + (themeId === t.id ? ' active' : '')}
                   onClick={() => {
@@ -959,16 +981,6 @@ export function CarouselStudio() {
           </span>
         </div>
 
-        <div className="studio-canvas-wrap">
-          <canvas
-            ref={canvasRef}
-            className="studio-canvas"
-            width={spec.width}
-            height={spec.height}
-            aria-label="Carousel slide preview"
-          />
-        </div>
-
         {/* Multi-slide Filmstrip */}
         <div className="studio-strip" role="tablist" aria-label="Slides">
           {slides.map((s, i) => (
@@ -976,8 +988,12 @@ export function CarouselStudio() {
               key={s.id}
               type="button"
               role="tab"
+              id={`${slidePreview}-${i}`}
+              aria-controls={slidePreview}
               aria-selected={i === active}
               aria-label={`Slide ${i + 1}`}
+              tabIndex={i === active ? 0 : -1}
+              onKeyDown={selectWithKeys}
               className={'studio-thumb' + (i === active ? ' active' : '')}
               onClick={() => setActive(i)}
             >
@@ -986,6 +1002,16 @@ export function CarouselStudio() {
               <span className="studio-thumb-layout">{LAYOUT_LABELS[s.layout]}</span>
             </button>
           ))}
+        </div>
+
+        <div className="studio-canvas-wrap" role="tabpanel" id={slidePreview} aria-labelledby={`${slidePreview}-${active}`} tabIndex={0}>
+          <canvas
+            ref={canvasRef}
+            className="studio-canvas"
+            width={spec.width}
+            height={spec.height}
+            aria-label="Carousel slide preview"
+          />
         </div>
 
         {/* Export & Save Toolbar */}

@@ -3,6 +3,7 @@
 use std::{
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 const ID: &str = "com.eomara.desktop";
@@ -97,6 +98,18 @@ fn beside(bundle: &Path, what: &str) -> PathBuf {
     bundle.with_file_name(format!(".Eomara AI {what}.app"))
 }
 struct MountGuard(PathBuf);
+impl MountGuard {
+    fn new(image: &Path) -> Did<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let at = image.with_file_name(format!(
+            "image-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed),
+        ));
+        std::fs::create_dir(&at).map_err(|e| e.to_string())?;
+        Ok(Self(at))
+    }
+}
 impl Drop for MountGuard {
     fn drop(&mut self) {
         let word = std::ffi::OsStr::new;
@@ -115,10 +128,8 @@ impl Drop for MountGuard {
 /// Copies the app out of the disk image to a place beside the old one, and looks whether it is what it should be.
 fn unpack(image: &Path, version: &str, bundle: &Path) -> Did<PathBuf> {
     let new = beside(bundle, "new");
-    let at = image.with_file_name(format!("image-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&new);
-    let _ = std::fs::remove_dir(&at);
-    std::fs::create_dir_all(&at).map_err(|e| e.to_string())?;
+    let mount = MountGuard::new(image)?;
     let word = std::ffi::OsStr::new;
     run(
         "/usr/bin/hdiutil",
@@ -128,19 +139,18 @@ fn unpack(image: &Path, version: &str, bundle: &Path) -> Did<PathBuf> {
             word("-nobrowse"),
             word("-readonly"),
             word("-mountpoint"),
-            at.as_os_str(),
+            mount.0.as_os_str(),
             image.as_os_str(),
         ],
     )?;
-    let _guard = MountGuard(at.clone());
-    let src = at.join("Eomara AI.app");
+    let src = mount.0.join("Eomara AI.app");
     let copied = match std::fs::symlink_metadata(&src) {
         Ok(m) if m.file_type().is_dir() => {
             run("/usr/bin/ditto", &[src.as_os_str(), new.as_os_str()])
         }
         _ => Err("The disk image does not contain Eomara AI.app.".into()),
     };
-    drop(_guard);
+    drop(mount);
     let good = copied.and_then(|_| check(&new, version));
     if let Err(e) = good {
         let _ = std::fs::remove_dir_all(&new);
@@ -315,6 +325,14 @@ mod tests {
         let e = unpack(&image, "2.0.1", &place).unwrap_err();
         assert!(e.contains("2.0.1"), "{e}");
         assert!(!beside(&place, "new").exists());
+        assert!(unpack(&d.0.join("missing.dmg"), "2.0.0", &place).is_err());
+        assert!(!std::fs::read_dir(&d.0).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("image-")
+        }));
         let new = unpack(&image, "2.0.0", &place).unwrap();
         assert!(new.join("Contents/Info.plist").is_file());
         // Somebody changed the program after it was signed.

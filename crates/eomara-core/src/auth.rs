@@ -314,21 +314,33 @@ impl User {
     /// Whether this device may get a passkey. Returns `true` when allowed only via the one-time pairing bootstrap
     /// window (a phone without a password right after pairing), and `false` when authorized via `recent()`.
     pub fn may_add_passkey(&self, app: &S) -> R<bool> {
-        if self.recent(app).is_ok() {
-            return Ok(false);
-        }
+        let denied = match self.recent(app) {
+            Ok(()) => return Ok(false),
+            Err(err) => err,
+        };
         if self.far
             && !self.password
             && let Some(h) = &self.session
             && app.db.int(
-                "SELECT COUNT(*) FROM sessions WHERE token_hash=?1 AND created_at>?2 AND paired_passkey_used=0",
-                (h, after(-RECENT)),
+                "SELECT COUNT(*) FROM sessions WHERE token_hash=?1 AND user_id=?2 AND created_at>?3 AND paired_passkey_used=0",
+                (h, &self.id, after(-RECENT)),
             )? == 1
         {
             return Ok(true);
         }
-        self.recent(app)?;
-        Ok(false)
+        Err(denied)
+    }
+    pub(crate) fn consume_passkey_bootstrap(&self, tx: &rusqlite::Transaction) -> R<()> {
+        let used = tx.execute(
+            "UPDATE sessions SET paired_passkey_used=1 WHERE token_hash=?1 AND user_id=?2 AND created_at>?3 AND paired_passkey_used=0",
+            (self.session.as_deref(), &self.id, after(-RECENT)),
+        )?;
+        if used != 1 {
+            return Err(
+                ApiError::new(403, "Pair this device again to add a passkey.").code("only_here"),
+            );
+        }
+        Ok(())
     }
     pub fn proved(&self, app: &S) -> R<()> {
         app.db.exec(
@@ -336,9 +348,6 @@ impl User {
             (self.session.clone().unwrap_or_default(), after(RECENT)),
         )?;
         Ok(())
-    }
-    pub(crate) fn session_hash(&self) -> Option<&str> {
-        self.session.as_deref()
     }
     pub fn admin(&self) -> R<()> {
         if self.is_admin {
@@ -470,18 +479,27 @@ fn late() -> ApiError {
 fn ended(name: &str) -> String {
     format!("{name}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0")
 }
-/// proved: the person has just shown a password, a passkey or a code of the second step. That counts as recent.
-fn session(app: &S, user: &str, h: &HeaderMap, proved: bool) -> R<String> {
+#[derive(Clone, Copy)]
+enum SignIn {
+    Proved,
+    Paired,
+    Limited,
+}
+fn session(app: &S, user: &str, h: &HeaderMap, kind: SignIn) -> R<String> {
     let t = token();
-    let recent = if proved { after(RECENT) } else { now() };
-    app.db.exec("INSERT INTO sessions(token_hash,user_id,created_at,expires_at,reauth_until,id,device,seen_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?3)", (sha(&t), user, now(), after(DAYS * 86400), recent, new_id(), device(h)))?;
+    let recent = if matches!(kind, SignIn::Proved) {
+        after(RECENT)
+    } else {
+        now()
+    };
+    app.db.exec("INSERT INTO sessions(token_hash,user_id,created_at,expires_at,reauth_until,id,device,seen_at,paired_passkey_used) VALUES(?1,?2,?3,?4,?5,?6,?7,?3,?8)", (sha(&t), user, now(), after(DAYS * 86400), recent, new_id(), device(h), !matches!(kind, SignIn::Paired)))?;
     Ok(format!(
         "{COOKIE}={t}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}",
         DAYS * 86400
     ))
 }
 pub fn signed_in(app: &S, id: &str, how: &str, h: &HeaderMap) -> R<Response> {
-    enter(app, id, how, h, true, None)
+    enter(app, id, how, h, SignIn::Proved, None)
 }
 pub(crate) fn signed_in_with_reauth(
     app: &S,
@@ -490,14 +508,19 @@ pub(crate) fn signed_in_with_reauth(
     h: &HeaderMap,
     proved: bool,
 ) -> R<Response> {
-    enter(app, id, how, h, proved, None)
+    let kind = if proved {
+        SignIn::Proved
+    } else {
+        SignIn::Limited
+    };
+    enter(app, id, how, h, kind, None)
 }
 fn enter(
     app: &S,
     id: &str,
     how: &str,
     h: &HeaderMap,
-    proved: bool,
+    kind: SignIn,
     codes: Option<Vec<String>>,
 ) -> R<Response> {
     let u = app
@@ -511,7 +534,7 @@ fn enter(
     }
     Ok((
         AppendHeaders([
-            (header::SET_COOKIE, session(app, id, h, proved)?),
+            (header::SET_COOKIE, session(app, id, h, kind)?),
             (header::SET_COOKIE, ended(OLD_COOKIE)),
         ]),
         Json(seen),
@@ -786,7 +809,7 @@ pub async fn lock(State(app): State<S>, Here(u): Here, h: HeaderMap, b: Body) ->
     })?;
     set_active_local_user(&app.db, &u.id)?;
     let codes = codes_for_step(&app, &u.id)?;
-    enter(&app, &u.id, "auth.lock", &h, true, codes)
+    enter(&app, &u.id, "auth.lock", &h, SignIn::Proved, codes)
 }
 
 /// Opens the profile to everyone at this computer. All devices are signed out, and what belonged to the password goes
@@ -873,7 +896,14 @@ pub async fn pair_redeem(State(app): State<S>, h: HeaderMap, b: Body) -> R<Respo
         ));
     };
     // The code lets a phone in. It is no password, so a sensitive change still asks for that.
-    enter(&app, &user_id, "auth.pair_redeemed", &h, false, None)
+    enter(
+        &app,
+        &user_id,
+        "auth.pair_redeemed",
+        &h,
+        SignIn::Paired,
+        None,
+    )
 }
 
 pub async fn login(State(app): State<S>, h: HeaderMap, b: Body) -> R<Response> {

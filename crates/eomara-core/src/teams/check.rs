@@ -216,7 +216,7 @@ pub async fn work(
     let mut out: Vec<Value> = c
         .checks
         .iter()
-        .filter(|x| x["kind"] == "allowed" && x["tree"] == tree)
+        .filter(|x| x["kind"] == "allowed")
         .cloned()
         .collect();
     let mut passed = None;

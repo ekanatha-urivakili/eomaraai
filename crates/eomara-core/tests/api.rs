@@ -37,6 +37,7 @@ struct Fake {
     delay: Mutex<u64>,
     /// Whether the model of the fake Ollama can read pictures.
     sees: std::sync::atomic::AtomicBool,
+    cloud_only: std::sync::atomic::AtomicBool,
 }
 type F = Arc<Fake>;
 fn lines(v: Vec<Value>) -> String {
@@ -121,7 +122,14 @@ async fn fake() -> (F, String, So) {
     let r = Router::new()
         .route("/gemini/chat/completions", post(gemini))
         .route("/gemini/models", get(|| async { Json(json!({ "data": [{ "id": "models/gemini-test" }, { "id": "models/gemini-embedding-1" }, { "id": "models/imagen-9" }] })) }))
-        .route("/api/version", get(|| async { Json(json!({ "version": "1" })) })).route("/api/tags", get(|| async { Json(json!({ "models": [{ "name": "test:1b", "digest": "a" }, { "name": "embed:1b", "digest": "b" }] })) }))
+        .route("/api/version", get(|| async { Json(json!({ "version": "1" })) })).route("/api/tags", get(|State(f): State<F>| async move {
+            let models = if f.cloud_only.load(std::sync::atomic::Ordering::Relaxed) {
+                json!([{ "name": "hosted:cloud", "digest": "a" }, { "name": "hosted-alt-cloud", "digest": "b" }])
+            } else {
+                json!([{ "name": "test:1b", "digest": "a" }, { "name": "embed:1b", "digest": "b" }])
+            };
+            Json(json!({ "models": models }))
+        }))
         .route("/api/pull", post(|Json(b): Json<Value>| async move { let end = if b["model"] == "missing:1b" { json!({ "error": "pull model manifest: file does not exist" }) } else { json!({ "status": "success" }) }; lines(vec![json!({ "status": "pulling manifest" }), json!({ "status": "pulling a", "digest": "a", "total": 100, "completed": 60 }), json!({ "status": "pulling b", "digest": "b", "total": 10, "completed": 10 }), end]) }))
         .route("/api/delete", axum::routing::delete(|Json(_): Json<Value>| async { "" }))
         .route("/api/embed", post(embed)).route("/api/show", post(|State(f): State<F>, Json(b): Json<Value>| async move { Json(if b["model"] == "embed:1b" { json!({ "capabilities": ["embedding"] }) } else if f.sees.load(std::sync::atomic::Ordering::Relaxed) { json!({ "capabilities": ["completion", "tools", "vision"] }) } else { json!({ "capabilities": ["completion", "tools", "thinking"] }) }) })).route("/api/ps", get(|| async { Json(json!({ "models": [{ "name": "test:1b", "context_length": 8192 }] })) }))
@@ -8852,6 +8860,15 @@ async fn paired_phone_passkey_cannot_escalate_to_reauth_or_second_passkey() {
     )
     .await;
     assert_eq!(s, 200, "{b}");
+    let (s, b) = from_phone(
+        &t,
+        &fresh_phone,
+        "POST",
+        "/api/auth/passkeys/options",
+        json!({}),
+    )
+    .await;
+    assert_eq!((s, &b["code"]), (403, &json!("only_here")), "{b}");
     let (s, _) = from_phone(
         &t,
         &fresh_phone,
@@ -8861,6 +8878,17 @@ async fn paired_phone_passkey_cannot_escalate_to_reauth_or_second_passkey() {
     )
     .await;
     assert_eq!(s, 403);
+}
+
+#[tokio::test]
+async fn ollama_cloud_tags_require_a_model_selection_when_local_is_unavailable() {
+    let t = T::fresh(|_| {}).await;
+    t.f.cloud_only
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(t.app.llm.pick(None).await.unwrap_err().status, 503);
+    for name in ["hosted:cloud", "hosted-alt-cloud"] {
+        assert_eq!(t.app.llm.pick(Some(name)).await.unwrap().name, name);
+    }
 }
 
 #[tokio::test]
