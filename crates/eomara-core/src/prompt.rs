@@ -148,6 +148,15 @@ pub struct Fit {
     /// Files with pages that are pictures and that no model has read.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unread_pages: Vec<String>,
+    /// Videos that no model has looked at.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread_videos: Vec<String>,
+    /// Links of the message that were not read, each with the reason.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub unread_links: Vec<String>,
+    /// Whether a search on the web was asked for and brought nothing.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub search_empty: bool,
     pub dropped_messages: usize,
     pub recalled_messages: usize,
     pub shortened_messages: usize,

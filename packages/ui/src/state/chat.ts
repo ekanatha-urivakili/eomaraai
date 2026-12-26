@@ -350,7 +350,7 @@ export async function answerAgain(target: Message, model?: string, effort = app.
   chat.set({ busy: true, error: '' });
   try {
     const started = await api<Started>(`/api/messages/${target.id}/regenerate`, 'POST', {
-      branch_id: branchOf(conv), expected_revision: revision || undefined, model: use || undefined, effort,
+      branch_id: branchOf(conv), expected_revision: revision || undefined, model: use || undefined, effort, web: chat.get().web || undefined,
     }, { 'Idempotency-Key': newKey() });
     if (mine !== visit) return;
     const at = messages.findIndex((m) => m.id === target.id) + (target.role === 'user' ? 1 : 0);
@@ -527,6 +527,7 @@ async function make(asked: Job, again = false): Promise<boolean> {
       if (line.error) throw new Error(line.error);
       if (line.progress) change({ job: { ...state.job!, percent: line.progress.percent, detail: progressText(line.progress, job.kind) } });
       if (line.style) look = line.style;
+      if (line.unread_links) toast(`Links that were not read: ${line.unread_links.join(', ')}`);
       if (line.plan) plan = line.plan;
       if (line.url) clip = line.url;
       const data = line.picture?.image ?? (line.text_page && drawTextPage(line.text_page, !!line.notebook));
