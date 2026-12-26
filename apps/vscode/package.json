@@ -2,7 +2,7 @@
   "name": "eomara",
   "displayName": "Eomara AI",
   "description": "An agent, code review and chat for your code, with Ollama or your own Claude and OpenAI keys, on this computer.",
-  "version": "0.4.0",
+  "version": "1.2.0",
   "publisher": "eomara",
   "private": true,
   "license": "MIT",

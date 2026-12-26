@@ -1,6 +1,8 @@
 # Tests the engine on macOS and Windows, and builds the installers of the desktop app.
 # They are kept with the run for 14 days. Only a version tag, such as 1.0.1, also publishes them as a release:
 # the tag must name the version of the app and a commit of main. No secret is used besides the token of the run.
+# When a tag run fails for a reason outside the code, such as a runner that was not found, run it again for the same tag:
+#   gh run rerun <id> --failed     or     gh workflow run installers.yml --ref 1.2.0
 name: installers
 on:
   push:
@@ -41,6 +43,7 @@ jobs:
           version="$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")"
           [ "${GITHUB_REF_NAME#v}" = "$version" ] || { echo "::error::The tag is $GITHUB_REF_NAME, but the app is $version."; exit 1; }
           grep -q "^version = \"$version\"" Cargo.toml || { echo "::error::The engine has another version than the app."; exit 1; }
+          [ "$(node -p "require('./apps/vscode/package.json').version")" = "$version" ] || { echo "::error::The VS Code extension has another version than the app."; exit 1; }
           state="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)"
           case "$state" in identical | behind) ;; *) echo "::error::This commit is not on main ($state)."; exit 1 ;; esac
       - name: Get the current Rust
@@ -54,12 +57,15 @@ jobs:
       - name: Test the desktop app
         working-directory: apps/desktop/src-tauri
         run: cargo test --release --locked
+      # A trial that hangs fails in minutes, and does not hold the release for the 90 minutes of the job.
       - name: Install it, start it and remove it
         if: runner.os == 'Windows'
+        timeout-minutes: 15
         shell: pwsh
         run: apps/desktop/try-windows.ps1
       - name: Start the app from the disk image
         if: runner.os == 'macOS'
+        timeout-minutes: 15
         run: sh apps/desktop/try-mac.sh
       - name: Show the checksum of the file that was tried
         working-directory: apps/desktop/src-tauri/target/release/bundle
@@ -70,6 +76,14 @@ jobs:
           path: |
             apps/desktop/src-tauri/target/release/bundle/nsis/*.exe
             apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+      # The same extension is inside both apps. It is also published by itself, for editors on a computer without the app.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: runner.os == 'macOS'
+        with:
+          name: EomaraAI-VSCode
+          path: apps/vscode/eomara.vsix
           if-no-files-found: error
           retention-days: 14
   # Runs no code of the repository, because it is the only job that may write.
@@ -95,6 +109,7 @@ jobs:
           # Exactly one of each, or mv fails.
           mv built/dmg/*.dmg release/EomaraAI-macOS-arm64.dmg
           mv built/nsis/*.exe release/EomaraAI-Windows-x64-setup.exe
+          mv built/eomara.vsix release/EomaraAI-VSCode.vsix
           cd release && sha256sum EomaraAI-* | tee SHA256SUMS.txt
       - name: Publish the release
         run: |
@@ -103,6 +118,9 @@ jobs:
           |---|---|
           | Mac with Apple silicon (M1 or newer), macOS 13 or newer | `EomaraAI-macOS-arm64.dmg` |
           | Windows 10 or 11, 64-bit Intel or AMD | `EomaraAI-Windows-x64-setup.exe` |
+          | VS Code, Cursor or VSCodium, without the app | `EomaraAI-VSCode.vsix`: `code --install-extension EomaraAI-VSCode.vsix` |
+
+          The desktop app updates itself, the VS Code extension in each editor that has it, and the command `eomara`.
 
           **macOS and Windows warn before the first start,** because the installers are not signed by a known publisher. The [README](https://github.com/ekanatha-urivakili/eomaraai#-download) shows how to install them, and how to compare a file with `SHA256SUMS.txt`.
 

@@ -278,6 +278,21 @@ async function all() {
   await vscode.commands.executeCommand('eomara.app');
   assert.equal(tabs().length, before, 'the same tab is used again');
 
+  // Updates come from the app on this computer, not from a marketplace.
+  const { editorOf, older, offer } = require('../out/update.js');
+  assert.equal(editorOf('Visual Studio Code'), 'vscode');
+  assert.equal(editorOf('Visual Studio Code - Insiders'), 'insiders');
+  assert.equal(editorOf('Cursor'), 'cursor');
+  assert.equal(older('1.2.0', '1.10.0'), true);
+  assert.equal(older('1.2.0', '1.2.0'), false);
+  assert.equal(older('1.3.0', '1.2.9'), false);
+  assert.equal(older('1.2.0', 'nightly'), false);
+  const mine = vscode.extensions.getExtension('eomara.eomara').packageJSON.version;
+  assert.equal(await offer(mine, 'vscode'), undefined, 'the same version offers nothing');
+  const engine = await offer('0.0.1', 'vscode');
+  assert.equal(engine, mine, 'the engine has the version of the extension that came with it');
+  assert.match(said.at(-1), new RegExp(`Eomara AI ${mine} is on this computer, and this extension is version 0.0.1`));
+
   const secret = vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, '.env');
   writeFileSync(secret.fsPath, 'A=1');
   await vscode.window.showTextDocument(secret);
