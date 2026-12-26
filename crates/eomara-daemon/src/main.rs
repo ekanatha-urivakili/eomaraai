@@ -125,6 +125,9 @@ enum Cmd {
         /// A collection of your documents that the agent may search
         #[arg(long)]
         knowledge: Option<String>,
+        /// Stop when the task has used this many tokens, 5000 or more
+        #[arg(long, value_name = "NUMBER")]
+        max_tokens: Option<u32>,
     },
     /// Several agents work on one goal, each in a copy of the project. You get one result, and your folder stays as it is until you take it
     Team(team::TeamArgs),
@@ -643,6 +646,7 @@ async fn run(cmd: Cmd, cfg: Config, email: Option<String>) -> Res<()> {
             copy,
             after,
             knowledge,
+            max_tokens,
         } => {
             let goal = if file.is_empty() {
                 goal
@@ -654,14 +658,14 @@ async fn run(cmd: Cmd, cfg: Config, email: Option<String>) -> Res<()> {
                 Some(k) => knowledge::named(&api, &k).await?["id"].clone(),
                 None => Value::Null,
             };
-            ask(
-                &api,
-                with_effort(
-                    json!({ "agent": agent, "goal": goal, "folder": f["id"], "model": model, "mode": mode.name(), "isolated": copy, "parent": after, "workflow": workflow, "knowledge_id": known }),
-                    effort,
-                ),
-            )
-            .await?;
+            let mut body = json!({ "agent": agent, "goal": goal, "folder": f["id"], "model": model, "mode": mode.name(), "isolated": copy, "parent": after, "workflow": workflow, "knowledge_id": known,
+                // Without a person at the terminal, a question would only wait.
+                "questions": std::io::stdin().is_terminal() });
+            // Left out, a task that goes on keeps the limit that it had.
+            if let Some(n) = max_tokens {
+                body["token_limit"] = json!(n);
+            }
+            ask(&api, with_effort(body, effort)).await?;
         }
         Cmd::Review {
             folder,
@@ -1329,13 +1333,33 @@ fn ask_yes(question: &str) -> Res<bool> {
         eprintln!("Refused, because nobody can answer here.");
         return Ok(false);
     }
-    eprint!("{question} [y/N] ");
+    let l = ask_line(&format!("{question} [y/N] "))?;
+    Ok(matches!(l.to_lowercase().as_str(), "y" | "yes"))
+}
+fn ask_line(prompt: &str) -> Res<String> {
+    eprint!("{prompt}");
     let _ = std::io::stderr().flush();
     let mut l = String::new();
     std::io::stdin()
         .read_line(&mut l)
         .map_err(|e| e.to_string())?;
-    Ok(matches!(l.trim().to_lowercase().as_str(), "y" | "yes"))
+    Ok(l.trim().into())
+}
+/// The answer to a question of an agent. The number of an option stands for its words.
+fn chosen(line: &str, options: &[&str]) -> String {
+    let n = line.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+    n.and_then(|n| options.get(n))
+        .map_or(line, |o| *o)
+        .to_string()
+}
+/// What the engine did, whatever the model says about it.
+fn recorded(run: &Value) -> Option<String> {
+    let l: Vec<&str> = run["record"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    (!l.is_empty()).then(|| format!("Recorded by the engine: {}.", l.join(". ")))
 }
 async fn ask(api: &Api, body: Value) -> Res<()> {
     let r = api.post("/api/agent/runs", body).await?;
@@ -1370,11 +1394,56 @@ async fn ask(api: &Api, body: Value) -> Res<()> {
             );
         }
         match t(&r["state"]) {
-            "done" => {
-                println!("{}", safe(t(&r["final_answer"])));
-                return Ok(());
+            state @ ("done" | "halted") => {
+                if state == "done" {
+                    println!("{}", safe(t(&r["final_answer"])));
+                }
+                if let Some(l) = recorded(&r) {
+                    eprintln!("· {}", safe(&l));
+                }
+                for n in r["suggested_notes"].as_array().into_iter().flatten() {
+                    eprintln!(
+                        "· {}",
+                        safe(&format!(
+                            "Suggests a note for later tasks: {}. Keep it in the app under Space.",
+                            t(&n["text"])
+                        ))
+                    );
+                }
+                return if state == "done" {
+                    Ok(())
+                } else {
+                    Err(t(&r["halt_reason"]).into())
+                };
             }
-            "halted" => return Err(t(&r["halt_reason"]).into()),
+            "awaiting_approval" if r["pending_approval"]["question"].is_string() => {
+                let p = &r["pending_approval"];
+                eprintln!(
+                    "\n{}",
+                    safe(&format!("The agent asks: {}", t(&p["question"])))
+                );
+                let options: Vec<&str> = p["options"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(t)
+                    .collect();
+                for (i, o) in options.iter().enumerate() {
+                    eprintln!("{}", safe(&format!("  {}. {o}", i + 1)));
+                }
+                let said = chosen(
+                    &ask_line("Your answer (empty: the agent decides): ")?,
+                    &options,
+                );
+                let body = json!({ "action_digest": p["action_digest"], "approved": !said.is_empty(), "text": said });
+                // Words that look like a key are refused, and then the question is still open.
+                if let Err(e) = api
+                    .post(&format!("{path}/approvals/{}", t(&p["step_id"])), body)
+                    .await
+                {
+                    eprintln!("{}", safe(&e));
+                }
+            }
             "awaiting_approval" => {
                 let p = &r["pending_approval"];
                 eprintln!(
@@ -1389,11 +1458,19 @@ async fn ask(api: &Api, body: Value) -> Res<()> {
                     ))
                 );
                 let yes = ask_yes("Allow this once?")?;
-                api.post(
-                    &format!("{path}/approvals/{}", t(&p["step_id"])),
-                    json!({ "action_digest": p["action_digest"], "approved": yes }),
-                )
-                .await?;
+                let why = if yes || !std::io::stdin().is_terminal() {
+                    String::new()
+                } else {
+                    ask_line("What should it do instead? (optional) ")?
+                };
+                let body =
+                    json!({ "action_digest": p["action_digest"], "approved": yes, "text": why });
+                if let Err(e) = api
+                    .post(&format!("{path}/approvals/{}", t(&p["step_id"])), body)
+                    .await
+                {
+                    eprintln!("{}", safe(&e));
+                }
             }
             _ => tokio::time::sleep(Duration::from_millis(400)).await,
         }
@@ -1600,6 +1677,15 @@ mod tests {
     fn a_stage_is_said_once() {
         let mut before = String::new();
         let run = json!({ "workflow": true, "stage": "planning" });
+        assert_eq!(chosen("2", &["a", "b"]), "b");
+        assert_eq!(chosen("3", &["a", "b"]), "3");
+        assert_eq!(chosen("0", &["a"]), "0");
+        assert_eq!(chosen("use tabs", &["a"]), "use tabs");
+        assert_eq!(recorded(&json!({ "record": [] })), None);
+        assert_eq!(
+            recorded(&json!({ "record": ["Changed a.txt", "You refused one action"] })).unwrap(),
+            "Recorded by the engine: Changed a.txt. You refused one action."
+        );
         assert!(new_stage(&run, &mut before).is_some_and(|s| s.contains("plan")));
         assert_eq!(new_stage(&run, &mut before), None);
         let plain = json!({ "workflow": false, "stage": "working" });

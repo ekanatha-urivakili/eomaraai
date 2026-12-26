@@ -518,6 +518,9 @@ async fn agent(
         match t(&r["state"]) {
             "done" => {
                 let _ = to.send(Ev::Say(Who::Model, t(&r["final_answer"]).into()));
+                if let Some(l) = crate::recorded(&r) {
+                    let _ = to.send(Ev::Say(Who::Note, l));
+                }
                 return Ok(());
             }
             "halted" => return Err(t(&r["halt_reason"]).into()),

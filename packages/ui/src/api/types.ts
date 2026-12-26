@@ -86,7 +86,13 @@ export interface PendingApproval {
   taint_forced: boolean; expires_at: string;
   says?: string; risky?: boolean; by_voice?: boolean; new_app?: string | null; // of Pilot. by_voice: a spoken yes is enough
   picture?: boolean; // Pilot shows the window with the place that it guessed
+  question?: string; options?: string[]; // the agent asks something, and waits for words
 }
+
+/** A step of the plan that an agent keeps up to date. */
+export interface PlanStep { text: string; state: 'todo' | 'doing' | 'done' | 'dropped' }
+/** A note about a project folder. An agent only suggests it, and other tasks read it when the person kept it. */
+export interface FolderNote { id: string; folder_id: string; text: string; kept: boolean; run_id?: string | null; created_at: string }
 
 export interface AgentRun {
   id: string; agent: string; model: string; folder?: string; goal: string; created_at: string;
@@ -97,6 +103,8 @@ export interface AgentRun {
   paused?: boolean; // Pilot waits while somebody uses the mouse or the keyboard
   step_budget?: number; web?: boolean; // web: it may ask to open web pages
   effort?: string; workflow?: boolean; stage?: string; saved_tokens?: number; input_tokens?: number; output_tokens?: number; // workflow: planned and checked by other agents. stage: planning, working or checking
+  plan?: PlanStep[]; token_limit?: number; suggested_notes?: FolderNote[];
+  record?: string[]; // what the engine did in this run, in words. Only of a task that has ended
 }
 /** ask: every change waits. edits: file edits are written at once. plan: only a plan. auto: autonomous edits and sandboxed commands. turbo: fastest autonomous execution. */
 export type AgentMode = 'ask' | 'edits' | 'plan' | 'auto' | 'turbo';

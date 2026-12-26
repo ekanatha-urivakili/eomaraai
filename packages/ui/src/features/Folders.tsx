@@ -8,6 +8,7 @@ import { navigate, toast } from '../state/app';
 import { useStore } from '../state/store';
 import { allowFolder, refreshWorkspace, removeFolder, setAccess, setCloud, setEnd, workspace } from '../state/workspace';
 import { HowLong } from './parts';
+import { FolderNotes } from './Together';
 
 /** Says why agents cannot reach files, and what to do about it. Shows nothing while all is well. */
 export function WorkspaceNotice() {
@@ -41,6 +42,7 @@ function Notice({ title, text, children }: { title: string; text: string; childr
 export function ProjectFolders() {
   const info = useStore(workspace, (s) => s.info);
   const [adding, setAdding] = useState(false);
+  const [notes, setNotes] = useState<Folder | null>(null);
   useEffect(() => { void refreshWorkspace(); }, []);
   const change = async (folder: Folder, access: FolderAccess) => {
     try { await setAccess(folder, access); toast(access === 'write' ? 'Agents may propose changes. You approve each one.' : 'Agents can only read this folder.'); }
@@ -62,6 +64,7 @@ export function ProjectFolders() {
       </div>
       <WorkspaceNotice />
       {adding && <AddFolder onClose={() => setAdding(false)} />}
+      {notes && <FolderNotes folder={notes} onClose={() => setNotes(null)} />}
       {info?.status !== 'off' && !!info?.folders.length && (
         <div className="group">
           {info.folders.map((f) => (
@@ -79,6 +82,7 @@ export function ProjectFolders() {
               <select className="input access" aria-label={'Which models may read ' + f.name} value={f.cloud_allowed ? 'cloud' : 'local'} disabled={!info.can_manage} onChange={(e) => void cloud(f, e.target.value === 'cloud')}>
                 <option value="local">Local models only</option><option value="cloud">Cloud models too</option>
               </select>
+              <button className="icon-btn" type="button" aria-label={'Notes for ' + f.name} title="Notes for agents" onClick={() => setNotes(f)}><Icon name="book" size="sm" /></button>
               <button className="icon-btn" type="button" aria-label={'Remove ' + f.name} onClick={() => removeFolder(f)}><Icon name="trash" size="sm" /></button>
             </div>
           ))}

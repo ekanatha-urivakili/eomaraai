@@ -65,10 +65,10 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 | ASI03 Identity and privilege abuse | Folder permission is read again for every call, so taking it back, or the end of its time, stops a running agent |
 | ASI04 Supply chain | `Cargo.lock` and `package-lock.json`, npm scripts off, MCP servers need trust, and a changed MCP tool asks again |
 | ASI05 Unexpected code execution | No shell strings, approval for each command, sandbox, time limit |
-| ASI06 Memory and context poisoning | Only words of the person become a memory, never those of a model, a file or a page. A learned fact must be in the message that it came from, and goes when that message is deleted. Memories and parts of earlier chats are marked as untrusted, and the reply says which chats were used. Agents get neither |
+| ASI06 Memory and context poisoning | Only words of the person become a memory, never those of a model, a file or a page. A learned fact must be in the message that it came from, and goes when that message is deleted. Memories and parts of earlier chats are marked as untrusted, and the reply says which chats were used. Agents get neither. An agent can suggest a note about a project, but no task reads it until the person keeps it. A run with text from outside cannot suggest any, and a kept note is still marked as untrusted |
 | ASI07 Communication between agents | Agents of a team can send each other short notes: 3 for each task, 1,000 characters each. A note is untrusted data, allows nothing and answers no question. A task that read text from outside cannot send any. All notes are shown on the board. Other agents do not talk to each other |
-| ASI08 Cascading failures | Step, time and output limits. The same call three times ends the run |
-| ASI09 Misplaced trust | The exact change is shown before approval, and AI output is labelled. Statements that are not in the sources are marked. The words in a question of Pilot come from the engine, not from the model |
+| ASI08 Cascading failures | Step, time and output limits, and a limit for tokens when you set one. The same call three times ends the run |
+| ASI09 Misplaced trust | The exact change is shown before approval, and AI output is labelled. Below the answer of an agent, the engine lists what it changed and ran, from its own records. Statements that are not in the sources are marked. The words in a question of Pilot come from the engine, not from the model |
 | ASI10 Rogue agents | Stop button, audit log, checkpoints with undo |
 
 ## Secrets
@@ -104,7 +104,9 @@ Provider keys come from the environment, from `~/.local/share/eomara/keys.env`, 
 - The descriptions of single arguments reach the model without the mark for untrusted text, because they are part of the format for tools. A change in them makes the tool ask again.
 - Agents read the resources of a server without asking when you have allowed it, or when the server is set to reading only and you have looked at its tools. When text from outside is in the run, they ask. A prompt of a server only fills in the form for agents. You read it before you start.
 - Traces leave the engine only when `EOMARA_OTLP_URL` is set, and hold names, times and counts.
-- The check for passwords in memories looks at known forms and at the words around them. It can miss one, so do not tell the app a password.
+- The check for passwords in memories looks at known forms and at the words around them. It can miss one, so do not tell the app a password. The same is true for notes about a project and for words to an agent.
+- The question of an agent comes from the model, not from the engine. It allows nothing, but it can ask for something that it should not know. Words with a key in a known form are refused before the agent gets them.
+- A note about a project can be wrong, or can have come from a file that somebody else wrote. Read it before you keep it. All later tasks in that folder get it.
 - Chats and memories are not encrypted on disk. Use FileVault.
 - The numbers for the search by meaning are stored in the database. They can reveal roughly what a text was about.
 - Plain http is safe only on this Mac. For other devices use https, as `docs/STATUS.md` describes.

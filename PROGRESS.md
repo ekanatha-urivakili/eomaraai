@@ -312,3 +312,15 @@ Branch `docs/architecture-rust`. The owner asked to bring the design for the Rus
 - [x] `ARCHITECTURE.md` written anew from the code: system, processes, modules, API, models, chat, agents, teams, data, security, settings, tests and releases. Section 14 compares the first design with what was built
 - [x] The plan of the Go app, which was in this file, is in the history of git (commit `3968a6b`). The first design for the Rust edition stays as a file, with a note at its top
 - [x] `AGENTS.md`, `README.md`, `docs/STATUS.md` and `docs/architecture/README.md` point to the new document
+
+## Twenty-second part: agents that work with the person (26 Dec 2026)
+
+Branch `feat/agents-work-with-you`. The owner gave notes about agents in general (loop, parts, RAG, tools, teams, a person in the loop, guardrails) and asked to compare them with this app, and to build what is missing.
+
+- [x] Compared. Already here: search in documents, tool servers, teams, plan-work-check, the sandbox, approvals, undo, tries again with cloud providers. Missing: six things, for a task of one agent
+- [x] Engine (`steer.rs`, `notes.rs`, `schema_18.sql`): a question to the person, a reason with a no, words while it works, a plan with one reminder, notes about a project that the person keeps, a limit for tokens, and a record of what happened
+- [x] Web app (`Together.tsx`, `lib/plan.ts`) and command line (`--max-tokens`, questions and reasons in the terminal), with `tests/api/steer.rs` and `e2e/together.spec.ts`
+- [x] Tried with a real `qwen3.5:4b`: it followed a correction and words in the middle of a task, kept a plan to its end, suggested a note, and asked for the language when the goal told it to. Without that it put the open point into a parameter and did not ask
+- [x] Questions are asked for by the client (`questions: true`), so an app that cannot show one never waits for it
+- [ ] Questions in VS Code and in `eomara chat`
+- [ ] The questions of `eomara ask` in a real terminal. Only their parts have tests

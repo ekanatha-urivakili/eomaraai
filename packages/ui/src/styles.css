@@ -877,3 +877,6 @@ dialog.side { width: min(580px, 100vw); height: var(--screen); max-width: none; 
   .board, .board.calm { grid-template-columns: minmax(0, 1fr); margin-top: 10px; } .column { display: none; } .column.shown { display: flex; } dialog.side { width: 100vw; border-radius: 0; border: 0; }
   .segments.flat button { min-height: 44px; font-size: .84rem; padding: 0 4px; } .card-panel .btn.sm, .ready-finding .btn.sm, .panel-foot .btn.sm, .team-page .btn.sm { min-height: 44px; }
 }
+.aim-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: .9rem; } .aim-list li { display: flex; gap: 9px; align-items: flex-start; overflow-wrap: anywhere; }
+.aim-list .mark { flex: none; width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; border: 1.5px solid var(--muted); display: grid; place-items: center; } .aim-list .doing .mark { border-color: var(--accent); border-width: 5px; } .aim-list .done .mark { border-color: var(--accent); }
+.aim-list .done, .aim-list .dropped { color: var(--muted); } .aim-list .dropped { text-decoration: line-through; }

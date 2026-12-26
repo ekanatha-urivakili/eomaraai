@@ -139,6 +139,9 @@ Agents also get fewer or more steps. When nobody chooses, the setting for the ki
 | Command line | `--effort high` with `ask`, `review`, `chat` and `design`, and `eomara effort high` for the default |
 | Terminal app | `/effort high`, `/effort auto`, and `/think` for High on and off |
 
+### 🤝 Agents That Work With You (web app, desktop app, command line)
+An agent can ask you when a goal can mean different things, and shows its plan while it works. Write to it at any time, or say why when you refuse an action, and it takes that into account. It can suggest a note about the project, which later tasks use only after you keep it. Set a limit for tokens with **Stop after** or `eomara ask --max-tokens`. When it ends, the engine lists what was really changed and run, whatever the model says.
+
 ### 🧭 Plan, Work, Check: Large Tasks in Three Stages (every app)
 One agent reads the folder and makes a plan. The agent that you chose does the work. When it changed files, a third agent reads them and lists what is wrong, and the second one corrects it. You see each stage, the plan and the check. The helpers can only read, and your approvals stay as you set them. It takes about three times as long, so keep it for large tasks.
 

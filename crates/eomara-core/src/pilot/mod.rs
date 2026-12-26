@@ -1644,7 +1644,7 @@ impl Session<'_> {
             app.pilot.now.unmark();
             app.pilot.now.put_picture(None);
             self.ours = Instant::now();
-            match answer? {
+            match answer?.map(|a| a.yes) {
                 Some(true) => {
                     save(&args, &digest, "approved", None)?;
                     if !self.only_opens {
