@@ -48,6 +48,34 @@ web >> person: Answer, steps and changes
 note: The page asks for the state of the run again and again. The run does not need the page and goes on without it.
 note: After a page, a tool of a server or a pull request was read, the run counts as tainted: nothing changes automatically any more.
 
+== agent-together | Work with an agent | web, phone, desktop, cli
+what: An agent can ask the person, and the person can correct it, write to it, and keep notes for later tasks.
+code: crates/eomara-core/src/steer.rs, notes.rs, agents.rs (act, say, mail)
+with: person, web, agents, model, db
+agents > db: Which notes did the person keep for this folder?
+agents > model: Goal, and the notes as untrusted data
+opt the goal can mean different things
+model >> agents: A question with up to four answers
+agents > web: The question, for 30 minutes
+person > web: An answer, or let the agent decide
+web > agents: `POST /api/agent/runs/{id}/approvals/{step}` with the words
+agents > model: The answer, or: choose the safest way and say what you assumed
+end
+opt the person writes while it works
+web > agents: `POST /api/agent/runs/{id}/say`
+agents > model: The words, before the next step
+end
+opt the agent wants something to be known later
+model >> agents: A note
+agents > db: Save it as a suggestion, unless text from outside is in the run
+person > web: Keep or delete
+end
+model >> agents: The answer
+agents > db: What was changed, run and refused?
+agents >> web: The answer, and what the engine recorded
+note: At most 3 questions in a run. VS Code, the terminal app, planned tasks and teams get none, so their agents decide by themselves.
+note: A limit for tokens ends the run. Its changes stay, and the person can go on from it.
+
 == agent-modes | How much an agent asks | web, phone, desktop, cli, tui, vscode
 what: The mode decides which steps need a yes. The rules are in the engine, not in the prompt.
 code: crates/eomara-core/src/agents.rs (act), tools.rs (sandboxed, starts_programs), repo.rs

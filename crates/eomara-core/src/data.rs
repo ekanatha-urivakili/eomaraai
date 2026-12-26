@@ -702,6 +702,10 @@ pub async fn export(State(app): State<S>, u: User) -> R<Response> {
             "SELECT s.*,(SELECT json_group_array(json_object('place',p.place,'heading',p.heading,'text',p.text)) FROM knowledge_pieces p WHERE p.source_id=s.id) AS \"pieces!j\" FROM knowledge_sources s JOIN knowledge k ON k.id=s.knowledge_id WHERE k.user_id=?1",
         ),
         ("folders", "SELECT * FROM folders WHERE user_id=?1"),
+        (
+            "folder_notes",
+            "SELECT * FROM folder_notes WHERE user_id=?1",
+        ),
         ("agent_runs", "SELECT * FROM runs WHERE user_id=?1"),
         (
             "agent_steps",

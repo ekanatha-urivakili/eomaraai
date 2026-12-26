@@ -14,6 +14,8 @@ import { GoalBox } from './Mention';
 import { EffortField } from './ModelMenu';
 import { AGENT_EXAMPLES } from './guideData';
 import { NeedsYou, Who } from './team/bits';
+import { PlanList, QuestionCard, SayBox, SuggestedNotes } from './Together';
+import { LIMITS, tokensOf } from '../lib/plan';
 
 const STATE_LABEL: Record<AgentRun['state'], string> = {
   waiting: 'Waits for its turn',
@@ -57,6 +59,7 @@ export function Agents() {
   const [workflow, setWorkflow] = useState(() => app.get().prefs.agent_workflow);
   const view = useStore(app, (s) => transcriptOf(s.prefs));
   const [web, setWeb] = useState(false);
+  const [limit, setLimit] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [deciding, setDeciding] = useState(false);
   const pollRef = useRef<number>(0);
@@ -168,6 +171,7 @@ export function Agents() {
         model: chosenModel || undefined,
         folder: folder.id,
         mode, isolated: isolated && writes && mode !== 'plan', web, effort: effort || undefined, workflow: workflow && writes && mode !== 'plan',
+        questions: true, token_limit: limit ? Number(limit) : undefined,
       });
       setActive(started);
       setRuns((prev) => [started, ...prev.filter((r) => r.id !== started.id)]);
@@ -182,7 +186,7 @@ export function Agents() {
   // The next task knows the goals and answers before it, and works in the same place.
   const goOn = async (run: AgentRun, text: string, how: AgentMode) => {
     try {
-      const next = await api<AgentRun>('/api/agent/runs', 'POST', { agent: run.agent, goal: text, model: run.model, mode: how, parent: run.id, web: !!run.web, effort: run.effort || undefined });
+      const next = await api<AgentRun>('/api/agent/runs', 'POST', { agent: run.agent, goal: text, model: run.model, mode: how, parent: run.id, web: !!run.web, effort: run.effort || undefined, questions: true });
       setActive(next);
       setRuns((prev) => [next, ...prev]);
     } catch (err) { toast('Could not go on: ' + messageOf(err)); }
@@ -205,14 +209,15 @@ export function Agents() {
     }
   };
 
-  const decide = async (approved: boolean) => {
+  const put = (run: AgentRun) => { setActive(run); setRuns((prev) => prev.map((r) => (r.id === run.id ? run : r))); };
+  const decide = async (approved: boolean, text = '') => {
     const p = active?.pending_approval;
     if (!active || !p || deciding) return;
     setDeciding(true);
     try {
       const updated = await api<AgentRun>(`/api/agent/runs/${active.id}/approvals/${p.step_id}`, 'POST', {
         action_digest: p.action_digest,
-        approved,
+        approved, text,
       });
       setActive(updated);
       setRuns((prev) => [updated, ...prev.filter((r) => r.id !== updated.id)]);
@@ -269,6 +274,10 @@ export function Agents() {
             </select>
           </label>
           <EffortField model={chosenModel} value={effort} automatic={usualEffort} change={setEffort} />
+          <label className="field">
+            <span>Stop after</span>
+            <select className="input" aria-label="Limit for tokens" value={limit} onChange={(e) => setLimit(e.target.value)}>{LIMITS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
+          </label>
         </div>
 
         {selected && (
@@ -314,7 +323,7 @@ export function Agents() {
         <section className="card stack" aria-label="Active agent run">
           <div className="row wrap space-between">
             <div className="chips">
-              <span className={'pill ' + active.state}>{STATE_LABEL[active.state]}</span>
+              <span className={'pill ' + active.state}>{active.pending_approval?.question ? 'Has a question' : STATE_LABEL[active.state]}</span>
               <span className="chip">{active.agent}</span>
               {active.folder && <span className="chip" title={active.folder}>{active.folder.split(/[\\/]/).pop()}</span>}
               <span className="chip mono">{labelOf(active.model)}{providerOf(active.model) ? ` · ${providerOf(active.model)}` : ' · Local'}</span>
@@ -324,7 +333,7 @@ export function Agents() {
               {active.web && <span className="chip">May ask for web pages</span>}
               {active.tainted && <span className="pill warn">Tainted: external data read</span>}
             </div>
-            <span className="small muted">{active.step_budget ? `Step ${active.steps.length} of at most ${active.step_budget}` : `${active.steps.length} steps`}</span>
+            <span className="small muted">{active.step_budget ? `Step ${active.steps.length} of at most ${active.step_budget}` : `${active.steps.length} steps`}{tokensOf(active) && ` · ${tokensOf(active)}`}</span>
           </div>
 
           {active.workflow && <ol className="stages" aria-label="Stages">{STAGES.map(([id, label], i) => {
@@ -334,7 +343,10 @@ export function Agents() {
           <p className="small"><b>Goal:</b> {active.goal}</p>
           {activeRunning && <p className="now" role="status">{active.state !== 'awaiting_approval' && <span className="spinner" aria-hidden="true" />}<span>{workingOn(active)}</span></p>}
 
-          {active.pending_approval && (
+          {!!active.plan?.length && <PlanList plan={active.plan} />}
+
+          {active.pending_approval?.question && <QuestionCard key={active.pending_approval.step_id} ask={active.pending_approval} busy={deciding} decide={(yes, text) => void decide(yes, text)} />}
+          {active.pending_approval && !active.pending_approval.question && (
             <div className="callout warn" role="alert">
               <Icon name="shield" />
               <div className="stack-sm">
@@ -342,13 +354,12 @@ export function Agents() {
                 <p className="small">{active.pending_approval.reason}{active.pending_approval.taint_forced ? ' (enforced because untrusted external data was read)' : ''}</p>
                 {(!active.pending_approval.diff || /^git/.test(active.pending_approval.tool)) && <ApprovalArgs args={active.pending_approval.args} />}
                 {active.pending_approval.diff && <Diff text={active.pending_approval.diff} />}
-                <div className="row">
-                  <button className="btn sm primary" type="button" disabled={deciding} onClick={() => void decide(true)}>Approve</button>
-                  <button className="btn sm danger" type="button" disabled={deciding} onClick={() => void decide(false)}>Reject</button>
-                </div>
+                <Decide key={active.pending_approval.step_id} busy={deciding} decide={(yes, text) => void decide(yes, text)} />
               </div>
             </div>
           )}
+
+          {activeRunning && !active.pending_approval && <SayBox key={'say-' + active.id} run={active} put={put} />}
 
           {active.steps.length > 0 && view !== 'focus' && (
             <details className="steps-box" open={active.state !== 'done' || view === 'verbose'}>
@@ -384,6 +395,8 @@ export function Agents() {
               </div>
             </div>
           )}
+          {!activeRunning && !!active.record?.length && <p className="small muted" role="note" aria-label="Recorded by the engine"><b>Recorded by the engine:</b> {active.record.join('. ')}.</p>}
+          {!!active.suggested_notes?.length && <SuggestedNotes notes={active.suggested_notes} changed={async () => put(await api<AgentRun>(`/api/agent/runs/${active.id}`))} />}
           {!activeRunning && active.worktree && <TaskCopy key={"copy-" + active.id} run={active} act={inTree} />}
           {!activeRunning && <GoOn key={"on-" + active.id} run={active} start={goOn} />}
         </section>
@@ -407,6 +420,20 @@ export function Agents() {
         </>
       )}
     </div>
+  );
+}
+
+/** Yes or no to one action. A no can say what to do instead. */
+function Decide({ busy, decide }: { busy: boolean; decide(yes: boolean, text: string): void }) {
+  const [why, setWhy] = useState('');
+  return (
+    <>
+      <input className="input" aria-label="What should it do instead?" placeholder="If not: what should it do instead? (optional)" maxLength={2000} value={why} onChange={(e) => setWhy(e.target.value)} />
+      <div className="row">
+        <button className="btn sm primary" type="button" disabled={busy || !!why.trim()} title={why.trim() ? 'Reject sends your correction' : undefined} onClick={() => decide(true, '')}>Approve</button>
+        <button className="btn sm danger" type="button" disabled={busy} onClick={() => decide(false, why.trim())}>{why.trim() ? 'Reject and correct' : 'Reject'}</button>
+      </div>
+    </>
   );
 }
 

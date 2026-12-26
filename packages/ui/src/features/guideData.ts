@@ -643,6 +643,18 @@ export const FAQ_ITEMS: FAQItem[] = [
     tags: ['agents', 'approval', 'permission', 'security', 'hitl'],
   },
   {
+    id: 'agent-together',
+    q: 'Can I correct an agent while it works?',
+    a: 'Yes. Write to it below its steps, and it reads your words before its next step. When you refuse an action, you can say why. An agent can also ask you a question. When you do not answer, it chooses the safest way and is told to say what it assumed.',
+    tags: ['agents', 'question', 'correct', 'plan', 'hitl'],
+  },
+  {
+    id: 'agent-notes',
+    q: 'What are the notes of a folder?',
+    a: 'An agent can suggest something that later tasks should know, for example how the tests are started. Only notes that you keep are used. You see, change and delete them in Space, with Notes beside the folder.',
+    tags: ['agents', 'notes', 'memory', 'folder'],
+  },
+  {
     id: 'what-is-tainted',
     q: 'What does the "Tainted" badge mean on an agent run?',
     a: 'Once an agent reads untrusted external data (for example a fetched web page), the runtime marks the run as tainted and wraps external data in <untrusted_data> fences. This defends against indirect prompt injection by forcing human approval on every sensitive follow-up action.',

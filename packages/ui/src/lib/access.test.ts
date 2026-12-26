@@ -25,4 +25,5 @@ it('says what an agent does at every state', () => {
   expect(workingOn(run('thinking'))).toContain('Last: Reads src/a.rs');
   expect(workingOn(run('waiting'))).toContain('Waits for its turn');
   expect(workingOn(run('awaiting_approval'))).toBe('Waits for your answer: Reads src/a.rs');
+  expect(workingOn({ ...run('awaiting_approval'), pending_approval: { question: 'Which?' } } as unknown as AgentRun)).toBe('Waits for your answer to its question');
 });

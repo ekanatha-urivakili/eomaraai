@@ -13,7 +13,9 @@ use crate::{
     knowledge::{self, Collection},
     llm::{Msg, Reply, Req, ToolCall, is_cloud, s},
     mcp::{self, Hub, Rule},
+    notes,
     prompt::tokens,
+    steer,
     tools::{self, Folder},
 };
 use axum::{
@@ -32,7 +34,14 @@ struct Waiting {
     digest: String,
     /// Whether a spoken yes is enough. A no always is.
     by_voice: bool,
-    answer: oneshot::Sender<bool>,
+    /// It is a question, so a yes needs words.
+    question: bool,
+    answer: oneshot::Sender<Answer>,
+}
+/// What the person decided, and what they wrote to it.
+pub(crate) struct Answer {
+    pub yes: bool,
+    pub text: String,
 }
 struct Ctl {
     user: String,
@@ -40,6 +49,8 @@ struct Ctl {
     card: bool,
     cancel: CancellationToken,
     waiting: Mutex<Option<Waiting>>,
+    /// What the person wrote since the last step. Nothing more is taken when the run ends.
+    said: Mutex<Option<Vec<String>>>,
 }
 impl Ctl {
     fn new(user: &str, card: bool, cancel: &CancellationToken) -> std::sync::Arc<Self> {
@@ -48,6 +59,7 @@ impl Ctl {
             card,
             cancel: cancel.clone(),
             waiting: Mutex::new(None),
+            said: Mutex::new(Some(vec![])),
         })
     }
 }
@@ -97,6 +109,35 @@ impl Runs {
     pub fn running(&self, id: &str) -> bool {
         self.0.lock().unwrap().contains_key(id)
     }
+    /// Keeps words of the person for the next step. False when the run has ended, or ends now.
+    fn say(&self, id: &str, text: String) -> R<bool> {
+        let Some(c) = self.0.lock().unwrap().get(id).cloned() else {
+            return Ok(false);
+        };
+        let mut said = c.said.lock().unwrap();
+        let Some(l) = said.as_mut() else {
+            return Ok(false);
+        };
+        if l.len() >= 10 {
+            return Err(ApiError::new(
+                429,
+                "Ten messages wait for this agent already. It reads them before its next step.",
+            ));
+        }
+        l.push(text);
+        Ok(true)
+    }
+    /// The words that nobody read yet. With `close`, no more are taken after them.
+    fn said(&self, id: &str, close: bool) -> Vec<String> {
+        let Some(c) = self.0.lock().unwrap().get(id).cloned() else {
+            return vec![];
+        };
+        let mut said = c.said.lock().unwrap();
+        if close {
+            return said.take().unwrap_or_default();
+        }
+        said.as_mut().map(std::mem::take).unwrap_or_default()
+    }
     /// Counts the runs of a person and takes a place in one step, so that two starts at the same moment cannot both get
     /// the last one. The place is free again when the start fails.
     fn take(&self, id: &str, user: &str, card: bool) -> R<Place<'_>> {
@@ -145,7 +186,7 @@ pub async fn roles(_u: User) -> Json<Value> {
         json!({ "agents": ROLES.iter().map(|r| json!({ "id": r.id, "name": r.name, "description": r.description, "step_budget": r.step_budget, "work": crate::models::work_of(&r.id), "tools": tools::defs(&r.kind).into_iter().map(|t| t.name).collect::<Vec<_>>() })).collect::<Vec<_>>() }),
     )
 }
-const RUN: &str = "SELECT id,agent,model,folder,goal,mode,parent_id AS \"parent_id!o\",effort AS \"effort!o\",workflow AS \"workflow!b\",stage AS \"stage!o\",worktree AS \"worktree!o\",branch AS \"branch!o\",brought_at AS \"brought_at!o\",created_at,state,tainted AS \"tainted!b\",web AS \"web!b\",final_answer AS \"final_answer!o\",halt_reason AS \"halt_reason!o\",knowledge_id AS \"knowledge_id!o\",saved_tokens,input_tokens,output_tokens,pending AS \"pending_approval!j\" FROM runs";
+const RUN: &str = "SELECT id,agent,model,folder,goal,mode,parent_id AS \"parent_id!o\",effort AS \"effort!o\",workflow AS \"workflow!b\",stage AS \"stage!o\",worktree AS \"worktree!o\",branch AS \"branch!o\",brought_at AS \"brought_at!o\",created_at,state,tainted AS \"tainted!b\",web AS \"web!b\",final_answer AS \"final_answer!o\",halt_reason AS \"halt_reason!o\",knowledge_id AS \"knowledge_id!o\",saved_tokens,input_tokens,output_tokens,token_limit AS \"token_limit!o\",plan AS \"plan!j\",pending AS \"pending_approval!j\" FROM runs";
 pub fn view(app: &S, user: &str, id: &str) -> R<Value> {
     let mut r = app
         .db
@@ -168,6 +209,18 @@ pub fn view(app: &S, user: &str, id: &str) -> R<Value> {
         r["step_budget"] = json!(crate::pilot::STEPS);
         r["paused"] = json!(app.pilot.now.paused(id));
         return Ok(r);
+    }
+    if r["plan"].is_null() {
+        r.as_object_mut().unwrap().remove("plan");
+    }
+    r["suggested_notes"] = json!(notes::suggested(app, id)?);
+    if r["state"] == "done" || r["state"] == "halted" {
+        let writes = r["mode"] != "plan"
+            && ROLES
+                .iter()
+                .any(|x| r["agent"] == x.id.as_str() && tools::writes(&x.kind));
+        let done = r["steps"].as_array().map_or(&[][..], |l| l);
+        r["record"] = json!(steer::record(done, &r["plan"], writes));
     }
     r["step_budget"] = json!(ROLES.iter().find(|x| r["agent"] == x.id.as_str()).map(|x| {
         Effort::read(&s(&r["effort"])).map_or(x.step_budget, |e| e.steps(x.step_budget))
@@ -195,6 +248,17 @@ pub(crate) fn says(tool: &str, a: &Value) -> String {
         "git_diff" => "Reads the changes that are not committed".into(),
         "working_style" => "Learns how this project is worked on".into(),
         TELL => format!("Writes to task {}", a["task"]),
+        steer::STEPS => match a["steps"].as_array() {
+            Some(l) => format!(
+                "Updates its plan: {} of {} done",
+                l.iter().filter(|x| x["state"] == "done").count(),
+                l.len()
+            ),
+            None => "Updates its plan".into(),
+        },
+        steer::QUESTION => format!("Asks you: {}", t("question")),
+        steer::NOTE => format!("Suggests a note for later: {}", t("text")),
+        steer::SAID => format!("You wrote: “{}”", t("text")),
         "edit_file" => format!("Changes {}", at("path")),
         "write_file" => format!("Writes {}", at("path")),
         "run_command" => {
@@ -409,6 +473,12 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
         _ => None,
     };
     let web = b.0["web"] == true;
+    // A task that goes on keeps the limit that it had, and counts from the start again.
+    let limit = steer::limit(if b.has("token_limit") {
+        &b.0["token_limit"]
+    } else {
+        &last["token_limit"]
+    })?;
     let main = f
         .as_ref()
         .map_or(String::new(), |f| f.root.display().to_string());
@@ -435,8 +505,8 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
         .as_ref()
         .and_then(|f| f.tree.as_ref())
         .map(|t| t.display().to_string());
-    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted,web,effort,workflow,knowledge_id,card_id) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)",
-        rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted, web, model.at(effort).map(Effort::name), workflow, known.as_ref().map(|k| &k.id), card.as_ref().map(|c| &c.card)])?;
+    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted,web,effort,workflow,knowledge_id,card_id,token_limit) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+        rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted, web, model.at(effort).map(Effort::name), workflow, known.as_ref().map(|k| &k.id), card.as_ref().map(|c| &c.card), limit])?;
     app.audit(user, "agent.start", Some(&role.id), Some(&mode), None);
     let cancel = place.started();
     tokio::spawn(drive(
@@ -456,6 +526,8 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
             effort,
             workflow,
             planned: b.0["planned"] == true,
+            asks: b.0["questions"] == true && b.0["planned"] != true,
+            limit,
             known,
             turn: Mutex::new(None),
             card,
@@ -484,6 +556,10 @@ struct Task {
     workflow: bool,
     /// It was started by the clock.
     planned: bool,
+    /// The app that started it can show a question of the agent and send back words.
+    asks: bool,
+    /// How many tokens it may use.
+    limit: Option<i64>,
     /// The person's own documents that it may search.
     known: Option<Collection>,
     /// The turn at the local model, while the task has it.
@@ -531,6 +607,18 @@ impl Task {
                 &["query"],
             ));
         }
+        // A team has its own board, notes and limits.
+        if self.card.is_none() {
+            if self.mode != "plan" {
+                l.push(steer::steps_def());
+            }
+            if self.f.is_some() {
+                l.push(steer::note_def());
+            }
+            if self.asks {
+                l.push(steer::question_def());
+            }
+        }
         if self.card.as_ref().is_some_and(|c| c.talks) {
             l.push(tools::def(
                 TELL,
@@ -541,14 +629,48 @@ impl Task {
         }
         l
     }
-    /// Notes that came in since the last step.
-    fn mail(&self, app: &S) -> R<Vec<Msg>> {
+    /// Words of the person and notes of a team that came in since the last step.
+    fn mail(&self, app: &S, seq: &mut i64) -> R<Vec<Msg>> {
         let Some(c) = &self.card else {
-            return Ok(vec![]);
+            let mut l = vec![];
+            for text in app.runs.said(&self.id, false) {
+                *seq += 1;
+                wrote(app, &self.id, *seq, &text, None)?;
+                l.push(Msg::user(format!(
+                    "The person writes to you while you work. Follow it from now on, also where your plan says something else:\n{text}"
+                )));
+            }
+            return Ok(l);
         };
         let l = crate::teams::unread(app, &c.card)?;
         Ok(l.into_iter().map(Msg::user).collect())
     }
+}
+/// Keeps what the person wrote as a step of the run.
+fn wrote(app: &S, run: &str, seq: i64, text: &str, result: Option<&str>) -> R<()> {
+    let args = json!({ "text": text }).to_string();
+    app.db.exec("INSERT INTO run_steps(id,run_id,seq,tool,args,action_digest,decision,result,created_at) VALUES(?1,?2,?3,?4,?5,?6,'told',?7,?8)", (new_id(), run, seq, steer::SAID, &args, sha(&args), result, now()))?;
+    Ok(())
+}
+/// Words of the person for a task that goes on. The agent reads them before its next step.
+pub async fn say(State(app): State<S>, u: User, Path(id): Path<String>, b: Body) -> R<Json<Value>> {
+    not_of_a_team(&app, &u.id, &id)?;
+    let r = view(&app, &u.id, &id)?;
+    if r["agent"] == crate::pilot::ID {
+        return Err(bad("Say it to Pilot on its own page."));
+    }
+    let text = steer::words(&b.str("text"))?;
+    if text.is_empty() {
+        return Err(bad("Write something first."));
+    }
+    if !app.runs.say(&id, text)? {
+        return Err(ApiError::new(
+            409,
+            "This task has just ended. Go on from it with a next step.",
+        )
+        .code("ended"));
+    }
+    Ok(Json(view(&app, &u.id, &id)?))
 }
 pub async fn cancel(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
     view(&app, &u.id, &id)?;
@@ -571,6 +693,8 @@ pub async fn approve(
     let yes = b.0["approved"]
         .as_bool()
         .ok_or_else(|| bad("approved must be true or false."))?;
+    // The answer to a question, or the reason of a no.
+    let text = steer::words(&b.str("text"))?;
     let ctl = app
         .runs
         .0
@@ -599,8 +723,11 @@ pub async fn approve(
             )
             .code("needs_press"));
         }
+        if yes && text.is_empty() && w.as_ref().is_some_and(|w| w.question) {
+            return Err(bad("Write an answer first."));
+        }
         if let Some(w) = w.take() {
-            let _ = w.answer.send(yes);
+            let _ = w.answer.send(Answer { yes, text });
         }
     }
     for _ in 0..25 {
@@ -667,6 +794,22 @@ async fn drive(app: S, task: Task, cancel: CancellationToken) {
         hub.close().await;
         r
     };
+    // Words that came too late stay visible, and say that nobody read them.
+    for text in app.runs.said(id, true) {
+        let at = app.db.int(
+            "SELECT COALESCE(MAX(seq),0)+1 FROM run_steps WHERE run_id=?1",
+            [id],
+        );
+        let _ = at.and_then(|n| {
+            wrote(
+                &app,
+                id,
+                n,
+                &text,
+                Some("The task ended before the agent could read this."),
+            )
+        });
+    }
     let (title, body) = match &end {
         Ok(answer) => {
             let _ = app.db.exec("UPDATE runs SET state='done', final_answer=?2, pending=NULL, updated_at=?3 WHERE id=?1", (id, answer, now()));
@@ -786,6 +929,7 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
             f.root.file_name().unwrap_or_default().to_string_lossy()
         ));
         system.push_str(&rules_of(f));
+        system.push_str(&notes::for_prompt(app, &task.user, &f.id)?);
         if let Some(note) = app
             .db
             .text("SELECT license_note FROM folders WHERE id=?1", [&f.id])?
@@ -805,6 +949,9 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
         system.push_str("\nYou are running in Auto mode: file edits and safe sandboxed commands run automatically. Work autonomously end-to-end, verify your changes with tests or checks, and summarize what you changed.");
     } else if task.mode == "turbo" {
         system.push_str("\nYou are running in Turbo mode: prioritize speed and direct execution. Batch reads and edits, run verification commands directly, and give a concise final summary.");
+    }
+    if task.asks {
+        system.push_str("\nWhen the goal can mean different things and the folder does not tell which, ask the person with ask_person before you change something. Do not ask about what you can look up, or whether you may go on.");
     }
     if !hub.failed.is_empty() {
         system.push_str(&format!(
@@ -855,13 +1002,24 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
         stage(app, id, "working");
     }
     let _beats = task.card.as_ref().map(|_| app.teams.pulses.begin(id));
-    let (mut nudged, mut asked) = (false, false);
+    let (mut nudged, mut asked, mut reminded) = (false, false, false);
+    let mut cost = 0; // of the answer before
     let mut checked = !task.workflow;
     for round in 0..role.step_budget {
         task.take_turn(app).await; // it was given back while the person decided
         set(app, id, "thinking");
-        messages.extend(task.mail(app)?);
-        let last = round + 1 == role.step_budget;
+        messages.extend(task.mail(app, &mut seq)?);
+        let left = steer::left(task.limit, steer::used(app, id)?, cost);
+        if left == steer::Left::Nothing {
+            return Err(Halt(
+                format!(
+                    "The agent used the {} tokens that you allowed.",
+                    task.limit.unwrap_or_default()
+                ),
+                Some("tokens"),
+            ));
+        }
+        let last = round + 1 == role.step_budget || left == steer::Left::One;
         if last {
             messages.push(Msg::user(
                 "This is the last step. Answer now with what you know, without a tool.",
@@ -902,6 +1060,13 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
                 .await?
         };
         spent(app, id, &reply);
+        cost = reply.input_tokens + reply.output_tokens;
+        if left == steer::Left::One && !reply.calls.is_empty() {
+            return Err(Halt(
+                "The agent came to the limit for tokens without an answer. Go on from here to give it more.".into(),
+                Some("tokens"),
+            ));
+        }
         if last && !reply.calls.is_empty() {
             return Err(Halt(
                 format!(
@@ -944,7 +1109,11 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
                     }
                 }
             }
-            let mail = if last { vec![] } else { task.mail(app)? };
+            let mail = if last {
+                vec![]
+            } else {
+                task.mail(app, &mut seq)?
+            };
             if !mail.is_empty() {
                 messages.push(Msg {
                     role: "assistant",
@@ -953,6 +1122,26 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
                     ..Default::default()
                 });
                 messages.extend(mail);
+                continue;
+            }
+            // A plan that is not at its end is looked at once more. After that, the person sees what is open.
+            let open = if last || reminded {
+                vec![]
+            } else {
+                steer::open_of(app, id)?
+            };
+            if !open.is_empty() {
+                reminded = true;
+                messages.push(Msg {
+                    role: "assistant",
+                    content: reply.text,
+                    raw: reply.raw,
+                    ..Default::default()
+                });
+                messages.push(Msg::user(format!(
+                    "Your plan still has open steps:\n{}\nDo what is missing now. When a step is done or not needed, say so with update_plan. Then give your final answer again.",
+                    open.iter().map(|t| format!("- {t}")).collect::<Vec<_>>().join("\n")
+                )));
                 continue;
             }
             // Small models call a failed test a success. They get one chance to look again, and the person is told in any case.
@@ -1217,6 +1406,7 @@ pub(crate) async fn help(
     let mut messages = vec![Msg::user(task)];
     let most = info.at(effort).map_or(HELP_STEPS, |e| e.steps(HELP_STEPS));
     for round in 0..most {
+        crate::steer::within_limit(app, run)?;
         let last = round + 1 == most;
         if last {
             messages.push(Msg::user("Answer now with what you know, without a tool."));
@@ -1295,14 +1485,15 @@ pub(crate) struct Question<'a> {
     /// The team that this is for. It has more time, and tells the person itself.
     pub team: Option<&'a str>,
 }
-/// Shows an action and waits for the answer to exactly that one. Nothing comes back when nobody answered in 30 minutes, or a day for a team.
-pub(crate) async fn ask_person(app: &S, q: Question<'_>) -> R<Option<bool>> {
+/// Shows an action or a question and waits for the answer to exactly that one. Nothing comes back when nobody answered in 30 minutes, or a day for a team.
+pub(crate) async fn ask_person(app: &S, q: Question<'_>) -> R<Option<Answer>> {
     let (tx, rx) = oneshot::channel();
     if let Some(c) = app.runs.0.lock().unwrap().get(q.run) {
         *c.waiting.lock().unwrap() = Some(Waiting {
             step: q.step.into(),
             digest: q.digest.into(),
             by_voice: q.shown["by_voice"] == true,
+            question: q.tool == steer::QUESTION,
             answer: tx,
         });
     }
@@ -1330,7 +1521,7 @@ pub(crate) async fn ask_person(app: &S, q: Question<'_>) -> R<Option<bool>> {
         Ok(Ok(y)) => Some(y),
         _ => None,
     };
-    let decision = match answer {
+    let decision = match answer.as_ref().map(|a| a.yes) {
         Some(true) => "approved",
         Some(false) => "rejected",
         None => "expired",
@@ -1398,6 +1589,85 @@ async fn act(
     }
     if !call.args.is_object() || call.args.get("_unreadable").is_some() {
         return refuse("The arguments are not a JSON object.".into());
+    }
+    // These touch no file and no other computer, so nothing below applies to them.
+    match call.name.as_str() {
+        steer::STEPS => {
+            let p = match steer::plan(&call.args) {
+                Ok(p) => p,
+                Err(e) => return refuse(e.msg),
+            };
+            app.db.exec(
+                "UPDATE runs SET plan=?2, updated_at=?3 WHERE id=?1",
+                (id, p.to_string(), now()),
+            )?;
+            save("auto", Some("Noted."))?;
+            return Ok("Noted.".into());
+        }
+        steer::NOTE => {
+            let text = s(&call.args["text"]);
+            let f = f.expect("known");
+            return match notes::suggest(app, user, &f.id, id, &text, *tainted) {
+                Ok(t) => {
+                    save("auto", Some(&t))?;
+                    Ok(t)
+                }
+                Err(e) => refuse(e.msg),
+            };
+        }
+        steer::QUESTION => {
+            let (question, options) = match steer::question(&call.args) {
+                Ok(q) => q,
+                Err(e) => return refuse(e.msg),
+            };
+            let before = app.db.int(
+                "SELECT COUNT(*) FROM run_steps WHERE run_id=?1 AND tool=?2 AND decision<>'denied'",
+                (id, steer::QUESTION),
+            )?;
+            if before >= steer::QUESTIONS {
+                return refuse(format!(
+                    "You asked {} questions already. Choose the safest way, and say what you assumed.",
+                    steer::QUESTIONS
+                ));
+            }
+            save("pending", None)?;
+            let q = Question {
+                user,
+                run: id,
+                agent: &role.id,
+                name: &role.name,
+                step: &step,
+                digest,
+                tool: &call.name,
+                // This goes to the lock screen of a phone.
+                body: crate::guard::redact(&clip_line(&question)).0,
+                shown: json!({ "step_id": step, "tool": call.name, "args": call.args, "action_digest": digest, "reason": "It has a question.", "question": question, "options": options, "taint_forced": false, "expires_at": after(patience(false)) }),
+                team: None,
+            };
+            task.give_turn_back();
+            let answer = ask_person(app, q).await?;
+            set(app, id, "thinking");
+            // Nobody has to answer. The agent goes on, and says what it took for granted.
+            let (decision, said, result) = match answer {
+                Some(a) if a.yes => (
+                    "approved",
+                    a.text.clone(),
+                    format!("The person answers: {}", a.text),
+                ),
+                other => {
+                    let (decision, why) = match other {
+                        Some(_) => ("rejected", "The person did not want to answer."),
+                        None => ("expired", "Nobody answered in 30 minutes."),
+                    };
+                    let next =
+                        "Choose the safest way yourself, and say in your answer what you assumed.";
+                    (decision, why.to_string(), format!("{why} {next}"))
+                }
+            };
+            save(decision, Some(&said))?;
+            return Ok(result);
+        }
+        _ => {}
     }
     if call.name == "run_command"
         && let Some(why) = tools::named_twice(&call.args)
@@ -1548,7 +1818,7 @@ async fn act(
             team: task.card.as_ref().map(|c| c.team.as_str()),
         };
         task.give_turn_back();
-        let Some(yes) = ask_person(app, q).await? else {
+        let Some(answer) = ask_person(app, q).await? else {
             let _ = save("expired", None);
             let long = if task.card.is_some() {
                 "a day"
@@ -1560,9 +1830,19 @@ async fn act(
                 Some("unanswered"),
             ));
         };
-        if !yes {
-            let _ = save("rejected", Some("The person said no."));
+        if !answer.yes {
             set(app, id, "thinking");
+            if !answer.text.is_empty() {
+                let _ = save(
+                    "rejected",
+                    Some(&format!("The person said no: {}", answer.text)),
+                );
+                return Ok(format!(
+                    "Error: The person refused this action and wrote: {}\nDo it in the way that they ask for. Do not try the same action again.",
+                    answer.text
+                ));
+            }
+            let _ = save("rejected", Some("The person said no."));
             return Ok("Error: The person refused this action. Do not try it again. Find another way, or answer with what you know.".into());
         }
         save("approved", None)?;

@@ -53,6 +53,7 @@ This document replaces two earlier ones: the plan of the Go app, which had this 
    - [9.6 Code review](#96-code-review)
    - [9.7 Tool servers (MCP)](#97-tool-servers-mcp)
    - [9.8 Pilot](#98-pilot)
+   - [9.9 Working with the person](#99-working-with-the-person)
 10. [Data](#10-data)
     - [10.1 Rules for the database](#101-rules-for-the-database)
     - [10.2 Tables](#102-tables)
@@ -86,6 +87,7 @@ This document replaces two earlier ones: the plan of the Go app, which had this 
 - [LLD-09 Authorize and invoke an MCP tool](#lld-09-authorize-and-invoke-an-mcp-tool)
 - [LLD-10 Authorize and execute a Pilot action](#lld-10-authorize-and-execute-a-pilot-action)
 - [LLD-11 Check and install a desktop update](#lld-11-check-and-install-a-desktop-update)
+- [LLD-12 Ask, correct and remember in an agent run](#lld-12-ask-correct-and-remember-in-an-agent-run)
 
 ## 1. Overview
 
@@ -267,7 +269,7 @@ All files are in `crates/eomara-core/src`. The first lines of each file say what
 | Chat | `chat.rs`, `data.rs`, `memory.rs`, `catalog.rs`, `prefs.rs` | Answers and message trees, lists, memory, skills and roles, settings |
 | Documents | `docs.rs`, `reader.rs`, `pages.rs`, `look.rs`, `pdf.rs`, `design.rs`, `diagrams.rs` | Reading files, scanned pages, the style of a file, writing PDF, architecture documents, changed diagrams |
 | Knowledge | `knowledge.rs`, `grounded.rs` | Collections, search, answers with sources |
-| Agents | `agents.rs`, `tools.rs`, `compact.rs`, `symbols.rs`, `style.rs`, `license.rs`, `fetch.rs`, `schedules.rs`, `awake.rs` | Runs, tools and the sandbox, shorter output, symbols, working style, licences, web pages, planned tasks |
+| Agents | `agents.rs`, `steer.rs`, `notes.rs`, `tools.rs`, `compact.rs`, `symbols.rs`, `style.rs`, `license.rs`, `fetch.rs`, `schedules.rs`, `awake.rs` | Runs, questions, plan and limits of a run, notes about a project, tools and the sandbox, shorter output, symbols, working style, licences, web pages, planned tasks |
 | Git | `work.rs`, `repo.rs`, `github.rs`, `review.rs` | Changes and copies, commits of agents, the connection to GitHub, code review |
 | Teams | `teams/` | `rules.rs` decides, `drive.rs` acts, `join.rs` puts copies together, `check.rs` checks. Also `plan.rs`, `planner.rs`, `ready.rs`, `report.rs`, `shared.rs`, `live.rs`, `ending.rs` |
 | Tool servers | `mcp.rs`, `mcp_auth.rs`, `mcp_found.rs` | Client, sign-in, suggestions from other apps |
@@ -398,8 +400,8 @@ This is a map, not a full list. All routes are in one place, `router` in `server
 | Projects and files | `/api/projects`, `/api/files`, `/api/uploads` |
 | Models | `/api/models`, `/api/models/local`, `/api/models/pulls`, `/api/models/free`, `/api/providers` |
 | Memory and Knowledge | `/api/memories`, `/api/knowledge` |
-| Agents | `/api/agents`, `/api/agent/runs`, `/api/agent/runs/{id}/approvals/{step}`, `/api/checkpoints`, `/api/schedules` |
-| Folders and changes | `/api/workspace`, `/api/workspace/folders`, `/api/changes`, `/api/github` |
+| Agents | `/api/agents`, `/api/agent/runs`, `/api/agent/runs/{id}/approvals/{step}`, `/api/agent/runs/{id}/say`, `/api/checkpoints`, `/api/schedules` |
+| Folders and changes | `/api/workspace`, `/api/workspace/folders`, `/api/workspace/folders/{id}/notes`, `/api/workspace/notes/{id}`, `/api/changes`, `/api/github` |
 | Teams | `/api/teams`, `/api/teams/{id}/cards`, `/api/teams/{id}/take`, `/api/teams/{id}/branch`, `/api/teams/{id}/reviews`, `/api/needs-you` |
 | Reviews | `/api/reviews`, `/api/reviews/{id}/sarif`, `/api/reviews/{id}/findings/{fid}/apply` |
 | Tool servers | `/api/plugins`, `/api/plugins/{id}/tools`, `/api/plugins/{id}/sign-in`, `/api/connectors/catalog` |
@@ -548,7 +550,7 @@ A temporary chat sends its history from the page on each request. Its generation
 
 ### 8.2 Memory
 
-`memory.rs` keeps short facts about the person, at most 200, and finds parts of earlier chats that fit a question. Facts come only from what the person wrote, never from a model, a file or a page. Text that looks like a password, a key or a personal number is refused. There are three switches: facts, earlier chats, and use with cloud models, which is off at first. Agents get no memories.
+`memory.rs` keeps short facts about the person, at most 200, and finds parts of earlier chats that fit a question. Facts come only from what the person wrote, never from a model, a file or a page. Text that looks like a password, a key or a personal number is refused. There are three switches: facts, earlier chats, and use with cloud models, which is off at first. Agents get no memories. What they may know about a project is kept apart, as notes of its folder ([9.9](#99-working-with-the-person)).
 
 ### 8.3 Files
 
@@ -638,7 +640,7 @@ stateDiagram-v2
   awaiting_approval --> halted: no answer
   executing --> thinking: result
   thinking --> done: an answer without a tool
-  thinking --> halted: steps used up, a loop, or stopped
+  thinking --> halted: steps or tokens used up, a loop, or stopped
   done --> [*]
   halted --> [*]
 ```
@@ -682,7 +684,9 @@ Limits of a run:
 |---|---|
 | Runs of one person at once, without those of teams | 4 |
 | Steps | 15 to 40 by role, changed by effort |
-| Time for an answer of the person | 30 minutes, for a team 24 hours |
+| Tokens | What the person sets, from 5,000 to 50,000,000. None unless it is set |
+| Questions of the agent | 3 |
+| Time for an answer of the person | 30 minutes, for a team 24 hours. Then an approval ends the run, and a question lets it go on |
 | The same call again | The third time ends the run. After a change, reading or testing again is allowed. Tools for git are not counted |
 | A command | 120 seconds unless the call asks for more, 600 at most, and never longer than the folder is open |
 | Helpers | Up to 3 questions at once, 8 steps each, only reading. A helper cannot ask others |
@@ -700,7 +704,7 @@ The 13 roles are data in `data/roles.json`. The kind of a role decides its tools
 | `repo` | The same as `write`, and commits, pushes and pull requests | `github-engineer` |
 | `web` | The tools of `read`, and `web_fetch`. Without a folder only `web_fetch` | `researcher` |
 
-A task can also get `ask_agents` when it has a folder, `web_fetch` when the person allows it, `search_knowledge` for a chosen collection, and the tools of tool servers.
+A task can also get `ask_agents` when it has a folder, `web_fetch` when the person allows it, `search_knowledge` for a chosen collection, and the tools of tool servers. A task without a team also gets `update_plan` (not in Plan first), `remember` when it has a folder, and `ask_person` when the client can show a question. These three touch no file and no other computer, so they need no approval.
 
 Paths are resolved in Rust before use, so `..` and links cannot leave the folder. Files with secrets, such as `.env` and keys, are refused. Commands have no shell: a program and its arguments. On macOS they run in `sandbox-exec`, which lets them write only in the project and temporary folders, hides keys and the data of the app, and blocks the network unless the call asks for it. The sandbox denies access to the engine port even when network access was requested. Windows and Linux have no such fence, so each command asks there.
 
@@ -922,6 +926,61 @@ sequenceDiagram
 
 All rules in their order are in [docs/KNOWLEDGE_AND_PILOT.md](docs/KNOWLEDGE_AND_PILOT.md#the-rules-in-the-order-in-which-they-are-applied).
 
+### 9.9 Working with the person
+
+An agent that guesses does the wrong thing neatly. So the person can be asked, can correct, and can see what really happened. `steer.rs` has the rules, `notes.rs` the notes about a project, and `agents.rs` applies both. All of this is for a task of one agent. A team has a board, notes and limits of its own (9.5).
+
+| What | How it works | Limit |
+|---|---|---|
+| Question of the agent | `ask_person` shows a question with up to four answers, and the person can write another. Without an answer, or when the person leaves it to the agent, the run goes on and the agent is told to say what it assumed | 3 for each run, 30 minutes each |
+| Correction | A no can have a reason. The agent reads it and is told to do it in that way | 2,000 characters |
+| Words while it works | `POST /api/agent/runs/{id}/say`. The agent reads them before its next step. Words that came too late stay visible with a note that nobody read them | 10 waiting, 2,000 characters each |
+| Plan | `update_plan` keeps the steps of the agent in `runs.plan`, and the person sees them. An answer while steps are open is sent back once, with the list | 12 steps |
+| Notes about the project | `remember` only suggests a note. Later tasks in the folder read it after the person kept it | 30 kept and 10 waiting for each folder, 300 characters each |
+| Limit for tokens | The person sets it at the start, and a task that goes on takes it over with a new count. Tokens of helpers count too. When only one more answer fits, the agent is told to finish | 5,000 to 50,000,000. None unless it is set |
+| Record | When a run ends, the engine lists the changed files, the commands and how they ended, refused actions and open steps. It reads them from `run_steps`, not from the answer of the model | |
+
+A question needs a client that can show it, so a client asks for it with `questions: true`. The web app does, also in the desktop window, and so does `eomara ask` in a terminal. VS Code, `eomara chat` and planned tasks do not, and their agents decide by themselves.
+
+#### LLD-12 Ask, correct and remember in an agent run
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as Person
+  participant A as agents.rs
+  participant S as steer.rs
+  participant N as notes.rs
+  participant D as SQLite
+  participant M as Model
+  A->>N: Notes that the person kept for this folder
+  N->>D: Read kept notes only
+  A->>M: Goal, and the notes fenced as untrusted
+  M->>A: ask_person with a question and answers
+  A->>S: Check the form and count the questions
+  A-->>U: Show the question and give the turn of the model back
+  alt Answer
+    U->>A: POST approval for the step, with text
+    A-->>M: The words of the person
+  else No answer, or the agent shall decide
+    A-->>M: Choose the safest way and say what was assumed
+  end
+  U->>A: POST say, while the agent works
+  A->>D: Record the words as a step
+  A-->>M: The words, before the next step
+  M->>A: remember with a note
+  alt Text from outside is in the run
+    A-->>M: Refused
+  else
+    A->>N: Check for secrets and for the same note
+    N->>D: Store as a suggestion, kept = 0
+    A-->>U: Show Keep and Delete
+  end
+  M->>A: Final answer
+  A->>S: Build the record from the steps
+  A-->>U: Answer, and what the engine recorded
+```
+
 ## 10. Data
 
 ### 10.1 Rules for the database
@@ -952,6 +1011,7 @@ erDiagram
   knowledge_sources ||--o{ knowledge_pieces : "cut into"
   folders ||--o{ reviews : "reviewed in"
   folders ||--o{ checkpoints : "undo for"
+  folders ||--o{ folder_notes : "known about"
   reviews ||--o{ findings : has
   runs ||--o{ run_steps : has
   plugins ||--o{ plugin_tools : "permission for"
@@ -965,7 +1025,7 @@ erDiagram
 | Chats | `projects`, `conversations`, `messages`, `messages_fts`, `shares`, `idempotency`, `memories` |
 | Files | `files`, `uploads`, `vectors` |
 | Knowledge | `knowledge`, `knowledge_sources`, `knowledge_folders`, `knowledge_pieces`, `knowledge_fts` |
-| Agents | `folders`, `runs`, `run_steps`, `checkpoints`, `schedules`, `reviews`, `findings`, `github` |
+| Agents | `folders`, `folder_notes`, `runs`, `run_steps`, `checkpoints`, `schedules`, `reviews`, `findings`, `github` |
 | Teams | `teams`, `cards`, `card_needs`, `card_notes`, `team_events`, `team_rounds`, `review_batches`, `review_passes`, `review_findings` |
 | Tool servers | `plugins`, `plugin_tools` |
 | Create, jobs and mail | `studio_carousels`, `studio_brand_kits`, `job_state`, `job_listings`, `job_runs`, `mails` |
@@ -1020,6 +1080,7 @@ flowchart TB
 | Untrusted text is marked, and taints a run when it comes from outside | `guard.rs`, `runs.tainted` |
 | Permissions are read again for each call, and after each wait | `tools::again`, `mcp::rule` |
 | Private and local addresses are refused, also behind a redirect | `fetch.rs` |
+| What a model wants to be known later needs the person first | `notes.rs`, `folder_notes.kept` |
 | Known secret patterns are filtered where redaction is applied | `guard.rs` |
 | Stored secrets are sealed, and never go back to a page | `keys.rs` |
 | Owner things work only at this computer: terminal, editor, Pilot, programs as tool servers | `User::here`, `host.rs` |
@@ -1078,6 +1139,9 @@ The engine reads these from the environment or from `keys.env`. The environment 
 | Ollama does not answer | Chats say so. No cloud model takes over |
 | The page closes or the connection breaks | A generation continues in the engine. Reconnect while its events are retained or reload saved chat messages |
 | The model breaks a form | One more try, then the result says what is missing |
+| The model says that it did something, and did not | The record of the engine below the answer shows what was changed and run |
+| Nobody answers a question of an agent | After 30 minutes the agent chooses the safest way and is told to say what it assumed |
+| The limit for tokens is reached | The run is `halted`. Its changes stay, and the person can go on from it |
 | The engine stops during a run | The run is `halted`. Its steps and checkpoints are there |
 | The engine stops during a team | A running team is paused, with working cards returned to the queue. A team interrupted while planning is marked failed and can be planned again |
 | A cloud provider has too much to do | A team leaves it alone for a while, then goes on |

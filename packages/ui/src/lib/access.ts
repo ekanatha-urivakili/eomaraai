@@ -20,6 +20,7 @@ export function timeLeft(end: string | null | undefined, now = Date.now()): stri
 export function workingOn(run: AgentRun): string {
   const last = run.steps.at(-1);
   const does = last?.says || last?.tool || '';
+  if (run.pending_approval?.question) return 'Waits for your answer to its question';
   if (run.state === 'awaiting_approval') return `Waits for your answer: ${does || run.pending_approval?.tool || ''}`;
   if (run.state === 'waiting') return 'Waits for its turn. Another task uses the local model, and two at once would both be slower';
   if (run.state === 'executing' && does) return does;

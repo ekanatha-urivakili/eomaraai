@@ -20,6 +20,8 @@ use std::{
 
 #[path = "api/runs.rs"]
 mod runs;
+#[path = "api/steer.rs"]
+mod steer;
 #[path = "api/teams.rs"]
 mod teams;
 

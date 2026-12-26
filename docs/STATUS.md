@@ -1,4 +1,4 @@
-# Status, 25 December 2026
+# Status, 26 December 2026
 
 ## Start
 
@@ -85,6 +85,12 @@ Neither installer is signed by a known publisher, because that needs paid accoun
 
 ```bash
 ./target/release/eomara ask --agent engineer --mode auto --workflow "Add discounts to the invoices, with tests"
+```
+
+**Work together with an agent:** it can ask you a question, and shows its plan. Write to it while it works, or say why when you refuse an action. “Stop after” sets a limit for tokens. A note that it suggests is used by later tasks only after you press Keep. All notes of a folder are under Space, Notes.
+
+```bash
+./target/release/eomara ask --agent engineer --max-tokens 200000 "Add a greeting in the right language"
 ```
 
 **Settings:** press your name at the foot of the sidebar, or More, Settings on a phone. “Find a setting” searches all of them.
@@ -184,6 +190,8 @@ bash scripts/engines.sh voice  # voice dictation only
 | Folders with a time, on every system, also from the command line | Automated, browser |
 | Working style of a project, notice about its licence, each step of an agent in words | Automated, browser, real `qwen3.5:4b` |
 | Agents: plan first, accept edits, going on from an earlier task, tasks side by side, a separate git copy, files named with @ | Automated, browser |
+| Agents: questions to the person, a reason with a no, words while they work, a visible plan, notes about a project, what the engine recorded | Automated, browser on a phone and on a desktop, real `qwen3.5:4b`. The questions in the terminal have only automated tests |
+| Agents: a limit for tokens | Automated, browser with a fake model |
 | Project page: changes, stage, commit, files, terminal | Automated, browser |
 | Planned tasks | Automated, browser. The clock was tested with set times, not by waiting for a day |
 | Ollama models: download, stop, delete, suggestions for the memory of this computer, one model each for coding, reviews, thinking and design | Automated, browser, with a stand-in for Ollama. No large model was downloaded |
@@ -285,6 +293,9 @@ bash scripts/engines.sh voice  # voice dictation only
 - Pilot with a 4B model handles one or two steps. Use a larger model for more. An app that tells screen readers nothing can be used only with pictures of its window, and each step then asks. Under Wayland, apps that do not answer the accessibility interface cannot be pressed.
 - Voice input understands best what it expects. For Pilot it gets typical English requests as a hint.
 - High effort with a small local model can take minutes. In one test `qwen3.5:4b` thought for 117 seconds about a question that it also answered right in 7.
+- Agents ask questions only in the web app, the desktop app and `eomara ask` in a terminal. In VS Code, in `eomara chat`, in planned tasks and in teams they decide by themselves.
+- A small model often guesses where it could ask. In one test `qwen3.5:4b` asked only when the goal told it to.
+- The limit for tokens is looked at before each answer of the model, so a task can go a little over it. It counts tokens, not money.
 - A task that stops early, for example because the model repeats itself, has no check. Look at its changes yourself, or undo them.
 - The 4B model on this Mac handles small changes. In one test it explained code wrongly, and in one it claimed a change that had been refused. Read the change and the result, or use a larger model for real work.
 - With 16 GB, `gemma4:12b` makes macOS move other apps out of memory while it works.

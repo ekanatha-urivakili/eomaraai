@@ -108,7 +108,19 @@ createServer(async (req, res) => {
     return res.end();
   }
   if (body.tools) { // an agent: its goal says what to do, and its answer repeats what the tool said
-    const goal = body.messages.map((m) => m.content).join('\n').match(/(read|write|publish) (\S+\.txt)(?:: (.*))?/);
+    const all = body.messages.map((m) => m.content).join('\n');
+    if (/greeting in the right language/.test(all)) { // plans, asks, takes a correction, and suggests a note
+      const n = body.messages.filter((m) => m.role === 'tool').length, words = all.match(/The person answers: (.+)/)?.[1] ?? 'none';
+      const plan = (a, b) => ({ name: 'update_plan', arguments: { steps: [{ text: 'Find out the language', state: a }, { text: 'Write the greeting', state: b }] } });
+      const file = (path) => ({ name: 'write_file', arguments: { path, content: `Hello in ${words}\n` } });
+      const next = [plan('doing', 'todo'), { name: 'ask_person', arguments: { question: 'Which language should it be?', options: ['English', 'Telugu'] } }, file('wrong.txt'), file('greeting.txt'), { name: 'remember', arguments: { text: `Greetings in this project are in ${words}` } }, plan('done', 'done')][n];
+      if (n === 5) await pause(1500); // so that somebody can say something meanwhile
+      if (n >= 6 || !next) line({ content: `The greeting is written. You also said: ${all.match(/something else:\n(.+)/)?.[1] ?? 'nothing'}` });
+      else line({ tool_calls: [{ function: next }] });
+      line({}, { done: true, done_reason: 'stop', eval_count: 5, prompt_eval_count: 1000 });
+      return res.end();
+    }
+    const goal = all.match(/(read|write|publish) (\S+\.txt)(?:: (.*))?/);
     const done = body.messages.filter((m) => m.role === 'tool').length;
     if (goal?.[1] === 'publish' && done < 4) line({ content: `Part ${done + 1} of 4.`, tool_calls: [{ function: [ // to a branch and a pull request
       { name: 'write_file', arguments: { path: goal[2], content: goal[3] + '\n' } }, { name: 'git_commit', arguments: { message: 'docs: add ' + goal[2], paths: [goal[2]], branch: 'add-notes' } },

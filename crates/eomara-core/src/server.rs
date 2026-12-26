@@ -1,8 +1,8 @@
 //! The routes, and the checks that every request passes.
 use crate::{
     agents, app::S, auth, buffer, carousel, chat, data, err::ApiError, github, host, import, jobs,
-    knowledge, mail, mcp, mcp_auth, mcp_found, media, memory, models, passkeys, pdf, pilot, prefs,
-    review, schedules, teams, updates, work,
+    knowledge, mail, mcp, mcp_auth, mcp_found, media, memory, models, notes, passkeys, pdf, pilot,
+    prefs, review, schedules, teams, updates, work,
 };
 use axum::{
     Router,
@@ -154,12 +154,21 @@ pub fn router(app: S) -> Router {
         .route("/agent/runs/{id}", get(agents::get))
         .route("/agent/runs/{id}/cancel", post(agents::cancel))
         .route("/agent/runs/{id}/approvals/{step}", post(agents::approve))
+        .route("/agent/runs/{id}/say", post(agents::say))
         .route("/workspace", get(agents::workspace))
         .route("/workspace/browse", get(agents::browse))
         .route("/workspace/folders", post(agents::folder_new))
         .route(
             "/workspace/folders/{id}",
             patch(agents::folder_patch).delete(agents::folder_delete),
+        )
+        .route(
+            "/workspace/folders/{id}/notes",
+            get(notes::list).post(notes::create),
+        )
+        .route(
+            "/workspace/notes/{id}",
+            patch(notes::change).delete(notes::remove),
         )
         .route("/github", get(github::status).delete(github::disconnect))
         .route("/github/connect", post(github::connect))
