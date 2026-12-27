@@ -349,3 +349,7 @@ Branch `review/dec-26-second-pass`. The owner asked for a review of all pull req
 - [x] Each repair in the engine and the web app that a test can reach has one. The tests of the API and of the web app were also run against the code before, where they fail
 - [ ] A reference video with the real Wan 2.1 VACE was not tried
 - [ ] A link in a request for a long document: the person sees that it was not read, but a local model that writes the document in parts is not told
+
+## Thin scrollbars
+
+- 27 Dec 2026: every scrollbar in the web app, PWA and desktop app (`styles.css`), standalone pages (`public/carousel/index.html`, `public/diagrams/edit.html`), and in the VS Code panel (`page.ts`) is 8px with a 4px pill thumb, hidden stepper buttons, active drag state, high-contrast theme support, and a transparent track, matching the Claude desktop app. `styles.test.ts` guards all surfaces. The VS Code test `the corrected change waits` fails with or without this change.
