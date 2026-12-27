@@ -64,6 +64,16 @@ html[data-family="mono"] { --ff: ui-monospace, SFMono-Regular, Menlo, monospace;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 * { box-sizing: border-box; }
+/* Thin scrollbars everywhere (web, PWA, desktop): a slim rounded thumb that shows only the track's colour on hover. */
+@supports selector(::-webkit-scrollbar) {
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 8px; background: color-mix(in srgb, var(--text) 22%, transparent); background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text) 40%, transparent); background-clip: padding-box; }
+}
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22%, transparent) transparent; }
+}
 [hidden] { display: none !important; }
 html { height: var(--screen); -webkit-text-size-adjust: 100%; background: var(--bg); }
 body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); color-scheme: var(--scheme); font: var(--fs)/1.6 var(--ff); -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
