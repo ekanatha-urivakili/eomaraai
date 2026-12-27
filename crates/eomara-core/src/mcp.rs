@@ -11,6 +11,7 @@ use crate::{
     http::Body,
     keys::sha,
     llm::{ToolDef, s},
+    mcp_client::{Client, RunContext},
 };
 use axum::{
     Json,
@@ -28,7 +29,7 @@ use rmcp::{
     },
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, process::Stdio, time::Duration};
+use std::{collections::HashMap, process::Stdio, sync::Arc, time::Duration};
 
 pub struct Tool {
     pub def: ToolDef,
@@ -42,7 +43,7 @@ pub struct Tool {
 pub struct Server {
     pub id: String,
     pub name: String,
-    client: RunningService<RoleClient, ()>,
+    client: RunningService<RoleClient, Client>,
 }
 #[derive(Default)]
 pub struct Hub {
@@ -51,6 +52,7 @@ pub struct Hub {
     pub failed: Vec<String>,
     /// Servers with more tools than an agent gets.
     pub cut: Vec<String>,
+    ctx: Option<Arc<RunContext>>,
 }
 /// An agent gets at most this many tools of one server, because each of them takes room in the context of the model.
 const MOST: usize = 40;
@@ -140,7 +142,7 @@ fn slug(n: &str) -> String {
         .collect()
 }
 
-async fn connect(app: &S, p: &Value) -> R<RunningService<RoleClient, ()>> {
+async fn connect(app: &S, p: &Value, handler: Client) -> R<RunningService<RoleClient, Client>> {
     let c = &p["config"];
     let secrets = crate::mcp_auth::fresh(app, &s(&p["id"])).await?;
     let endpoint = s(&c["endpoint"]);
@@ -175,14 +177,15 @@ async fn connect(app: &S, p: &Value) -> R<RunningService<RoleClient, ()>> {
                 cmd.env(k, s(v));
             }
             let t = TokioChildProcess::new(cmd).map_err(|e| fail(e.to_string()))?;
-            ().serve(t).await.map_err(|e| fail(e.to_string()))
+            handler.serve(t).await.map_err(|e| fail(e.to_string()))
         } else {
             crate::llm::check_base(&endpoint)?;
             let mut cfg = StreamableHttpClientTransportConfig::with_uri(endpoint);
             if let Some(t) = secrets["token"].as_str() {
                 cfg = cfg.auth_header(t);
             }
-            ().serve(StreamableHttpClientTransport::from_config(cfg))
+            handler
+                .serve(StreamableHttpClientTransport::from_config(cfg))
                 .await
                 .map_err(|e| fail(e.to_string()))
         }
@@ -219,12 +222,16 @@ pub fn split_words(line: &str) -> Vec<String> {
 
 impl Hub {
     /// Connects to the servers that are on. One that does not answer is left out and named.
-    pub async fn open(app: &S, user: &str) -> Self {
+    pub async fn open(app: &S, user: &str, ctx: Option<Arc<RunContext>>) -> Self {
         let list = app.db.rows("SELECT id,name,transport,config AS \"config!j\",policy_profile FROM plugins WHERE user_id=?1 AND enabled=1 AND policy_profile<>'blocked' AND transport<>'builtin' ORDER BY name", [user]).unwrap_or_default();
-        let mut hub = Self::default();
+        let mut hub = Self {
+            ctx: ctx.clone(),
+            ..Default::default()
+        };
         for p in list {
             let name = s(&p["name"]);
-            let Ok(client) = connect(app, &p).await else {
+            let handler = Client::for_run(s(&p["id"]), name.clone(), ctx.clone());
+            let Ok(client) = connect(app, &p, handler).await else {
                 hub.failed.push(name);
                 continue;
             };
@@ -347,13 +354,11 @@ impl Hub {
         }
         let mut p = CallToolRequestParams::new(t.name.clone());
         p.arguments = args.as_object().cloned();
-        let r = tokio::time::timeout(
-            Duration::from_secs(120),
-            self.servers[t.server].client.call_tool(p),
-        )
-        .await
-        .map_err(|_| bad("The tool did not answer in two minutes."))?
-        .map_err(|e| bad(format!("The tool failed: {}", clip(&e.to_string(), 400))))?;
+        let fut = self.servers[t.server].client.call_tool(p);
+        let r = run_with_activity_timeout(fut, self.ctx.as_deref(), 120)
+            .await
+            .ok_or_else(|| bad("The tool did not answer in two minutes."))?
+            .map_err(|e| bad(format!("The tool failed: {}", clip(&e.to_string(), 400))))?;
         let v = serde_json::to_value(&r)?;
         let mut out: Vec<String> = v["content"]
             .as_array()
@@ -386,8 +391,37 @@ impl Hub {
     }
 }
 
+/// Runs a tool call with an active-time limit that pauses while the server waits on the person
+/// (elicitation or sampling approval) or runs an approved sampling completion.
+async fn run_with_activity_timeout<F, T>(
+    fut: F,
+    ctx: Option<&RunContext>,
+    limit_secs: u64,
+) -> Option<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    tokio::pin!(fut);
+    let mut active_secs = 0u64;
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    tick.tick().await;
+    loop {
+        tokio::select! {
+            res = &mut fut => return Some(res),
+            _ = tick.tick() => {
+                if !ctx.is_some_and(RunContext::is_waiting) {
+                    active_secs += 1;
+                    if active_secs >= limit_secs {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The resources (with templates) and the prompts of a server. One that has none, or does not answer, gives empty lists.
-async fn offers(client: &RunningService<RoleClient, ()>) -> (Vec<Value>, Vec<Value>) {
+async fn offers(client: &RunningService<RoleClient, Client>) -> (Vec<Value>, Vec<Value>) {
     let can = client
         .peer_info()
         .and_then(|i| serde_json::to_value(&*i).ok())
@@ -705,7 +739,7 @@ pub async fn permit(
     app.audit(&u.id, "mcp.permissions", None, None, p["name"].as_str());
     Ok(Json(json!({ "ok": true })))
 }
-async fn reach(app: &S, id: &str) -> R<RunningService<RoleClient, ()>> {
+async fn reach(app: &S, id: &str) -> R<RunningService<RoleClient, Client>> {
     let p = app
         .db
         .row(
@@ -713,7 +747,7 @@ async fn reach(app: &S, id: &str) -> R<RunningService<RoleClient, ()>> {
             [id],
         )?
         .unwrap_or_default();
-    connect(app, &p).await
+    connect(app, &p, Client::passive()).await
 }
 /// Fills in a prompt that the person picked. The page shows the text first, and nothing runs with it by itself.
 pub async fn prompt(

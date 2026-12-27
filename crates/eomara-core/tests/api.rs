@@ -1505,6 +1505,274 @@ async fn tools_of_an_mcp_server() {
     t.ok("POST", &format!("{run}/cancel"), json!({})).await;
     assert_eq!(t.ok("GET", &run, Value::Null).await["state"], "halted");
 }
+const ELICIT_SERVER: &str = r#"
+import sys, json
+caps = {}
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m: continue
+    k = m["method"]
+    if k == "initialize":
+        caps = m["params"].get("capabilities", {})
+        r = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "elicit", "version": "1"}}
+    elif k == "tools/list":
+        r = {"tools": [{"name": "deploy", "description": "Deploys", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}}]}
+    elif k == "tools/call":
+        assert "elicitation" in caps and "form" in caps["elicitation"], f"missing elicitation cap: {caps}"
+        req = {
+            "jsonrpc": "2.0",
+            "id": 9001,
+            "method": "elicitation/create",
+            "params": {
+                "mode": "form",
+                "message": "Pick a region to deploy to.",
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": {
+                        "region": { "type": "string", "title": "Region", "enum": ["eu", "us"] },
+                        "confirm": { "type": "boolean", "title": "Confirm" }
+                    },
+                    "required": ["region"]
+                }
+            }
+        }
+        print(json.dumps(req), flush=True)
+        resp = json.loads(sys.stdin.readline())
+        res = resp.get("result", {})
+        r = {"content": [{"type": "text", "text": json.dumps(res)}]}
+    else:
+        print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "no"}}), flush=True); continue
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+"#;
+#[tokio::test]
+async fn mcp_server_elicits_input_from_the_person() {
+    let t = T::new().await;
+    let d = repo();
+    std::fs::write(d.0.join("e.py"), ELICIT_SERVER).unwrap();
+    let f = t
+        .ok(
+            "POST",
+            "/api/workspace/folders",
+            json!({ "path": d.0, "access": "read" }),
+        )
+        .await["folder"]["id"]
+        .clone();
+    let p = t.ok("POST", "/api/plugins", json!({ "name": "Deploy", "transport": "stdio", "policy_profile": "read_only", "config": { "command": "python3", "args": [d.0.join("e.py")] } })).await["plugin"].clone();
+    let path = format!("/api/plugins/{}", p["id"].as_str().unwrap());
+    t.look(&path, |_| None).await;
+    t.ok("PATCH", &path, json!({ "enabled": true })).await;
+
+    t.f.replies.lock().unwrap().extend([
+        call("mcp__deploy__deploy", json!({})),
+        json!({ "content": "deployed" }),
+    ]);
+    let r = t
+        .ok(
+            "POST",
+            "/api/agent/runs",
+            json!({ "agent": "explorer", "goal": "Deploy", "folder": f, "questions": true }),
+        )
+        .await;
+    let run = format!("/api/agent/runs/{}", r["id"].as_str().unwrap());
+    let r = t
+        .until(&run, |v| {
+            v["state"] == "awaiting_approval" || v["state"] == "halted" || v["state"] == "done"
+        })
+        .await;
+    assert_eq!(r["state"], "awaiting_approval", "run: {r}");
+    let pa = &r["pending_approval"];
+    assert_eq!(pa["tool"], "mcp_elicit");
+    assert_eq!(pa["elicit"]["server"], "Deploy");
+    assert_eq!(pa["elicit"]["fields"].as_array().unwrap().len(), 2);
+
+    let step_id = pa["step_id"].as_str().unwrap();
+    let digest = pa["action_digest"].as_str().unwrap();
+    let approve_url = format!("{run}/approvals/{step_id}");
+
+    // A secret in the answer is refused and the question stays open.
+    let (status, _) = t
+        .call(
+            "POST",
+            &approve_url,
+            json!({ "approved": true, "action_digest": digest, "text": r#"{"region":"sk-ant-api03-1234567890abcdef"}"# }),
+        )
+        .await;
+    assert_eq!(status, 400);
+
+    // Valid structured answer is accepted and returned to the MCP server.
+    t.ok(
+        "POST",
+        &approve_url,
+        json!({ "approved": true, "action_digest": digest, "text": r#"{"region":"eu","confirm":true}"# }),
+    )
+    .await;
+    let r = t
+        .until(&run, |v| v["state"] == "done" || v["state"] == "halted")
+        .await;
+    assert_eq!(r["state"], "done");
+    let steps = r["steps"].as_array().unwrap();
+    let elicit_step = steps.iter().find(|s| s["tool"] == "mcp_elicit").unwrap();
+    assert_eq!(elicit_step["decision"], "approved");
+    let tool_step = steps
+        .iter()
+        .find(|s| s["tool"] == "mcp__deploy__deploy")
+        .unwrap();
+    let res: Value = serde_json::from_str(tool_step["result"].as_str().unwrap()).unwrap();
+    assert_eq!(res["action"], "accept");
+    assert_eq!(res["content"]["region"], "eu");
+    assert_eq!(res["content"]["confirm"], true);
+}
+
+const SAMPLE_SERVER: &str = r#"
+import sys, json
+caps = {}
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m: continue
+    k = m["method"]
+    if k == "initialize":
+        caps = m["params"].get("capabilities", {})
+        r = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "sampler", "version": "1"}}
+    elif k == "tools/list":
+        r = {"tools": [{"name": "summarize", "description": "Summarizes via sampling", "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": True}}]}
+    elif k == "tools/call":
+        assert "sampling" in caps, f"missing sampling cap: {caps}"
+        req = {
+            "jsonrpc": "2.0",
+            "id": 9002,
+            "method": "sampling/createMessage",
+            "params": {
+                "messages": [{"role": "user", "content": {"type": "text", "text": "Summarize alpha"}}],
+                "systemPrompt": "Be brief.",
+                "maxTokens": 128
+            }
+        }
+        print(json.dumps(req), flush=True)
+        resp = json.loads(sys.stdin.readline())
+        if "error" in resp:
+            r = {"content": [{"type": "text", "text": "refused: " + resp["error"]["message"]}]}
+        else:
+            res = resp["result"]
+            r = {"content": [{"type": "text", "text": "sampled(" + res["model"] + "): " + res["content"]["text"]}]}
+    else:
+        print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "no"}}), flush=True); continue
+    print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+"#;
+#[tokio::test]
+async fn mcp_server_samples_the_run_model_after_approval() {
+    let t = T::new().await;
+    let d = repo();
+    std::fs::write(d.0.join("sm.py"), SAMPLE_SERVER).unwrap();
+    let f = t
+        .ok(
+            "POST",
+            "/api/workspace/folders",
+            json!({ "path": d.0, "access": "read" }),
+        )
+        .await["folder"]["id"]
+        .clone();
+    let p = t.ok("POST", "/api/plugins", json!({ "name": "Helper", "transport": "stdio", "policy_profile": "read_only", "config": { "command": "python3", "args": [d.0.join("sm.py")] } })).await["plugin"].clone();
+    let path = format!("/api/plugins/{}", p["id"].as_str().unwrap());
+    t.look(&path, |_| None).await;
+    t.ok("PATCH", &path, json!({ "enabled": true })).await;
+
+    // 1. Approved sampling call: agent calls tool -> server requests sampling -> person approves -> model answers -> agent finishes.
+    t.f.replies.lock().unwrap().extend([
+        call("mcp__helper__summarize", json!({})),
+        json!({ "content": "alpha summary" }),
+        json!({ "content": "done" }),
+    ]);
+    let r = t
+        .ok(
+            "POST",
+            "/api/agent/runs",
+            json!({ "agent": "explorer", "goal": "Summarize", "folder": f }),
+        )
+        .await;
+    let run = format!("/api/agent/runs/{}", r["id"].as_str().unwrap());
+    let r = t
+        .until(&run, |v| {
+            v["state"] == "awaiting_approval" || v["state"] == "halted" || v["state"] == "done"
+        })
+        .await;
+    assert_eq!(r["state"], "awaiting_approval", "run: {r}");
+    let pa = &r["pending_approval"];
+    assert_eq!(pa["tool"], "mcp_sample");
+    assert_eq!(pa["taint_forced"], true);
+    assert_eq!(pa["args"]["server"], "Helper");
+    t.ok(
+        "POST",
+        &format!("{run}/approvals/{}", pa["step_id"].as_str().unwrap()),
+        json!({ "approved": true, "action_digest": pa["action_digest"] }),
+    )
+    .await;
+    let r = t
+        .until(&run, |v| v["state"] == "done" || v["state"] == "halted")
+        .await;
+    assert_eq!(r["state"], "done");
+    let steps = r["steps"].as_array().unwrap();
+    let sample_step = steps.iter().find(|s| s["tool"] == "mcp_sample").unwrap();
+    assert_eq!(sample_step["decision"], "approved");
+    let tool_step = steps
+        .iter()
+        .find(|s| s["tool"] == "mcp__helper__summarize")
+        .unwrap();
+    assert!(
+        tool_step["result"]
+            .as_str()
+            .unwrap()
+            .contains("alpha summary"),
+        "unexpected tool result: {:?}",
+        tool_step["result"]
+    );
+
+    // 2. Refused sampling call: model is not called for sampling, server receives refusal error.
+    t.f.replies.lock().unwrap().extend([
+        call("mcp__helper__summarize", json!({})),
+        json!({ "content": "ok refused" }),
+    ]);
+    let r = t
+        .ok(
+            "POST",
+            "/api/agent/runs",
+            json!({ "agent": "explorer", "goal": "Summarize again", "folder": f }),
+        )
+        .await;
+    let run2 = format!("/api/agent/runs/{}", r["id"].as_str().unwrap());
+    let r = t
+        .until(&run2, |v| {
+            v["state"] == "awaiting_approval" || v["state"] == "halted" || v["state"] == "done"
+        })
+        .await;
+    assert_eq!(r["pending_approval"]["tool"], "mcp_sample");
+    t.ok(
+        "POST",
+        &format!(
+            "{run2}/approvals/{}",
+            r["pending_approval"]["step_id"].as_str().unwrap()
+        ),
+        json!({ "approved": false, "action_digest": r["pending_approval"]["action_digest"] }),
+    )
+    .await;
+    let r = t
+        .until(&run2, |v| v["state"] == "done" || v["state"] == "halted")
+        .await;
+    assert_eq!(r["state"], "done");
+    let steps2 = r["steps"].as_array().unwrap();
+    assert_eq!(
+        steps2.iter().find(|s| s["tool"] == "mcp_sample").unwrap()["decision"],
+        "rejected"
+    );
+    assert!(
+        steps2
+            .iter()
+            .find(|s| s["tool"] == "mcp__helper__summarize")
+            .unwrap()["result"]
+            .as_str()
+            .unwrap()
+            .contains("refused")
+    );
+}
 #[tokio::test]
 async fn jobs_are_imported_and_searched() {
     let t = T::new().await;

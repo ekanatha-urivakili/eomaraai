@@ -14,7 +14,7 @@ import { GoalBox } from './Mention';
 import { EffortField } from './ModelMenu';
 import { AGENT_EXAMPLES } from './guideData';
 import { NeedsYou, Who } from './team/bits';
-import { PlanList, QuestionCard, SayBox, SuggestedNotes } from './Together';
+import { ElicitCard, PlanList, QuestionCard, SayBox, SuggestedNotes } from './Together';
 import { LIMITS, tokensOf } from '../lib/plan';
 
 const STATE_LABEL: Record<AgentRun['state'], string> = {
@@ -323,7 +323,7 @@ export function Agents() {
         <section className="card stack" aria-label="Active agent run">
           <div className="row wrap space-between">
             <div className="chips">
-              <span className={'pill ' + active.state}>{active.pending_approval?.question ? 'Has a question' : STATE_LABEL[active.state]}</span>
+              <span className={'pill ' + active.state}>{active.pending_approval?.elicit ? 'Server asks you' : active.pending_approval?.question ? 'Has a question' : STATE_LABEL[active.state]}</span>
               <span className="chip">{active.agent}</span>
               {active.folder && <span className="chip" title={active.folder}>{active.folder.split(/[\\/]/).pop()}</span>}
               <span className="chip mono">{labelOf(active.model)}{providerOf(active.model) ? ` · ${providerOf(active.model)}` : ' · Local'}</span>
@@ -345,8 +345,9 @@ export function Agents() {
 
           {!!active.plan?.length && <PlanList plan={active.plan} />}
 
-          {active.pending_approval?.question && <QuestionCard key={active.pending_approval.step_id} ask={active.pending_approval} busy={deciding} decide={(yes, text) => void decide(yes, text)} />}
-          {active.pending_approval && !active.pending_approval.question && (
+          {active.pending_approval?.elicit && <ElicitCard key={active.pending_approval.step_id} ask={active.pending_approval} busy={deciding} decide={(yes, text) => void decide(yes, text)} />}
+          {active.pending_approval?.question && !active.pending_approval.elicit && <QuestionCard key={active.pending_approval.step_id} ask={active.pending_approval} busy={deciding} decide={(yes, text) => void decide(yes, text)} />}
+          {active.pending_approval && !active.pending_approval.question && !active.pending_approval.elicit && (
             <div className="callout warn" role="alert">
               <Icon name="shield" />
               <div className="stack-sm">
