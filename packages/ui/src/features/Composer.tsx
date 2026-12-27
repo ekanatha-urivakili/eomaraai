@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { Icon } from '../shell/Icon';
 import { app } from '../state/app';
-import { attach, chat, detach, send, stopReply } from '../state/chat';
+import { attach, chat, detach, send, stopReply, toggleWeb } from '../state/chat';
 import { useStore } from '../state/store';
 import { DOCUMENTS } from '../lib/files';
 import { insertAt } from '../lib/speech';
@@ -19,7 +19,7 @@ const MEDIA = [
 ];
 
 export function Composer({ onSend }: { onSend(): void }) {
-  const { draft, attachments, busy, replyId } = useStore(chat, (s) => s);
+  const { draft, attachments, busy, replyId, web } = useStore(chat, (s) => s);
   const skills = useStore(app, (s) => s.skills);
   const enterSends = useStore(app, (s) => s.prefs.send_on_enter);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -90,8 +90,8 @@ export function Composer({ onSend }: { onSend(): void }) {
         <li key={c.id} id={'command-' + i} role="option" aria-selected={i === at} onPointerDown={(e) => { e.preventDefault(); pick(c.id); }}><b>/{c.id}</b><span>{c.hint}</span></li>
       ))}</ul>}
       {attachments.length > 0 && <ul className="attachments">{attachments.map((a) => (
-        <li key={a.key} className={a.kind} aria-busy={!a.ready}>
-          {a.kind === 'file' ? <><Icon name="file" size="sm" /><span>{a.name}</span></> : a.src && <img src={a.src} alt={a.name} />}
+        <li key={a.key} className={a.kind === 'image' ? 'image' : 'file'} aria-busy={!a.ready}>
+          {a.kind === 'file' ? <><Icon name="file" size="sm" /><span>{a.name}</span></> : a.kind === 'video' ? <><Icon name="film" size="sm" /><span>{a.name}</span></> : a.src && <img src={a.src} alt={a.name} />}
           {!a.ready && <span className="spinner" role="img" aria-label="Uploading" />}
           <button type="button" aria-label={'Remove ' + a.name} onClick={() => detach(a.key)}><Icon name="x" size="xs" /></button>
         </li>
@@ -101,9 +101,10 @@ export function Composer({ onSend }: { onSend(): void }) {
         onBlur={() => setClosed(true)} onFocus={() => setClosed(false)} onPaste={(e) => take(e, e.clipboardData.files)}
         role="combobox" aria-expanded={commands.length > 0} aria-controls={commands.length ? 'commands' : undefined} aria-autocomplete="list" aria-activedescendant={commands.length ? 'command-' + at : undefined} />
       <div className="composer-row">
-        <input ref={picker} type="file" multiple hidden accept={'image/*,' + DOCUMENTS} onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
-        <button className="icon-btn attach" type="button" aria-label="Attach pictures or documents" onClick={() => picker.current?.click()}><Icon name="plus" /></button>
+        <input ref={picker} type="file" multiple hidden accept={'image/*,video/mp4,video/webm,video/quicktime,' + DOCUMENTS} onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
+        <button className="icon-btn attach" type="button" aria-label="Attach pictures, short videos or documents" title="Attach pictures, short videos or documents" onClick={() => picker.current?.click()}><Icon name="plus" /></button>
         <KnowledgeMenu />
+        <button className={'icon-btn' + (web ? ' active' : '')} type="button" aria-label={web ? 'Web access on' : 'Web access off'} aria-pressed={web} title={web ? 'Web search and link context enabled' : 'Enable web search in chat context (pasted links are always read)'} onClick={toggleWeb}><Icon name="globe" /></button>
         <span className="grow" />
         <ModelMenu />
         <Mic onPress={hear} />

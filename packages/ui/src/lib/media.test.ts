@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import samples from '../api/samples.json';
 import type { Message, ModelList } from '../api/types';
-import { imageModel, isMediaRequest, photoToChange, progressText, readJob, readLines, recentWords, remixCount, remixText, requestText, resultText, titleOf, type Line } from './media';
+import { imageModel, isMediaRequest, linksIn, photoToChange, progressText, readJob, readLines, recentWords, remixCount, remixText, requestText, resultText, titleOf, videoToMake, type Line } from './media';
 
 // The rules for plain messages are the ones of the gateway.
 const models: ModelList = { ...samples.models, images: true, image_models: [{ id: 'text', name: 'Text', hint: '', edits: false }, { id: 'photo', name: 'Photo', hint: '', edits: true }] };
 const pic = (n: number) => ({ name: 'p' + n, src: '/api/uploads/' + n });
 const said = (role: string, content: string): Message => ({ id: content, role, content, status: 'complete', created_at: '' });
+
+it('finds whole links, also with brackets in them', () => {
+  expect(linksIn('See https://a.test/Rust_(language), [b](https://b.test/x) and (https://c.test). Again: https://b.test/x'))
+    .toEqual(['https://a.test/Rust_(language)', 'https://b.test/x', 'https://c.test']);
+  expect(linksIn('no link, and https:// is none')).toEqual([]);
+});
 
 describe('commands', () => {
   it('reads what to make', () => {
@@ -16,9 +22,25 @@ describe('commands', () => {
     expect(readJob('/style-images two cats', models, [pic(1)])).toMatchObject({ kind: 'image', prompt: 'two cats', examples: [pic(1)] });
     expect(readJob('/generate-gifs a wave', models)?.kind).toBe('gif');
     expect(readJob('/remix-images retro', models, [pic(1)])?.kind).toBe('remix');
-    expect(readJob('/generate-video', models)).toEqual({ kind: 'video', prompt: '', examples: [] });
-    expect(readJob('/generate-video 20s rain on glass', models)).toEqual({ kind: 'video', prompt: '20s rain on glass', examples: [] }); // the engine reads the length
+    expect(readJob('/generate-video', models)).toEqual({ kind: 'video', prompt: '', examples: [], video: undefined, urls: [] });
+    expect(readJob('/generate-video 20s rain on glass', models)).toEqual({ kind: 'video', prompt: '20s rain on glass', examples: [], video: undefined, urls: [] }); // the engine reads the length
+    expect(readJob('/generate-video like https://youtu.be/abc12345678', models, [], [pic(2)])).toEqual({ kind: 'video', prompt: 'like https://youtu.be/abc12345678', examples: [], video: pic(2), urls: ['https://youtu.be/abc12345678'] });
     for (const text of ['generate an image', '/generate-imagery x', 'about /generate-image', '/architecture a shop']) expect([readJob(text, models), isMediaRequest(text)]).toEqual([null, false]);
+  });
+
+  it('detects natural-language requests to generate a short video like an upload or link', () => {
+    const withVideo: ModelList = { ...models, video: true };
+    const vid = { name: 'clip.mp4', src: '/api/uploads/550e8400-e29b-41d4-a716-446655440000' };
+    expect(videoToMake('generate a new short video like this', withVideo, [], [vid], [])).toMatchObject({ kind: 'video', video: vid });
+    expect(videoToMake('create a short video like https://www.instagram.com/reel/abc/', withVideo, [], [], [])).toMatchObject({ kind: 'video', urls: ['https://www.instagram.com/reel/abc/'] });
+    expect(videoToMake('generate a new short video like this', withVideo, [], [], [said('user', '![clip](/api/uploads/550e8400-e29b-41d4-a716-446655440000?type=video)')])).toMatchObject({ kind: 'video', video: { name: 'clip', src: '/api/uploads/550e8400-e29b-41d4-a716-446655440000' } });
+    expect(videoToMake('generate a new short video like this', { ...models, video: false }, [], [vid], [])).toBeNull();
+    expect(videoToMake('explain how video compression works', withVideo, [], [vid], [])).toBeNull();
+    expect(videoToMake('make a summary of this video', withVideo, [], [vid], [])).toBeNull();
+    expect(videoToMake('create a short description of this video', withVideo, [], [vid], [])).toBeNull();
+    expect(videoToMake('could you make a 5-second video like this', withVideo, [], [vid], [])).toMatchObject({ video: vid });
+    const before = [said('user', '![clip](/api/uploads/550e8400-e29b-41d4-a716-446655440000?type=video)')];
+    expect(videoToMake('make a video like https://example.com/sample', withVideo, [], [], before)?.video).toBeUndefined();
   });
 
   it('says the same after it was saved and read again, so that Try again makes the same', () => {

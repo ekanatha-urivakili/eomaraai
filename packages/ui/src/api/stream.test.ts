@@ -56,6 +56,11 @@ describe('followStream', () => {
   });
 });
 
+it('says what was not read, and why', () => {
+  expect(describeFit({ unread_videos: ['clip.mp4'], unread_links: ['https://a.test/x (The address did not answer)'], search_empty: true }))
+    .toBe('No model looked at clip.mp4. That needs a model with vision, and ffmpeg. Links that were not read: https://a.test/x (The address did not answer). The web search brought nothing, so this answer comes from the model alone.');
+});
+
 it('describes what did not fit', () => {
   expect(describeFit({ excerpts: [{ name: 'a.pdf', pages: [1, 2, 3, 7] }], unread_files: ['b.txt'], dropped_messages: 2 }))
     .toBe('a.pdf was excerpted to fit context (pages 1–3, 7). b.txt did not fit. 2 oldest message(s) did not fit.');

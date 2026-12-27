@@ -56,6 +56,8 @@ Chats, files, API keys, project folders, and the ability to run commands on this
 | Screen text to a cloud | A switch of its own, off by default. Known forms of secrets are taken out first |
 | Diagram editor | The drawing surface of draw.io in a frame without an origin, a session or a network. It gives back a file, and the engine accepts only a draw.io file in place of a diagram that is in the message |
 | Files that you attach | Read in Rust with limits on size, parts and time. A PDF is drawn without running anything in it, and links in a file are never opened. The text counts as untrusted. Pages that are pictures go to the model of the chat, and to a local one when that cannot see, never to another cloud |
+| Links in a message | The app opens up to three links that you write in a chat, by itself, because you gave them. Only plain http and https addresses on the public internet are opened, also behind a redirect, and none of a website that you blocked. For YouTube and X the service that describes a post is asked too, and gets the link. The text and pictures count as untrusted. A link that was not read is named below the answer. Links in files are never opened |
+| Web search in a chat | Off until you press the globe. Then the first words of your message, at most 300 characters, go to DuckDuckGo, also when the model is local. Known forms of secrets are taken out first. Results of websites that you blocked are left out |
 | Cloud models | Used only when a `provider/model` name is chosen, and blocked for folders that are locked to local models |
 
 ## OWASP Top 10 for Agentic Applications (2026)

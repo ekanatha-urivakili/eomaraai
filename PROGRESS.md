@@ -336,3 +336,16 @@ Branches `fix/os-aware-media-messages` and, on top of it, `docs/oss-community-an
 - [x] Tried in Chrome on Windows with a stand-in for the video engine and a real `ffmpeg`
 - [x] Sound and captions for a saved video (`/api/videos/compose`), and buttons to download pictures and videos. Tried with a real `ffmpeg`
 - [ ] A longer video with the real Wan 2.1 VACE. It takes the last frame of a clip only as a reference for the look, so look at the places where clips meet, and measure the time
+
+## Twenty-fourth part: a second review of the day (26 Dec 2026)
+
+Branch `review/dec-26-second-pass`. The owner asked for a review of all pull requests that were merged on this day (#35 to #51, without #45, which does not exist), with repairs and tests.
+
+- [x] Most problems were in the newest parts, templates from a chat, links and web search (#49 to #51). A template with the same name was replaced without a word, and is kept now
+- [x] A chat took "Create a carousel about X" or "Edit this email template" for a template of the studio. Now such words go to the model
+- [x] Links that were not read, videos that no model saw and an empty search are told to the person and to the model
+- [x] Captions: the length of a video without `ffprobe`, times that were shown as words, and LRC lines with several times
+- [x] Smaller ones: templates in the export, long titles of pages, links with brackets, "Try again" with web search, frames from the whole video, the video editor after signing out
+- [x] Each repair in the engine and the web app that a test can reach has one. The tests of the API and of the web app were also run against the code before, where they fail
+- [ ] A reference video with the real Wan 2.1 VACE was not tried
+- [ ] A link in a request for a long document: the person sees that it was not read, but a local model that writes the document in parts is not told

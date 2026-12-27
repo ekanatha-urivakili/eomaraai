@@ -697,6 +697,10 @@ pub async fn export(State(app): State<S>, u: User) -> R<Response> {
             "studio_carousels",
             "SELECT * FROM studio_carousels WHERE user_id=?1",
         ),
+        (
+            "studio_templates",
+            "SELECT id,name,source,format,config AS \"config!j\",created_at,updated_at FROM studio_templates WHERE user_id=?1",
+        ),
         ("knowledge", "SELECT * FROM knowledge WHERE user_id=?1"),
         (
             "knowledge_documents",

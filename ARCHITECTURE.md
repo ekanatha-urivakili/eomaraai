@@ -266,7 +266,7 @@ All files are in `crates/eomara-core/src`. The first lines of each file say what
 | Frame | `app.rs`, `server.rs`, `http.rs`, `err.rs`, `db.rs`, `logs.rs`, `trace.rs` | Shared state, routes and checks, errors, storage, logs, traces |
 | Accounts | `auth.rs`, `passkeys.rs`, `keys.rs`, `access.rs`, `waiting.rs` | Profiles, sessions, passkeys, sealed secrets, permissions that end, OAuth sign-ins under way |
 | Models | `llm.rs`, `models.rs`, `effort.rs`, `prompt.rs`, `guard.rs`, `meaning.rs` | Providers, local models, effort, prompts, marks for untrusted text, search by meaning |
-| Chat | `chat.rs`, `data.rs`, `memory.rs`, `catalog.rs`, `prefs.rs` | Answers and message trees, lists, memory, skills and roles, settings |
+| Chat | `chat.rs`, `data.rs`, `memory.rs`, `catalog.rs`, `prefs.rs`, `web_context.rs` | Answers and message trees, lists, memory, skills and roles, settings, web & social link context, short video keyframes |
 | Documents | `docs.rs`, `reader.rs`, `pages.rs`, `look.rs`, `pdf.rs`, `design.rs`, `diagrams.rs` | Reading files, scanned pages, the style of a file, writing PDF, architecture documents, changed diagrams |
 | Knowledge | `knowledge.rs`, `grounded.rs` | Collections, search, answers with sources |
 | Agents | `agents.rs`, `steer.rs`, `notes.rs`, `tools.rs`, `compact.rs`, `symbols.rs`, `style.rs`, `license.rs`, `fetch.rs`, `schedules.rs`, `awake.rs` | Runs, questions, plan and limits of a run, notes about a project, tools and the sandbox, shorter output, symbols, working style, licences, web pages, planned tasks |
@@ -406,7 +406,7 @@ This is a map, not a full list. All routes are in one place, `router` in `server
 | Reviews | `/api/reviews`, `/api/reviews/{id}/sarif`, `/api/reviews/{id}/findings/{fid}/apply` |
 | Tool servers | `/api/plugins`, `/api/plugins/{id}/tools`, `/api/plugins/{id}/sign-in`, `/api/connectors/catalog` |
 | Pilot | `/api/pilot`, `/api/pilot/tasks` |
-| Create | `/api/images/generations`, `/api/gifs/generations`, `/api/videos/generations`, `/api/videos/compose`, `/api/voice/transcriptions`, `/api/studio/carousels`, `/api/buffer`, `/api/documents/pdf` |
+| Create | `/api/images/generations`, `/api/gifs/generations`, `/api/videos/generations`, `/api/videos/compose`, `/api/voice/transcriptions`, `/api/studio/carousels`, `/api/studio/templates`, `/api/buffer`, `/api/documents/pdf` |
 | Person | `/api/settings`, `/api/notifications`, `/api/usage/report`, `/api/logs`, `/api/export`, `/api/import/chats`, `/api/inbox`, `/api/jobs` |
 | This computer | `/api/host`, `/api/host/desktop`, `/api/updates` |
 
@@ -418,7 +418,7 @@ This is a map, not a full list. All routes are in one place, `router` in `server
 |---|---|
 | `snapshot` | The answer so far |
 | `progress` | What happens before or beside the text: queued, loading, reading a page, searching, the part of a document |
-| `context` | What did not fit or was added: shortened files, dropped or recalled messages, memories, pages that nobody could read |
+| `context` | What did not fit or was added: shortened files, dropped or recalled messages, memories, pages, videos and links that nobody could read, and a web search that brought nothing |
 | `sources` | The passages from a collection, and after the answer the result of the check |
 | `document` | The answer is a document, so the app opens it at the side |
 | `thinking`, `token` | Parts of the thoughts and of the answer, about thirty times a second |
@@ -620,11 +620,11 @@ sequenceDiagram
 
 `media.rs` starts `sd-server` for one job and ends it afterwards, because its models and the chat model do not fit into memory together. The answer is a stream of JSON lines with the progress. `EOMARA_IMAGE_URL` names a picture server of the person's own. It never gets videos or GIFs. A video has 1 to 30 seconds and is made of up to six clips of 5 seconds, of which the last can be shorter. For more than one clip, or when the chat has words before the request, the chat model first plans one look and what happens in each clip. When it cannot, the words of the person are used alone, and the log says so. Each clip gets the last frame of the one before it (`init_image`). Wan 2.1 VACE takes that as a reference for the look and not as its first frame, so a cut can be seen. `ffmpeg` joins the frames into MP4, or WebM without H.264. Without VACE or `ffmpeg`, a video has at most 5 seconds.
 
-`/api/videos/compose` adds a sound, captions or both to a saved video of the person and keeps the result as a new one. Captions are plain lines, LRC, SRT or WebVTT, and become part of the picture. The video keeps its length. `ffmpeg` runs once at a time for everyone, for at most two minutes.
+`/api/videos/compose` adds a sound, captions or both to a saved video of the person and keeps the result as a new one. Captions are plain lines, LRC, SRT or WebVTT, and become part of the picture. LRC cues follow timestamp order and end at the next cue or the end of the video. A line can have several times, and lines at the same time stand below each other. Times are never shown as words: when no cue fits into the video, the request is refused. The length comes from `ffprobe`, and without it from `ffmpeg`, which reads the file to its end. The video keeps its length. `ffmpeg` runs once at a time for everyone, for at most two minutes.
 
 Dictation runs with whisper on this computer. For Pilot the speech model stays loaded for five minutes after the last words (`ears.rs`). Answers are read aloud with the voices of the device.
 
-Carousel Studio (`carousel.rs`, `features/studio`) stores text and settings of slides, and the page draws them. Only a person can post to Buffer. No model and no agent reaches it.
+Carousel Studio (`carousel.rs`, `features/studio`) stores text, saved editable templates (`studio_templates`, auto-saved and AI-refinable from Chat or Studio), and settings of slides, and the page draws them. Studio debounces edits per template and saves them in order. AI refinement checks for edits made while the model was working. A new template never replaces one with the same name: it gets a number, such as “Sunset (2)”. One person can keep 100. Chat saves templates only in regular conversations, and only when the message asks to keep the look of a picture, video or link. It changes one when the first line of the message names it, asks for a name when several could be meant, and leaves templates of other kinds, such as for an email, to the model. Only a person can post to Buffer. No model and no agent reaches it.
 
 ## 9. Agents
 
@@ -938,7 +938,7 @@ An agent that guesses does the wrong thing neatly. So the person can be asked, c
 | Correction | A no can have a reason. The agent reads it and is told to do it in that way | 2,000 characters |
 | Words while it works | `POST /api/agent/runs/{id}/say`. The agent reads them before its next step. Words that came too late stay visible with a note that nobody read them | 10 waiting, 2,000 characters each |
 | Plan | `update_plan` keeps the steps of the agent in `runs.plan`, and the person sees them. An answer while steps are open is sent back once, with the list | 12 steps |
-| Notes about the project | `remember` only suggests a note. Later tasks in the folder read it after the person kept it | 30 kept and 10 waiting for each folder, 300 characters each |
+| Notes about the project | `remember` only suggests a note. Later tasks in the folder read it after the person kept it. The limit and each write are checked in one transaction | 30 kept and 10 waiting for each folder, 300 characters each |
 | Limit for tokens | The person sets it at the start, and a task that goes on takes it over with a new count. Tokens of helpers count too. When only one more answer fits, the agent is told to finish | 5,000 to 50,000,000. None unless it is set |
 | Record | When a run ends, the engine lists the changed files, commits, pushes, pull requests, commands and how they ended, refused actions and open steps. It reads them from `run_steps`, not from the answer of the model | |
 
@@ -1041,7 +1041,7 @@ erDiagram
 | Agents | `folders`, `folder_notes`, `runs`, `run_steps`, `checkpoints`, `schedules`, `reviews`, `findings`, `github` |
 | Teams | `teams`, `cards`, `card_needs`, `card_notes`, `team_events`, `team_rounds`, `review_batches`, `review_passes`, `review_findings` |
 | Tool servers | `plugins`, `plugin_tools` |
-| Create, jobs and mail | `studio_carousels`, `studio_brand_kits`, `job_state`, `job_listings`, `job_runs`, `mails` |
+| Create, jobs and mail | `studio_carousels`, `studio_brand_kits`, `studio_templates`, `job_state`, `job_listings`, `job_runs`, `mails` |
 | Engine | `providers`, `local_models`, `notifications`, `audit` |
 
 ### 10.3 Files on disk

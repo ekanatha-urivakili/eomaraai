@@ -2,7 +2,7 @@ import { ApiError, api, asMe, messageOf, newKey } from '../api/client';
 import { describeFit, followStream, type Outcome, type Reply, type Step } from '../api/stream';
 import type { Conversation, FileRef, Message, Sources, Started, Thread } from '../api/types';
 import {
-  altOf, drawTextPage, imageModel, isMediaRequest, linksIn, photoForEngine, photoToChange, progressText, readJob, readLines, recentWords, remixCount, remixText, requestText, resultText, titleOf,
+  altOf, drawTextPage, imageModel, isMediaRequest, linksIn, photoForEngine, photoToChange, progressText, readJob, readLines, recentWords, remixCount, remixText, requestText, resultText, titleOf, uploadOf, videoToMake,
   type Job, type Line, type Pic, type Plan,
 } from '../lib/media';
 import { mediaSetupMessage } from '../lib/setup';
@@ -14,13 +14,14 @@ import { picturesIn, preparePicture, readAsDataURL, readPicture } from '../lib/u
 import { afterChange, afterDelete, app, ask, beforeLeaving, currentModel, installed, modelCan, navigate, patchConv, refreshConvs, refreshModels, refreshPlugins, refreshProjects, toast } from './app';
 import { createStore } from './store';
 
-export interface Attachment { key: string; kind: 'image' | 'file'; name: string; src: string; ref: string; text?: string; look?: string; ready: boolean }
+export interface Attachment { key: string; kind: 'image' | 'video' | 'file'; name: string; src: string; ref: string; text?: string; look?: string; ready: boolean }
 
 interface ChatState {
   id: string; // of the open chat; empty for a new one
   project: string; // where a new chat will be
   temporary: boolean; // it is only here, and is never saved
   knowledge: string; // the collection that answers come from
+  web: boolean; // web search & link context toggle
   conv: Conversation | null;
   messages: Message[]; revision: number;
   loading: boolean; missing: string;
@@ -29,8 +30,9 @@ interface ChatState {
   notices: Record<string, string>; // what did not fit into the context, by message
   draft: string; attachments: Attachment[];
 }
-const EMPTY = { id: '', project: '', temporary: false, knowledge: '', conv: null, messages: [], revision: 0, loading: false, missing: '', busy: false, replyId: '', error: '' };
+const EMPTY = { id: '', project: '', temporary: false, knowledge: '', web: false, conv: null, messages: [], revision: 0, loading: false, missing: '', busy: false, replyId: '', error: '' };
 export const chat = createStore<ChatState>({ ...EMPTY, notices: {}, draft: '', attachments: [] });
+export const toggleWeb = () => chat.set((s) => ({ web: !s.web }));
 
 /** The reply that is being written. Apart from the rest, so that a token repaints only one message. */
 interface Live { on: boolean; text: string; thinking: string; hint: string; job: JobState | null; document: boolean; step: Step | null; sources: Sources | null }
@@ -182,7 +184,7 @@ async function askTemporary(messages: Message[], model = currentModel(), effort 
   const sent = forModel(messages, sees);
   try {
     const started = await api<{ id: string; events_url: string }>('/api/chat/generations', 'POST', {
-      model: model || undefined, messages: sent.messages, effort, knowledge_id: chat.get().knowledge || undefined,
+      model: model || undefined, messages: sent.messages, effort, knowledge_id: chat.get().knowledge || undefined, web: chat.get().web || undefined,
     }, { 'Idempotency-Key': newKey() });
     if (mine !== visit) { cancel(started.id); return true; }
     followTemporary(started, model, sent.left, usedEffort(installed(model), effort));
@@ -256,20 +258,30 @@ export async function send(): Promise<void> {
   if (pilot) { app.set({ pilotGoal: pilot[1]?.trim() ?? '' }); chat.set({ draft: '' }); navigate('/app/pilot'); return; }
   if (busy || attachments.some((a) => !a.ready) || (!text && !attachments.length)) return;
   const pictures = attachments.filter((a) => a.kind === 'image');
+  const videos = attachments.filter((a) => a.kind === 'video');
   const attached = pictures.map((a) => ({ name: a.name, src: a.ref }));
-  let job = readJob(text, app.get().models, attached);
-  if (!job && !chat.get().temporary && pictures.length === attachments.length) {
-    const photo = photoToChange(text, app.get().models, attached, messages);
-    if (photo) job = { kind: 'image', prompt: text, photo, examples: [] };
+  const attachedVideos = videos.map((a) => ({ name: a.name, src: a.ref }));
+  let job = readJob(text, app.get().models, attached, attachedVideos);
+  if (!job && !chat.get().temporary && pictures.length + videos.length === attachments.length) {
+    const vidJob = videoToMake(text, app.get().models, attached, attachedVideos, messages);
+    if (vidJob) job = vidJob;
+    else if (videos.length === 0) {
+      const photo = photoToChange(text, app.get().models, attached, messages);
+      if (photo) job = { kind: 'image', prompt: text, photo, examples: [] };
+    }
   }
   if (job) {
-    if (pictures.length < attachments.length) { toast('Picture commands take pictures, and no documents.'); return; }
+    const allowedMedia = job.kind === 'video' ? pictures.length + videos.length : pictures.length;
+    if (allowedMedia < attachments.length) { toast(job.kind === 'video' ? 'Video commands take pictures or a short video, and no documents.' : 'Picture commands take pictures, and no documents.'); return; }
     if (job.photo && pictures.length > 1) { toast('/generate-image changes one photo. To use pictures as examples of a look, send them with /style-images.'); return; }
     chat.set({ draft: '', attachments: [] });
     if (!await make(job)) chat.set((s) => ({ draft: s.draft || text, attachments: s.attachments.length ? s.attachments : attachments }));
     return;
   }
-  const refs = pictures.map((a) => `![${a.name.replace(/[[\]\n()]/g, '')}](${a.ref})`).join('\n');
+  const refs = [
+    ...pictures.map((a) => `![${a.name.replace(/[[\]\n()]/g, '')}](${a.ref})`),
+    ...videos.map((a) => `![${a.name.replace(/[[\]\n()]/g, '')}](${a.ref}?type=video)`),
+  ].join('\n');
   const files = attachments.filter((a) => a.kind === 'file').map((a) => ({ id: a.ref, name: a.name, text: a.text, look: a.look }));
   chat.set({ draft: '', attachments: [] });
   // Nothing was sent, so the text goes back into the box, before anything typed since.
@@ -297,7 +309,7 @@ async function deliver(content: string, files: FileRef[], replace?: Message): Pr
     const { messages, revision } = chat.get();
     const started = await api<Started>(`/api/branches/${branchOf(conv)}/generations`, 'POST', {
       content, file_ids: files.map((f) => f.id), replace_message_id: replace?.id,
-      expected_revision: revision || undefined, model: currentModel() || undefined, effort: app.get().prefs.effort,
+      expected_revision: revision || undefined, model: currentModel() || undefined, effort: app.get().prefs.effort, web: chat.get().web || undefined,
     }, { 'Idempotency-Key': newKey() });
     if (started.title) conv = { ...conv, title: started.title };
     if (mine !== visit) { void refreshConvs(); return true; } // another chat is open; the reply goes on without this page
@@ -338,7 +350,7 @@ export async function answerAgain(target: Message, model?: string, effort = app.
   chat.set({ busy: true, error: '' });
   try {
     const started = await api<Started>(`/api/messages/${target.id}/regenerate`, 'POST', {
-      branch_id: branchOf(conv), expected_revision: revision || undefined, model: use || undefined, effort,
+      branch_id: branchOf(conv), expected_revision: revision || undefined, model: use || undefined, effort, web: chat.get().web || undefined,
     }, { 'Idempotency-Key': newKey() });
     if (mine !== visit) return;
     const at = messages.findIndex((m) => m.id === target.id) + (target.role === 'user' ? 1 : 0);
@@ -424,9 +436,8 @@ function objection(job: Job): string {
   if (job.kind === 'video' || job.kind === 'gif') {
     if (!models?.video) return mediaSetupMessage('video', models?.host_os);
   } else if (!models?.images) return mediaSetupMessage('images', models?.host_os);
-  if (job.kind === 'video' && many) return 'A video is made from text only. Remove the pictures first.';
   if (job.photo && !imageModel(models, '', true)) return mediaSetupMessage('flux', models?.host_os);
-  if (many && !modelCan(currentModel(), 'vision')) return `${currentModel()} cannot read pictures. Choose a model with vision.`;
+  if (many && job.kind !== 'video' && !modelCan(currentModel(), 'vision')) return `${currentModel()} cannot read pictures. Choose a model with vision.`;
   if (job.kind === 'remix') {
     if (!remixCount(job.prompt)) return 'A set can have 1 to 6 pictures.';
     if (many + linksIn(job.prompt).length > 4) return 'Up to 4 pictures and links to start from.';
@@ -516,6 +527,7 @@ async function make(asked: Job, again = false): Promise<boolean> {
       if (line.error) throw new Error(line.error);
       if (line.progress) change({ job: { ...state.job!, percent: line.progress.percent, detail: progressText(line.progress, job.kind) } });
       if (line.style) look = line.style;
+      if (line.unread_links) toast(`Links that were not read: ${line.unread_links.join(', ')}`);
       if (line.plan) plan = line.plan;
       if (line.url) clip = line.url;
       const data = line.picture?.image ?? (line.text_page && drawTextPage(line.text_page, !!line.notebook));
@@ -542,7 +554,22 @@ const labelFor = (job: Job) => (job.photo ? 'Changing the photo' : { image: 'Mak
 async function requestFor(job: Job, before: string): Promise<{ path: string; body: Record<string, unknown> }> {
   const { models, prefs } = app.get();
   const model = imageModel(models, prefs.image_model, !!job.photo)?.id;
-  if (job.kind === 'video') return { path: '/api/videos/generations', body: { prompt: job.prompt, chat_model: currentModel(), context: before } };
+  if (job.kind === 'video') {
+    const examples = [];
+    for (const p of job.examples.slice(0, 4)) examples.push(await photoForEngine(p.src, job.examples.length > 2 ? 640 : 1024));
+    const reference_video_id = job.video ? uploadOf(job.video.src) : '';
+    return {
+      path: '/api/videos/generations',
+      body: {
+        prompt: job.prompt,
+        chat_model: currentModel(),
+        context: before,
+        ...(examples.length ? { reference_images: examples.map((p) => p.image) } : {}),
+        ...(reference_video_id ? { reference_video_id } : {}),
+        ...(job.urls?.length ? { reference_urls: job.urls } : {}),
+      },
+    };
+  }
   // All examples share the context of the chat model, so more of them are sent smaller.
   const examples = [];
   for (const p of job.examples.slice(0, 4)) examples.push(await photoForEngine(p.src, job.examples.length > 2 ? 640 : 1024));
@@ -584,11 +611,13 @@ export async function appendMediaMessage(conv: Conversation, content: string): P
 export async function attach(files: File[]): Promise<void> {
   for (const file of files) {
     const image = file.type.startsWith('image/') && file.type !== 'image/svg+xml';
-    const kind = image ? 'image' : 'file';
-    const most = image ? 4 : 5;
-    const maxMB = image ? 20 : mostMB(file.name);
-    if (chat.get().attachments.filter((a) => a.kind === kind).length >= most) { toast(`Up to ${most} ${image ? 'images' : 'documents'} per message.`); continue; }
+    const video = !image && (file.type === 'video/mp4' || file.type === 'video/webm' || file.type === 'video/quicktime' || /\.(mp4|webm|mov)$/i.test(file.name));
+    const kind: Attachment['kind'] = image ? 'image' : video ? 'video' : 'file';
+    const most = image ? 4 : video ? 2 : 5;
+    const maxMB = image || video ? 20 : mostMB(file.name);
+    if (chat.get().attachments.filter((a) => a.kind === kind).length >= most) { toast(`Up to ${most} ${image ? 'images' : video ? 'short videos' : 'documents'} per message.`); continue; }
     if (file.size > maxMB * 1024 * 1024) { toast(`${file.name} exceeds ${maxMB} MB.`); continue; }
+    if (video && chat.get().temporary) { toast('Short videos are uploaded in a normal chat.'); continue; }
     const key = newKey();
     const change = (patch: Partial<Attachment>) => chat.set((s) => ({ attachments: s.attachments.map((a) => (a.key === key ? { ...a, ...patch } : a)) }));
     chat.set((s) => ({ attachments: [...s.attachments, { key, kind, name: file.name, src: '', ref: '', ready: false }] }));
@@ -597,6 +626,10 @@ export async function attach(files: File[]): Promise<void> {
         const src = await preparePicture(file);
         change({ src });
         change(chat.get().temporary ? { ref: src, ready: true } : { ref: (await api<{ url: string }>('/api/uploads', 'POST', { data: src })).url, ready: true });
+      } else if (video) {
+        const data = await readAsDataURL(file);
+        const saved = await api<{ url: string }>('/api/uploads', 'POST', { data });
+        change({ src: saved.url, ref: saved.url, ready: true });
       } else {
         const data = await readAsDataURL(file);
         const saved = await api<FileRef>('/api/files', 'POST', { name: file.name, data: data.slice(data.indexOf(',') + 1), temporary: chat.get().temporary, model: currentModel() || undefined });

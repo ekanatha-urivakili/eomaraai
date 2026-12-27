@@ -209,6 +209,7 @@ export interface Channel { id: string; name: string; service: string; usable: bo
 /** What did not fit into the context of the model. */
 export interface Fit {
   excerpts?: { name: string; pages?: number[] }[]; unread_files?: string[]; unread_pages?: string[];
+  unread_videos?: string[]; unread_links?: string[]; search_empty?: boolean;
   dropped_messages?: number; recalled_messages?: number; shortened_messages?: number;
   memories?: number; past_chats?: { id: string; title: string }[];
 }

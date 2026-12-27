@@ -3114,8 +3114,19 @@ async fn a_short_video_is_one_clip_of_the_length_that_was_asked_for() {
         let (s, r) = film(&t, json!({ "prompt": "waves", "duration": wrong })).await;
         assert_eq!(s, 400, "{wrong}: {r}");
     }
+    let (s, r) = film(
+        &t,
+        json!({ "prompt": "waves", "reference_video_id": "invalid" }),
+    )
+    .await;
+    assert!(s == 400 && r.contains("saved video"), "{s} {r}");
     let (s, r) = film(&t, json!({ "prompt": "12s waves" })).await;
     assert!(s == 503 && r.contains("ffmpeg"), "{s} {r}");
+    let data = base64::Engine::encode(&base64::prelude::BASE64_STANDARD, b"\0\0\0\x18ftypisom");
+    let upload = t.ok("POST", "/api/uploads", json!({ "data": data })).await;
+    let id = upload["url"].as_str().unwrap().rsplit('/').next().unwrap();
+    let (_, r) = film(&t, json!({ "prompt": "waves", "reference_video_id": id })).await;
+    assert!(r.contains("No readable reference"), "{r}");
     assert!(seen.lock().unwrap().is_empty());
     let (_, r) = film(&t, json!({ "prompt": "waves", "duration": 3 })).await;
     assert!(
@@ -9463,4 +9474,336 @@ async fn local_only_folder_blocks_cloud_collection_immediately() {
         .err()
         .expect("local folder must block cloud model immediately");
     assert_eq!(err.code, Some("cloud_locked"));
+}
+
+#[tokio::test]
+async fn studio_templates_crud_isolation_and_ai_refine() {
+    let t = T::new().await;
+    // 1. Create a saved template
+    let created = t
+        .ok(
+            "POST",
+            "/api/studio/templates",
+            json!({
+                "name": "Warm Editorial",
+                "source": "photo.png",
+                "format": "portrait",
+                "config": {
+                    "bg": "#f4eddf",
+                    "ink": "#242525",
+                    "accent": "#a94c32",
+                    "surface": "#efe5d1",
+                    "headingFont": "Georgia, serif",
+                    "bodyFont": "system-ui, sans-serif",
+                    "paper": "plain",
+                    "frame": "none",
+                    "spiral": false
+                }
+            }),
+        )
+        .await;
+    let tid = created["template"]["id"].as_str().unwrap().to_string();
+    assert_eq!(created["template"]["name"], "Warm Editorial");
+    assert_eq!(created["template"]["config"]["bg"], "#f4eddf");
+
+    // 2. Auto-save patch updates it
+    let patched = t
+        .ok(
+            "PATCH",
+            &format!("/api/studio/templates/{tid}"),
+            json!({
+                "config": {
+                    "bg": "#111827",
+                    "ink": "#f8fafc",
+                    "accent": "#f59e0b",
+                    "surface": "#1f2937",
+                    "headingFont": "Georgia, serif",
+                    "bodyFont": "system-ui, sans-serif",
+                    "paper": "grid",
+                    "frame": "double",
+                    "spiral": true
+                }
+            }),
+        )
+        .await;
+    assert_eq!(patched["template"]["config"]["bg"], "#111827");
+    assert_eq!(patched["template"]["config"]["frame"], "double");
+    assert_eq!(patched["template"]["config"]["spiral"], true);
+
+    let path = format!("/api/studio/templates/{tid}");
+    let refine = format!("{path}/refine");
+    let instruction = json!({ "instruction": "Use dotted paper" });
+    t.replies([json!({ "content": r#"{"paper":"dots"}"# })]);
+    let refined = t.ok("POST", &refine, instruction.clone()).await;
+    assert_eq!(refined["template"]["config"]["paper"], "dots");
+    assert_eq!(refined["template"]["config"]["bg"], "#111827");
+    assert!(
+        t.f.asked
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("current_template")
+    );
+
+    t.replies([json!({ "content": r#"{"paper":"plain"}"# })]);
+    let temporary = t
+        .ok(
+            "POST",
+            "/api/chat/generations",
+            json!({
+                "messages": [{ "role": "user", "content": "Update my template to use plain paper" }]
+            }),
+        )
+        .await;
+    let _ = t.events(temporary["events_url"].as_str().unwrap()).await;
+    assert_eq!(
+        t.ok("GET", &path, Value::Null).await["template"],
+        refined["template"]
+    );
+
+    let other_template = t
+        .ok(
+            "POST",
+            "/api/studio/templates",
+            json!({
+                "name": "Classic Grid", "format": "square", "config": {}
+            }),
+        )
+        .await;
+    assert!(
+        eomara_core::carousel::find_template_for_user(
+            &t.app,
+            &t.app
+                .db
+                .text("SELECT id FROM users WHERE email=?1", ["a@example.test"])
+                .unwrap()
+                .unwrap(),
+            "Update my template"
+        )
+        .unwrap()
+        .is_none()
+    );
+    t.replies([json!({ "content": r#"{"name":"classic grid"}"# })]);
+    assert_eq!(
+        t.call("POST", &refine, json!({ "instruction": "Rename it" }))
+            .await
+            .0,
+        409
+    );
+    t.ok(
+        "DELETE",
+        &format!(
+            "/api/studio/templates/{}",
+            other_template["template"]["id"].as_str().unwrap()
+        ),
+        Value::Null,
+    )
+    .await;
+
+    // An AI result based on an older version must leave a concurrent manual save intact.
+    t.replies([json!({ "content": r#"{"paper": "plain"}"# })]);
+    *t.f.delay.lock().unwrap() = 250;
+    let asked = t.f.asked.lock().unwrap().len();
+    let request = t.call("POST", &refine, instruction);
+    let patch_while_running = async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while t.f.asked.lock().unwrap().len() == asked {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        t.ok("PATCH", &path, json!({ "format": "story" })).await
+    };
+    let (result, latest) = tokio::join!(request, patch_while_running);
+    assert_eq!(result.0, 409, "{result:?}");
+    assert_eq!(t.ok("GET", &path, Value::Null).await, latest);
+
+    // 3. Another user cannot read or modify it (404, never 403)
+    let other = client();
+    assert_eq!(
+        t.as_(
+            &other,
+            "POST",
+            "/api/auth/register",
+            json!({ "email": "other-tpl@example.test", "password": "test-password-1" })
+        )
+        .await
+        .0,
+        201
+    );
+    let (st, _) = t
+        .as_(
+            &other,
+            "GET",
+            &format!("/api/studio/templates/{tid}"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(st, 404);
+
+    // 4. List returns the saved template
+    let listed = t.ok("GET", "/api/studio/templates", Value::Null).await;
+    assert_eq!(listed["templates"].as_array().unwrap().len(), 1);
+
+    // 5. Delete removes it
+    t.ok(
+        "DELETE",
+        &format!("/api/studio/templates/{tid}"),
+        Value::Null,
+    )
+    .await;
+    let after = t.ok("GET", "/api/studio/templates", Value::Null).await;
+    assert!(after["templates"].as_array().unwrap().is_empty());
+}
+
+impl T {
+    /// Sends one message, and returns every event of its reply.
+    async fn tell(&self, c: &str, b: Value) -> String {
+        let v = self.thread(c).await;
+        let mut b = b;
+        b["expected_revision"] = v["revision"].clone();
+        let g = self
+            .ok("POST", &format!("/api/branches/{c}/generations"), b)
+            .await;
+        self.every_event(&g).await
+    }
+    async fn templates(&self) -> Vec<Value> {
+        let l = self.ok("GET", "/api/studio/templates", Value::Null).await;
+        l["templates"].as_array().unwrap().clone()
+    }
+}
+#[tokio::test]
+async fn a_new_template_never_replaces_one_with_the_same_name() {
+    let t = T::new().await;
+    let save = async |name: &str, bg: &str| {
+        let b = json!({ "name": name, "config": { "bg": bg } });
+        t.ok("POST", "/api/studio/templates", b).await["template"].clone()
+    };
+    let first = save("Sunset", "#111111").await;
+    let second = save("sunset", "#eeeeee").await;
+    let long = "n".repeat(80);
+    save(&long, "#111111").await;
+    let other = save(&long, "#eeeeee").await;
+    assert_ne!(first["id"], second["id"]);
+    assert_eq!(second["name"], "sunset (2)");
+    assert_eq!(second["config"]["name"], "sunset (2)");
+    assert_eq!(other["name"], format!("{} (2)", "n".repeat(76)));
+    let all = t.templates().await;
+    let kept = all.iter().find(|x| x["id"] == first["id"]).unwrap();
+    assert_eq!(kept["config"]["bg"], "#111111", "{all:?}");
+    // The longer name is not taken for the shorter one.
+    let user = t.app.db.text("SELECT id FROM users", []).unwrap().unwrap();
+    let find = |hint: &str| {
+        eomara_core::carousel::find_template_for_user(&t.app, &user, hint)
+            .unwrap()
+            .map(|x| x["id"].clone())
+    };
+    assert_eq!(
+        find("Update the template Sunset (2)"),
+        Some(second["id"].clone())
+    );
+    // They belong to the export, as the other things of the studio.
+    let e = t.ok("GET", "/api/export", Value::Null).await;
+    assert_eq!(e["studio_templates"].as_array().unwrap().len(), 4);
+    assert!(e["studio_templates"][0]["config"]["bg"].is_string());
+    // More than the library shows are refused, and none is hidden.
+    for n in 4..100 {
+        save(&format!("T{n}"), "#111111").await;
+    }
+    let one_more = json!({ "name": "One more", "config": {} });
+    let (s, r) = t.call("POST", "/api/studio/templates", one_more).await;
+    assert_eq!(s, 409, "{r}");
+    assert_eq!(t.templates().await.len(), 100);
+}
+#[tokio::test]
+async fn a_chat_saves_a_look_as_a_template_only_when_it_is_asked_to() {
+    let t = T::new().await;
+    t.can_see();
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let up = t.ok("POST", "/api/uploads", json!({ "data": png })).await;
+    let with = |text: &str| json!({ "content": format!("{text}\n\n![p]({})", up["url"].as_str().unwrap()) });
+    for n in 1..=2 {
+        let c = t.chat().await;
+        t.replies([look_reply()]);
+        let e = t.tell(&c, with("Save this as a carousel template")).await;
+        assert!(e.contains("Created and saved"), "{e}");
+        assert_eq!(t.templates().await.len(), n, "the first one was replaced");
+    }
+    // These are for the model, and no template is made or changed by them.
+    let before = t.templates().await;
+    for text in [
+        "Create a carousel about autumn hikes",
+        "Use this template to write a letter to my landlord",
+        "Make an email template from this screenshot",
+        "Edit this email template so that it sounds friendlier",
+    ] {
+        let c = t.chat().await;
+        t.f.asked.lock().unwrap().clear();
+        t.replies([json!({ "content": "Written by the model." })]);
+        let e = t.tell(&c, with(text)).await;
+        assert!(e.contains("Written") && e.contains("model."), "{text}: {e}");
+        assert!(!t.f.asked.lock().unwrap().is_empty(), "{text}");
+    }
+    assert_eq!(t.templates().await, before);
+    // Two could be meant here, so it asks.
+    let c = t.chat().await;
+    let e = t
+        .tell(&c, json!({ "content": "Update my template to be darker" }))
+        .await;
+    assert!(e.contains("Which saved Carousel Studio template"), "{e}");
+    // Without any saved one, the words can only mean something else.
+    for x in before {
+        let path = format!("/api/studio/templates/{}", x["id"].as_str().unwrap());
+        t.ok("DELETE", &path, Value::Null).await;
+    }
+    let c = t.chat().await;
+    t.replies([json!({ "content": "Written by the model." })]);
+    let e = t
+        .tell(&c, json!({ "content": "Update my template to be darker" }))
+        .await;
+    assert!(!e.contains("Which saved"), "{e}");
+}
+#[tokio::test]
+async fn what_could_not_be_read_on_the_web_is_told_to_the_person_and_the_model() {
+    let t = T::new().await;
+    let asked = |t: &T| t.f.asked.lock().unwrap().last().unwrap().to_string();
+    // An address of this computer is refused, so no test goes to the internet.
+    let c = t.chat().await;
+    let e = t
+        .tell(
+            &c,
+            json!({ "content": "What does http://127.0.0.1:9/a_(b) say?" }),
+        )
+        .await;
+    assert!(
+        e.contains("\"unread_links\":[\"http://127.0.0.1:9/a_(b) ("),
+        "{e}"
+    );
+    assert!(asked(&t).contains("could not be opened"), "{}", asked(&t));
+    // Only three are read, and the fourth is not passed over in silence.
+    let many: Vec<String> = (1..=4).map(|n| format!("http://127.0.0.1:9/{n}")).collect();
+    let c = t.chat().await;
+    let e = t.tell(&c, json!({ "content": many.join(" ") })).await;
+    assert!(e.contains("/4 (At most 3 links"), "{e}");
+    // The search engine is blocked here, so the search brings nothing.
+    t.ok(
+        "PUT",
+        "/api/settings",
+        json!({ "sites": { "blocked": ["duckduckgo.com"] } }),
+    )
+    .await;
+    let c = t.chat().await;
+    let e = t
+        .tell(&c, json!({ "content": "Who won today?", "web": true }))
+        .await;
+    assert!(e.contains("\"search_empty\":true"), "{e}");
+    assert!(asked(&t).contains("brought nothing"), "{}", asked(&t));
+    // Nothing of this stands below an answer that needed no web.
+    let c = t.chat().await;
+    let e = t.tell(&c, json!({ "content": "Hello" })).await;
+    assert!(!e.contains("unread_links") && !e.contains("search_empty"));
+    assert!(!asked(&t).contains("could not be opened"));
 }

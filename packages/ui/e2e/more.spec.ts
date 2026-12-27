@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
-import { ask, finger, narrow, reply, signUp, watch } from './kit';
+import { ask, box, finger, narrow, reply, signUp, watch } from './kit';
 
 watch();
 const more = async (page: Page, name: string) => {
@@ -54,11 +54,85 @@ test('a file gives the Carousel Studio its style and its text, and a saved draft
   await expect(page.getByText('Saved Drafts (1)')).toBeVisible();
 
   await page.reload();
-  await expect(theme).toHaveCount(0);
+  await expect(theme).toHaveAttribute('aria-checked', 'false');
   await page.getByText('Saved Drafts (1)').click();
   await page.locator('.studio-saved-item > button').first().click();
   await expect(theme).toHaveAttribute('aria-checked', 'true');
+
+  // Editing the saved template auto-saves and persists across reloads.
+  await page.getByRole('button', { name: 'Edit template' }).click();
+  await page.getByLabel('Template paper').selectOption('grid');
+  await expect(page.getByText('Saved automatically')).toBeVisible();
+  await page.reload();
+  await theme.click();
+  await page.getByRole('button', { name: 'Edit template' }).click();
+  await expect(page.getByLabel('Template paper')).toHaveValue('grid');
 });
+test('an uploaded short video plays inside a saved chat', async ({ page }) => {
+  await signUp(page);
+  if (narrow(page)) await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
+  const buffer = await readFile(new URL('../../../docs/assets/social-cli-tui.mp4', import.meta.url));
+  await page.locator('input[type=file]').setInputFiles({ name: 'preview.mp4', mimeType: 'video/mp4', buffer });
+  await box(page).fill('What is shown in this upload?');
+  await page.getByRole('button', { name: 'Send' }).click();
+  const video = page.getByLabel('preview.mp4', { exact: true });
+  await expect(video).toHaveAttribute('src', /^\/api\/uploads\//);
+  await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.duration)).toBeGreaterThan(0);
+  await expect(reply(page)).toContainText('Reply from');
+});
+
+test('saving a theme twice keeps both templates', async ({ page }) => {
+  await signUp(page);
+  await page.goto('/app/create');
+  for (const n of [1, 2]) {
+    await page.getByRole('radio', { name: /Warm paper/ }).click();
+    const panel = page.getByRole('button', { name: 'Customize', exact: true }); // with an own template it has another name
+    await expect(panel).toBeVisible();
+    if ((await panel.getAttribute('aria-expanded')) !== 'true') await panel.click();
+    await page.getByRole('button', { name: 'Save as editable template' }).click();
+    await expect(page.getByRole('radio', { name: / Custom/ })).toHaveCount(n);
+  }
+  await expect(page.getByRole('radio', { name: / Custom \(2\)/ })).toHaveAttribute('aria-checked', 'true');
+});
+test('a link that cannot be read is named below the answer', async ({ page }) => {
+  await signUp(page);
+  if (narrow(page)) await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
+  await ask(page, 'What does http://127.0.0.1:9/secret say?');
+  await expect(page.getByText(/Links that were not read: http:\/\/127\.0\.0\.1:9\/secret \(This address is not on the public internet\)/)).toBeVisible();
+});
+
+test('rapid edits to two saved templates both reach the library', async ({ page }) => {
+  await signUp(page);
+  await page.goto('/app/create');
+  const saved = await page.evaluate(async () => {
+    const result = [];
+    for (const name of ['Garden Notes', 'Evening Light']) {
+      const response = await fetch('/api/studio/templates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, config: {} }),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      result.push((await response.json()).template.id as string);
+    }
+    return result;
+  });
+  await page.reload();
+  const first = page.getByRole('radio', { name: /Garden Notes/ });
+  await first.click();
+  await page.getByRole('button', { name: 'Edit template' }).click();
+  const paper = page.getByLabel('Template paper');
+  await paper.selectOption('grid');
+  await page.getByRole('radio', { name: /Evening Light/ }).click();
+  await paper.selectOption('dots');
+  await expect.poll(async () => {
+    return Promise.all(saved.map(async (id) => {
+      const response = await page.request.get(`/api/studio/templates/${id}`);
+      return (await response.json()).template.config.paper;
+    }));
+  }).toEqual(['grid', 'dots']);
+});
+
 test('Carousel Studio auto-fits pasted text, switches themes, drafts with AI, saves and exports', async ({ page }) => {
   await signUp(page);
   await page.goto('/app/create');
