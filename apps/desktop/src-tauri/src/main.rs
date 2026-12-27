@@ -348,7 +348,7 @@ fn window(app: &AppHandle, works: bool, seen: bool) -> tauri::Result<()> {
     };
     WebviewWindowBuilder::new(app, "main", at)
         .title("Eomara AI")
-        .inner_size(1200.0, 820.0)
+        .inner_size(1280.0, 820.0)
         .min_inner_size(380.0, 560.0)
         .visible(seen)
         .on_navigation(|u| {
