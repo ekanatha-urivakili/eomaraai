@@ -352,4 +352,4 @@ Branch `review/dec-26-second-pass`. The owner asked for a review of all pull req
 
 ## Thin scrollbars
 
-- 27 Dec 2026: every scrollbar in the web app, PWA and desktop app (`styles.css`) and in the VS Code panel (`page.ts`) is 8px with a slim rounded thumb and no track, like the Claude desktop app. `styles.test.ts` guards it. The VS Code test `the corrected change waits` fails with or without this change.
+- 27 Dec 2026: every scrollbar in the web app, PWA and desktop app (`styles.css`), standalone pages (`public/carousel/index.html`, `public/diagrams/edit.html`), and in the VS Code panel (`page.ts`) is 8px with a 4px pill thumb, hidden stepper buttons, active drag state, high-contrast theme support, and a transparent track, matching the Claude desktop app. `styles.test.ts` guards all surfaces. The VS Code test `the corrected change waits` fails with or without this change.
