@@ -257,6 +257,8 @@ pub(crate) fn says(tool: &str, a: &Value) -> String {
             None => "Updates its plan".into(),
         },
         steer::QUESTION => format!("Asks you: {}", t("question")),
+        crate::mcp_client::ELICIT => format!("{} asks you: {}", t("server"), t("message")),
+        crate::mcp_client::SAMPLE => format!("{} asks the model ({})", t("server"), t("model")),
         steer::NOTE => format!("Suggests a note for later: {}", t("text")),
         steer::SAID => format!("You wrote: “{}”", t("text")),
         "edit_file" => format!("Changes {}", at("path")),
@@ -529,7 +531,7 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
             asks: b.0["questions"] == true && b.0["planned"] != true,
             limit,
             known,
-            turn: Mutex::new(None),
+            turn: std::sync::Arc::new(Mutex::new(None)),
             card,
         },
         cancel,
@@ -563,7 +565,7 @@ struct Task {
     /// The person's own documents that it may search.
     known: Option<Collection>,
     /// The turn at the local model, while the task has it.
-    turn: Mutex<Option<OwnedSemaphorePermit>>,
+    turn: std::sync::Arc<Mutex<Option<OwnedSemaphorePermit>>>,
     /// The task of a team that this run works on.
     card: Option<Managed>,
 }
@@ -787,7 +789,21 @@ async fn drive(app: S, task: Task, cancel: CancellationToken) {
         let r = tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(Halt("Stopped.".into(), Some("stopped"))),
-            r = span.inside(async { hub = Hub::open(&app, user).await; steps(&app, &task, &hub).await }) => r,
+            r = span.inside(async {
+                let ctx = crate::mcp_client::RunContext::new(
+                    app.clone(),
+                    user.clone(),
+                    id.clone(),
+                    role.id.clone(),
+                    role.name.clone(),
+                    task.model.clone(),
+                    task.asks && task.card.is_none(),
+                    task.card.as_ref().map(|c| c.team.clone()),
+                    task.turn.clone(),
+                );
+                hub = Hub::open(&app, user, Some(ctx)).await;
+                steps(&app, &task, &hub).await
+            }) => r,
         };
         span.end(r.is_ok());
         task.give_turn_back();
@@ -1497,7 +1513,7 @@ pub(crate) async fn ask_person(app: &S, q: Question<'_>) -> R<Option<Answer>> {
             step: q.step.into(),
             digest: q.digest.into(),
             by_voice: q.shown["by_voice"] == true,
-            question: q.tool == steer::QUESTION,
+            question: q.tool == steer::QUESTION || q.tool == crate::mcp_client::ELICIT,
             answer: tx,
         });
     }
@@ -1540,7 +1556,7 @@ pub(crate) async fn ask_person(app: &S, q: Question<'_>) -> R<Option<Answer>> {
     Ok(answer)
 }
 
-fn patience(team: bool) -> i64 {
+pub(crate) fn patience(team: bool) -> i64 {
     if team { PATIENCE_OF_TEAMS } else { PATIENCE }
 }
 fn blocked(server: &str) -> String {

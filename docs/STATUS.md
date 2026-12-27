@@ -220,6 +220,7 @@ bash scripts/engines.sh voice  # voice dictation only
 | Commands of agents: approval each time, macOS sandbox, no network by default | Automated |
 | Code review: findings on real lines only, apply, SARIF, command line | Automated, browser, real model |
 | Tool servers (MCP), as a client and as a server: tools, resources, prompts | Automated, browser, with stand-in servers |
+| Tool servers (MCP): form questions to the person (elicitation) and model requests after approval (sampling) | Automated with stand-in stdio servers and UI unit tests |
 | Permissions for each tool: allow, ask, block, and a question again when the server changes a tool | Automated, browser, with a stand-in server, and a task with the real `qwen3.5:4b` |
 | Sign-in to tool servers on the web (OAuth), also with the ID and secret of your own app | Automated, browser, with a stand-in |
 | Terminal app, and code review without a running engine | Automated, and by a script with the real `qwen3.5:4b` |
@@ -287,7 +288,7 @@ bash scripts/engines.sh voice  # voice dictation only
 - **Set aside until there is an API key:** OpenRouter and other cloud services, cost limits for cloud models, and running on a server without Ollama.
 - **An installer for Linux, for Macs with Intel, and for Windows on ARM.**
 - **From the Claude and Codex apps:** plans and payments, a choice about training (there is no vendor account), tasks that run in a cloud or on another computer, and suggestions while you type in the editor.
-- **The rest of MCP:** a tool server cannot ask the person a question or use the model of this app. Services that accept only apps that they have approved, such as Vercel, Square and the web server of Figma, cannot be connected and are not in the list. Canva, Zapier and PayPal are not in it either, because their documentation did not give an address that could be confirmed.
+- **The rest of MCP:** URL-mode elicitation is not enabled for security. Services that accept only apps that they have approved, such as Vercel, Square and the web server of Figma, cannot be connected and are not in the list. Canva, Zapier and PayPal are not in it either, because their documentation did not give an address that could be confirmed.
 
 - **For GitHub:** GitHub Enterprise, other services such as GitLab, a sign-in in the browser (it needs an app that is registered at GitHub), files of Git LFS, submodules, and issues.
 

@@ -82,12 +82,20 @@ export interface AgentStep {
   says?: string; note?: string | null; // what the step does, in words, and what the model said about it
 }
 
+export interface ElicitField {
+  name: string; title: string; description?: string;
+  kind: 'string' | 'number' | 'integer' | 'boolean' | 'enum';
+  required: boolean; options?: { value: string; label: string }[];
+  default?: unknown; min_length?: number; max_length?: number; minimum?: number; maximum?: number;
+}
+
 export interface PendingApproval {
   step_id: string; tool: string; args: Record<string, unknown>; action_digest: string; reason: string; diff?: string;
   taint_forced: boolean; expires_at: string;
   says?: string; risky?: boolean; by_voice?: boolean; new_app?: string | null; // of Pilot. by_voice: a spoken yes is enough
   picture?: boolean; // Pilot shows the window with the place that it guessed
   question?: string; options?: string[]; // the agent asks something, and waits for words
+  elicit?: { server: string; fields: ElicitField[] }; // an MCP tool server asks for structured input
 }
 
 /** A step of the plan that an agent keeps up to date. */

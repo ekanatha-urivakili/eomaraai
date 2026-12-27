@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, messageOf } from '../api/client';
 import type { AgentRun, Folder, FolderNote, PendingApproval, PlanStep } from '../api/types';
-import { doneOf, STATE_WORDS } from '../lib/plan';
+import { buildElicitPayload, doneOf, STATE_WORDS } from '../lib/plan';
 import { Modal } from '../shell/Dialogs';
 import { Icon } from '../shell/Icon';
 import { toast } from '../state/app';
@@ -21,6 +21,70 @@ export function QuestionCard({ ask, busy, decide }: { ask: PendingApproval; busy
         <div className="row"><input className="input grow" aria-label="Your answer" placeholder="Your answer…" maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
           <button className="btn sm primary" type="submit" disabled={busy || !text.trim()}>Answer</button></div>
         <div className="row wrap"><button className="btn sm" type="button" disabled={busy} onClick={() => decide(false, '')}>Let the agent decide</button><span className="small muted">Never write a password or a key here.</span></div>
+      </form>
+    </div>
+  );
+}
+
+/** A structured form question from an external MCP tool server. */
+export function ElicitCard({ ask, busy, decide }: { ask: PendingApproval; busy: boolean; decide(yes: boolean, text: string): void }) {
+  const elicit = ask.elicit!;
+  const [values, setValues] = useState<Record<string, string | boolean>>(() => {
+    const init: Record<string, string | boolean> = {};
+    for (const f of elicit.fields) {
+      init[f.name] = f.kind === 'boolean' ? Boolean(f.default) : (f.default !== undefined && f.default !== null ? String(f.default) : '');
+    }
+    return init;
+  });
+  const payload = buildElicitPayload(elicit.fields, values);
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (payload) decide(true, JSON.stringify(payload));
+  };
+  return (
+    <div className="callout warn" role="alert">
+      <Icon name="shield" />
+      <form className="stack-sm grow" onSubmit={submit}>
+        <b>The tool server “{elicit.server}” asks you</b>
+        {ask.question && <p className="as-written">{ask.question}</p>}
+        {elicit.fields.map((f) => (
+          <label key={f.name} className="stack-xs">
+            {f.kind === 'boolean' ? (
+              <span className="row">
+                <input type="checkbox" checked={Boolean(values[f.name])} onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.checked }))} />
+                <span className="small"><b>{f.title}</b>{f.description ? ` — ${f.description}` : ''}</span>
+              </span>
+            ) : (
+              <>
+                <span className="small"><b>{f.title}</b>{f.required ? ' *' : ''}{f.description ? <span className="muted"> — {f.description}</span> : null}</span>
+                {f.kind === 'enum' && f.options?.length ? (
+                  <select className="input" aria-label={f.title} value={String(values[f.name] ?? '')} onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}>
+                    <option value="">Choose…</option>
+                    {f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                ) : (
+                  <input
+                    className="input"
+                    aria-label={f.title}
+                    type={f.kind === 'integer' || f.kind === 'number' ? 'number' : 'text'}
+                    step={f.kind === 'integer' ? '1' : f.kind === 'number' ? 'any' : undefined}
+                    min={f.minimum}
+                    max={f.maximum}
+                    minLength={f.min_length}
+                    maxLength={f.max_length ?? 2000}
+                    value={String(values[f.name] ?? '')}
+                    onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
+                  />
+                )}
+              </>
+            )}
+          </label>
+        ))}
+        <div className="row wrap">
+          <button className="btn sm primary" type="submit" disabled={busy || !payload}>Send answer</button>
+          <button className="btn sm" type="button" disabled={busy} onClick={() => decide(false, '')}>Decline</button>
+          <span className="small muted">This comes from an external tool server. Never write a password or a key here.</span>
+        </div>
       </form>
     </div>
   );

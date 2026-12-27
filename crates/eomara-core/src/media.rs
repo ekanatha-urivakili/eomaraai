@@ -231,7 +231,7 @@ pub fn video_seconds(prompt: &str, asked: Option<u64>) -> R<u32> {
     }
     if let Some(n) = SHORT.captures(prompt).and_then(|c| {
         let n: u64 = c.get(1).or(c.get(2))?.as_str().parse().ok()?;
-        (!(40..=90).contains(&n) || n % 10 != 0).then_some(n) // the 40s to the 90s are decades
+        (!(40..=90).contains(&n) || !n.is_multiple_of(10)).then_some(n) // the 40s to the 90s are decades
     }) {
         return fits(n);
     }

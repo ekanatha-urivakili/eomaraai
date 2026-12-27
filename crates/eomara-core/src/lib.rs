@@ -38,6 +38,7 @@ pub mod look;
 pub mod mail;
 pub mod mcp;
 pub mod mcp_auth;
+pub mod mcp_client;
 pub mod mcp_found;
 pub mod meaning;
 pub mod media;

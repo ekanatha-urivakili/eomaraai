@@ -1,4 +1,29 @@
-import type { PlanStep } from '../api/types';
+import type { ElicitField, PlanStep } from '../api/types';
+
+/** Builds the JSON object sent back for an MCP elicitation form, or null if invalid/incomplete. */
+export function buildElicitPayload(fields: ElicitField[], values: Record<string, string | boolean>): Record<string, unknown> | null {
+  const out: Record<string, unknown> = {};
+  for (const f of fields) {
+    const raw = values[f.name];
+    if (f.kind === 'boolean') {
+      out[f.name] = Boolean(raw);
+      continue;
+    }
+    const str = typeof raw === 'string' ? raw.trim() : '';
+    if (!str) {
+      if (f.required) return null;
+      continue;
+    }
+    if (f.kind === 'integer' || f.kind === 'number') {
+      const n = Number(str);
+      if (!Number.isFinite(n) || (f.kind === 'integer' && !Number.isInteger(n))) return null;
+      out[f.name] = n;
+    } else {
+      out[f.name] = str;
+    }
+  }
+  return out;
+}
 
 export const STATE_WORDS: Record<PlanStep['state'], string> = { todo: 'to do', doing: 'in work', done: 'done', dropped: 'not needed' };
 

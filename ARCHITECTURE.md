@@ -272,7 +272,7 @@ All files are in `crates/eomara-core/src`. The first lines of each file say what
 | Agents | `agents.rs`, `steer.rs`, `notes.rs`, `tools.rs`, `compact.rs`, `symbols.rs`, `style.rs`, `license.rs`, `fetch.rs`, `schedules.rs`, `awake.rs` | Runs, questions, plan and limits of a run, notes about a project, tools and the sandbox, shorter output, symbols, working style, licences, web pages, planned tasks |
 | Git | `work.rs`, `repo.rs`, `github.rs`, `review.rs` | Changes and copies, commits of agents, the connection to GitHub, code review |
 | Teams | `teams/` | `rules.rs` decides, `drive.rs` acts, `join.rs` puts copies together, `check.rs` checks. Also `plan.rs`, `planner.rs`, `ready.rs`, `report.rs`, `shared.rs`, `live.rs`, `ending.rs` |
-| Tool servers | `mcp.rs`, `mcp_auth.rs`, `mcp_found.rs` | Client, sign-in, suggestions from other apps |
+| Tool servers | `mcp.rs`, `mcp_auth.rs`, `mcp_client.rs`, `mcp_found.rs` | Client, sign-in, elicitation and sampling callbacks, suggestions from other apps |
 | Pilot | `pilot/`, `ears.rs` | `rules.rs` decides, `desk.rs` looks and acts, `practice.rs` pretends, `said.rs` finds names, `live.rs` keeps the task that runs. Speech |
 | Create | `media.rs`, `gifs.rs`, `carousel.rs`, `buffer.rs` | Pictures, video, dictation, carousels, posts to Buffer |
 | Other | `jobs.rs`, `mail.rs`, `host.rs`, `lan.rs`, `updates.rs`, `import.rs`, `import_first.rs`, `earlier_name.rs` | Job search, mail, things that work only at this computer, home network, updates, imports, the earlier name of the app |
@@ -849,7 +849,7 @@ A suggested change must match the file before it can be applied. When the model 
 
 ### 9.7 Tool servers (MCP)
 
-**As a client** (`mcp.rs`), agents use tools, resources and prompts of other programs, over standard input and output or Streamable HTTP. A server is off until the person switches it on. Each tool can be allowed, asked or blocked, and the rule is read again for each call. A permission holds for a tool as the person saw it: when its description or arguments change, it asks again. An agent gets at most 40 tools of one server. Sign-in uses OAuth 2.1 with PKCE (`mcp_auth.rs`). The list of known apps is `data/connectors.json`.
+**As a client** (`mcp.rs`, `mcp_client.rs`), agents use tools, resources and prompts of other programs, over standard input and output or Streamable HTTP. A server is off until the person switches it on. Each tool can be allowed, asked or blocked, and the rule is read again for each call. A permission holds for a tool as the person saw it: when its description or arguments change, it asks again. An agent gets at most 40 tools of one server. Sign-in uses OAuth 2.1 with PKCE (`mcp_auth.rs`). The list of known apps is `data/connectors.json`. During an agent run, a server can also ask the person a structured form question (`elicitation/create`, form mode only, validated against its schema and checked for secrets, at most 5 per run when the client can show questions) and ask to use the run's model (`sampling/createMessage`, always waiting for approval, fenced as untrusted data, using the run's own model and local lane, with no tools and counting against the run's token budget, at most 5 per run).
 
 **As a server** (`eomara mcp-serve`), the engine offers search, reading and review of one folder, or the search in one collection. [examples/langgraph](examples/langgraph/README.md) uses that.
 
@@ -1245,7 +1245,6 @@ The price is slower builds and a language that takes longer to learn. The design
 - A model inside the engine, without Ollama.
 - Installers for Linux, for Macs with Intel and for Windows on ARM, and installers signed by a known publisher.
 - The extension on a marketplace, and packages for Homebrew or winget.
-- Questions of a tool server to the person, and its use of the model of this app.
 - An app for phones and tablets. Its [design](docs/MOBILE_APP_ARCHITECTURE.md) is written, and the PWA works today.
 
 [docs/STATUS.md](docs/STATUS.md) has the complete list and the known limits.
