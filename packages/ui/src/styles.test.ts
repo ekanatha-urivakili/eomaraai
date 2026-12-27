@@ -11,7 +11,7 @@ test('Agents, Space, More, Settings, and Pilot share the wider page width across
 
   expect(css).toMatch(/\.page-wide\s*>\s*\*\s*\{\s*max-width:\s*var\(--page-wide\);?\s*\}/);
   expect(css).toMatch(/\.page-wide\s*>\s*\.back-link\s*\{\s*margin-left:\s*max\(-10px,\s*calc\(50%\s*-\s*var\(--page-wide\)\s*\/\s*2\s*-\s*10px\)\);?\s*\}/);
-  expect(css).toMatch(/\.page-wide\s*>\s*\.segments\.who\s*\{\s*max-width:\s*340px;\s*margin-left:\s*max\(0px,\s*calc\(50%\s*-\s*var\(--page-wide\)\s*\/\s*2\)\);?\s*\}/);
+  expect(css).toMatch(/\.page-wide\s*>\s*\.segments\.who\s*\{\s*max-width:\s*100%;\s*margin-left:\s*max\(0px,\s*calc\(50%\s*-\s*var\(--page-wide\)\s*\/\s*2\)\);?\s*\}/);
   expect(css).toMatch(/#main\s*>\s*\.page\.settings\s*\{[^}]*grid-template-columns:\s*220px\s+minmax\(0,\s*var\(--page-wide\)\);[^}]*justify-content:\s*center;/);
   expect(css).toMatch(/\.page\.settings\s+\.settings-body\s*\{\s*max-width:\s*var\(--page-wide\);/);
 
@@ -24,3 +24,11 @@ test('Agents, Space, More, Settings, and Pilot share the wider page width across
   expect(desktop).toContain('.inner_size(1280.0, 820.0)');
 });
 
+test('radio buttons, segmented radio groups, and toggles use normal compact sizes', () => {
+  const css = readFileSync('src/styles.css', 'utf8');
+  expect(css).toMatch(/\.choices input\s*\{\s*width:\s*16px;\s*height:\s*16px;/);
+  expect(css).toMatch(/\.kinds input\s*\{\s*width:\s*16px;\s*height:\s*16px;/);
+  expect(css).toMatch(/\.segments\s*\{\s*display:\s*flex;\s*width:\s*fit-content;/);
+  expect(css).toMatch(/\.segments span\s*\{[^}]*min-height:\s*32px;/);
+  expect(css).toMatch(/\.toggle\s*\{[^}]*width:\s*40px;\s*height:\s*24px;/);
+});
