@@ -32,9 +32,15 @@ html[data-theme="sepia"] {
 }
 html[data-contrast="on"][data-theme="light"], html[data-contrast="on"][data-theme="sepia"] {
   --muted: #3f3f46; --line: #a1a1aa; --line-soft: #d4d4d8;
+  --scroll-thumb: color-mix(in srgb, var(--text) 42%, transparent);
+  --scroll-thumb-hover: color-mix(in srgb, var(--text) 62%, transparent);
+  --scroll-thumb-active: color-mix(in srgb, var(--text) 78%, transparent);
 }
 html[data-contrast="on"][data-theme="dark"], html[data-contrast="on"][data-theme="midnight"] {
   --muted: #d4d4d8; --line: #52525b; --line-soft: #3f3f46;
+  --scroll-thumb: color-mix(in srgb, var(--text) 42%, transparent);
+  --scroll-thumb-hover: color-mix(in srgb, var(--text) 62%, transparent);
+  --scroll-thumb-active: color-mix(in srgb, var(--text) 78%, transparent);
 }
 
 :root { --accent: #2563eb; --accent-ink: #ffffff; --fs: 15px; --ff: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -62,8 +68,23 @@ html[data-family="mono"] { --ff: ui-monospace, SFMono-Regular, Menlo, monospace;
   --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);
   --bar: 0px; /* the space that the tab bar takes from the content */
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --scroll-thumb: color-mix(in srgb, var(--text) 22%, transparent);
+  --scroll-thumb-hover: color-mix(in srgb, var(--text) 40%, transparent);
+  --scroll-thumb-active: color-mix(in srgb, var(--text) 55%, transparent);
 }
 * { box-sizing: border-box; }
+/* Thin scrollbars everywhere (web, PWA, desktop): an 8px hit target with a 4px rounded pill thumb on a transparent track. */
+@supports selector(::-webkit-scrollbar) {
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 999px; background: var(--scroll-thumb); background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:active { background: var(--scroll-thumb-active); background-clip: padding-box; }
+}
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+}
 [hidden] { display: none !important; }
 html { height: var(--screen); -webkit-text-size-adjust: 100%; background: var(--bg); }
 body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); color-scheme: var(--scheme); font: var(--fs)/1.6 var(--ff); -webkit-font-smoothing: antialiased; overscroll-behavior: none; }
@@ -774,7 +795,7 @@ html[data-motion="reduced"] .talk-btn.recording { animation: none; }
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding: 2px 0;
+  padding: 2px 0 6px;
   min-width: 0;
   flex: 1;
 }

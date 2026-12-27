@@ -3,6 +3,8 @@ export function page(nonce: string): string {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:;"><title>Eomara AI</title>
 <style nonce="${nonce}">
 *{box-sizing:border-box}
+@supports selector(::-webkit-scrollbar){::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-button{display:none;width:0;height:0}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}::-webkit-scrollbar-thumb{border:2px solid transparent;border-radius:999px;background:color-mix(in srgb,var(--vscode-foreground,#888) 22%,transparent);background-clip:padding-box}::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--vscode-foreground,#888) 40%,transparent);background-clip:padding-box}::-webkit-scrollbar-thumb:active{background:color-mix(in srgb,var(--vscode-foreground,#888) 55%,transparent);background-clip:padding-box}}
+@supports not selector(::-webkit-scrollbar){*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--vscode-foreground,#888) 22%,transparent) transparent}}
 body{display:flex;flex-direction:column;height:100vh;margin:0;padding:0;color:var(--vscode-foreground);background:var(--vscode-sideBar-background);font:var(--vscode-font-size)/1.5 var(--vscode-font-family)}
 .topbar{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--vscode-panel-border,var(--vscode-widget-border,rgba(128,128,128,.2)));flex:none}
 .topbar-title{font-weight:600;font-size:12px;letter-spacing:.02em;display:flex;align-items:center;gap:6px;flex:1;min-width:0}
