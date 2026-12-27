@@ -16,7 +16,7 @@ export function More() {
   const pilotOn = useStore(pilotStore, (s) => !!s.pilot?.on);
   const pictureModels = models?.image_models;
   return (
-    <div className="page" data-scroller="1">
+    <div className="page page-wide" data-scroller="1">
       <h1>More</h1>
       <div className="group">
         <div className="cell"><span className="avatar">{(name || (user?.email_set === false ? 'Local' : user?.email) || 'U').slice(0, 2).toUpperCase()}</span><span className="cell-main"><b>{name || (user?.email_set === false ? 'Local profile' : user?.email.split('@')[0])}</b><small>{user?.email_set === false ? 'No email set' : user?.email}</small></span></div>
