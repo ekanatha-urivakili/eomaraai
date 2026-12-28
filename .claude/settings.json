@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "attribution": { "commit": "", "pr": "", "sessionUrl": false },
+  "permissions": {
+    "allow": [
+      "Bash(cargo fmt *)",
+      "Bash(cargo check *)",
+      "Bash(cargo clippy *)",
+      "Bash(cargo build *)",
+      "Bash(cargo test *)",
+      "Bash(npm ci --ignore-scripts)",
+      "Bash(npm test)",
+      "Bash(npm run build)",
+      "Bash(npm run e2e *)",
+      "Bash(node scripts/architecture.mjs --check)",
+      "Bash(python3 .claude/hooks/test_hooks.py)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(git tag *)",
+      "Bash(gh pr create *)",
+      "Bash(gh pr merge *)",
+      "Bash(gh pr review *)",
+      "Bash(gh pr comment *)",
+      "Bash(gh api *--method *)",
+      "Bash(gh api *--input *)",
+      "Bash(gh release *)",
+      "Bash(gh workflow run *)"
+    ],
+    "deny": [
+      "Read(./**/.env)",
+      "Read(./secrets/**)",
+      "Read(~/.local/share/eomara/keys.env)",
+      "Read(~/.local/share/eomara/cli.token)",
+      "Read(~/.local/share/eomara/**/*.key)",
+      "Read(~/.local/share/eomara/**/*.db*)",
+      "Edit(~/.local/share/eomara/**)",
+      "Read(~/AppData/Local/EomaraAI/data/keys.env)",
+      "Read(~/AppData/Local/EomaraAI/data/cli.token)",
+      "Read(~/AppData/Local/EomaraAI/data/**/*.key)",
+      "Read(~/AppData/Local/EomaraAI/data/**/*.db*)",
+      "Edit(~/AppData/Local/EomaraAI/data/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          { "type": "command", "command": "python3", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/guard_files.py"], "timeout": 10 }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          { "type": "command", "command": "python3", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/guard_commands.py"], "timeout": 10 }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          { "type": "command", "command": "python3", "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/format_rust.py"], "timeout": 30 }
+        ]
+      }
+    ]
+  }
+}
