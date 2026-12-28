@@ -6,7 +6,8 @@
 - Read `PROGRESS.md` before you continue unfinished work, and update it when a step ends.
 - Read `SECURITY.md` before you touch sign-in, tools, MCP, uploads or anything that leaves the machine.
 - For a new slash command or agent role, follow `SKILLS.md`.
-- `.claude/README.md` lists the shared rules, skills, review agents and hooks. Use the skill `check` before you call work done.
+- `.claude/README.md` lists the shared rules, skills, review agents and hooks. Canonical skills live in `.agents/skills/` and are synced to `.claude/skills/` with `python3 scripts/sync_skills.py`. Use the skill `check` before you call work done.
+- Never run `scripts/confirm_requirements.py` or create/edit `requirements/confirmation.json` — only a person confirms requirements.
 - Use the built-in browser to check the app. Never type a real key or password into it.
 
 ## Authorship

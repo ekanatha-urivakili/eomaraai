@@ -1,0 +1,10 @@
+---
+description: Requirements gate, guardrails, grounding and testing discipline
+alwaysApply: true
+---
+Follow AGENTS.md.
+- Do not propose architecture or write product code until `python3 scripts/check_requirements.py --gate` passes.
+- Only a person runs `scripts/confirm_requirements.py` or writes `requirements/confirmation.json`.
+- Follow `agent-grounding` (no hallucinations, no assumptions) and `agent-guardrails` (HITL checkpoints, prompt-injection defense).
+- If anything is unclear, ask with `req-clarify` instead of guessing.
+- After `--gate` passes, follow `dev-code-reuse`, `dev-bugfix`, and `dev-testing` (always run tests after edits).

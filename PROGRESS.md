@@ -357,3 +357,7 @@ Branch `review/dec-26-second-pass`. The owner asked for a review of all pull req
 ## Shared setup for Claude Code
 
 - 28 Dec 2026: `.claude/` holds settings, rules for parts of the code, skills, review agents and hooks for everyone. `.claude/README.md` is the start. Hooks are Python, because Node comes through fnm and is not always on the path. They were tried on macOS only, not on Windows.
+
+## Projects First Agent Skills integration
+
+- 28 Dec 2026: consolidated all 33 canonical skills (11 Eomara workflows + 22 Projects First skills) into `.agents/skills/` with automated sync to `.claude/skills/` via `scripts/sync_skills.py`, added `policies/`, `domains/`, `requirements/`, `.cursor/rules/`, `.github/` Copilot instructions/prompts and `requirements.yml` CI workflow, hardened `guard_files.py` and `.claude/settings.json` to block AI edits to `requirements/confirmation.json`, verified all Rust/UI/Python suites and live app on throw-away data, and added a walkthrough video at `docs/assets/projects-first-skills-setup.mp4`.

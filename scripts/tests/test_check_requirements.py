@@ -1,0 +1,221 @@
+import io
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent.parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import check_requirements as cr
+import confirm_requirements as confirm
+
+
+def write_valid_requirements(folder: pathlib.Path) -> None:
+    files = {
+        "01-discovery.md": "# Discovery\nProblem and users.\n",
+        "02-market.md": "# Market\nAlternatives.\n",
+        "03-brd.md": (
+            "# BRD\n"
+            "- [BR-1] Must: Reduce invoice errors by 50% by 2027-06-01 (source: owner)\n"
+        ),
+        "04-compliance.md": (
+            "# Compliance\n"
+            "- [CR-1] Must: Disclose AI assistance to users (source: EU AI Act, trace: BR-1)\n"
+        ),
+        "04-integrations.md": (
+            "# Integrations\n"
+            "- [IR-1] Must: No outside API used in release 1 (source: owner, trace: BR-1)\n"
+        ),
+        "05-logic.md": (
+            "# Logic\n"
+            "- [LR-1] Must: Cite source document for every extracted amount (source: owner, trace: BR-1)\n"
+        ),
+        "05-risk.md": (
+            "# Risk and security\n"
+            "- [RR-1] Must: Require human approval before sending any payment (source: owner, trace: BR-1)\n"
+            "- [SR-1] Must: Enforce server-side object authorisation on all invoices (source: OWASP, trace: RR-1)\n"
+        ),
+        "05-nfr.md": (
+            "# NFR\n"
+            "- [NF-1] Must: Respond within 2 seconds at p95 during office hours (source: owner, trace: BR-1)\n"
+        ),
+        "06-prd.md": (
+            "# PRD\n"
+            "- [US-1] Must: Review extracted invoice before approval (source: owner, trace: BR-1)\n"
+            "  AC: Given an uploaded invoice, when extraction completes, then amounts and source lines are shown.\n"
+        ),
+        "07-readiness-review.md": "# Readiness review\nNo blocking findings.\n\nGATE: PASS\n",
+        "open-questions.md": (
+            "# Open questions\n"
+            "- [Q-1] answered: Who is it for? -> My team (Alex, 2026-12-28)\n"
+            "- [Q-2] non-blocking: Dark mode preference?\n"
+        ),
+    }
+    for name, content in files.items():
+        (folder / name).write_text(content, encoding="utf-8")
+
+
+class CheckRequirementsTests(unittest.TestCase):
+    def test_valid_set_passes_structure_and_pre_confirmation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            write_valid_requirements(folder)
+            items, errors = cr.structure(folder)
+            self.assertEqual(errors, [])
+            self.assertIn("SR-1", items)
+            self.assertEqual(cr.before_confirmation(items, folder), [])
+
+    def test_rejects_duplicate_id_missing_source_self_trace_and_empty_ac(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            (folder / "03-brd.md").write_text(
+                "- [BR-1] Must: Valid business goal (source: owner)\n"
+                "- [BR-1] Must: Duplicate ID (source: owner)\n"
+                "- [BR-2] Must: Empty source (source: )\n",
+                encoding="utf-8",
+            )
+            (folder / "05-risk.md").write_text(
+                "- [RR-1] Must: Self-referencing risk (source: owner, trace: RR-1)\n",
+                encoding="utf-8",
+            )
+            (folder / "06-prd.md").write_text(
+                "- [US-1] Must: Story with empty AC (source: owner, trace: BR-1)\n"
+                "  AC:\n",
+                encoding="utf-8",
+            )
+            _, errors = cr.structure(folder)
+            joined = "\n".join(errors)
+            self.assertIn("duplicate BR-1", joined)
+            self.assertIn("BR-2 has no source", joined)
+            self.assertIn("RR-1 cannot trace to itself", joined)
+            self.assertIn("US-1 has an empty AC: line", joined)
+            self.assertIn("US-1 has no acceptance criteria", joined)
+
+    def test_rejects_unverified_must_and_blocking_questions_and_bad_verdict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            write_valid_requirements(folder)
+            (folder / "04-compliance.md").write_text(
+                "- [CR-1] Must: Follow local rule UNVERIFIED (source: draft, trace: BR-1)\n",
+                encoding="utf-8",
+            )
+            (folder / "open-questions.md").write_text(
+                "- [Q-1] blocking: Which countries?\n", encoding="utf-8"
+            )
+            (folder / "07-readiness-review.md").write_text(
+                "GATE: FAIL\n", encoding="utf-8"
+            )
+            items, struct_errors = cr.structure(folder)
+            self.assertEqual(struct_errors, [])
+            errors = cr.before_confirmation(items, folder)
+            joined = "\n".join(errors)
+            self.assertIn("CR-1 is a Must with UNVERIFIED fact", joined)
+            self.assertIn("open question Q-1", joined)
+            self.assertIn("GATE: PASS", joined)
+
+    def test_must_checks_acceptance_criteria_for_unverified_facts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            write_valid_requirements(folder)
+            prd = folder / "06-prd.md"
+            prd.write_text(
+                prd.read_text(encoding="utf-8")
+                + "  AC: Verify the threshold marked UNVERIFIED.\n"
+                + "- [US-2] Should: Review records (source: owner, trace: BR-1)\n"
+                + "  AC: Verify the optional threshold marked UNVERIFIED.\n",
+                encoding="utf-8",
+            )
+
+            items, errors = cr.structure(folder)
+            self.assertEqual(errors, [])
+            self.assertEqual(
+                cr.before_confirmation(items, folder),
+                ["06-prd.md:4 US-1 has an AC: line with an UNVERIFIED fact"],
+            )
+
+    def test_security_requirements_trace_to_business_compliance_or_risk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            write_valid_requirements(folder)
+            risk = folder / "05-risk.md"
+            original = risk.read_text(encoding="utf-8")
+            for target in ("BR-1", "CR-1", "RR-1", "US-1"):
+                with self.subTest(target=target):
+                    risk.write_text(
+                        original.replace("trace: RR-1", f"trace: {target}"),
+                        encoding="utf-8",
+                    )
+                    _, errors = cr.structure(folder)
+                    expected = (
+                        ["05-risk.md:3 SR-1 must trace to BR, CR, or RR; found US-1"]
+                        if target == "US-1"
+                        else []
+                    )
+                    self.assertEqual(errors, expected)
+
+    def test_confirmation_validates_schema_and_file_digests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            write_valid_requirements(folder)
+
+            # Missing confirmation.json
+            self.assertEqual(len(cr.confirmation(folder)), 1)
+
+            # Malformed files map (list instead of dict) must not crash
+            (folder / "confirmation.json").write_text(
+                json.dumps(
+                    {
+                        "confirmed_by": "Alex",
+                        "date": "2026-12-28",
+                        "files": ["not-a-dict"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertIn("files map is not readable", cr.confirmation(folder)[0])
+
+            # Missing confirmed_by
+            (folder / "confirmation.json").write_text(
+                json.dumps({"confirmed_by": "   ", "date": "2026-12-28", "files": {}}),
+                encoding="utf-8",
+            )
+            self.assertIn("missing confirmed_by", cr.confirmation(folder)[0])
+
+            # Valid confirmation passes
+            (folder / "confirmation.json").write_text(
+                json.dumps(
+                    {
+                        "confirmed_by": "Alex",
+                        "date": "2026-12-28",
+                        "files": {n: cr.digest(folder / n) for n in cr.CONFIRMED},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(cr.confirmation(folder), [])
+
+            # Editing a confirmed file invalidates confirmation
+            (folder / "03-brd.md").write_text(
+                "- [BR-1] Must: Changed scope (source: owner)\n", encoding="utf-8"
+            )
+            self.assertEqual(
+                cr.confirmation(folder), ["03-brd.md changed since it was confirmed"]
+            )
+
+    def test_confirm_script_refuses_non_tty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            write_valid_requirements(folder)
+            fake_stdin = io.StringIO("Alex\n")
+            with mock.patch.object(sys, "stdin", fake_stdin):
+                rc = confirm.main(folder)
+            self.assertEqual(rc, 1)
+            self.assertFalse((folder / "confirmation.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -25,6 +25,8 @@ def refusal(file_path):
         return "EminentAiAgent-New is the earlier app with real chats. It is only for reading."
     if re.search(r"/docs/architecture/[^/]+\.html$", path):
         return "This page is generated. Edit docs/architecture/source, then run: node scripts/architecture.mjs"
+    if re.search(r"/requirements/confirmation\.json$", path):
+        return "Only a person confirms requirements via scripts/confirm_requirements.py. Never create or edit requirements/confirmation.json."
     schema = re.search(r"/(crates/eomara-core/data/schema_\d+\.sql)$", path)
     if schema and on_main(Path(file_path).parent, schema.group(1)):
         return "This migration is on main already, so databases have run it. Add the next schema_N.sql instead (skill add-migration)."

@@ -30,6 +30,7 @@ class Files(unittest.TestCase):
     def test_refused(self):
         self.assertEqual(self.code(DATA / "schema_1.sql"), 2)
         self.assertEqual(self.code(ROOT / "docs/architecture/hld.html"), 2)
+        self.assertEqual(self.code(ROOT / "requirements/confirmation.json"), 2)
         self.assertEqual(self.code("/somewhere/EminentAiAgent-New/main.go"), 2)
         self.assertEqual(self.code("C:\\code\\EminentAiAgent-New\\main.go"), 2)
 

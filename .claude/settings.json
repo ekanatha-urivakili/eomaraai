@@ -13,7 +13,10 @@
       "Bash(npm run build)",
       "Bash(npm run e2e *)",
       "Bash(node scripts/architecture.mjs --check)",
-      "Bash(python3 .claude/hooks/test_hooks.py)"
+      "Bash(python3 .claude/hooks/test_hooks.py)",
+      "Bash(python3 scripts/sync_skills.py *)",
+      "Bash(python3 scripts/check_requirements.py *)",
+      "Bash(python3 -m unittest discover -s scripts/tests *)"
     ],
     "ask": [
       "Bash(git push *)",
@@ -28,8 +31,16 @@
       "Bash(gh workflow run *)"
     ],
     "deny": [
+      "Read(./.env)",
+      "Read(./.env.*)",
       "Read(./**/.env)",
+      "Read(./**/*.pem)",
+      "Read(./**/*.key)",
       "Read(./secrets/**)",
+      "Edit(/requirements/confirmation.json)",
+      "Bash(python3 scripts/confirm_requirements.py:*)",
+      "Bash(python scripts/confirm_requirements.py:*)",
+      "Bash(./scripts/confirm_requirements.py:*)",
       "Read(~/.local/share/eomara/keys.env)",
       "Read(~/.local/share/eomara/cli.token)",
       "Read(~/.local/share/eomara/**/*.key)",

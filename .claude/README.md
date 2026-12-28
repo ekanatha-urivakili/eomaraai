@@ -29,6 +29,10 @@ This folder is about developing the app. The skills and agent roles inside the a
 
 ## Skills
 
+Canonical skills live in `.agents/skills/` and are mirrored to `.claude/skills/` with `python3 scripts/sync_skills.py` (checked by `python3 scripts/sync_skills.py --check`). Always edit `.agents/skills/` and re-sync.
+
+### Eomara AI repository workflows (11 skills)
+
 | Command | Use it to |
 |---|---|
 | `/check` | Run the checks that fit the change |
@@ -42,6 +46,12 @@ This folder is about developing the app. The skills and agent roles inside the a
 | `/pr-review 53` | Review a pull request. It posts only after you have seen the text |
 | `/open-pr` | Commit and open a pull request. Only you can start it |
 | `/release` | Raise the version and publish. Only you can start it |
+
+### Projects First Agent Skills (22 skills)
+
+- **Always-on guardrails & grounding**: `/agent-grounding`, `/agent-guardrails`, `/req-clarify`
+- **Requirements, compliance, ISO & OWASP (pre-gate)**: `/req-start`, `/req-discovery`, `/req-market-research`, `/req-business`, `/req-compliance`, `/req-standards`, `/req-integrations`, `/req-domain-pack`, `/req-logic-and-ai`, `/req-risk`, `/req-security`, `/req-quality`, `/req-product`, `/req-review`, `/req-confirm`
+- **Engineering & review (post-gate)**: `/dev-code-reuse`, `/dev-bugfix`, `/dev-testing`, `/req-pr-review`
 
 ## Agents
 
