@@ -9,7 +9,7 @@ import { Markdown } from '../markdown/Markdown';
 import { MenuButton } from '../shell/Dialogs';
 import { Icon, type IconName } from '../shell/Icon';
 import { effortName } from '../lib/effort';
-import { app, currentModel, labelOf, toast, transcriptOf } from '../state/app';
+import { app, continueWithAgent, currentModel, labelOf, toast, transcriptOf } from '../state/app';
 import { answerAgain, chat, deleteMessage, editMessage, live, panel, rate, saveDiagram, showVersion, type JobState } from '../state/chat';
 import { useStore } from '../state/store';
 import { takeStyle } from '../state/studio';
@@ -74,6 +74,7 @@ function Actions({ m, question, edit }: { m: Message; question?: string; edit():
         <Action icon="up" label="Good response" pressed={m.feedback === 1} onClick={() => void rate(m, 1)} />
         <Action icon="down" label="Bad response" pressed={m.feedback === -1} onClick={() => void rate(m, -1)} />
       </>}
+      {!user && !temporary && m.content && (!m.status || m.status === 'complete') && <Action icon="cpu" label="Continue with an agent" disabled={busy} onClick={() => continueWithAgent({ kind: 'message', id: m.id, title: chat.get().conv?.title ?? '' })} />}
       {canRedo && (others.length || more ? <MenuButton label="Answer again" icon="refresh" items={[
         { label: 'Try again', icon: 'refresh', run: () => void answerAgain(m) },
         ...(more ? [{ label: `Try with effort ${effortName(more)}`, icon: 'spark' as const, run: () => void answerAgain(m, m.model, more) }] : []),

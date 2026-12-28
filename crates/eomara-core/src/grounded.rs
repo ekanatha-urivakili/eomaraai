@@ -244,6 +244,7 @@ pub async fn prepare(app: &S, a: &Asked<'_>) -> R<(Found, Value)> {
         "state": if nothing { "nothing" } else { "found" },
         "by_meaning": list.iter().any(|p| p.near.is_some()),
         "sent": sent, "whole": knowledge::whole(app, &list)?, "not_sent": before - list.len(),
+        "folders": knowledge::folders_of(app, &list)?,
         "passages": list.iter().enumerate().map(|(i, p)| json!({
             "n": i + 1, "source_id": p.source, "name": p.name, "place": p.place, "heading": p.heading,
             "text": p.text, "orders": guard::orders(&p.text),

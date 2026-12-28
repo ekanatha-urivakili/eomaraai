@@ -12,3 +12,9 @@
 - [BR-4] Must: Operate with $0 hosted infrastructure cost and no billing/payment flows, mapping commercial plan sections to Eomara AI's local Models & keys and Usage features (source: open-questions.md Q-6, 2026-12-28)
 - [BR-5] Must: Preserve all existing local-first privacy, authentication, and approval-before-action agent safety guarantees across every redesigned screen (source: open-questions.md Q-5 and SECURITY.md, 2026-12-28)
 - [BR-6] Should: Demonstrate the completed Light and Dark PWA flows via automated tests and a recorded walkthrough GIF attached to the pull request (source: user request 2026-12-28)
+
+## Hand-off
+It costs nothing to run and adds no service.
+
+- [BR-7] Must: Let a person give a chat answer, a finished agent task or a finished review to an agent without copying its text (source: user, 2026-12-28, docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 7)
+- [BR-8] Must: Give no agent more rights through a hand-off, and take no lock off the content that is handed on (source: Q-9 and SECURITY.md)

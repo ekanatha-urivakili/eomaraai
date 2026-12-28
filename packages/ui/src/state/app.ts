@@ -1,5 +1,5 @@
 import { ApiError, actAs, api, messageOf, whenSignedOut } from '../api/client';
-import type { Conversation, ModelList, Plugin, Project, SearchHit, Skill, User } from '../api/types';
+import type { Conversation, HandedOn, ModelList, Plugin, Project, SearchHit, Skill, User } from '../api/types';
 import { readStored, store as keep } from '../lib/util';
 import { CALM, type Wellbeing } from '../lib/wellbeing';
 import { createStore } from './store';
@@ -41,7 +41,8 @@ const DEFAULT_DOCS: Docs = {
 
 export interface Ask { title: string; text: string; ok: string; danger?: boolean; input?: string; run(value: string): Promise<void> | void }
 export interface Picture { src: string; alt: string }
-export interface AgentPreset { agent: string; goal: string; folder?: string; workflow?: boolean }
+/** from: the task begins with this result. The title is only shown here. */
+export interface AgentPreset { agent: string; goal: string; folder?: string; workflow?: boolean; from?: HandedOn & { title: string } }
 export interface ReviewPreset { folder: string; number: number }
 /** Without a project, the form makes a new one. */
 export interface ProjectForm { project?: Project; done?(saved: Project): void }
@@ -134,6 +135,11 @@ export function navigate(path: string, replace = false): void {
   if (path !== location.pathname) history[replace ? 'replaceState' : 'pushState'](null, '', path);
   remember(path);
   app.set({ path, drawerOpen: false });
+}
+/** Opens the form for agents with a result. The goal stays empty, because it has to be the words of the person. */
+export function continueWithAgent(from: HandedOn & { title: string }, folder?: string): void {
+  app.set({ agentPreset: { agent: 'engineer', goal: '', folder, from } });
+  navigate('/app/agents');
 }
 /** A tab opens where it was left. A tap on the current tab goes to its first screen. */
 export function openTab(tab: Tab): void {

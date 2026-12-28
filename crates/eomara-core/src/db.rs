@@ -36,6 +36,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../data/schema_18.sql"),
     include_str!("../data/schema_19.sql"),
     include_str!("../data/schema_20.sql"),
+    include_str!("../data/schema_21.sql"),
 ];
 
 /// Whether the pages of a database file fit together. The file is only read.
@@ -179,4 +180,28 @@ pub fn rows(conn: &Connection, sql: &str, p: impl Params) -> R<Vec<Value>> {
     let mut st = conn.prepare_cached(sql)?;
     let list = st.query_map(p, to_json)?.collect::<Result<Vec<_>, _>>()?;
     Ok(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tasks_from_before_the_origin_stay_as_they_are() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..20] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 20).unwrap();
+        conn.execute_batch("INSERT INTO users(id,email,password_hash,is_admin,created_at) VALUES('u','a@example.test','x',1,'2026');
+            INSERT INTO runs(id,user_id,agent,model,goal,state,created_at,updated_at) VALUES('r','u','engineer','m','Old goal','done','2026','2026');").unwrap();
+        let db = Db::prepare(conn).unwrap();
+        let r = db
+            .row("SELECT goal,origin AS \"origin!o\" FROM runs", ())
+            .unwrap();
+        assert_eq!(r.unwrap(), serde_json::json!({ "goal": "Old goal" }));
+        assert_eq!(
+            db.int("PRAGMA user_version", ()).unwrap(),
+            MIGRATIONS.len() as i64
+        );
+    }
 }

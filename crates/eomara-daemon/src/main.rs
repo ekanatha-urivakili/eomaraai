@@ -122,6 +122,12 @@ enum Cmd {
         /// Go on from an earlier task: the id that `ask` showed for it
         #[arg(long)]
         after: Option<String>,
+        /// Begin with the result of a finished task, also in another folder: the id that `ask` showed for it
+        #[arg(long, value_name = "ID", conflicts_with_all = ["after", "from_review"])]
+        from_task: Option<String>,
+        /// Begin with the open findings of a review: the id that `review` showed for it
+        #[arg(long, value_name = "ID", conflicts_with = "after")]
+        from_review: Option<String>,
         /// A collection of your documents that the agent may search
         #[arg(long)]
         knowledge: Option<String>,
@@ -645,6 +651,8 @@ async fn run(cmd: Cmd, cfg: Config, email: Option<String>) -> Res<()> {
             workflow,
             copy,
             after,
+            from_task,
+            from_review,
             knowledge,
             max_tokens,
         } => {
@@ -661,6 +669,12 @@ async fn run(cmd: Cmd, cfg: Config, email: Option<String>) -> Res<()> {
             let mut body = json!({ "agent": agent, "goal": goal, "folder": f["id"], "model": model, "mode": mode.name(), "isolated": copy, "parent": after, "workflow": workflow, "knowledge_id": known,
                 // Without a person at the terminal, a question would only wait.
                 "questions": std::io::stdin().is_terminal() });
+            if let Some((kind, id)) = from_task
+                .map(|id| ("run", id))
+                .or(from_review.map(|id| ("review", id)))
+            {
+                body["from"] = json!({ "kind": kind, "id": id });
+            }
             // Left out, a task that goes on keeps the limit that it had.
             if let Some(n) = max_tokens {
                 body["token_limit"] = json!(n);
@@ -1050,9 +1064,10 @@ async fn review(
         .await?;
     let path = format!("/api/reviews/{}", t(&r["id"]));
     eprintln!(
-        "Reviewing {} changed file(s) with {} …",
+        "Reviewing {} changed file(s) with {} …\n· review {}",
         r["files"],
-        t(&r["model"])
+        t(&r["model"]),
+        t(&r["id"])
     );
     let r = loop {
         let r = api.get(&path).await?;

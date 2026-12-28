@@ -29,3 +29,27 @@
 - [US-7] Must: As a user, I want a grouped Settings sheet with a circular `X` close button, an `(i)` info popover (app version, policies, licenses, help), a profile card, grouped rounded rows (Account, Models & keys, Usage, Appearance, Your Eomara, Capabilities, Notifications, Privacy, Wellbeing, Plugins, Code, App, Voice & dictation, Sign out) so all preferences are clean and familiar (source: user request 2026-12-28, trace: BR-1, BR-2, BR-4, CR-4, SR-5)
   AC: Given the user taps the Settings gear in the drawer footer, when the Settings sheet opens, then it renders the `X` close button, centered "Settings" title, `(i)` info button, profile summary card, and grouped rounded sections with no Billing/payment prompts and a Sign out action at the bottom.
   AC: Given the user taps the `(i)` button in Settings, when the popover opens, then it displays Eomara AI's version string and links to documentation, privacy/usage info, licenses, and help without exposing any secrets or tokens.
+
+## Hand-off
+
+- [US-8] Must: As a person with an answer in a chat, I want to continue with an agent, so that the agent knows the answer without my copying it (source: user, 2026-12-28, trace: BR-7, BR-8, CR-6, IR-4, LR-6, LR-7, LR-8, RR-4, RR-5, SR-6, SR-7, SR-8, SR-9, SR-10, NF-6, NF-7)
+  AC: Given a complete answer, when I choose "Continue with an agent", then the form for agents opens with a card that names the answer as made by AI, and the goal is empty.
+  AC: Given that form, when I write a goal and start the task in the mode auto, then the agent has the answer, and its first change of a file asks me before it happens.
+  AC: Given an answer from a collection that is locked for cloud models, when I start the task with a cloud model, then it is refused with the name of the collection, and nothing was sent.
+  AC: Given an answer that is longer than the limit, when the task starts, then the task shows that the text was shortened.
+  AC: Given that form, when I remove the card, then the task starts without the answer.
+  AC: Given the id of an answer of another account, when a task is started with it, then the reply is 404.
+
+- [US-9] Must: As a person with a finished task or review, I want to give its result to an agent, so that it can go on or repair what was found (source: user, 2026-12-28, trace: BR-7, CR-6, LR-6, LR-9, LR-10, RR-4, RR-6, SR-6)
+  AC: Given a finished review with findings, when I choose "Continue with an agent", then the form has the folder of the review, and the agent gets the findings with file and line.
+  AC: Given a finished task, when I hand its result to an agent in another folder, then the lock of the first folder still counts for a cloud model.
+  AC: Given a task that is still working, one of Pilot or one of a team, when a task is started from it, then it is refused with a reason.
+  AC: Given a task that used a locked collection, when a cloud model goes on from it with no collection chosen, then it is refused.
+
+- [US-10] Should: As a person who starts an agent in the web app, I want to choose a collection, so that the agent can look up my rules (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 1.3, trace: BR-7, LR-11, NF-7)
+  AC: Given at least one collection, when I choose it in the form and start the task, then the agent can search it.
+  AC: Given no collection, when the form opens, then it has no field for one.
+
+- [US-11] Should: As a person who works in the command line or VS Code, I want to start an agent from an earlier result there too (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 7, trace: BR-7, LR-6)
+  AC: Given the id of a finished task or review, when I start an agent with it in the command line, then the agent gets that result under the same rules.
+  AC: Given an answer in the panel of VS Code, when I choose "Continue with an agent", then the next task gets that answer under the same rules.

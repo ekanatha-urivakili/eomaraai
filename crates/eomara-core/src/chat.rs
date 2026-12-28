@@ -11,6 +11,7 @@ use crate::{
     err::{ApiError, R, bad, gone},
     grounded::{self, Found, Ground},
     guard::clip,
+    handoff,
     http::Body,
     keys::sha,
     knowledge::{self, Collection},
@@ -588,6 +589,16 @@ fn collection(app: &S, user: &str, id: &Value, model: &Installed) -> R<Option<Co
     }
 }
 
+/// Refuses a cloud model when an answer up to this message came from documents that stay on this computer.
+fn may_read(app: &S, user: &str, upto: Option<&str>, model: &Installed) -> R<()> {
+    match upto {
+        Some(id) if crate::llm::is_cloud(&model.name) => {
+            handoff::of_message(app, id)?.check_chat(app, user, &model.name)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// How a model is to work on an answer: the level of effort, or only the switch that older apps send.
 #[derive(Clone, Copy)]
 struct How {
@@ -863,6 +874,18 @@ pub async fn generate(
     let model = app.llm.pick(b.0["model"].as_str()).await?;
     check_sight(&content, &model)?;
     collection(&app, &u.id, &c["knowledge_id"], &model)?;
+    // Before the question is stored, so that a refused one leaves the chat as it was.
+    let upto = match b.0["replace_message_id"].as_str() {
+        Some(r) => app.db.text(
+            "SELECT COALESCE(parent_id,'') FROM messages WHERE id=?1 AND conversation_id=?2",
+            (r, &id),
+        )?,
+        None => app.db.text(
+            "SELECT COALESCE(leaf,'') FROM conversations WHERE id=?1",
+            [&id],
+        )?,
+    };
+    may_read(&app, &u.id, upto.as_deref(), &model)?;
     let mut files = vec![];
     for f in &ids {
         files.push(
@@ -953,6 +976,7 @@ pub async fn regenerate(
     let model = app.llm.pick(b.0["model"].as_str()).await?;
     check_sight(&s(&question["content"]), &model)?;
     collection(&app, &u.id, &c["knowledge_id"], &model)?;
+    may_read(&app, &u.id, Some(&asked), &model)?;
     idle(&app, &id)?;
     let rev = app.db.tx(|t| {
         expect(t, &id, &b)?;
@@ -984,6 +1008,7 @@ pub async fn temporary(State(app): State<S>, u: User, b: Body) -> R<Response> {
     let model = app.llm.pick(b.0["model"].as_str()).await?;
     check_sight(&s(&list[list.len() - 1]["content"]), &model)?;
     let known = collection(&app, &u.id, &b.0["knowledge_id"], &model)?;
+    handoff::of_answers(&app, &u.id, &list)?.check_chat(&app, &u.id, &model.name)?;
     let mut asked = gather(&app, &u.id, None, &list, model, how)?;
     asked.knowledge = known;
     // VS Code keeps its chats to itself, but they are not meant to be private from the same person.
@@ -1003,6 +1028,8 @@ fn begin(app: &S, user: &str, c: &Value, model: Installed, how: How, parent: &st
         .cloned()
         .unwrap_or_default();
     let known = collection(app, user, &c["knowledge_id"], &model)?;
+    // Again, because the chat or a lock can have changed since the request was checked.
+    handoff::of_answers(app, user, &list)?.check_chat(app, user, &model.name)?;
     let mut asked = gather(app, user, c["project_id"].as_str(), &list, model, how)?;
     asked.knowledge = known;
     asked.conv = id.clone();
@@ -1700,7 +1727,7 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
         Recall::default()
     } else {
         let room = (budget / 5).min(4000);
-        memory::recall(app, &a.user, &a.conv, &a.words, cloud, room)
+        memory::recall(app, &a.user, &a.conv, &a.words, &a.model.name, room)
     };
     if let Some(x) = &ground {
         known.text.push_str(&x.text);

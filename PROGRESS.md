@@ -370,3 +370,15 @@ Branch `review/dec-26-second-pass`. The owner asked for a review of all pull req
 - 28 Dec 2026, review and repairs on `feat/pwa-redesign`: the browser tests still looked for the old tabs, so every one that signs in stopped there. They use the new navigation now, and `tabs.spec.ts` covers the menu, the tabs and Artifacts. Engine: a refused change of a project changes nothing, the code overview leaves out Pilot and closed folders, and Artifacts has diagrams and media and searches everything. Web: the options of chats and projects, the switch of Pilot and the notice about a cloud model are back, the shortcuts work, reviews open again, and Midnight and Sepia have their own colours.
 - [ ] The recordings in `docs/assets` (`web-settings.gif`, `pwa-ios-nav.gif` and others of the web app) still show the design before this.
 - [ ] Not tried on a real iPhone.
+
+## One goal across all engines: the design, and phase 1 (hand-off)
+
+- 28 Dec 2026: `docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md` was reviewed against the code and rewritten. The owner accepted its recommendations: section 12 has the decisions.
+- 28 Dec 2026, start of phase 1 on `feat/hand-off`: the owner asked for the hand-off now, without waiting for the list in section 13. The requirements are written (BR-7 and US-8 onwards).
+- [x] The owner confirmed the requirements. Built: `handoff.rs`, `from` in `POST /api/agent/runs`, `runs.origin` (`schema_21.sql`), “Continue with an agent” and the choice of a collection in the web app, `--from-task` and `--from-review` of `eomara ask`.
+- [x] Repaired on the way: a cloud model could go on from a task with a locked collection when the request named no collection. `Origin::check` now looks at all tasks before it.
+- [ ] VS Code (the second half of US-11): its chats are not stored, so the engine cannot load an answer by its id. It needs a decision first, for example to store these chats.
+- [x] The same gap in chats, which the owner asked to close: an answer from a locked collection went to a cloud model when the chat went on without the collection, from a temporary chat or VS Code, and as a part of an earlier chat. Tests in `tests/api/chat_locks.rs`. A chat whose collection was deleted needs a local model from that answer on.
+- [ ] Still open: a local answer that was reminded of a locked answer in another chat does not carry its lock.
+- [ ] The example of section 1.3 as a whole, and the number of questions in ten real tasks (section 10), were not tried.
+- [ ] The list in section 13 goes on until 10 Jan 2027, and counts for phase 2.

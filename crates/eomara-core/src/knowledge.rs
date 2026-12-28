@@ -651,20 +651,38 @@ pub async fn search(app: &S, c: &Collection, question: &str, most: usize) -> R<V
     Ok(out)
 }
 /// The passages as text for an agent. Its result is wrapped as untrusted by the caller.
-pub async fn for_agent(app: &S, c: &Collection, question: &str, cloud: bool) -> R<String> {
+/// The text, and the folders that its passages come from.
+pub async fn for_agent(
+    app: &S,
+    c: &Collection,
+    question: &str,
+    cloud: bool,
+) -> R<(String, Vec<String>)> {
     if question.trim().is_empty() {
         return Err(bad("Write what to look for."));
     }
     let l = search(app, c, question, 6).await?;
     if l.is_empty() {
-        return Ok(format!("Nothing about this is in “{}”.", c.name));
+        return Ok((format!("Nothing about this is in “{}”.", c.name), vec![]));
     }
     let t = l
         .iter()
         .map(|p| format!("--- {}\n{}", p.label(), p.text))
         .collect::<Vec<_>>()
         .join("\n\n");
-    Ok(if cloud { guard::redact(&t).0 } else { t })
+    let folders = folders_of(app, &l)?;
+    Ok((if cloud { guard::redact(&t).0 } else { t }, folders))
+}
+/// The folders that passages come from. A folder keeps its lock after it was taken out of the collection.
+pub fn folders_of(app: &S, list: &[Passage]) -> R<Vec<String>> {
+    let mut out: Vec<String> = vec![];
+    for p in list {
+        let sql = "SELECT folder_id FROM knowledge_sources WHERE id=?1 AND folder_id IS NOT NULL";
+        if let Some(f) = app.db.text(sql, [&p.source])?.filter(|f| !out.contains(f)) {
+            out.push(f);
+        }
+    }
+    Ok(out)
 }
 /// The number of characters of the documents that the passages come from.
 pub fn whole(app: &S, list: &[Passage]) -> R<i64> {

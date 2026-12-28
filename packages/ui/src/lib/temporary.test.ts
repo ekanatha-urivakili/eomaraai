@@ -15,6 +15,11 @@ it('sends the documents, and only the newest pictures', () => {
   expect(forModel(chat, false).messages.some((m) => m.images)).toBe(false); // a model without vision would fail
 });
 
+it('says which documents an answer came from, without their text', () => {
+  const answer = { ...said('assistant', 'Within 14 days.'), sources: { id: 'k', name: 'Travel', strict: true, state: 'found' as const, passages: [], folders: ['f'] } };
+  expect(forModel([said('user', 'When?'), answer, said('user', 'Sure?')], true).messages[1]).toEqual({ role: 'assistant', content: 'Within 14 days.', sources: { id: 'k', folders: ['f'] } });
+});
+
 it('says how many of the oldest messages do not fit, and always sends the question', () => {
   const long = 'é'.repeat(20 * 1024); // 40 KB
   const chat = [said('user', 'first'), said('assistant', long), said('user', long), said('assistant', long), said('user', 'question')];
