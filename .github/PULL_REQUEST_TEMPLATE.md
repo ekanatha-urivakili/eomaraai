@@ -14,6 +14,9 @@
 
 <!-- Describe how you tested this change. Never test against ~/.local/share/eomara. -->
 
+- [ ] `python3 scripts/sync_skills.py --check`
+- [ ] `python3 -m unittest discover -s scripts/tests -v`
+- [ ] `python3 scripts/check_requirements.py`
 - [ ] `cargo fmt --all --check`
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
 - [ ] `cargo test --workspace`
