@@ -17,7 +17,7 @@ argument-hint: "[all]"
 | `apps/vscode/` | In `apps/vscode`: `npm test` |
 | `apps/desktop/src-tauri/` | There: `cargo test` |
 | `docs/architecture/source/` | `node scripts/architecture.mjs --check` |
-| `.claude/hooks/` | `python3 .claude/hooks/test_hooks.py` |
+| `.claude/hooks/`, `.claude/settings.json` | `python3 .claude/hooks/test_hooks.py` |
 | `.agents/`, `.claude/skills/`, `requirements/`, `scripts/` | `python3 scripts/sync_skills.py --check`, `python3 -m unittest discover -s scripts/tests -v`, `python3 scripts/check_requirements.py` |
 | A prompt | The skill `change-prompt` |
 | The desktop app or its installers | `apps/desktop/build.sh`, which takes long. Ask first |

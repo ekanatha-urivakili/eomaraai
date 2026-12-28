@@ -46,6 +46,8 @@ To run the app locally:
 | `apps/vscode` | VS Code extension |
 | `apps/desktop` | Tauri desktop app wrapper and installers |
 | `docs/` | Feature guides, design docs, status matrix, and architecture diagrams |
+| `.agents/skills` | Skills for coding agents. Edit them here only: `python3 scripts/sync_skills.py` copies them to `.claude/skills` |
+| `requirements/`, `policies/`, `domains/` | Requirement files, and the policy and domain references they use |
 
 See [AGENTS.md](AGENTS.md) and [ARCHITECTURE.md](ARCHITECTURE.md) for detailed architecture and engineering invariants.
 
@@ -83,7 +85,18 @@ npm run build
 
 # End-to-end tests in Chrome (isolated temp data & fake model)
 npm run e2e
+
+# Skills, requirement files and hooks (Python 3, from the root of the repository)
+cd ../..
+python3 scripts/sync_skills.py --check
+python3 -m unittest discover -s scripts/tests -v
+python3 scripts/check_requirements.py
+python3 .claude/hooks/test_hooks.py
 ```
+
+### The `requirements` check on GitHub
+
+A pull request that changes anything besides documents, skills, policies and scripts also runs `python3 scripts/check_requirements.py --gate`. It fails until the maintainer has confirmed the files in `requirements/`. If it is red for that reason only, say so in the pull request: a contributor cannot repair it, and must not write `requirements/confirmation.json`.
 
 ### Testing Guidelines
 

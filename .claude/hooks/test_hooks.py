@@ -31,6 +31,8 @@ class Files(unittest.TestCase):
         self.assertEqual(self.code(DATA / "schema_1.sql"), 2)
         self.assertEqual(self.code(ROOT / "docs/architecture/hld.html"), 2)
         self.assertEqual(self.code(ROOT / "requirements/confirmation.json"), 2)
+        self.assertEqual(self.code(ROOT / "requirements/Confirmation.JSON"), 2)
+        self.assertEqual(self.code("requirements/confirmation.json"), 2)
         self.assertEqual(self.code("/somewhere/EminentAiAgent-New/main.go"), 2)
         self.assertEqual(self.code("C:\\code\\EminentAiAgent-New\\main.go"), 2)
 
@@ -38,6 +40,7 @@ class Files(unittest.TestCase):
         self.assertEqual(self.code(DATA / "schema_9999.sql"), 0)
         self.assertEqual(self.code(ROOT / "docs/architecture/source/01-engine.txt"), 0)
         self.assertEqual(self.code(ROOT / "crates/eomara-core/src/db.rs"), 0)
+        self.assertEqual(self.code(ROOT / "requirements/open-questions.md"), 0)
 
 
 class Commands(unittest.TestCase):
@@ -55,6 +58,30 @@ class Commands(unittest.TestCase):
         for command in ('git commit -m "feat: add a Claude model"', "git config user.name", "git config user.name && git status",
                         "git log --author=someone", 'git commit -m "x\n\nCo-Authored-By: Ana <ana@example.com>"',
                         "grep -rn 'Generated with Claude' docs"):
+            self.assertIsNone(decision(command), command)
+
+    def test_only_a_person_confirms_requirements(self):
+        for command in ("python3 scripts/confirm_requirements.py", "python3 ./scripts/confirm_requirements.py",
+                        "cd scripts && python3 confirm_requirements.py", "scripts/confirm_requirements.py",
+                        "PYTHONPATH=scripts /usr/bin/python3.12 -c 'import confirm_requirements'",
+                        "script -q /dev/null python3 scripts/confirm_requirements.py",
+                        "echo $(python3 scripts/confirm_requirements.py)",
+                        "echo '{}' > requirements/confirmation.json", "cd requirements && echo '{}' >>confirmation.json",
+                        "echo '{}' | tee requirements/confirmation.json", "cp /tmp/a requirements/confirmation.json",
+                        "sed -i '' s/a/b/ requirements/confirmation.json",
+                        "bash <<'E'\npython3 scripts/confirm_requirements.py\nE",
+                        "cat <<'E' | sh\npython3 scripts/confirm_requirements.py\nE",
+                        "cat > requirements/confirmation.json <<'E'\n{}\nE",
+                        "cat <<'E'\ntext\nE\npython3 scripts/confirm_requirements.py"):
+            self.assertEqual(decision(command), "deny", command)
+
+    def test_reading_the_confirmation_passes(self):
+        for command in ("cat requirements/confirmation.json", "git add requirements/confirmation.json",
+                        "git diff -- scripts/confirm_requirements.py", "grep -n input scripts/confirm_requirements.py",
+                        "python3 scripts/check_requirements.py --gate", "python3 -m json.tool requirements/confirmation.json",
+                        "sed -n 1,20p requirements/confirmation.json",
+                        "cat > docs/a.md <<'E'\nOnly a person runs `scripts/confirm_requirements.py`.\npython3 scripts/confirm_requirements.py\nE",
+                        'git commit -m "docs: a person runs python3 scripts/confirm_requirements.py"'):
             self.assertIsNone(decision(command), command)
 
 

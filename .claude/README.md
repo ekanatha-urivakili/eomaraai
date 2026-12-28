@@ -63,15 +63,16 @@ Rules and skills are advice that Claude follows. These hold by themselves:
 
 | What | Where |
 |---|---|
-| No reading of keys and databases of the real app, `.env` or `secrets/`, and no edits in its data folder | `permissions.deny` |
+| No reading of keys and databases of the real app, `.env`, `*.pem`, `*.key` or `secrets/`, and no edits in its data folder | `permissions.deny` |
 | Push, tag, pull request, review, merge and release ask first | `permissions.ask` |
 | No edits of migrations on `main`, generated architecture pages or `EminentAiAgent-New` | `hooks/guard_files.py` |
+| Only a person confirms requirements: no edits of `requirements/confirmation.json`, and no run of `scripts/confirm_requirements.py` | `permissions.deny`, `hooks/guard_files.py`, `hooks/guard_commands.py` |
 | No AI attribution in commits and pull requests, and a question before another Git identity | `attribution`, `hooks/guard_commands.py` |
 | Rust files are formatted after each edit | `hooks/format_rust.py` |
 
 Scope: Claude Code applies the `permissions.deny` read and edit rules to its built-in file tools and to shell operations it recognizes, such as `cat` on a path. A program started from a shell, for example a script or `python`, reads and writes files under the sandbox of the shell, not under these rules. Connected tools (MCP servers) have their own access. The review agents `security-reviewer` and `docs-checker` have no shell, so they get the diff from the caller; `engine-reviewer` and `web-reviewer` keep `Bash` to run tests and builds, under the normal permissions of the session. If the team needs isolation at the level of the operating system, set up and verify the sandbox separately.
 
-They have limits. File hooks see the Edit and Write tools, not a script that writes a file. A hook that cannot start, for example without `python3`, shows an error and does not block. Review the diff as always.
+They have limits. File hooks see the Edit and Write tools, not a script that writes a file. Command hooks read the text of a command, not what a program does later. A hook that cannot start, for example without `python3`, shows an error and does not block. Review the diff as always.
 
 ## Your own settings
 

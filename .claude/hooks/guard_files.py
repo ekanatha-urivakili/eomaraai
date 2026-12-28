@@ -25,7 +25,7 @@ def refusal(file_path):
         return "EminentAiAgent-New is the earlier app with real chats. It is only for reading."
     if re.search(r"/docs/architecture/[^/]+\.html$", path):
         return "This page is generated. Edit docs/architecture/source, then run: node scripts/architecture.mjs"
-    if re.search(r"/requirements/confirmation\.json$", path):
+    if re.search(r"(^|/)requirements/confirmation\.json$", path, re.I):  # the disk of a Mac ignores case
         return "Only a person confirms requirements via scripts/confirm_requirements.py. Never create or edit requirements/confirmation.json."
     schema = re.search(r"/(crates/eomara-core/data/schema_\d+\.sql)$", path)
     if schema and on_main(Path(file_path).parent, schema.group(1)):

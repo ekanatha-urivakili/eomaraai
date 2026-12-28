@@ -11,5 +11,5 @@ Checked 28 December 2026. Terms change: read the current ones before you build. 
 | Anthropic | Not checked: read the Usage Policy | [Legal centre](https://www.anthropic.com/legal) |
 
 ## Not checked yet
-Google Play, Meta and WhatsApp, Microsoft, X, LinkedIn, Reddit, GitHub, Shopify, Salesforce, Notion, Zoom, maps and weather providers.
+Google Gemini API, Buffer, Google Play, Meta and WhatsApp, Microsoft, X, LinkedIn, Reddit, GitHub, Shopify, Salesforce, Notion, Zoom, maps and weather providers.
 Answer the policy questions in the req-integrations skill before using one.
