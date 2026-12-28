@@ -1,0 +1,65 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.820
+Welcome to the Eomara AI setup walkthrough
+with Projects First Agent Skills.
+
+00:00:04.820 --> 00:00:09.200
+This repository now unifies
+33 canonical skills across Claude Code,
+
+00:00:09.200 --> 00:00:13.640
+Codex, Cursor, and GitHub Copilot.
+
+00:00:13.640 --> 00:00:19.480
+All 33 canonical skills live in .agents/skills
+and mirror cleanly to .claude/skills.
+
+00:00:19.480 --> 00:00:24.380
+Policy references, domain packs, requirements,
+and GitHub workflows are integrated
+
+00:00:24.380 --> 00:00:28.760
+without breaking any existing Eomara rules.
+
+00:00:28.760 --> 00:00:31.500
+Three local check passes with zero regressions.
+
+00:00:31.500 --> 00:00:34.520
+Skill sync validates all 37 files.
+
+00:00:34.520 --> 00:00:38.250
+Eleven script unit tests
+and ten Claude hook tests pass.
+
+00:00:38.250 --> 00:00:42.040
+471 Rust tests pass, and 136 web UI tests
+
+00:00:42.040 --> 00:00:45.440
+plus the production build succeed.
+
+00:00:45.440 --> 00:00:49.720
+We also launched Eomara AI locally
+on an isolated throwaway port
+
+00:00:49.720 --> 00:00:53.120
+and temporary data directory,
+keeping your real chats untouched.
+
+00:00:53.120 --> 00:00:57.560
+Here is the live app
+running in Chrome and responding cleanly.
+
+00:00:57.560 --> 00:01:01.740
+For daily usage, start new initiatives
+with req-start.
+
+00:01:01.740 --> 00:01:04.080
+Confirm requirements yourself in the terminal.
+
+00:01:04.080 --> 00:01:07.200
+Run sync_skills after editing canonical skills,
+
+00:01:07.200 --> 00:01:10.560
+and use dev-code-reuse, dev-bugfix,
+and dev-testing during engineering.

@@ -4,31 +4,45 @@ import datetime
 import json
 import sys
 
-from check_requirements import CONFIRMED, FOLDER, before_confirmation, digest, structure
+from check_requirements import (
+    FOLDER, before_confirmation, document_digests, read_documents, structure,
+)
 
 
 def main(folder=FOLDER):
-    items, errors = structure(folder)
-    errors += before_confirmation(items, folder)
+    try:
+        documents = read_documents(folder)
+        items, errors = structure(folder, documents=documents)
+        errors += before_confirmation(items, documents=documents)
+    except (OSError, UnicodeError) as exc:
+        print(f"Cannot read requirement files: {exc}", file=sys.stderr)
+        return 1
     if errors:
         print("Not ready to confirm:\n" + "\n".join(errors))
         return 1
     if not sys.stdin.isatty():
         print("Run this yourself in a terminal: it asks you to type your name.", file=sys.stderr)
         return 1
-    print(f"{len(items)} requirements in {len(CONFIRMED)} files.")
+    print(f"{len(items)} requirements in {len(documents)} files.")
     name = input(
         "I have read them and they are what I want built. Type your name to confirm: "
     ).strip()
     if not name:
         print("Not confirmed.", file=sys.stderr)
         return 1
+    try:
+        if documents != read_documents(folder):
+            print("Requirements changed during confirmation. Review them and try again.", file=sys.stderr)
+            return 1
+    except OSError as exc:
+        print(f"Cannot read requirement files: {exc}", file=sys.stderr)
+        return 1
     (folder / "confirmation.json").write_text(
         json.dumps(
             {
                 "confirmed_by": name,
                 "date": datetime.date.today().isoformat(),
-                "files": {n: digest(folder / n) for n in CONFIRMED},
+                "files": document_digests(documents),
             },
             indent=2,
         )

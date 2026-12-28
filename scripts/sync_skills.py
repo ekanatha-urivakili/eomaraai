@@ -38,7 +38,9 @@ def frontmatter_fields(frontmatter):
             raise ValueError(f"{number}: missing description")
         if raw is None or not raw.isprintable():
             raise ValueError(f"{number}: {key} expected a single-line string")
-        if key in BOOLEAN_KEYS and raw in {"true", "false"}:
+        if key in BOOLEAN_KEYS:
+            if raw not in {"true", "false"}:
+                raise ValueError(f"{number}: {key} expected true or false")
             fields[key] = raw == "true"
         elif SINGLE_QUOTED_RE.fullmatch(raw):
             fields[key] = raw[1:-1].replace("''", "'")

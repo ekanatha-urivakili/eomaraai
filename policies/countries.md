@@ -14,12 +14,12 @@ Your field may add more: see `domains/`.
 | Where | Topic | What it says | Status |
 |---|---|---|---|
 | UK | Personal data | A DPIA is required before processing likely to be high risk: extensive profiling with significant effects, large-scale sensitive data, large-scale public monitoring. The ICO lists more triggers | [Read, ICO](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/accountability-and-governance/guide-to-accountability-and-governance/data-protection-impact-assessments/) |
-| EU | AI transparency | From 2 Aug 2026: tell people when they deal with AI, mark AI-made media, disclose deepfakes. Systems already on the market had until 2 Dec 2026 for marking | [Second-hand](https://www.goodwinlaw.com/en/insights/publications/2026/08/alerts-technology-dpc-eu-ai-act-transparency-obligations-now-in-force) |
-| EU | High-risk AI | Stand-alone systems from 2 Dec 2027; AI inside regulated products from 2 Aug 2028. Older guides show earlier dates | same |
-| EU | Accessibility | European Accessibility Act applies from 28 Jun 2025 to e-commerce, consumer banking, e-books, messaging and more, wherever the seller is based. Some exemptions, including for the smallest firms | [Second-hand](https://www.dwt.com/insights/2025/07/european-accessibility-act-digital-products) |
+| EU | AI transparency | Article 50 applies from 2 Aug 2026. It includes disclosure for direct interaction with certain AI systems, machine-readable marking of generated content and disclosure of deepfakes. The 2 Dec 2026 transition applied to marking and detection for systems already on the market before 2 Aug 2026 | [Read, European Commission](https://digital-strategy.ec.europa.eu/en/faqs/transparency-obligations-under-article-50-ai-act) |
+| EU | High-risk AI | High-risk use cases in Annex III from 2 Dec 2027. High-risk AI embedded in regulated products under Annex I from 2 Aug 2028 | [Read, European Commission](https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai) |
+| EU | Accessibility | The European Accessibility Act covers specified consumer services provided after 28 Jun 2025, including e-commerce, consumer banking and e-books. Microenterprises providing services are exempt | [Read, EUR-Lex, Articles 2 and 4](https://eur-lex.europa.eu/eli/dir/2019/882/oj/eng) |
 | EU | Personal data | GDPR | Pointer: edpb.europa.eu |
-| India | Personal data | DPDP Rules: main duties (notice, security, breach reports, erasure, children, transfers) start 13 May 2027 | [Second-hand](https://suhasbhairav.com/india/regulation/dpdp-rules-2025-commencement-timeline) |
+| India | Personal data | Under Rule 1, Rules 3, 5–16 and 22–23 commence 18 months after publication of the gazette dated 13 Nov 2025 | [Read, official gazette](https://www.meity.gov.in/static/uploads/2025/11/53450e6e5dc0bfa85ebd78686cadad39.pdf#page=24) |
 | US | Children under 13 | COPPA, amended rule: compliance by 22 Apr 2026 | [Second-hand](https://www.davispolk.com/insights/client-update/ftc-prioritizes-coppa-enforcement-new-compliance-obligations-take-effect) |
-| US | Health records | HIPAA Privacy Rule changes: see `domains/health.md` | Second-hand |
+| US | Health records | [HIPAA Privacy Rule changes](../domains/health.md) | Read, HHS |
 | US | State privacy laws | California and others | Pointer: oag.ca.gov/privacy/ccpa |
 | Singapore, Hong Kong, Australia, others | Personal data | Not checked | Pointer: the national privacy regulator |

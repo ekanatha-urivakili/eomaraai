@@ -96,7 +96,11 @@ python3 .claude/hooks/test_hooks.py
 
 ### The `requirements` check on GitHub
 
+Watch the [Projects First setup walkthrough](docs/assets/projects-first-skills-setup.mp4) with the [downloadable English captions](docs/assets/projects-first-skills-setup.vtt). The test counts in the video reflect the original recording.
+
 Put a new feature on a `feat/` branch. A pull request from such a branch that changes anything besides documents, skills, policies and scripts also runs `python3 scripts/check_requirements.py --gate`. That fails until the maintainer has confirmed the files in `requirements/`. If it is red for that reason only, say so in the pull request: a contributor cannot repair it, and must not write `requirements/confirmation.json`. Fixes, chores and documents, on branches with other names, do not need it.
+
+The confirmation records the exact requirements checked, including additional Markdown files numbered `01` through `06`. Adding, removing or editing a checked file requires the maintainer to confirm again. The gate checks file contents and the recorded reviewer name. The maintainer verifies who approved the requirements when reviewing the pull request.
 
 ### Testing Guidelines
 

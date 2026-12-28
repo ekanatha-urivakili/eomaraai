@@ -191,7 +191,7 @@ class CheckRequirementsTests(unittest.TestCase):
                     {
                         "confirmed_by": "Alex",
                         "date": "2026-12-28",
-                        "files": {n: cr.digest(folder / n) for n in cr.CONFIRMED},
+                        "files": cr.document_digests(cr.read_documents(folder)),
                     }
                 ),
                 encoding="utf-8",
@@ -294,6 +294,81 @@ class CheckRequirementsTests(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(cr.confirmation(folder), ["confirmation.json has an invalid date"])
+
+    def test_confirmation_covers_additions_edits_and_removals_of_requirement_documents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            write_valid_requirements(folder)
+            extra = folder / "03-extra.md"
+            extra.write_text("- [BR-2] Should: Additional scope (source: owner)\n",
+                             encoding="utf-8")
+            with_extra = cr.document_digests(cr.read_documents(folder))
+            without_extra = with_extra.copy()
+            del without_extra[extra.name]
+            self.assertIn("BR-2", cr.structure(folder)[0])
+
+            path = folder / "confirmation.json"
+            real_exists = pathlib.Path.exists
+
+            def exists(file):
+                return file == path or real_exists(file)
+
+            def check(files):
+                record = json.dumps({
+                    "confirmed_by": "Fixture Reviewer", "date": "2026-12-28", "files": files,
+                })
+                with mock.patch.object(pathlib.Path, "exists", exists), \
+                        mock.patch.object(pathlib.Path, "read_text", return_value=record):
+                    return cr.confirmation(folder)
+
+            error = ["03-extra.md changed since it was confirmed"]
+            self.assertEqual(check(without_extra), error)
+            self.assertEqual(check(with_extra), [])
+            extra.write_text("- [BR-2] Must: Changed scope (source: owner)\n",
+                             encoding="utf-8")
+            self.assertEqual(check(with_extra), error)
+            extra.unlink()
+            self.assertEqual(check(with_extra), error)
+
+    def test_confirmation_stops_when_a_document_changes_at_the_prompt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            write_valid_requirements(folder)
+            original = cr.read_documents(folder)
+            changed = {**original, "03-brd.md": original["03-brd.md"] + b"Changed scope.\n"}
+            with mock.patch.object(confirm.sys.stdin, "isatty", return_value=True), \
+                    mock.patch("builtins.input", return_value="Fixture Reviewer"), \
+                    mock.patch.object(confirm, "read_documents", side_effect=[original, changed]), \
+                    mock.patch.object(pathlib.Path, "write_text") as write, \
+                    mock.patch.object(confirm.sys, "stderr", io.StringIO()) as stderr:
+                self.assertEqual(confirm.main(folder), 1)
+                self.assertIn("Requirements changed during confirmation", stderr.getvalue())
+                write.assert_not_called()
+
+    def test_fenced_examples_do_not_satisfy_the_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            write_valid_requirements(folder)
+            for name in ("03-brd.md", "07-readiness-review.md"):
+                doc = folder / name
+                doc.write_text("~~~markdown\n" + doc.read_text(encoding="utf-8")
+                               + "~~~\n", encoding="utf-8")
+            items, errors = cr.structure(folder)
+            self.assertNotIn("BR-1", items)
+            self.assertTrue(errors)
+            self.assertIn("07-readiness-review.md needs exactly one verdict line: GATE: PASS",
+                          cr.before_confirmation(items, folder))
+
+    def test_fenced_question_example_is_not_an_open_question(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            write_valid_requirements(folder)
+            path = folder / "open-questions.md"
+            path.write_text(path.read_text(encoding="utf-8") +
+                            "\n```markdown\n- [Q-3] blocking: Example?\n```\n",
+                            encoding="utf-8")
+            items, errors = cr.structure(folder)
+            self.assertEqual(errors + cr.before_confirmation(items, folder), [])
 
     def test_confirm_script_refuses_non_tty(self):
         with tempfile.TemporaryDirectory() as tmp:

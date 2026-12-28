@@ -13,6 +13,12 @@ import sync_skills
 
 
 class SyncSkillsTests(unittest.TestCase):
+    def test_boolean_fields_reject_strings(self):
+        for key in ("disable-model-invocation", "user-invocable"):
+            for value in ('"false"', "enabled"):
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    sync_skills.frontmatter_fields(f"{key}: {value}")
+
     def test_repo_canonical_skills_have_valid_frontmatter(self):
         self.assertEqual(sync_skills.validate_skills(sync_skills.SOURCE), [])
 

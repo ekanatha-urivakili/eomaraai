@@ -7,7 +7,7 @@ What is decided, and who decides today? Can the person see why, and appeal? Whic
 ## Rules and policies
 | Who | What it says | Status |
 |---|---|---|
-| EU AI Act | Stand-alone high-risk systems (for example employment and education): duties moved to 2 Dec 2027 | [Second-hand, law firm](https://www.goodwinlaw.com/en/insights/publications/2026/08/alerts-technology-dpc-eu-ai-act-transparency-obligations-now-in-force) |
+| EU AI Act | Duties for high-risk use cases listed in Annex III, including specified employment and education uses, apply from 2 Dec 2027 | [Read, European Commission](https://digital-strategy.ec.europa.eu/en/policies/regulatory-framework-ai) |
 | UK ICO | An impact assessment (DPIA) is required for extensive profiling with significant effects | [Read](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/accountability-and-governance/guide-to-accountability-and-governance/data-protection-impact-assessments/) |
 | OpenAI | No automating high-stakes actions in these areas without human review | [Read](https://openai.com/policies/usage-policies/) |
 

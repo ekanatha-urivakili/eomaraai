@@ -15,7 +15,7 @@ A certificate needs an audit by an accredited body. The mapping is our own readi
 | WCAG | Pointer: w3.org/WAI | Accessible web and apps |
 | OWASP (Web, API, LLM and Agentic Top 10, ASVS) | Pointer: see `policies/owasp.md` | Application, API, and AI security controls |
 
-Many older guides still describe ISO 9001:2015. One guide gives 30 September 2029 as the end of the move to 2026 ([third party](https://www.iso-9001-checklist.co.uk/iso-9001-2026-revision.htm)); confirm with your certification body.
+Many older guides still describe ISO 9001:2015. The [ISO technical committee](https://committee.iso.org/sites/tc176sc2/home/news/content-left-area/news-and-updates/news-2.html) lists 30 September 2029 as the transition deadline for organisations certified under the 2015 edition. Confirm your schedule with your certification body.
 
 ## Where the kit helps, and what is still missing
 | Topic | In the kit | You still need |
