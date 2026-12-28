@@ -33,6 +33,7 @@ This folder is about developing the app. The skills and agent roles inside the a
 |---|---|
 | `/check` | Run the checks that fit the change |
 | `/try-app` | Use the app in a browser with throw-away data |
+| `/vsix` | Delete old `.vsix` files, build one for the latest tag, install it in VS Code |
 | `/fix-bug` | Reproduce, test, then fix |
 | `/add-migration` | Change the database schema |
 | `/add-api-route` | Add an endpoint, with its clients and tests |
