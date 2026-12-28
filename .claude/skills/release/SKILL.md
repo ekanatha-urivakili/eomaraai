@@ -1,0 +1,37 @@
+---
+name: release
+description: Raise the version of Eomara AI everywhere, and after the merge push the tag that publishes the installers.
+argument-hint: "[version, such as 1.2.1]"
+disable-model-invocation: true
+---
+
+# Release $ARGUMENTS
+
+Read “A new release” in `docs/STATUS.md` first. If it differs from this file, it wins.
+
+## 1. Raise the version, in a pull request
+
+The same number goes into:
+
+- `Cargo.toml`
+- `crates/eomara-daemon/Cargo.toml`, in the line of `eomara-core`
+- `apps/desktop/package.json`
+- `apps/desktop/src-tauri/Cargo.toml`
+- `apps/desktop/src-tauri/tauri.conf.json`
+- `apps/vscode/package.json`
+
+Then renew the lock files: `cargo check --workspace`, `cargo check` in `apps/desktop/src-tauri`, and `npm install --package-lock-only --ignore-scripts` in `apps/desktop` and `apps/vscode`. The diff of the lock files must show our own version only. Search for the old number, run the skill `check` with `all`, and stop for the review and the merge of the person.
+
+## 2. Push the tag, after the merge
+
+1. `git fetch origin`. Check that `origin/main` has the new version, and that `installers.yml` passed for that commit.
+2. Show the commit and the number, and ask. A tag publishes to everyone: installed desktop apps find it within six hours.
+3. After a yes:
+
+   ```bash
+   git tag -m "Eomara AI X.Y.Z" X.Y.Z origin/main && git push origin X.Y.Z
+   ```
+
+4. When the run ends, check that the release has the installers for macOS and Windows, the checksums and `EomaraAI-VSCode.vsix`.
+
+Never move a tag or replace a published file. When a run failed for a reason outside the code, use `gh run rerun <id> --failed`. When the code is wrong, raise the version again.

@@ -6,6 +6,7 @@
 - Read `PROGRESS.md` before you continue unfinished work, and update it when a step ends.
 - Read `SECURITY.md` before you touch sign-in, tools, MCP, uploads or anything that leaves the machine.
 - For a new slash command or agent role, follow `SKILLS.md`.
+- `.claude/README.md` lists the shared rules, skills, review agents and hooks. Use the skill `check` before you call work done.
 - Use the built-in browser to check the app. Never type a real key or password into it.
 
 ## Authorship
