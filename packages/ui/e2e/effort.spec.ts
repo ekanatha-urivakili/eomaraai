@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { ask, box, narrow, reply, section, signUp, watch } from './kit';
+import { ask, box, narrow, reply, section, signUp, tools, watch } from './kit';
 
 watch();
 
@@ -12,6 +12,7 @@ const fits = async (page: Page) => expect(await page.evaluate(() => [...document
 test('the effort is chosen beside the model, kept, and tried again one level higher', async ({ page }) => {
   await signUp(page);
   await page.goto('/app/new');
+  await tools(page);
   await expect(button(page)).toHaveAccessibleName('Model fake:1b, effort Medium');
   await button(page).click();
   await page.getByRole('menuitem', { name: /^Effort/ }).click();
@@ -49,6 +50,7 @@ test('the effort is chosen beside the model, kept, and tried again one level hig
   await kept;
   await expect(button(page)).toBeFocused();
   await page.reload();
+  await tools(page);
   await expect(button(page)).toHaveAccessibleName('Model fake:1b, effort High');
   await ask(page, 'hello again');
   await expect(reply(page).last()).toContainText('High');
@@ -69,6 +71,7 @@ test('a large task goes from the chat to the agents, planned and checked', async
   await signUp(page);
   await page.goto('/app/new');
   await box(page).fill('Build a shop');
+  await tools(page);
   await button(page).click();
   await page.getByRole('menuitem', { name: /^Effort/ }).click();
   await page.getByRole('menuitem', { name: /Plan, work, check/ }).click();
@@ -96,6 +99,7 @@ test('what a transcript shows, and what a new task begins with', async ({ page }
   await expect(page.getByText('is called robin/…')).toBeVisible();
 
   await page.goto('/app/new');
+  await tools(page);
   await button(page).click();
   await page.getByRole('menuitem', { name: /^Effort/ }).click();
   await page.getByRole('menuitemradio', { name: /^High/ }).click();
@@ -115,16 +119,16 @@ test('every part of the settings opens, fits, and is found by its words', async 
   await signUp(page);
   await page.goto('/app/settings');
   const links = page.getByRole('navigation', { name: 'Settings' }).getByRole('link');
-  const names = ['Account', 'Usage', 'Appearance', 'Your AI', 'Models and effort', 'Voice and websites', 'Notifications', 'Privacy', 'Wellbeing', 'Code', 'Keyboard']; // the desktop app is for the one who runs it
-  await expect(links).toHaveText(names);
-  for (const name of names) {
+  const names = ['Account', 'Models & keys', 'Usage', 'Appearance', 'Your Eomara', 'Capabilities', 'Notifications', 'Privacy', 'Wellbeing', 'Plugins', 'Code', 'Keyboard & shortcuts']; // the desktop app is for the one who runs it
+  await expect(links.locator('.grow')).toHaveText(names);
+  for (const name of names.filter((n) => n !== 'Plugins')) { // that one is a page of its own
     await section(page, name);
     await expect(page.locator('.settings-body [aria-busy], .settings-body [role=alert]')).toHaveCount(0);
     await fits(page);
   }
   if (narrow(page)) await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().click();
   await page.getByLabel('Find a setting').fill('quiet hours');
-  await expect(links).toHaveText(['Wellbeing']);
+  await expect(links.locator('.grow')).toHaveText(['Wellbeing']);
   await page.getByLabel('Find a setting').press('Enter');
   await expect(page.getByRole('heading', { name: 'Wellbeing' })).toBeVisible();
 });
@@ -207,13 +211,13 @@ test('single keys work when they are on, and never while someone writes', async 
   await signUp(page);
   test.skip(narrow(page), 'for a keyboard');
   await page.goto('/app/settings/keyboard');
-  await page.getByRole('heading', { name: 'Keyboard' }).click();
+  await page.getByRole('heading', { name: 'Keyboard & shortcuts' }).click();
   await page.keyboard.press('n');
   await expect(page).toHaveURL(/settings\/keyboard/);
   const kept = saved(page, '"single_keys":true');
   await page.getByRole('switch', { name: 'Single keys' }).check();
   await kept;
-  await page.getByRole('heading', { name: 'Keyboard' }).click();
+  await page.getByRole('heading', { name: 'Keyboard & shortcuts' }).click();
   await page.keyboard.press('n');
   await expect(page).toHaveURL(/\/app\/new/);
   await box(page).fill('');
@@ -224,7 +228,7 @@ test('single keys work when they are on, and never while someone writes', async 
   await expect(page.getByRole('menu', { name: 'Model' })).toBeVisible();
   await page.keyboard.press('Escape');
 
-  await page.getByRole('button', { name: 'Account', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Usage' }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await section(page, 'Usage');
   await expect(page.getByRole('heading', { name: 'Usage' })).toBeVisible();
 });

@@ -59,7 +59,7 @@ The feature descriptions below follow the source on `main`. The installer links 
 
 [All releases](https://github.com/ekanatha-urivakili/eomaraai/releases) · [Checksums (SHA-256)](https://github.com/ekanatha-urivakili/eomaraai/releases/latest/download/SHA256SUMS.txt). There is no installer for Macs with Intel, Windows on ARM or Linux. Build from source there, as in [Quickstart](#-quickstart).
 
-The engine, the web app and the VS Code extension are inside. Models are not: install [Ollama](https://ollama.com), then download a model in the app under More, Models and keys.
+The engine, the web app and the VS Code extension are inside. Models are not: install [Ollama](https://ollama.com), then download a model in the app under All tools, Models and keys.
 
 > **Your computer will warn you before the first start.** The installers are not signed by a known publisher, and the Mac app is not notarized by Apple, because both need paid accounts. So macOS and Windows cannot check who made the file. Go on only with a file from the links above, and compare its checksum first if you want to be sure.
 
@@ -151,7 +151,7 @@ Agents also get fewer or more steps. When nobody chooses, the setting for the ki
 
 | App | Where |
 |---|---|
-| Web app, desktop app, PWA | The menu beside the message box. **Answer again** offers the next level. Defaults: **Settings → Models and effort** |
+| Web app, desktop app, PWA | The menu beside the message box. **Answer again** offers the next level. Defaults: **Settings → Models & keys** |
 | VS Code | The dropdown beside the model, or **Eomara AI: Choose the Effort** |
 | Command line | `--effort high` with `ask`, `review`, `chat` and `design`, and `eomara effort high` for the default |
 | Terminal app | `/effort high`, `/effort auto`, and `/think` for High on and off |
@@ -185,7 +185,7 @@ Write what you want. A model splits it into tasks, and you change the plan or wr
 It needs a git repository. Tasks with a local model run one after the other, because one model fills the memory of a normal Mac. With a cloud model three run at once. A team uses clearly more tokens than one agent, so keep it for work with several parts. With a small local model, one agent with **Plan, work, check** was faster and more reliable in our first tests, so use a large model for teams, or write the tasks yourself. A team never commits, pushes or opens a pull request by itself.
 
 ### 📚 Knowledge: Grounded Answers from Your Documents (Web, Desktop, PWA, CLI, VS Code & MCP)
-Group PDFs, Office files, folders, and notes into a collection under **More → Knowledge**, then pick it with the book button beside any chat. Hybrid keyword + semantic search finds the relevant passages, cites each statement with clickable `[1]` badges that open the exact passage, marks unsupported claims, and abstains without calling a model when nothing fits. Expose any collection to external agents (including LangGraph) via `eomara mcp-serve --knowledge NAME`.
+Group PDFs, Office files, folders, and notes into a collection under **All tools → Knowledge**, then pick it with the book button beside any chat. Hybrid keyword + semantic search finds the relevant passages, cites each statement with clickable `[1]` badges that open the exact passage, marks unsupported claims, and abstains without calling a model when nothing fits. Expose any collection to external agents (including LangGraph) via `eomara mcp-serve --knowledge NAME`.
 
 <p align="center">
   <img src="docs/assets/web-knowledge.gif" alt="Eomara AI Knowledge: grounded answers with numbered sources and abstention in Light, Sepia and Dark themes" width="820" />
@@ -212,7 +212,7 @@ Say “Open Notes”, and it opens. Speech is turned into text on your computer,
    ./start.sh
    ```
 
-2. On the same computer, open **[localhost:5310/app/pilot](http://localhost:5310/app/pilot)** (**Pilot** in the sidebar, or **More → Pilot**) and press **Practise first**. Its apps are pretend, so nothing real happens, and it cannot open VS Code, Chrome or a real website.
+2. On the same computer, open **[localhost:5310/app/pilot](http://localhost:5310/app/pilot)** (**Pilot** in the sidebar, or **All tools → Pilot**) and press **Practise first**. Its apps are pretend, so nothing real happens, and it cannot open VS Code, Chrome or a real website.
 3. Press the round **microphone** button and say “Open Notes”. It opens at once. Then say “Press Save”. Now it asks whether it may use Notes: answer with “yes”. Switch on **Keep listening** to go on talking without pressing again.
 4. For your real apps, switch **Practice computer** off. Opening apps and websites works at once. For pressing and writing in them, a Mac has to allow the app that runs Eomara AI under **System Settings → Privacy & Security → Accessibility**, and from macOS 26 on also under **Screen & System Audio Recording**. Pilot takes no pictures unless you switch that on. Then start Eomara AI again.
 
@@ -234,12 +234,12 @@ Say “Open Notes”, and it opens. Speech is turned into text on your computer,
 
 | | |
 |---|---|
-| Web and desktop app | The switch beside **Pilot** in the sidebar, or **Settings → Pilot**. While it works, a bar on every page has **Stop Pilot** |
+| Web and desktop app | The switch beside **Pilot** in the sidebar, or **Settings → Voice & Pilot**. While it works, a bar on every page has **Stop Pilot** |
 | Command line | `eomara pilot on`, `off`, `stop`, `listen` (talk to it), `tell` (say more while it works), and in `eomara chat` `/pilot on`, `off`, `stop`, `tell` |
 | Desktop app | **Ctrl+Alt+P** opens a small Pilot window on top of your apps. A frame shows what it is about to use. **Stop Pilot** and **Turn off Pilot** are in the menu bar |
 | On a Mac | It waits while you use the mouse or keyboard. Esc twice stops it |
-| Apps and websites that you name | **Settings → Pilot → Opening apps and websites**: **Without asking** or **Ask first**. In the terminal: `eomara pilot set opening ask`, or `free` |
-| Your way of working | **Settings → Pilot**: instructions, notes that it remembers, pace, the frame, and pictures of windows (off at first) for apps that tell screen readers nothing |
+| Apps and websites that you name | **Settings → Voice & Pilot → Opening apps and websites**: **Without asking** or **Ask first**. In the terminal: `eomara pilot set opening ask`, or `free` |
+| Your way of working | **Settings → Voice & Pilot**: instructions, notes that it remembers, pace, the frame, and pictures of windows (off at first) for apps that tell screen readers nothing |
 
 Sending, deleting, buying and accepting always need a press of the button, because anybody in the room can say “yes”. Pilot can open terminals, code editors, password managers and settings when you say so, but never looks into them or works in them. A phone that is signed in can answer the questions and stop Pilot.
 
@@ -250,7 +250,7 @@ The demo is a recording of the practice computer in Chrome. The voices are made 
 </p>
 
 ### ⚙️ Settings, Usage and Wellbeing (Web, Desktop & PWA)
-Press your name at the foot of the sidebar, or <kbd>⌘</kbd> <kbd>,</kbd>. On a phone: **More → Settings**.
+Press the gear at the foot of the sidebar, or <kbd>⌘</kbd> <kbd>,</kbd>. On a phone: **☰**, then the gear.
 
 <p align="center">
   <img src="docs/assets/web-settings.gif" alt="The account menu and the settings of Eomara AI in Light, Sepia, Dark and Midnight themes" width="820" />
@@ -259,13 +259,13 @@ Press your name at the foot of the sidebar, or <kbd>⌘</kbd> <kbd>,</kbd>. On a
 - **Account** — where you are signed in, and a button that signs out one device
 - **Usage** — messages, tokens and tasks by model and effort, counted on this computer
 - **Appearance** — themes, colours for code, fonts, width of a chat, contrast and motion
-- **Models and effort** — one for chats, and one each for coding, reviews, thinking and design
-- **Voice and websites** — and websites that no agent may open
+- **Models & keys** — one for chats, and one each for coding, reviews, thinking and design
+- **Capabilities** — voice, and websites that no agent may open
 - **Notifications** — what you hear about, banners of the system, and sound
 - **Privacy** — shared chats in one list, your data, and memory from another AI app
 - **Wellbeing** — reminders for a break, quiet hours, and a report that only you can see
 - **Code** — how much of the thinking and the steps you see, and what a new task begins with
-- **Desktop app** — start at login, the icon in the menu bar, the shortcut, where downloads go, and staying awake while an agent works
+- **App** — start at login, the icon in the menu bar, the shortcut, where downloads go, and staying awake while an agent works
 
 ### 🤖 Autonomous Coding Agents with Auto, Turbo & Diff Approvals (Web — Light, Midnight & Dark)
 Grant explicit read or read/write access to specific project folders in Space. Run in **Ask**, **Accept edits**, **Plan**, **Auto**, or **Turbo** mode — with macOS `sandbox-exec` command sandboxing and one-click Undo checkpoints.
@@ -299,7 +299,7 @@ Manage project folders and documents in **Space**, connect **MCP Tool Servers**,
 </p>
 
 ### 🖥 Desktop App (macOS & Windows — Light, Sepia, Dark & Midnight)
-Native Tauri desktop wrapper around `eomarad` with the full local-first chat, autonomous agents (**Auto** & **Turbo**), code review, and creative studio experience. **Settings → Desktop app** has what a browser cannot do: start at login, an icon in the menu bar, a shortcut that opens the app from anywhere, a question where to save each download, and a computer that stays awake while an agent works.
+Native Tauri desktop wrapper around `eomarad` with the full local-first chat, autonomous agents (**Auto** & **Turbo**), code review, and creative studio experience. **Settings → App** has what a browser cannot do: start at login, an icon in the menu bar, a shortcut that opens the app from anywhere, a question where to save each download, and a computer that stays awake while an agent works.
 
 <p align="center">
   <img src="docs/assets/desktop-app.gif" alt="Eomara AI Desktop App in Light, Sepia, Dark and Midnight themes" width="820" />
@@ -338,7 +338,7 @@ Everything the VS Code extension does — autonomous coding (`--mode auto` / `--
 
 ## 📱 Mobile PWA & iOS Floating Bottom Nav Bar
 
-Eomara AI ships as a full Progressive Web App designed for iPhone and iPad. On mobile viewports (`<= 860px`), navigation switches to an **iOS floating Liquid Glass bottom navigation bar** (`Chats`, `Create`, `Agents`, `Space`, `More`) with translucent `backdrop-filter` blur, safe-area insets down to the real edge of the screen, scroll-aware compact scaling (while maintaining >= 44pt tap targets), and automatic hiding when the iOS keyboard opens.
+Eomara AI ships as a full Progressive Web App designed for iPhone and iPad. On mobile viewports (`<= 860px`), navigation switches to an **iOS floating Liquid Glass bottom navigation bar** (`Chat`, `Projects`, `Code`, `Artifacts`). Everything else is in the menu behind **☰**, with **All tools** at its end. The bar has translucent `backdrop-filter` blur, safe-area insets down to the real edge of the screen, scroll-aware compact scaling (while maintaining >= 44pt tap targets), and automatic hiding when the iOS keyboard opens.
 
 <p align="center">
   <img src="docs/assets/pwa-ios-nav.gif" alt="Eomara AI Mobile PWA with iOS Floating Bottom Navigation Bar in Light, Sepia, Dark and Midnight themes" width="340" />
@@ -371,7 +371,7 @@ cd eomaraai
 ./start.sh
 ```
 
-Open **[http://localhost:5310/app/](http://localhost:5310/app/)** — it opens without a sign-in on this computer. Under **More → Security** you can add your email address, a lock with Touch ID, Windows Hello or a password, and pair a phone. Remote browsers need a session. The default data directory is `~/.local/share/eomara` on macOS and Linux or `%LOCALAPPDATA%\EomaraAI\data` on Windows. `EOMARA_DATA` overrides it.
+Open **[http://localhost:5310/app/](http://localhost:5310/app/)** — it opens without a sign-in on this computer. Under **All tools → Security** you can add your email address, a lock with Touch ID, Windows Hello or a password, and pair a phone. Remote browsers need a session. The default data directory is `~/.local/share/eomara` on macOS and Linux or `%LOCALAPPDATA%\EomaraAI\data` on Windows. `EOMARA_DATA` overrides it.
 
 ### CLI Setup & Usage
 

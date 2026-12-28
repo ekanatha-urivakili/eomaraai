@@ -5,7 +5,7 @@ import { useStore } from '../state/store';
 import { Icon, type IconName } from '../shell/Icon';
 import { imageModel } from '../lib/media';
 import { chooseMode, MODES } from '../lib/look';
-import { askToSignOut, canSignOut } from './AccountMenu';
+import { askToSignOut, canSignOut } from './account';
 
 export function More() {
   const user = useStore(app, (s) => s.user);
@@ -17,7 +17,7 @@ export function More() {
   const pictureModels = models?.image_models;
   return (
     <div className="page page-wide" data-scroller="1">
-      <h1>More</h1>
+      <h1>All tools</h1>
       <div className="group">
         <div className="cell"><span className="avatar">{(name || (user?.email_set === false ? 'Local' : user?.email) || 'U').slice(0, 2).toUpperCase()}</span><span className="cell-main"><b>{name || (user?.email_set === false ? 'Local profile' : user?.email.split('@')[0])}</b><small>{user?.email_set === false ? 'No email set' : user?.email}</small></span></div>
       </div>
@@ -25,7 +25,10 @@ export function More() {
         <button className="cell" type="button" onClick={() => navigate('/app/dot')}><Icon name="dot" /><span className="cell-main"><b>Dot</b><small>Notes to yourself, and from the app</small></span>{unread > 0 && <b className="badge">{unread}</b>}<Icon name="chevron-r" size="sm" /></button>
         <Go page="knowledge" icon="book" label="Knowledge" hint="Answers from your own documents, with their sources" />
         <Go page="pilot" icon="mic" label="Pilot" hint={(pilotOn ? 'On. ' : '') + 'Control your computer by voice or text'} />
-        <Go page="code" icon="check" label="Code review" hint="Review git changes, apply fixes, and undo changes of agents" />
+        <Go page="agents" icon="cpu" label="Agents" hint="Tasks for one agent or a team, with your approval" />
+        <Go page="create" icon="image" label="Create" hint="Carousels, pictures, GIFs and videos" />
+        <Go page="space" icon="space" label="Space" hint="Documents for later chats, and folders for agents" />
+        <Go page="code-review" icon="check" label="Code review" hint="Review git changes, apply fixes, and undo changes of agents" />
         <Go page="github" icon="branch" label="GitHub" hint="Repositories for a time you choose, pull requests, and tests" />
         <Go page="work" icon="folder" label="Project" hint="Changes to commit, files, and a terminal" />
         <Go page="planned" icon="refresh" label="Planned tasks" hint="Agents that start at a time you choose" />

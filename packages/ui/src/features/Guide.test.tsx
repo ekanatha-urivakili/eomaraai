@@ -79,8 +79,8 @@ describe('Model provider grouping and routing', () => {
       { provider: 'Anthropic', models: ['anthropic/claude-opus-5-6'] },
       { provider: 'OpenAI', models: ['openai/gpt-6.2-sol'] },
     ]);
-    expect(routeOf('/app/guide')).toEqual({ tab: 'more', page: 'guide' });
-    expect(routeOf('/app/agents')).toEqual({ tab: 'agents' });
+    expect(routeOf('/app/guide')).toEqual({ tab: 'chats', page: 'guide' });
+    expect(routeOf('/app/agents')).toEqual({ tab: 'code', page: 'agents' });
     vi.unstubAllGlobals();
   });
 });

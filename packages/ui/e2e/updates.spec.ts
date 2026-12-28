@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { watch } from './kit';
+import { atHome, watch } from './kit';
 
 // The engine never asks GitHub here. Its part is tested in crates/eomara-core/tests/api.rs, and this looks at what the page does with it.
 watch();
@@ -10,7 +10,7 @@ async function owner(page: Page, project: string) {
   await page.getByLabel('Email').fill(`admin-${project}@example.com`);
   await page.getByLabel('Password').fill('password1');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
 }
 
 test('a newer version is offered on every page, can wait, and is installed after a press', async ({ page }, info) => {
@@ -28,7 +28,7 @@ test('a newer version is offered on every page, can wait, and is installed after
   await line.getByRole('button', { name: 'Later' }).click();
   await expect(line).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
   await expect(line).toHaveCount(0);
   expect(pressed).toEqual([]);
   await page.goto('/app/settings/updates');

@@ -62,3 +62,32 @@ test('radio buttons, segmented radio groups, and toggles use normal compact size
   expect(css).toMatch(/\.segments span\s*\{[^}]*min-height:\s*32px;/);
   expect(css).toMatch(/\.toggle\s*\{[^}]*width:\s*40px;\s*height:\s*24px;/);
 });
+
+test('each theme has its own emblem, which can be seen on the page and on what is chosen', () => {
+  const css = readFileSync('src/styles.css', 'utf8');
+  const light = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i]!, 0);
+  const contrast = (a: string, b: string) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x! + .05) / (y! + .05); };
+  for (const theme of ['light', 'dark', 'midnight', 'sepia']) {
+    const block = css.match(new RegExp(`html\\[data-theme="${theme}"\\] \\{([^}]*)\\}`))![1]!;
+    const color = (name: string) => block.match(new RegExp(`--${name}: (#[0-9a-f]{6})`))![1]!;
+    for (const back of ['bg', 'active', 'surface']) expect(contrast(color('emblem'), color(back)), `${theme}: emblem on ${back}`).toBeGreaterThanOrEqual(3);
+    expect(contrast(color('muted'), color('bg')), `${theme}: quiet text`).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+test('glass and round buttons take their colours from the theme, also from one of your own', () => {
+  const css = readFileSync('src/styles.css', 'utf8');
+  for (const name of ['glass', 'glass-line', 'action-bg', 'action-ink']) {
+    for (const [, value] of css.matchAll(new RegExp(`--${name}: ([^;]*);`, 'g'))) expect(value, name).toMatch(/var\(--(surface|text|bg)\)/);
+  }
+});
+
+test('the first screen has the colours of the themes: page, address bar and installed app', () => {
+  const css = readFileSync('src/styles.css', 'utf8');
+  const bg = (theme: string) => css.match(new RegExp(`html\\[data-theme="${theme}"\\] \\{\\s*--bg: (#[0-9a-f]{6})`))![1]!;
+  expect(css.match(/:root:not\(\[data-theme\]\) \{\s*--bg: (#[0-9a-f]{6})/)![1]).toBe(bg('dark'));
+  const page = readFileSync('index.html', 'utf8');
+  expect([...page.matchAll(/name="theme-color" content="(#[0-9a-f]{6})"/g)].map((m) => m[1])).toEqual([bg('light'), bg('dark')]);
+  const app = JSON.parse(readFileSync('public/manifest.webmanifest', 'utf8'));
+  expect([app.background_color, app.theme_color]).toEqual([bg('light'), bg('light')]);
+});

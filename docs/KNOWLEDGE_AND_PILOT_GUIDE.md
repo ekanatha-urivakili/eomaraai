@@ -6,7 +6,7 @@
 
 ### In the app (web, desktop, phone)
 
-1. Open **More → Knowledge**, write a name and press **Create**.
+1. Open **All tools → Knowledge**, write a name and press **Create**.
 2. Add files (PDF, Word, text, code), write a text, or add a folder. A folder has to be one that agents may use: **Allow another folder** leads there.
 3. Press **Ask about it**, or choose the collection in any chat with the book button beside the message box.
 4. Ask. The numbers in the answer, such as `[1]`, open the passage. Below the answer you see the sources, and a warning when a statement is not fully in them.
@@ -24,7 +24,7 @@ After you change files in a folder, press **Read what changed**. Only new and ch
 
 ### Finding by meaning
 
-Without anything else, passages are found by their words. To find “cancel a trip” when the document says “call off a journey”, get a model for it, such as `embeddinggemma`, under **More → Models and keys**. Collections are then prepared in the background.
+Without anything else, passages are found by their words. To find “cancel a trip” when the document says “call off a journey”, get a model for it, such as `embeddinggemma`, under **All tools → Models and keys**. Collections are then prepared in the background.
 
 ### Terminal
 
@@ -84,7 +84,7 @@ There is no word that wakes it up: it listens after you press the button or swit
 
 ### First steps
 
-1. Open **Pilot** in the sidebar at `http://localhost:5310/app/`, or in the desktop app. On a narrow window it is under **More**.
+1. Open **Pilot** in the sidebar at `http://localhost:5310/app/`, or in the desktop app. On a narrow window it is under **All tools** in the menu.
 2. Press **Practise first**. The practice computer has pretend apps, so nothing real happens. Try “Open Notes and write Buy milk”.
 3. When you like it, switch **Practice computer** off.
 4. **On a Mac**, the system wants your permission, and from macOS 26 on two of them: open System Settings → Privacy & Security, and switch on the app that runs Eomara AI under **Accessibility** and under **Screen & System Audio Recording**. Without the second, macOS hides the names in windows. Pilot still takes no pictures unless you switch that on. That is the desktop app, or the terminal where you ran `./start.sh`. **Open the settings of the Mac** on the page of Pilot leads to the one that is missing. Then start Eomara AI again and press **Check again**. After an update of the desktop app, take it out of those lists and add it again, because macOS knows it by its exact version.
@@ -119,11 +119,11 @@ With **Keep listening** you can go on talking, and answer its questions with “
 
 ### The small window
 
-The desktop app opens a small Pilot window on top of your other apps with **Ctrl+Alt+P**, or from its menu bar with **Small Pilot window**. Change the shortcut under **Settings → Desktop app**. In a browser, the same page is `http://localhost:5310/app/pilot/small`. A browser cannot take keys outside its window, or draw over other apps, so the shortcut and the frame need the desktop app.
+The desktop app opens a small Pilot window on top of your other apps with **Ctrl+Alt+P**, or from its menu bar with **Small Pilot window**. Change the shortcut under **Settings → App**. In a browser, the same page is `http://localhost:5310/app/pilot/small`. A browser cannot take keys outside its window, or draw over other apps, so the shortcut and the frame need the desktop app.
 
 ### How you like it
 
-Under **Settings → Pilot**:
+Under **Settings → Voice & Pilot**:
 
 - **Instructions for every request**, such as “Write in British English”.
 - **What it remembers**: up to 30 short notes. Only your own words get there, never what Pilot read in a window. Delete one, or all.
@@ -146,7 +146,7 @@ The model has to be able to read pictures, such as `gemma4:12b`. It only guesses
 
 | Where | How |
 | --- | --- |
-| Web app and desktop app | The switch beside **Pilot** in the sidebar, or **Settings → Pilot** |
+| Web app and desktop app | The switch beside **Pilot** in the sidebar, or **Settings → Voice & Pilot** |
 | Any page, while it works | **Stop Pilot** in the bar on top. **Answer** leads to its question |
 | Menu bar of the desktop app | **Open Pilot**, **Small Pilot window**, **Stop Pilot**, **Turn off Pilot** |
 | Terminal | `eomara pilot on`, `off`, `stop`. In `eomara chat`: `/pilot on`, `/pilot off`, `/pilot stop` |

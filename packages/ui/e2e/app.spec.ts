@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { ask, box, narrow, reply, signUp, watch } from './kit';
+import { ask, atHome, box, idle, menu, narrow, newChat, reply, signUp, tab, watch } from './kit';
 
 const problems = watch();
 
@@ -8,14 +8,14 @@ test('signs up, chats, and finds the chat again', async ({ page }) => {
   await ask(page, 'hello there');
   await expect(reply(page).locator('strong')).toHaveText('fake:1b');
   await expect(page).toHaveURL(/\/app\/c\/[0-9a-f-]{36}$/);
-  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+  await idle(page);
 
   await page.reload();
   await expect(reply(page)).toContainText('Reply from fake:1b');
-  if (narrow(page)) await page.getByRole('button', { name: 'Back to chats' }).click();
+  await menu(page);
   await expect(page.getByRole('link', { name: /hello there/ }).filter({ visible: true })).toBeVisible();
 
-  await page.getByRole('link', { name: 'More' }).filter({ visible: true }).click();
+  await tab(page, 'All tools');
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Sign out' }).click();
   await page.getByLabel('Email').fill(email);
@@ -24,6 +24,8 @@ test('signs up, chats, and finds the chat again', async ({ page }) => {
   await expect(page.getByText('That email and password do not match.')).toBeVisible();
   await page.getByLabel('Password').fill('password1');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await atHome(page);
+  await menu(page);
   await expect(page.getByRole('link', { name: /hello there/ }).filter({ visible: true })).toBeVisible();
 });
 
@@ -118,7 +120,7 @@ test('any message can be deleted for good, also while a reply is written', async
   };
   await ask(page, 'alpha');
   await expect(reply(page)).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+  await idle(page);
   await ask(page, 'slow beta');
   await expect(page.getByText('Line 2 of the reply.')).toBeVisible();
 
@@ -130,7 +132,7 @@ test('any message can be deleted for good, also while a reply is written', async
   await remove(you.last()); // the one that is being answered: its reply stops
   await expect(you).toHaveCount(0);
   await expect(reply(page)).toHaveText([/Reply from/]);
-  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+  await idle(page);
   await page.reload();
   await expect(reply(page)).toHaveText([/Reply from/]);
   await expect(you).toHaveCount(0);
@@ -213,17 +215,17 @@ test('a picture that starts while another chat opens is in the list', async ({ p
   await signUp(page);
   await ask(page, 'hello there');
   await expect(reply(page)).toContainText('Reply from');
-  await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
+  await newChat(page);
   let go = () => {};
   const held = new Promise<void>((resolve) => { go = resolve; });
   await page.route(/\/api\/branches\/[^/]+\/messages$/, async (route) => { if (route.request().method() === 'POST') await held; await route.continue(); });
   const asked = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/branches\/[^/]+\/messages$/.test(r.url()));
   await ask(page, '/generate-image a slow lighthouse');
   await asked;
-  if (narrow(page)) await page.getByRole('button', { name: 'Back to chats' }).click();
+  await menu(page);
   await page.getByRole('link', { name: /hello there/ }).filter({ visible: true }).click();
   await expect(reply(page)).toContainText('Reply from');
-  if (narrow(page)) await page.getByRole('button', { name: 'Back to chats' }).click();
+  await menu(page);
   go();
   // Sooner than the picture is ready, because the list is read again then.
   await expect(page.getByRole('link', { name: /a slow lighthouse/ }).filter({ visible: true })).toBeVisible({ timeout: 2000 });
@@ -239,7 +241,7 @@ test.describe('before the picture engine is known', () => {
       await expect(box(page)).toHaveValue(/^\/generate-image a harbour/); // not taken, and not lost; on a phone, Enter starts a new line
     }, 1],
     ['is not made in a chat that was opened meanwhile', async (page: Page) => {
-      if (narrow(page)) await page.getByRole('button', { name: 'Back to chats' }).click();
+      await menu(page);
       await page.getByRole('link', { name: /second chat/ }).filter({ visible: true }).click();
       await expect(page.getByRole('article').filter({ hasText: 'second chat' }).first()).toBeVisible();
     }, 0],
@@ -291,9 +293,8 @@ test('deleting a chat stops the picture that is made for it', async ({ page }) =
 
 test('sends a picture and a document', async ({ page }) => {
   await signUp(page);
-  if (narrow(page)) await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-  await page.locator('input[type=file]').setInputFiles([{ name: 'dot.png', mimeType: 'image/png', buffer: png }, { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('some notes') }]);
+  await page.locator('.composer input.attach').setInputFiles([{ name: 'dot.png', mimeType: 'image/png', buffer: png }, { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('some notes') }]);
   await box(page).fill('look at these');
   await page.getByRole('button', { name: 'Send' }).click();
   await expect(page.getByRole('link', { name: 'notes.txt' })).toBeVisible();
@@ -327,13 +328,12 @@ test('makes and changes pictures without leaving the app', async ({ page }) => {
 test('makes videos, GIFs and a new set', async ({ page }) => {
   await signUp(page);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-  if (narrow(page)) await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
   await box(page).fill('/generate-video rain');
   await page.getByRole('button', { name: 'Send' }).click();
   await expect(page.locator('video').last()).toHaveAttribute('src', /uploads/);
   await ask(page, '/generate-gifs 2 gifs of a boat');
   await expect(reply(page).last().getByRole('img', { name: /boat/ })).toHaveCount(2);
-  await page.locator('input[type=file]').setInputFiles({ name: 'dot.png', mimeType: 'image/png', buffer: png });
+  await page.locator('.composer input.attach').setInputFiles({ name: 'dot.png', mimeType: 'image/png', buffer: png });
   await expect(page.getByRole('button', { name: 'Remove dot.png' })).toBeVisible();
   await box(page).fill('/remix-images 2 images, ink');
   await page.getByRole('button', { name: 'Send' }).click();
@@ -347,7 +347,7 @@ test('makes videos, GIFs and a new set', async ({ page }) => {
 
 test('a picture goes on while another chat is open, and can be stopped', async ({ page }) => {
   await signUp(page);
-  await page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).getByRole('link', { name: 'Create' }).click();
+  await tab(page, 'Create');
   await page.getByRole('tab', { name: 'Image & Motion Lab' }).click();
   await page.getByRole('button', { name: 'Picture Describe it' }).click();
   await expect(box(page)).toHaveValue('/generate-image ');
@@ -356,7 +356,7 @@ test('a picture goes on while another chat is open, and can be stopped', async (
   await expect(page.getByRole('progressbar', { name: 'Making pictures' })).toBeVisible();
   await expect(page).toHaveURL(/\/app\/c\//);
   const url = page.url();
-  await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
+  await newChat(page);
   await expect(page.getByRole('progressbar')).toHaveCount(0);
   await page.goBack();
   await expect(page).toHaveURL(url);
@@ -378,7 +378,7 @@ test('the first address leads to the app, and a shared chat opens in it', async 
   await signUp(page);
   await ask(page, 'hello');
   await expect(reply(page)).toContainText('Reply from');
-  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+  await idle(page);
   const chat = page.url();
   const { path } = await page.evaluate(async (id) => (await fetch(`/api/conversations/${id}/share`, { method: 'POST' })).json(), chat.split('/').at(-1)!);
   await page.goto('about:blank');
@@ -394,11 +394,15 @@ test('tabs remember their place, and the current tab goes to its first screen', 
   await expect(reply(page)).toBeVisible();
   const url = page.url();
   const bar = page.getByRole('navigation', { name: 'Main' }).filter({ visible: true });
-  await bar.getByRole('link', { name: 'More' }).click();
-  await expect(bar.getByRole('link', { name: 'More' })).toHaveAttribute('aria-current', 'page');
-  await bar.getByRole('link', { name: 'Chats' }).click();
+  await bar.getByRole('link', { name: 'Projects' }).click();
+  await expect(bar.getByRole('link', { name: 'Projects' })).toHaveAttribute('aria-current', 'page');
+  await bar.getByRole('link', { name: 'Chat', exact: true }).click();
   await expect(page).toHaveURL(url);
-  await bar.getByRole('link', { name: 'Chats' }).click();
+  await tab(page, 'All tools'); // a page of no tab: Chat leads back to the chat, and not to it
+  await expect(bar.locator('[aria-current]')).toHaveCount(0);
+  await bar.getByRole('link', { name: 'Chat', exact: true }).click();
+  await expect(page).toHaveURL(url);
+  await bar.getByRole('link', { name: 'Chat', exact: true }).click();
   await expect(page).toHaveURL('/app/');
   await page.goBack();
   await expect(reply(page)).toBeVisible();
@@ -416,7 +420,7 @@ test('fits a phone: nothing covers the message box, targets are large, nothing s
   // Bottom nav sits close to the bottom edge (not floating high up as on double-safe-area bugs).
   expect(viewportHeight - (bar.y + bar.height)).toBeLessThanOrEqual(24);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  for (const target of await page.locator('.tabbar a, .send, .chat-head button').filter({ visible: true }).all()) {
+  for (const target of await page.locator('.tabbar a, .composer-pill-main button, .chat-head button').filter({ visible: true }).all()) {
     const size = (await target.boundingBox())!;
     expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(43.9);
   }
@@ -456,8 +460,8 @@ test('an empty chat has no arrow to the newest message', async ({ page }) => {
   await page.getByText('Line 1 of the reply.', { exact: true }).evaluate((el) => el.scrollIntoView());
   const arrow = page.getByRole('button', { name: 'Go to the newest message' });
   await expect(arrow).toBeVisible();
-  await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
-  await expect(page.getByRole('heading', { name: /What can I help with/ })).toBeVisible();
+  await newChat(page);
+  await expect(page.getByRole('heading', { name: /^Good (morning|afternoon|evening)$/ })).toBeVisible();
   await expect(arrow).toHaveCount(0);
 });
 
@@ -489,11 +493,12 @@ test('two people on one device do not see each other', async ({ page }) => {
   await signUp(page);
   await ask(page, 'private to the first');
   await expect(reply(page)).toBeVisible();
-  await page.getByRole('link', { name: 'More' }).filter({ visible: true }).click();
+  await tab(page, 'All tools');
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
   await signUp(page);
+  await menu(page);
   await expect(page.getByText('No chats yet.').filter({ visible: true })).toBeVisible();
   await expect(page.getByText('private to the first')).toHaveCount(0);
 });
@@ -501,26 +506,25 @@ test('two people on one device do not see each other', async ({ page }) => {
 test('nothing is cut off on More and in the message box', async ({ page }) => {
   await signUp(page);
   const cut = (selector: string) => page.locator(selector).evaluateAll((all) => all.filter((el) => el.scrollHeight > el.clientHeight + 1).map((el) => el.textContent));
-  await page.getByRole('link', { name: 'More' }).filter({ visible: true }).click();
+  await tab(page, 'All tools');
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeAttached();
   expect(await cut('.page .group')).toEqual([]);
   const [group, main] = await Promise.all([page.locator('.page .group').first().boundingBox(), page.locator('#main').boundingBox()]);
   expect(group!.width).toBeGreaterThan(Math.min(main!.width, 640) - 60);
 
-  await page.getByRole('link', { name: 'Chats', exact: true }).filter({ visible: true }).click();
-  if (narrow(page)) await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
+  await tab(page, 'Chat');
   expect((await box(page).boundingBox())!.height).toBeGreaterThan(36);
   await box(page).fill('one\ntwo\nthree');
   if (narrow(page)) { // a draft has to have its height again after the chat was hidden
-    await page.getByRole('button', { name: 'Back to chats' }).click();
-    await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
+    await tab(page, 'Projects');
+    await tab(page, 'Chat');
   }
   await expect.poll(async () => (await box(page).inputValue()) === '' || (await cut('.composer textarea')).length === 0).toBe(true);
 });
 
 test('opens the Guide & FAQs, switches vertical sidebar tabs, expands/collapses, and loads an example into chat and agents', async ({ page }) => {
   await signUp(page);
-  await page.getByRole('link', { name: 'More' }).filter({ visible: true }).click();
+  await tab(page, 'All tools');
   await page.getByRole('button', { name: /Guide & FAQs/ }).click();
   await expect(page).toHaveURL('/app/guide');
   await expect(page.getByRole('heading', { name: 'Guide & FAQs' })).toBeVisible();
@@ -553,7 +557,7 @@ test('opens the Guide & FAQs, switches vertical sidebar tabs, expands/collapses,
   await expect(page).toHaveURL('/app/new');
   await expect(box(page)).toHaveValue(/^\/code-review /);
 
-  await page.getByRole('link', { name: 'Agents' }).filter({ visible: true }).click();
+  await tab(page, 'Agents');
   await expect(page).toHaveURL('/app/agents');
   await expect(page.getByRole('heading', { name: 'Agents' })).toBeVisible();
   await expect(page.getByLabel('Agent role')).toBeVisible();
@@ -562,27 +566,23 @@ test('opens the Guide & FAQs, switches vertical sidebar tabs, expands/collapses,
   await expect(page.getByLabel('Goal')).not.toHaveValue('');
 });
 
-const list = (page: Page) => page.getByRole('region', { name: 'Chats', exact: true }).filter({ visible: true });
-const toList = async (page: Page) => { if (narrow(page)) await page.goto('/app/'); };
-
 test('projects: chats in them follow their instructions, move, and stay when the project goes', async ({ page }) => {
   await signUp(page);
   await ask(page, 'what do you know');
   await expect(reply(page)).toContainText('All I got');
   await expect(reply(page)).not.toContainText('pirate');
-  await toList(page);
-  await list(page).getByRole('button', { name: 'New project' }).click();
+  await (await menu(page)).getByRole('button', { name: 'New project' }).click();
   await page.getByLabel('Name').fill('Treasure');
   await page.getByLabel('Instructions').fill('Answer as a pirate');
   await page.getByRole('button', { name: 'Save' }).click();
   await expect(page).toHaveURL(/\/app\/p\/[0-9a-f-]{36}$/);
   const project = page.url();
   await expect(page.getByRole('heading', { level: 1, name: 'Treasure' })).toBeVisible();
-  await expect(page.getByText('No chats yet. Start one here')).toBeVisible();
+  await expect(page.getByText('No chats yet. Start one with +')).toBeVisible();
 
   const inside = page.getByRole('region', { name: 'Chats of the project' });
-  await inside.getByRole('button', { name: 'New chat' }).click();
-  await expect(page.getByRole('heading', { name: 'New chat in Treasure' })).toBeVisible();
+  await page.getByRole('button', { name: 'New chat in Treasure' }).click();
+  await expect(page.getByRole('heading', { name: 'Treasure', level: 2 })).toBeVisible();
   await page.reload(); // the address says where the chat will be
   await box(page).fill('what do you know now');
   await page.getByRole('button', { name: 'Send' }).click();
@@ -592,10 +592,9 @@ test('projects: chats in them follow their instructions, move, and stay when the
   await expect(inside.getByRole('link')).toHaveCount(1);
 
   // The older chat moves in, and from then on follows the instructions too.
-  await toList(page);
-  await list(page).getByRole('button', { name: 'Options for what do you know', exact: true }).click();
+  await (await menu(page)).getByRole('button', { name: 'Options for what do you know', exact: true }).click();
   await page.getByRole('button', { name: 'Move to project' }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Treasure' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Treasure', exact: true }).click();
   await expect(page.getByText('Moved to Treasure')).toBeVisible();
   await page.goto(project);
   await expect(inside.getByRole('link')).toHaveCount(2);
@@ -605,10 +604,11 @@ test('projects: chats in them follow their instructions, move, and stay when the
 
   // Its documents are apart from the others.
   await page.goto(project);
+  await page.getByRole('button', { name: 'Files' }).click();
   await page.locator('input[type=file][aria-label="Choose documents"]').setInputFiles({ name: 'map.txt', mimeType: 'text/plain', buffer: Buffer.from('dig here') });
   await expect(page.getByRole('link', { name: 'map.txt' })).toBeVisible();
   await page.getByRole('button', { name: 'Use in chat: map.txt' }).click();
-  await expect(page.getByRole('heading', { name: 'New chat in Treasure' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Treasure', level: 2 })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Remove map.txt' })).toBeVisible();
   await tab(page, 'Space');
   await expect(page.getByText(/· Treasure$/)).toBeVisible();
@@ -617,9 +617,10 @@ test('projects: chats in them follow their instructions, move, and stay when the
   await page.locator('#main').getByRole('button', { name: 'Options for Treasure' }).click();
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
-  await expect(page).toHaveURL('/app/');
-  await expect(list(page).getByRole('link', { name: /what do you know/ })).toHaveCount(2);
-  await expect(list(page).getByRole('link', { name: /Treasure/ })).toHaveCount(0);
+  await expect(page).toHaveURL('/app/projects');
+  const left = await menu(page);
+  await expect(left.getByRole('link', { name: /what do you know/ })).toHaveCount(2);
+  await expect(left.getByRole('link', { name: /Treasure/ })).toHaveCount(0);
   await page.goto(project);
   await expect(page.getByText('This project no longer exists.')).toBeVisible();
 });
@@ -630,8 +631,9 @@ test('archives a chat, finds it, and brings it back', async ({ page }) => {
   await expect(reply(page)).toContainText('Reply from');
   await page.getByRole('button', { name: 'Chat options' }).click();
   await page.getByRole('button', { name: 'Archive', exact: true }).click();
-  await expect(list(page).getByText('No chats yet.')).toBeVisible();
-  await list(page).getByRole('link', { name: 'Archived chats' }).click();
+  const left = await menu(page);
+  await expect(left.getByText('No chats yet.')).toBeVisible();
+  await left.getByRole('link', { name: 'Archived' }).click();
   await expect(page).toHaveURL('/app/archive');
   await page.locator('#main').getByRole('link', { name: 'old times' }).click();
   await expect(reply(page)).toContainText('Reply from');
@@ -644,19 +646,17 @@ test('archives a chat, finds it, and brings it back', async ({ page }) => {
   await page.goBack();
   await page.getByRole('button', { name: 'Restore good times' }).click();
   await expect(page.getByText('No archived chats.')).toBeVisible();
-  await toList(page);
-  await expect(list(page).getByRole('link', { name: /good times/ })).toBeVisible();
+  await expect((await menu(page)).getByRole('link', { name: /good times/ })).toBeVisible();
 });
 
 test('a temporary chat remembers while it is open, and leaves nothing behind', async ({ page }) => {
   await signUp(page);
   const saves: string[] = [];
   page.on('request', (r) => { if (r.method() === 'POST' && /\/api\/(conversations|branches|uploads)/.test(r.url())) saves.push(r.url()); });
-  if (narrow(page)) await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
   await page.getByRole('button', { name: 'Temporary chat' }).click();
   await expect(page.getByText('It is not saved')).toBeVisible();
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-  await page.locator('input[type=file]').setInputFiles([{ name: 'dot.png', mimeType: 'image/png', buffer: png }, { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('the word is heron') }]);
+  await page.locator('.composer input.attach').setInputFiles([{ name: 'dot.png', mimeType: 'image/png', buffer: png }, { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('the word is heron') }]);
   await expect(page.getByRole('button', { name: 'Remove notes.txt' })).toBeVisible();
   await box(page).fill('my secret');
   await page.getByRole('button', { name: 'Send' }).click();
@@ -675,8 +675,8 @@ test('a temporary chat remembers while it is open, and leaves nothing behind', a
   await expect(reply(page)).toHaveCount(2);
 
   // It is still there after a look at another tab, and it does not make pictures, which are saved.
-  await tab(page, 'More');
-  await tab(page, 'Chats');
+  await tab(page, 'All tools');
+  await tab(page, 'Chat');
   await expect(reply(page)).toHaveCount(2);
   await ask(page, '/generate-image a boat');
   await expect(page.getByText('they are made in a normal chat')).toBeVisible();
@@ -687,7 +687,7 @@ test('a temporary chat remembers while it is open, and leaves nothing behind', a
   await page.getByRole('button', { name: 'Send' }).click();
   await expect(page.getByText('Line 2 of the reply.')).toBeVisible();
   const stopped = page.waitForRequest((r) => /\/api\/generations\/[^/]+\/cancel$/.test(r.url()));
-  await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
+  await newChat(page);
   expect((await (await stopped).response())!.ok()).toBe(true);
   await expect(page.getByText('my secret')).toHaveCount(0);
   expect(saves).toEqual([]);
@@ -697,8 +697,7 @@ test('a temporary chat remembers while it is open, and leaves nothing behind', a
 
 test('keeps notes in Dot, and counts the unread ones', async ({ page }) => {
   await signUp(page);
-  await tab(page, 'More');
-  await page.getByRole('button', { name: /^Dot/ }).click();
+  await tab(page, 'Dot');
   await expect(page.getByText('No notes yet.')).toBeVisible();
   for (const title of ['Book the train', 'Call Ana']) {
     await page.getByRole('button', { name: 'New note' }).click();
@@ -706,14 +705,18 @@ test('keeps notes in Dot, and counts the unread ones', async ({ page }) => {
     await page.getByRole('button', { name: 'Save' }).click();
     await expect(page.getByText(title, { exact: true })).toBeVisible();
   }
-  const badge = page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).locator('.badge');
-  await expect(badge).toHaveText('2');
+  const unread = async (count: number) => { // at All tools, in the list beside the page or in the menu
+    const badge = (await menu(page)).getByRole('link', { name: 'All tools' }).locator('.badge');
+    if (count) await expect(badge).toHaveText(String(count)); else await expect(badge).toHaveCount(0);
+    if (narrow(page)) await page.goto('/app/dot');
+  };
+  await unread(2);
   await page.getByRole('button', { name: 'Mark as read: Call Ana' }).click();
-  await expect(badge).toHaveText('1');
+  await unread(1);
   await page.getByRole('button', { name: 'Mark as unread: Call Ana' }).click();
-  await expect(badge).toHaveText('2');
+  await unread(2);
   await page.getByRole('button', { name: 'Mark all as read' }).click();
-  await expect(badge).toHaveCount(0);
+  await unread(0);
   await page.getByRole('button', { name: 'Delete Call Ana' }).click();
   await expect(page.getByText('Call Ana', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Book the train', { exact: true })).toBeVisible();
@@ -724,9 +727,8 @@ async function signInAdmin(page: Page, browser: string) { // made by run.sh
   await page.getByLabel('Email').fill(`admin-${browser}@example.com`);
   await page.getByLabel('Password').fill('password1');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
 }
-const tab = (page: Page, name: string) => page.getByRole('link', { name, exact: true }).filter({ visible: true }).click();
 const run = async (page: Page, role: string, folder: string, goal: string) => {
   await page.getByLabel('Agent role').selectOption(role);
   await page.getByLabel('Project folder').selectOption({ label: folder });
@@ -811,7 +813,7 @@ test('reviews git changes, applies a fix, and takes it back', async ({ page }, i
   await signInAdmin(page, info.project.name);
   const made = await page.evaluate((path) => fetch('/api/workspace/folders', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, access: 'write' }) }).then((r) => r.status), folder);
   expect(made).toBe(201);
-  await page.goto('/app/code');
+  await page.goto('/app/code-review');
   await page.locator('form select').first().selectOption({ label: folder });
   await page.getByRole('button', { name: 'Review', exact: true }).click();
   const finding = page.locator('.finding');

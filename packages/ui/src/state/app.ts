@@ -62,14 +62,18 @@ interface AppState extends Docs {
   signInAs: string; // the locked profile that somebody wants to open
   pilotGoal: string; // a request for Pilot that was written in a chat
   jobs: number; // pictures and videos being made, in any chat; a reload would end them
+  drawerOpen: boolean; // the menu that slides in on a narrow window
 }
 
 export const app = createStore<AppState>({
   phase: 'starting', user: null, name: '', work: '', prefs: { ...DEFAULT_PREFS, ...readStored<Partial<Prefs>>('eai.prefs', {}) },
   settings: 'loading', ...DEFAULT_DOCS, models: null, skills: [], convs: null, unread: 0, projects: null, canPost: false,
   path: location.pathname, updateReady: false, toast: '', ask: null, picture: null, editingVideo: null, shareId: '', posting: null, moving: null, projectForm: null,
-  agentPreset: null, agentRun: '', reviewPreset: null, pilotGoal: '', signInAs: '', jobs: 0,
+  agentPreset: null, agentRun: '', reviewPreset: null, pilotGoal: '', signInAs: '', jobs: 0, drawerOpen: false,
 });
+
+export const openDrawer = () => app.set({ drawerOpen: true });
+export const closeDrawer = () => app.set({ drawerOpen: false });
 
 // ---- Messages to the person ----
 
@@ -86,25 +90,30 @@ export const openVideoEditor = (editingVideo: Picture) => app.set({ editingVideo
 
 // ---- Addresses ----
 
-export const TABS = ['chats', 'create', 'agents', 'space', 'more'] as const;
+export const TABS = ['chats', 'projects', 'code', 'artifacts'] as const;
 export type Tab = (typeof TABS)[number];
 export const tabRoot = (tab: Tab) => (tab === 'chats' ? '/app/' : `/app/${tab}`);
 
-const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code', 'models', 'work', 'planned', 'computer', 'github', 'memory', 'knowledge', 'pilot'] as const; // pages behind More
+const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code-review', 'models', 'work', 'planned', 'computer', 'github', 'memory', 'knowledge', 'pilot', 'space', 'more', 'create', 'agents'] as const; // pages that are no tab of their own
 export type Route = { tab: Tab; chat?: string; project?: string; page?: 'archive' | (typeof MORE)[number]; section?: string; team?: string; card?: number }; // section: of the settings. chat: an id, 'new' or 'temporary'. team: empty for the page that starts one
 const ID = /^[0-9A-Za-z-]{1,64}$/;
 export function routeOf(path: string): Route {
   const [first = '', second = '', third = '', fourth = ''] = path.replace(/^\/app\/?/, '').split('/');
   if (first === 'new' || first === 'temporary') return { tab: 'chats', chat: first };
   if (first === 'c' && ID.test(second)) return { tab: 'chats', chat: second };
-  if (first === 'p' && ID.test(second)) return third === 'new' ? { tab: 'chats', chat: 'new', project: second } : { tab: 'chats', project: second };
-  if (first === 'agents' && second === 'team') return { tab: 'agents', team: ID.test(third) ? third : '', card: Number(fourth) || 0 };
+  if (first === 'projects') return { tab: 'projects' };
+  if (first === 'p' && ID.test(second)) return third === 'new' ? { tab: 'chats', chat: 'new', project: second } : { tab: 'projects', project: second };
+  if (first === 'code' && !second) return { tab: 'code' };
+  if (first === 'agents' && second === 'team') return { tab: 'code', page: 'agents', team: ID.test(third) ? third : '', card: Number(fourth) || 0 };
+  if (first === 'agents') return { tab: 'code', page: 'agents' };
+  if (first === 'artifacts') return { tab: 'artifacts' };
+  if (first === 'create') return { tab: 'artifacts', page: 'create' };
   if (first === 'archive') return { tab: 'chats', page: first };
-  if (first === 'connect') return { tab: 'more', page: 'plugins' }; // Buffer sends the browser back here
+  if (first === 'connect') return { tab: 'chats', page: 'plugins' }; // Buffer sends the browser back here
   const page = MORE.find((name) => name === first);
-  if (page === 'pilot' && second === 'small') return { tab: 'more', page, section: second }; // the small window of the desktop app
-  if (page === 'settings' && ID.test(second)) return { tab: 'more', page, section: second };
-  if (page) return { tab: 'more', page };
+  if (page === 'pilot' && second === 'small') return { tab: 'chats', page, section: second }; // the small window of the desktop app
+  if (page === 'settings' && ID.test(second)) return { tab: 'chats', page, section: second };
+  if (page) return { tab: 'chats', page };
   return { tab: (TABS as readonly string[]).includes(first) ? first as Tab : 'chats' };
 }
 
@@ -112,17 +121,25 @@ export function routeOf(path: string): Route {
 export const sharedToken = () => (location.pathname === '/app/shared' ? location.hash.slice(1) : '');
 
 const lastPath = new Map<Tab, string>();
+/** The tab that a page belongs to, or none: the settings, Dot and other tools are opened from every tab. */
+export function tabOf(path: string): Tab | null {
+  const { tab, page } = routeOf(path);
+  return tab === 'chats' && page ? null : tab;
+}
+function remember(path: string): void {
+  const tab = tabOf(path);
+  if (tab) lastPath.set(tab, path);
+}
 export function navigate(path: string, replace = false): void {
   if (path !== location.pathname) history[replace ? 'replaceState' : 'pushState'](null, '', path);
-  lastPath.set(routeOf(path).tab, path);
-  app.set({ path });
+  remember(path);
+  app.set({ path, drawerOpen: false });
 }
 /** A tab opens where it was left. A tap on the current tab goes to its first screen. */
 export function openTab(tab: Tab): void {
-  const current = routeOf(app.get().path).tab;
-  navigate(tab === current ? tabRoot(tab) : lastPath.get(tab) ?? tabRoot(tab));
+  navigate(tab === tabOf(app.get().path) ? tabRoot(tab) : lastPath.get(tab) ?? tabRoot(tab));
 }
-window.addEventListener('popstate', () => { lastPath.set(routeOf(location.pathname).tab, location.pathname); app.set({ path: location.pathname }); });
+window.addEventListener('popstate', () => { remember(location.pathname); app.set({ path: location.pathname, drawerOpen: false }); });
 
 // ---- Appearance ----
 
@@ -330,16 +347,26 @@ export async function refreshProjects(): Promise<void> {
   }
   catch (err) { if (app.get().phase === 'ready') toast('Could not load projects: ' + messageOf(err)); }
 }
-export async function saveProject(values: Omit<Project, 'id'>, project?: Project): Promise<Project> {
+export async function saveProject(
+  values: { name?: string; description?: string; instructions?: string; icon?: string; repo_url?: string; folder_id?: string; pinned?: boolean },
+  project?: Project,
+): Promise<Project> {
   const saved = (await api<{ project: Project }>('/api/projects' + (project ? '/' + project.id : ''), project ? 'PATCH' : 'POST', values)).project;
   await refreshProjects();
   return saved;
 }
+export async function toggleProjectPin(project: Project): Promise<void> {
+  try {
+    await saveProject({ pinned: !project.pinned_at }, project);
+  } catch (err) {
+    toast('Could not update pin: ' + messageOf(err));
+  }
+}
 export function deleteProject(project: Project): void {
   ask({ title: 'Delete project?', text: `“${project.name}” and its instructions are removed. Its chats and documents stay.`, ok: 'Delete', danger: true, run: async () => {
     await api('/api/projects/' + project.id, 'DELETE');
-    if (routeOf(app.get().path).project === project.id) navigate('/app/', true);
-    if (lastPath.get('chats')?.startsWith('/app/p/' + project.id)) lastPath.delete('chats');
+    if (routeOf(app.get().path).project === project.id) navigate('/app/projects', true);
+    for (const [tab, path] of lastPath) if (routeOf(path).project === project.id) lastPath.delete(tab);
     await Promise.all([refreshProjects(), refreshConvs()]);
   } });
 }
@@ -390,7 +417,7 @@ export function leave(): void {
   early = {};
   for (const fn of leaving) fn();
   actAs('');
-  app.set({ phase: 'signed-out', user: null, name: '', work: '', settings: 'loading', prefs: DEFAULT_PREFS, ...DEFAULT_DOCS, convs: null, models: null, skills: [], unread: 0, projects: null, canPost: false, ask: null, picture: null, editingVideo: null, shareId: '', posting: null, moving: null, projectForm: null, agentPreset: null, agentRun: '', reviewPreset: null, pilotGoal: '' });
+  app.set({ phase: 'signed-out', user: null, name: '', work: '', settings: 'loading', prefs: DEFAULT_PREFS, ...DEFAULT_DOCS, convs: null, models: null, skills: [], unread: 0, projects: null, canPost: false, ask: null, picture: null, editingVideo: null, shareId: '', posting: null, moving: null, projectForm: null, agentPreset: null, agentRun: '', reviewPreset: null, pilotGoal: '', drawerOpen: false });
   applyPrefs();
 }
 whenSignedOut(leave);

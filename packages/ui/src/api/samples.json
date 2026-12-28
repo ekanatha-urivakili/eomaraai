@@ -205,7 +205,8 @@
     "postgres": "ok",
     "queue_depth": 0,
     "redis": "degraded",
-    "status": "ready"
+    "status": "ready",
+    "version": "1.0.0"
   },
   "inbox": {
     "address": "alice@x.io",

@@ -7,7 +7,7 @@ import { Icon } from '../shell/Icon';
 import { app, navigate, toast } from '../state/app';
 import { useStore } from '../state/store';
 
-const PLACES: Record<string, string> = { jobs: '/app/jobs', agent_run: '/app/agents', review: '/app/code' };
+const PLACES: Record<string, string> = { jobs: '/app/jobs', agent_run: '/app/agents', review: '/app/code-review' };
 
 export function Dot() {
   const unread = useStore(app, (s) => s.unread);
@@ -26,9 +26,9 @@ export function Dot() {
   const change = async (path: string, method: string, body?: unknown) => { try { await api('/api/notifications' + path, method, body); await load(); } catch (err) { toast(messageOf(err)); } };
   return (
     <div className="page page-wide" data-scroller="1">
-      <button className="link-btn back-link" type="button" onClick={() => navigate('/app/more')}><Icon name="arrow-left" size="sm" />More</button>
+      <button className="link-btn back-link" type="button" onClick={() => navigate('/app/more')}><Icon name="arrow-left" size="sm" />All tools</button>
       <div className="page-head-row">
-        <div><h1>Dot</h1><p className="muted">Notes to yourself, and from the app. Unread ones are counted on the More tab.</p></div>
+        <div><h1>Dot</h1><p className="muted">Notes to yourself, and from the app. Unread ones are counted at All tools in the menu.</p></div>
         <button className="btn sm primary" type="button" onClick={() => setAdding(true)}><Icon name="plus" size="sm" />New note</button>
       </div>
       {adding && <NewNote onClose={() => setAdding(false)} onSaved={load} />}

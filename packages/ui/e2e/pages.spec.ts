@@ -1,15 +1,15 @@
 import { createHmac } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { ask, box, narrow, reply, section, signUp, watch } from './kit';
+import { ask, atHome, box, idle, narrow, reply, section, signUp, tab, watch } from './kit';
 
 watch();
 
-// The pages behind More.
+// The pages behind All tools.
 
 const open = async (page: Page, name: string, heading = name) => {
   await page.goto('/app/more');
-  await page.getByRole('button', { name: new RegExp('^' + name) }).click();
+  await page.getByRole('main').getByRole('button', { name: new RegExp('^' + name) }).click();
   await expect(page.getByRole('heading', { name: heading, level: 1 })).toBeVisible();
 };
 const choose = (page: Page, label: string) => page.locator('.segments label').filter({ hasText: label }).click();
@@ -23,7 +23,7 @@ test('settings are kept in the account, and reach the model', async ({ page }) =
   await page.getByLabel('Display name').fill('Robin');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
-  await section(page, 'Your AI');
+  await section(page, 'Your Eomara');
   await page.getByLabel('How should Eomara AI answer?').fill('Always answer in verse');
   await page.getByRole('switch', { name: 'Use these instructions' }).check();
   const kept = page.waitForResponse((r) => r.request().method() === 'PUT' && r.request().postData()!.includes('verse'));
@@ -38,7 +38,7 @@ test('settings are kept in the account, and reach the model', async ({ page }) =
   await section(page, 'Account');
   await page.reload();
   await expect(page.getByLabel('Display name')).toHaveValue('Robin');
-  await section(page, 'Your AI');
+  await section(page, 'Your Eomara');
   await expect(page.getByRole('switch', { name: 'Use these instructions' })).toBeChecked();
   await section(page, 'Appearance');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia');
@@ -80,7 +80,9 @@ test.describe('settings that arrive late', () => {
     await expect(page.getByText('Your settings could not be loaded.')).toBeVisible();
     await expect(page.getByLabel('Display name')).toHaveCount(0);
 
-    await page.locator('nav').getByText('More', { exact: true }).filter({ visible: true }).first().click();
+    await page.getByRole('button', { name: 'Close settings' }).filter({ visible: true }).or(page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true })).first().click();
+    if (narrow(page)) await page.getByRole('button', { name: 'Close settings' }).click();
+    await tab(page, 'All tools');
     const saved = page.waitForRequest((r) => r.url().endsWith('/api/settings') && r.method() === 'PUT');
     await page.getByRole('switch', { name: 'Show thinking' }).click();
     expect((await saved).postDataJSON()).toMatchObject({ preferences: { theme: 'sepia', expand_thinking: true } });
@@ -134,7 +136,7 @@ test.describe('with replies that the test makes up', () => {
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByLabel(/code/i).first().fill(code);
     await page.getByRole('button', { name: /^(Sign in|Continue|Verify)$/ }).click();
-    await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+    await atHome(page);
     await open(page, 'Security');
     await expect(page.getByText('9 of 10 left')).toBeVisible();
     await page.getByRole('button', { name: 'Remove the authenticator app' }).click();
@@ -163,7 +165,7 @@ test('your data: counts, export and delete', async ({ page }) => {
   await signUp(page);
   await ask(page, 'keep this');
   await expect(reply(page)).toContainText('Reply from');
-  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+  await idle(page);
   await open(page, 'Your data');
   await expect(page.locator('.numbers div').filter({ hasText: 'Messages' })).toContainText('2');
   await fits(page);
@@ -194,7 +196,7 @@ test('suggested tool servers fill in the form, and add nothing by themselves', a
   await page.getByLabel('Email').fill(`admin-${info.project.name}@example.com`);
   await page.getByLabel('Password').fill('password1');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
   await open(page, 'Tool servers');
   await page.getByRole('button', { name: /^Show all/ }).click();
   await expect(page.getByRole('article', { name: 'Files' })).toContainText('Built in');
@@ -241,7 +243,7 @@ test('tool servers: only an admin adds them, and a tool is seen before it is use
   await page.getByLabel('Email').fill(`admin-${info.project.name}@example.com`);
   await page.getByLabel('Password').fill('password1');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
   await open(page, 'Tool servers');
   const name = 'Notes ' + info.project.name;
   await page.getByRole('button', { name: 'Add', exact: true }).click();
@@ -299,7 +301,7 @@ test('models and keys: a key that is wrong is not hidden, and never shown again'
   await page.getByLabel('Email').fill('admin-desktop@example.com');
   await page.getByLabel('Password').fill('password1');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
   await open(page, 'Models and keys');
   const card = page.getByRole('form', { name: 'OpenAI' });
   await card.getByText('Another address').click();
@@ -319,7 +321,7 @@ test('models and keys: a key that is wrong is not hidden, and never shown again'
 test('a shared chat opens without an account, and is gone when sharing ends', async ({ page, browser }) => {
   await signUp(page);
   await ask(page, 'share this');
-  await expect(page.getByRole('button', { name: 'Send' })).toBeVisible();
+  await idle(page);
   await expect(reply(page)).toContainText('Reply from');
   const id = page.url().split('/').at(-1)!;
   const { path } = await page.evaluate(async (id) => (await fetch(`/api/conversations/${id}/share`, { method: 'POST' })).json(), id);
@@ -408,7 +410,6 @@ test.describe('voice', () => {
       };
     });
     await signUp(page);
-    if (narrow(page)) await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
     await box(page).fill('Words');
     const mic = page.locator('.mic').filter({ visible: true });
     await mic.click();

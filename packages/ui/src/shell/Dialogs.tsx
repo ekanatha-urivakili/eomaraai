@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, messageOf } from '../api/client';
 import { copyText, mediaName, readAsDataURL, readPicture, saveFile } from '../lib/util';
 import { MoveDialog, ProjectDialog } from '../features/Projects';
@@ -12,7 +12,8 @@ import { Icon, type IconName } from './Icon';
 /** Opens as soon as it is on the page. Escape, a tap beside it and the caller all close it. */
 export function Modal({ title, onClose, className = '', children }: { title: string; onClose(): void; className?: string; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  // Before the page is painted, and closed while it is still there: only then does the browser give the focus back.
+  useLayoutEffect(() => {
     const dialog = ref.current;
     if (dialog && !dialog.open) dialog.showModal();
     return () => dialog?.close();

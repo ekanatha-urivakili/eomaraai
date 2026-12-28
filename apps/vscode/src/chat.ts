@@ -499,7 +499,7 @@ export class Chat implements vscode.WebviewViewProvider {
       this.error = '';
       try {
         await api('/api/memories', 'POST', { text: fact });
-        this.messages.push({ id: newId(), role: 'user', content: text, mode: 'chat' }, { id: newId(), role: 'assistant', content: 'I will remember that. The app lists it under More, Memory.' });
+        this.messages.push({ id: newId(), role: 'user', content: text, mode: 'chat' }, { id: newId(), role: 'assistant', content: 'I will remember that. The app lists it under All tools, Memory.' });
       } catch (err) { this.error = err instanceof Error ? err.message : String(err); }
       this.show();
       return this.error ? '' : this.messages.at(-1)!.content;

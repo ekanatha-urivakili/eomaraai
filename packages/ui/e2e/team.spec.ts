@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { watch } from './kit';
+import { atHome, watch } from './kit';
 
 watch();
 const signIn = async (page: Page, project: string) => {
@@ -7,7 +7,7 @@ const signIn = async (page: Page, project: string) => {
   await page.getByLabel('Email').fill(`admin-${project}@example.com`);
   await page.getByLabel('Password').fill('password1');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
 };
 // A choice is saved a moment after the click.
 const saved = (page: Page, text: string) => page.waitForResponse((r) => r.url().endsWith('/api/settings') && r.request().method() === 'PUT' && r.request().postData()!.includes(text) && r.ok());

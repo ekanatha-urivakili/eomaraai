@@ -1,0 +1,10 @@
+# Non-Functional Quality Requirements (NFR)
+
+Reference baseline: ISO/IEC 25010 quality characteristics (`policies/standards.md`, checked 2026-12-28).
+
+## Quality Requirements
+- [NF-1] Must: Support full Light and Dark themes (plus System auto-detection and High Contrast mode) using CSS custom properties with zero flash of unstyled theme on load and at least 4.5:1 text contrast (source: user request 2026-12-28 and CR-3, trace: BR-1, CR-3)
+- [NF-2] Must: Render cleanly with zero horizontal overflow across mobile PWA viewports (390x844, 375x812 with safe-area insets) and desktop viewports (1280x800+), with interactive tap targets at least 40x40 CSS pixels on touch devices (source: 01-discovery.md, trace: BR-1, BR-2, CR-3)
+- [NF-3] Must: Keep new backend overview and artifact index queries synchronous, short, and non-blocking (p95 response under 100 ms on local SQLite with 1,000 rows) without holding the database lock across `.await` (source: AGENTS.md Rules for code, trace: BR-3)
+- [NF-4] Must: Compile and pass all Rust and web checks cleanly on both macOS and Windows without Unix-only imports outside `#[cfg(unix)]` (source: AGENTS.md Layout, trace: BR-3)
+- [NF-5] Should: Respect `prefers-reduced-motion` for slide-over drawer, popover, and tab transitions while maintaining smooth 60 fps animation when motion is enabled (source: policies/standards.md WCAG pointer, trace: BR-1, CR-3)

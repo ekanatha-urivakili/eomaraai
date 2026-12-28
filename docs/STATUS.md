@@ -10,9 +10,9 @@ Then open <http://localhost:5310/app/>. The first account that you create is the
 
 For the command line, use `./target/release/eomara --help`.
 
-**Claude, OpenAI and Gemini:** More, Models and keys, or put `ANTHROPIC_API_KEY=`, `OPENAI_API_KEY=` or `GEMINI_API_KEY=` in `~/.local/share/eomara/keys.env`. Cloud models appear in the model menu. A project folder is locked to local models until you change that in Space.
+**Claude, OpenAI and Gemini:** All tools, Models and keys, or put `ANTHROPIC_API_KEY=`, `OPENAI_API_KEY=` or `GEMINI_API_KEY=` in `~/.local/share/eomara/keys.env`. Cloud models appear in the model menu. A project folder is locked to local models until you change that in Space.
 
-**Chats of the earlier app:** there, open More, Your data, Export all chats. Here, open More, Your data, Import chats, and choose that file. Pictures are not in the file. The same file twice adds nothing.
+**Chats of the earlier app:** there, open All tools, Your data, Export all chats. Here, open All tools, Your data, Import chats, and choose that file. Pictures are not in the file. The same file twice adds nothing.
 
 **Chats of the first EminentAiAgent:** the first command only counts what it would bring over, and `--apply` stores it. The old database is only read.
 
@@ -26,9 +26,9 @@ For the command line, use `./target/release/eomara --help`.
 ./target/release/eomara doctor
 ```
 
-**Buffer:** More, Tool servers, Connect. Then open a picture in a chat and press Post with Buffer.
+**Buffer:** All tools, Tool servers, Connect. Then open a picture in a chat and press Post with Buffer.
 
-**Tool servers (MCP):** More, Tool servers.
+**Tool servers (MCP):** All tools, Tool servers.
 
 1. Search the list under “Connect an app” and press Connect. The window shows the address before anything is contacted. Most services then open their own sign-in page. Some need an access token, or an app that you register with them. The window says which, and links to their page about it.
 2. Look at the tools. Each one follows the server, or gets its own choice: Allow, Ask or Block.
@@ -42,7 +42,7 @@ For the command line, use `./target/release/eomara --help`.
 ollama pull embeddinggemma
 ```
 
-**Mail** stays in the app, under More, Mail. Mailpit in Docker also catches it, at <http://localhost:5326>. Nothing reaches a real mailbox. `sh scripts/mail.sh off` stops it, and this starts it:
+**Mail** stays in the app, under All tools, Mail. Mailpit in Docker also catches it, at <http://localhost:5326>. Nothing reaches a real mailbox. `sh scripts/mail.sh off` stops it, and this starts it:
 
 ```bash
 sh scripts/mail.sh on
@@ -55,13 +55,13 @@ EOMARA_SMTP_URL=smtps://user:password@smtp.example.com
 EOMARA_MAIL_FROM=Eomara AI <you@example.com>
 ```
 
-**Desktop app:** `sh apps/desktop/build.sh` builds it, and this opens it. It uses the engine that runs, or starts its own. Control, Option and E show and hide its window from anywhere. Settings, Desktop app has other keys, the start at login, the icon in the menu bar and where downloads go. The app takes a change within a few seconds.
+**Desktop app:** `sh apps/desktop/build.sh` builds it, and this opens it. It uses the engine that runs, or starts its own. Control, Option and E show and hide its window from anywhere. Settings, App has other keys, the start at login, the icon in the menu bar and where downloads go. The app takes a change within a few seconds.
 
 ```bash
 open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"
 ```
 
-**Installers for Mac and Windows:** the [newest release](https://github.com/ekanatha-urivakili/eomaraai/releases/latest) has both, with checksums, and the README says how to install them. The same script makes them, with the engine, the web app and the VS Code extension inside. On a Mac the result is a `.dmg` for Macs with Apple silicon, in `apps/desktop/src-tauri/target/release/bundle/dmg`. On Windows, run it in Git Bash and take the setup `.exe` from `bundle/nsis`. GitHub builds and tries both on each push that changes the app, and keeps them with the run for 14 days. Ollama is not inside. Install it from <https://ollama.com>, then download a model in the app under More, Models and keys.
+**Installers for Mac and Windows:** the [newest release](https://github.com/ekanatha-urivakili/eomaraai/releases/latest) has both, with checksums, and the README says how to install them. The same script makes them, with the engine, the web app and the VS Code extension inside. On a Mac the result is a `.dmg` for Macs with Apple silicon, in `apps/desktop/src-tauri/target/release/bundle/dmg`. On Windows, run it in Git Bash and take the setup `.exe` from `bundle/nsis`. GitHub builds and tries both on each push that changes the app, and keeps them with the run for 14 days. Ollama is not inside. Install it from <https://ollama.com>, then download a model in the app under All tools, Models and keys.
 
 **A new release:** raise the version in `Cargo.toml` (also in the `eomara-core` line of `crates/eomara-daemon/Cargo.toml`), in `apps/desktop` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, and in `apps/vscode/package.json` (the extension has the version of the app, so that an update of the app renews it). When that is on `main`, push a tag with the same number. The workflow `installers.yml` builds and tries both installers again and publishes them. It refuses a tag that does not name the version of the app or is not on `main`, and never replaces a file of a published release.
 
@@ -77,7 +77,7 @@ Neither installer is signed by a known publisher, because that needs paid accoun
 
 **Data on Windows** is in `%LOCALAPPDATA%\EomaraAI\data`.
 
-**Effort:** in the menu beside the message box, choose Low, Medium, High, Extra or Max. A model shows only the levels that it has. More, Settings, Models and effort has the default, and one for each kind of work. In the terminal, this sets the default for all apps:
+**Effort:** in the menu beside the message box, choose Low, Medium, High, Extra or Max. A model shows only the levels that it has. Settings, Models & keys has the default, and one for each kind of work. In the terminal, this sets the default for all apps:
 
 ```bash
 ./target/release/eomara effort high
@@ -95,9 +95,9 @@ Neither installer is signed by a known publisher, because that needs paid accoun
 ./target/release/eomara ask --agent engineer --max-tokens 200000 "Add a greeting in the right language"
 ```
 
-**Settings:** press your name at the foot of the sidebar, or More, Settings on a phone. “Find a setting” searches all of them.
+**Settings:** press the gear at the foot of the sidebar, or of the menu on a phone. “Find a setting” searches all of them.
 
-**Agents like in other coding tools:** in Agents, choose Ask first, Accept edits or Plan first. A task can work in a separate git copy, and you take its changes when they are good. More, Project shows changes, commits, files and a terminal. More, Planned tasks starts an agent at a time of day while the app runs.
+**Agents like in other coding tools:** in Agents, choose Ask first, Accept edits or Plan first. A task can work in a separate git copy, and you take its changes when they are good. All tools, Project shows changes, commits, files and a terminal. More, Planned tasks starts an agent at a time of day while the app runs.
 
 **Terminal:** this opens a chat, in which agents and reviews work too. Start it in a folder that agents may use.
 
@@ -117,7 +117,7 @@ Neither installer is signed by a known publisher, because that needs paid accoun
 "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" --install-extension apps/vscode/eomara.vsix
 ```
 
-The app can do this too: More, Editor and command line.
+The app can do this too: All tools, Editor and command line.
 
 **Your own picture server:** `EOMARA_IMAGE_URL=http://127.0.0.1:1234` in `keys.env` takes pictures from an `sd-server` that you run. Prompts and photos go to that address.
 
@@ -154,13 +154,13 @@ bash scripts/engines.sh voice  # voice dictation only
 | Videos and GIFs | `models/diffusion_models/wan2.1_vace_1.3B_fp16.safetensors`, `models/text_encoders/umt5-xxl-encoder-Q4_K_S.gguf`, `models/vae_approx/taew2_1.safetensors`, `models/loras/wan_self_forcing_1.3B.safetensors`. For more than 5 seconds, and for sound and captions, also `ffmpeg` with libass, on the path or named in `EOMARA_FFMPEG` |
 | Voice | `models/whisper/ggml-small-q5_1.bin`, and `whisper-cli` on the path or named in `EOMARA_WHISPER` |
 
-**Gemma and MedGemma:** `gemma4:12b` and `medgemma2:e4b` are used when Ollama has them. More, Models and keys has a switch for each. Models larger than what 16 GB can hold well start switched off. A large model leaves the memory two minutes after its last answer, and “Free memory” does it at once.
+**Gemma and MedGemma:** `gemma4:12b` and `medgemma2:e4b` are used when Ollama has them. All tools, Models and keys has a switch for each. Models larger than what 16 GB can hold well start switched off. A large model leaves the memory two minutes after its last answer, and “Free memory” does it at once.
 
 ```bash
 ./target/release/eomara models off gemma4:12b
 ```
 
-**Memory:** `/remember` in a chat, or More, Memory. Three switches: facts about you, earlier chats, and whether cloud models get any of it (off).
+**Memory:** `/remember` in a chat, or All tools, Memory. Three switches: facts about you, earlier chats, and whether cloud models get any of it (off).
 
 **Architecture documents:** ask in a chat for an architecture with HLD, LLD and phases, or use `/design-doc`. The document opens at the side, and is saved as .md or PDF. In the terminal the diagrams of a PDF stay text, because only the app can draw them.
 
@@ -168,13 +168,13 @@ bash scripts/engines.sh voice  # voice dictation only
 ./target/release/eomara design "an e-commerce platform" --save design.md
 ```
 
-**GitHub:** More, GitHub. Connect with a [fine-grained token](https://github.com/settings/personal-access-tokens/new) (Contents and Pull requests: read and write) or the sign-in of `gh`, and choose how long. Open a repository, or link a folder that you have. Then start an agent there, or review a pull request with any model.
+**GitHub:** All tools, GitHub. Connect with a [fine-grained token](https://github.com/settings/personal-access-tokens/new) (Contents and Pull requests: read and write) or the sign-in of `gh`, and choose how long. Open a repository, or link a folder that you have. Then start an agent there, or review a pull request with any model.
 
 **A folder for a limited time:** `eomara folder add --hours 2 .`, or choose the time in Space.
 
 **In other editors:** any app that speaks MCP can use this agent's search, reading and code review of one folder, with the command `eomara mcp-serve --folder /path/to/project`, or search a Knowledge collection with `eomara mcp-serve --knowledge NAME`.
 
-**Knowledge:** group PDFs, Office files, notes and folders under More, Knowledge, then answer from them with numbered sources in any chat, in VS Code, or from the command line:
+**Knowledge:** group PDFs, Office files, notes and folders under All tools, Knowledge, then answer from them with numbered sources in any chat, in VS Code, or from the command line:
 
 ```bash
 ./target/release/eomara knowledge create Handbook

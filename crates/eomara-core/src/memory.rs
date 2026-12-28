@@ -449,7 +449,7 @@ pub fn keep_told(app: &S, user: &str, content: &str) -> R<()> {
         return if command {
             Err(ApiError::new(
                 409,
-                "Memory is switched off. You can switch it on under More, Memory.",
+                "Memory is switched off. You can switch it on under All tools, Memory.",
             ))
         } else {
             Ok(())

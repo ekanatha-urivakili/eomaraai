@@ -124,7 +124,7 @@ function RepoCard({ folder: f, connected }: { folder: Folder; connected: boolean
   const again = async () => { try { await setEnd(f, Number(USUAL)); toast(`Agents may use ${f.name} for 8 hours from now.`); } catch (err) { toast(messageOf(err)); } };
   const level = async (access: FolderAccess) => { try { await setAccess(f, access); } catch (err) { toast(messageOf(err)); } };
   const start = (agent: string, goal: string) => { app.set({ agentPreset: { agent, goal, folder: f.id } }); navigate('/app/agents'); };
-  const review = (number: number) => { app.set({ reviewPreset: { folder: f.id, number } }); navigate('/app/code'); };
+  const review = (number: number) => { app.set({ reviewPreset: { folder: f.id, number } }); navigate('/app/code-review'); };
   return (
     <article className="card stack" aria-label={f.repo!}>
       <div className="row wrap space-between">

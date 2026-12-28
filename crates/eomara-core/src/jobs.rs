@@ -862,7 +862,7 @@ fn digest(list: &[&Value]) -> String {
     if list.len() > 20 {
         out += &format!("And {} more.\n\n", list.len() - 20);
     }
-    out + "The whole report is in the app, under More, Job search.\n"
+    out + "The whole report is in the app, under All tools, Jobs.\n"
 }
 pub async fn run_now(State(app): State<S>, u: User) -> R<Json<Value>> {
     ensure(&app, &u.id)?;

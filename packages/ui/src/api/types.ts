@@ -142,7 +142,30 @@ export interface FolderList { path: string; folders: string[]; truncated: boolea
 export interface SpaceFile { id: string; name: string; kind: string; media_type: string; bytes: number; project_id?: string; created_at: string }
 
 /** A group of chats. Its instructions are sent with every message of them. */
-export interface Project { id: string; name: string; description: string; instructions: string }
+export interface Project {
+  id: string; name: string; description: string; instructions: string;
+  color?: string; icon?: string; repo_url?: string;
+  folder_id?: string; folder_name?: string; folder_path?: string;
+  pinned_at?: string | null; conversation_count?: number; file_count?: number;
+  created_at?: string; updated_at?: string;
+}
+
+export interface CodeSession {
+  id: string; kind: 'agent' | 'team'; title: string; subtitle: string;
+  state: string; folder: string; agent?: string; updated_at: string;
+}
+export interface CodeOverview {
+  device: { name: string; os: string; online: boolean; version: string };
+  folders: { id: string; name: string; path: string; access: string; repo?: string; created_at: string }[];
+  sessions: CodeSession[];
+}
+export interface ArtifactItem {
+  id: string; kind: 'doc' | 'diagram' | 'media' | 'deck' | 'file'; label: string; title: string; preview: string;
+  ai: boolean; // a model made it
+  conversation_id?: string; format?: string; slide_count?: number; media_type?: string; bytes?: number; url?: string; video?: boolean;
+  updated_at: string;
+}
+export interface ArtifactsResponse { artifacts: ArtifactItem[]; templates_count: number }
 
 /** An entry of Dot. The app writes some itself: resource_type is then jobs or agent_run. */
 export interface Note { id: string; title: string; body: string; kind: string; resource_type?: string; resource_id?: string; read_at: string | null; created_at: string }
@@ -157,7 +180,7 @@ export interface Usage {
   conversations: number; archived_chats: number; messages: number; output_tokens: number; projects: number; space_files: number;
   attachment_files: number; uploads: number; storage_bytes: number; enabled_plugins: number; agent_tokens_read?: number; agent_tokens_written?: number;
 }
-export interface Health { storage?: string; status: string; ollama: string; model_service: string; postgres: string; redis: string; default_model: string }
+export interface Health { version: string; storage?: string; status: string; ollama: string; model_service: string; postgres: string; redis: string; default_model: string }
 
 /** A browser or app that is signed in. */
 export interface SignIn { id: string; device: string; created_at: string; seen_at?: string | null; current: boolean }

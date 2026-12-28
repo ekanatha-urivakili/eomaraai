@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { watch } from './kit';
+import { atHome, watch } from './kit';
 
 // A person and an agent work together: a question, a correction, words meanwhile, a plan, and a note for later tasks.
 watch();
@@ -10,7 +10,7 @@ test('an agent plans, asks, takes a correction and suggests a note that the next
   await page.getByLabel('Email').fill(`admin-${info.project.name}@example.com`);
   await page.getByLabel('Password').fill('password1');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
   const folder = 'talk-' + info.project.name;
   expect((await page.request.post('/api/workspace/folders', { data: { path: folder, access: 'write' } })).ok()).toBe(true);
 

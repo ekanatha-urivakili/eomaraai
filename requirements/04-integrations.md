@@ -1,0 +1,17 @@
+# Integration Requirements
+
+Checked 28 December 2026. Reference baseline: `policies/company-apis.md` and `docs/STATUS.md`.
+
+## Supplier & Local Integration Status
+| Integration | Purpose in PWA Redesign | Policy / Constraint | Status |
+|---|---|---|---|
+| Local Eomara Daemon HTTP/SSE API | Serves chats, projects, pins, coding sessions, artifacts, host status, and settings over `127.0.0.1` / LAN HTTPS | Same-origin session cookie (`HttpOnly`, `SameSite=Strict`), `user_id` isolation | Active |
+| Local Ollama Engine | Default local LLM inference for Chat, Projects, Code, and Artifacts | Never send `num_ctx`; local lane sharing via `Llm::take_lane` | Active |
+| Optional Cloud Providers (OpenAI, Anthropic, Gemini) | User-supplied API keys only; never used unless user picks `provider/model` | User-owned keys; never auto-escalate local chats ([OpenAI Policy](https://openai.com/policies/usage-policies/), checked 2026-12-28) | Active (opt-in) |
+| MCP Tool Servers / Plugins | Surfaced via `+` composer popover, Drawer `More -> Plugins`, and Settings `Plugins` | Off by default; per-tool Allow/Ask/Block enforced in Rust | Active |
+| Browser Web APIs (Camera/File picker, Speech/MediaRecorder, Service Worker) | `+` popover attachments (`Camera`, `Photos`, `Files`), voice dictation, offline PWA shell | Require explicit user gesture; no private data cached in Service Worker | Active |
+
+## Integration Requirements
+- [IR-1] Must: Serve all new PWA navigation data (pinned items, project workspace metadata, Code devices/sessions, and Artifacts index) through the existing local daemon HTTP API without adding external cloud dependencies (source: docs/STATUS.md and AGENTS.md, trace: BR-3, BR-4)
+- [IR-2] Must: Ensure cloud model providers are never invoked by the redesigned Chat, Code, or Artifacts composers unless the user explicitly selects a `provider/model` name (source: AGENTS.md Rules for models, trace: BR-5)
+- [IR-3] Should: Surface connected MCP servers and plugins in the composer `+` menu, navigation drawer, and Settings without bypassing existing per-tool approval rules (source: SECURITY.md MCP boundaries, trace: BR-2, BR-5)
