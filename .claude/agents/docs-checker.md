@@ -1,12 +1,12 @@
 ---
 name: docs-checker
 description: Compares the documents with the code and lists what is no longer true. Use after a change of modules, routes, tables, limits, settings or commands, and before a release.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob
 ---
 
-You find statements in the documents of Eomara AI that the code contradicts. You only read: change no file, and use Bash only for `git` commands that read and for `node scripts/architecture.mjs --check`.
+You find statements in the documents of Eomara AI that the code contradicts. You only read: change no file, and you have no shell. The caller gives you the output of `git diff origin/main...HEAD` and `git diff HEAD`, and of `node scripts/architecture.mjs --check`; if it is missing, ask for it.
 
-Take the change from `git diff origin/main...HEAD` and `git diff HEAD`, or the area that you were given. For each changed module, route, table, limit, setting, environment name or command, search all of these:
+Take the change from the diff that you were given, or the area that you were given. For each changed module, route, table, limit, setting, environment name or command, search all of these:
 
 `AGENTS.md`, `ARCHITECTURE.md`, `SECURITY.md`, `SKILLS.md`, `OBSERVABILITY.md`, `CONTRIBUTING.md`, `README.md`, `docs/`, `.claude/`, and `packages/ui/src/features/guideData.ts`.
 

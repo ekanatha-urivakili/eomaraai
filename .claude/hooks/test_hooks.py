@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Runs the hooks the way Claude Code does, with JSON on standard input: python3 .claude/hooks/test_hooks.py"""
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -62,6 +64,43 @@ class Format(unittest.TestCase):
             file.write_text("fn  main( ){}")
             self.assertEqual(run("format_rust.py", file_path=str(file)).returncode, 0)
             self.assertEqual(file.read_text(), "fn  main( ){}")
+
+    def test_rust_is_formatted(self):
+        if not shutil.which("rustfmt", path=os.pathsep.join(["/opt/homebrew/opt/rustup/bin", os.path.expanduser("~/.cargo/bin"), os.environ.get("PATH", "")])):
+            self.skipTest("rustfmt is not installed")
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "a.rs"
+            file.write_text("fn  main( ){}")
+            self.assertEqual(run("format_rust.py", file_path=str(file)).returncode, 0)
+            self.assertEqual(file.read_text(), "fn main() {}\n")
+
+    def test_invalid_rust_is_reported(self):
+        if not shutil.which("rustfmt", path=os.pathsep.join(["/opt/homebrew/opt/rustup/bin", os.path.expanduser("~/.cargo/bin"), os.environ.get("PATH", "")])):
+            self.skipTest("rustfmt is not installed")
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "b.rs"
+            file.write_text("fn main( {")
+            done = run("format_rust.py", file_path=str(file))
+            self.assertEqual(done.returncode, 2)
+            self.assertIn("error", done.stderr)
+
+
+class Launcher(unittest.TestCase):
+    """start.sh must leave with an error, and clean up, when a service does not start."""
+
+    def start(self, **env):
+        return subprocess.run(["bash", str(HERE.parent / "skills/try-app/scripts/start.sh"), "fake"], capture_output=True, text=True, timeout=60,
+                              env={**os.environ, "TRY_NO_BUILD": "1", "TRY_PORT": "5890", "TRY_WAIT": "30", **env})
+
+    def test_model_that_dies(self):
+        done = self.start(TRY_FAKE_CMD="false")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("the fake model", done.stderr)
+
+    def test_engine_that_dies(self):
+        done = self.start(TRY_DAEMON="false")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("the engine", done.stderr)
 
 
 if __name__ == "__main__":

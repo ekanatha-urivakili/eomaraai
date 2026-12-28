@@ -21,4 +21,6 @@ The real data is in `~/.local/share/eomara`, and the app of the owner may be run
 4. Look for errors in the console of the browser and in the output of the script.
 5. Stop the task that you started. The script deletes its data when it ends. Never stop another process.
 
-Never type a real key or password. For GitHub, Buffer or tool servers, use the stand-ins from `packages/ui/e2e`, which `npm run e2e` sets up.
+Never type a real key or password.
+
+Scope: the script is for local flows (chat, settings, layout) on macOS and Linux. It gives the engine its own `HOME`, `USERPROFILE`, `LOCALAPPDATA` and `APPDATA`, but it is not verified on Windows. It does not set up stand-ins for GitHub, Buffer or tool servers: check those with the specs and fixtures in `packages/ui/e2e`, which `npm run e2e` runs.

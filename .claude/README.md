@@ -58,6 +58,8 @@ Rules and skills are advice that Claude follows. These hold by themselves:
 | No AI attribution in commits and pull requests, and a question before another Git identity | `attribution`, `hooks/guard_commands.py` |
 | Rust files are formatted after each edit | `hooks/format_rust.py` |
 
+Scope: Claude Code applies the `permissions.deny` read and edit rules to its built-in file tools and to shell operations it recognizes, such as `cat` on a path. A program started from a shell, for example a script or `python`, reads and writes files under the sandbox of the shell, not under these rules. Connected tools (MCP servers) have their own access. The review agents `security-reviewer` and `docs-checker` have no shell, so they get the diff from the caller; `engine-reviewer` and `web-reviewer` keep `Bash` to run tests and builds, under the normal permissions of the session. If the team needs isolation at the level of the operating system, set up and verify the sandbox separately.
+
 They have limits. File hooks see the Edit and Write tools, not a script that writes a file. A hook that cannot start, for example without `python3`, shows an error and does not block. Review the diff as always.
 
 ## Your own settings
