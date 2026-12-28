@@ -605,6 +605,7 @@ npm run e2e
 ## 📚 Documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Implemented Rust architecture, HLD, and indexed low-level sequences
+- [CHANGELOG.md](CHANGELOG.md) — Notable changes and release history
 - [docs/STATUS.md](docs/STATUS.md) — Detailed feature matrix, setup recipes, and known limits
 - [docs/KNOWLEDGE_AND_PILOT_GUIDE.md](docs/KNOWLEDGE_AND_PILOT_GUIDE.md) — How to use Knowledge and Pilot, with questions and answers
 - [docs/architecture/](docs/architecture/README.md) — Draw.io system and use-case diagrams
