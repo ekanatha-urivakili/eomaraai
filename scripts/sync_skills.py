@@ -3,6 +3,7 @@
 
 With --check, only report differences and frontmatter errors without modifying files.
 """
+import argparse
 import pathlib
 import re
 import shutil
@@ -90,9 +91,12 @@ def validate_skills(folder=SOURCE):
 
 
 def main(argv=None, source=SOURCE, target=TARGET):
-    args = sys.argv[1:] if argv is None else argv
+    # An unknown option ends with an error, because without one the copies are replaced.
+    parser = argparse.ArgumentParser(description="Copy .agents/skills to .claude/skills.", allow_abbrev=False)
+    parser.add_argument("--check", action="store_true", help="only report differences")
+    args = parser.parse_args(argv)
     frontmatter_errors = validate_skills(source)
-    if "--check" in args:
+    if args.check:
         a, b = files(source), files(target)
         different = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
         problems = frontmatter_errors + [f"differs: {k}" for k in different]

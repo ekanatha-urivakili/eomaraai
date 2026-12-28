@@ -13,6 +13,7 @@ description: Ask for clarification instead of guessing. Use when a request is va
 5. Record each one in `requirements/open-questions.md`:
    - waiting: `- [Q-n] blocking: question` or `- [Q-n] non-blocking: question`
    - done: `- [Q-n] answered: question -> answer (name, date)`
+   Write the words exactly like this, in lower case: the checker refuses any other form.
 6. If an answer contradicts an earlier one, show both and ask which stands.
 
 Always blocking until answered: what problem it solves, who it is for, which countries they are in, what personal data it holds,

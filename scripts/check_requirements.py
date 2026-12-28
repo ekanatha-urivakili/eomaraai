@@ -5,6 +5,8 @@ No option: IDs, priorities, traces and acceptance criteria of whatever exists.
 --gate:    also every file present, no blocking question, no UNVERIFIED Must,
            review PASS, and a person's confirmation that matches the files now.
 """
+import argparse
+import datetime
 import hashlib
 import json
 import pathlib
@@ -26,6 +28,13 @@ NEEDED = [
 ]
 CONFIRMED = [f"{n}.md" for n in NEEDED] + ["open-questions.md"]
 LINE = re.compile(r"^- \[((?:BR|CR|IR|LR|RR|SR|NF|US)-\d+)\] (.*)$")
+# Looks like a requirement or a question. Without the exact form it would be skipped, and the gate would not see it.
+ALMOST_LINE = re.compile(r"\s*[-*+]\s+\[(?:BR|CR|IR|LR|RR|SR|NF|US)-\d+\]")
+ALMOST_QUESTION = re.compile(r"\s*[-*+]\s+\[?Q-?\d+")
+QUESTION = re.compile(r"- \[Q-\d+\] (?:blocking|non-blocking|answered): \S.*")
+# Only the trace field, and whole IDs in it: "UTF-8" and "ISO-27001" are not traces.
+TRACE_RE = re.compile(r"trace:([^)]*)")
+ID_RE = re.compile(r"(?<![A-Za-z0-9-])[A-Z]{2}-\d+\b")
 SOURCE_RE = re.compile(r"\bsource:\s*[^,)\s]")
 
 
@@ -38,11 +47,12 @@ def structure(folder=FOLDER):
     if not folder.exists():
         return items, [f"missing requirements directory: {folder}"]
     for path in sorted(folder.glob("0[1-6]*.md")):
-        current = None
+        current, in_criterion = None, False
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             match = LINE.match(line)
             if match:
                 current, text = match.groups()
+                in_criterion = False
                 if current in items:
                     errors.append(f"{path.name}:{number} duplicate {current}")
                 items[current] = {
@@ -52,15 +62,20 @@ def structure(folder=FOLDER):
                 }
             elif current and line.strip().startswith("AC:"):
                 criterion = line.strip()[len("AC:"):].strip()
+                in_criterion = bool(criterion)
                 if criterion:
                     items[current]["ac"].append((f"{path.name}:{number}", criterion))
                 else:
                     errors.append(f"{path.name}:{number} {current} has an empty AC: line")
-            elif line.startswith("- ["):
+            elif line.startswith("- [") or ALMOST_LINE.match(line):
                 errors.append(f"{path.name}:{number} not a valid requirement line")
                 current = None
             elif current and line.startswith((" ", "\t")):
-                items[current]["text"] += " " + line.strip()
+                if in_criterion:
+                    where, criterion = items[current]["ac"][-1]
+                    items[current]["ac"][-1] = (where, f"{criterion} {line.strip()}")
+                else:
+                    items[current]["text"] += " " + line.strip()
             else:
                 current = None
     for key, item in items.items():
@@ -69,11 +84,8 @@ def structure(folder=FOLDER):
             errors.append(f"{where} {key} has no priority")
         if not SOURCE_RE.search(text):
             errors.append(f"{where} {key} has no source")
-        traces = (
-            re.findall(r"[A-Z]{2}-\d+", text.split("trace:", 1)[1])
-            if "trace:" in text
-            else []
-        )
+        trace = TRACE_RE.search(text)
+        traces = ID_RE.findall(trace.group(1)) if trace else []
         if not key.startswith("BR") and not traces:
             errors.append(f"{where} {key} has no trace")
         for t in traces:
@@ -85,6 +97,15 @@ def structure(folder=FOLDER):
                 errors.append(f"{where} {key} must trace to BR, CR, or RR; found {t}")
         if key.startswith("US") and not item["ac"]:
             errors.append(f"{where} {key} has no acceptance criteria")
+    questions = folder / "open-questions.md"
+    if questions.exists():
+        errors += [
+            f"{questions.name}:{number} not a valid question line"
+            for number, line in enumerate(
+                questions.read_text(encoding="utf-8").splitlines(), 1
+            )
+            if ALMOST_QUESTION.match(line) and not QUESTION.fullmatch(line)
+        ]
     return items, errors
 
 
@@ -92,7 +113,7 @@ def before_confirmation(items, folder=FOLDER):
     errors = [f"missing {n}.md" for n in NEEDED if not (folder / f"{n}.md").exists()]
     errors += [
         f"no {p} requirements"
-        for p in ("BR", "CR", "IR", "LR", "RR", "NF", "US")
+        for p in ("BR", "CR", "IR", "LR", "RR", "SR", "NF", "US")
         if not any(k.startswith(p) for k in items)
     ]
     for key, item in items.items():
@@ -144,6 +165,10 @@ def confirmation(folder=FOLDER):
             r"\d{4}-\d{2}-\d{2}", confirmed_date
         ):
             return ["confirmation.json has an invalid date"]
+        try:
+            datetime.date.fromisoformat(confirmed_date)
+        except ValueError:
+            return ["confirmation.json has an invalid date"]
         if not isinstance(saved, dict):
             return ["confirmation.json files map is not readable"]
     except (ValueError, TypeError, OSError):
@@ -156,9 +181,12 @@ def confirmation(folder=FOLDER):
 
 
 def main(argv=None):
-    args = sys.argv[1:] if argv is None else argv
+    # An unknown option ends with an error: "--gates" must not look like a gate that passed.
+    parser = argparse.ArgumentParser(description="Check the requirement files.", allow_abbrev=False)
+    parser.add_argument("--gate", action="store_true", help="also require the review and a person's confirmation")
+    args = parser.parse_args(argv)
     found, problems = structure()
-    if "--gate" in args:
+    if args.gate:
         problems += before_confirmation(found) + confirmation()
     print("\n".join(problems) if problems else f"OK: {len(found)} requirements")
     return 1 if problems else 0

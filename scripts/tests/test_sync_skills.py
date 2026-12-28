@@ -1,7 +1,9 @@
+import io
 import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(SCRIPTS_DIR) not in sys.path:
@@ -91,6 +93,18 @@ class SyncSkillsTests(unittest.TestCase):
             # Mutate target and verify --check detects drift
             (dst / "demo-skill" / "SKILL.md").write_text("drifted\n", encoding="utf-8")
             self.assertEqual(sync_skills.main(["--check"], source=src, target=dst), 1)
+
+    def test_unknown_option_does_not_replace_the_copies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            skill = root / "src" / "demo-skill" / "SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_text("---\nname: demo-skill\ndescription: Demo.\n---\n", encoding="utf-8")
+            with mock.patch.object(sys, "stderr", io.StringIO()):
+                with self.assertRaises(SystemExit) as stopped:
+                    sync_skills.main(["--chek"], source=root / "src", target=root / "dst")
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertFalse((root / "dst").exists())
 
 
 if __name__ == "__main__":

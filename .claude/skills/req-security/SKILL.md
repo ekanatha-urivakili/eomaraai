@@ -4,7 +4,7 @@ description: Define OWASP-aligned security requirements and threat controls for 
 ---
 # Security and OWASP requirements
 
-Start from `policies/owasp.md` and `policies/standards.md`. Output: `SR` lines in `requirements/05-risk.md` (or `requirements/05-nfr.md` for measurable security targets), each tracing to a `BR`, `CR` or `RR`.
+Start from `policies/owasp.md` and `policies/standards.md`. Output: `SR` lines in `requirements/05-risk.md` (or `requirements/05-nfr.md` for measurable security targets), each tracing to a `BR`, `CR` or `RR`. The gate needs at least one.
 
 1. **Map the attack surface**: entry points, user roles, trust boundaries, sensitive data stores, external APIs, and AI/tool actions.
 2. **Cover OWASP Web & API risks**:

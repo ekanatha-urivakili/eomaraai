@@ -206,6 +206,95 @@ class CheckRequirementsTests(unittest.TestCase):
                 cr.confirmation(folder), ["03-brd.md changed since it was confirmed"]
             )
 
+    def test_wrapped_criteria_and_names_with_numbers_are_not_traces(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            write_valid_requirements(folder)
+            prd = folder / "06-prd.md"
+            prd.write_text(
+                prd.read_text(encoding="utf-8")
+                + "- [US-2] Must: Import a file (trace: BR-1, source: ISO-27001)\n"
+                + "  AC: Given a file, when it is read,\n"
+                + "    then it is decoded as UTF-8 within a limit that is UNVERIFIED.\n",
+                encoding="utf-8",
+            )
+            items, errors = cr.structure(folder)
+            self.assertEqual(errors, [])
+            self.assertIn("UTF-8", items["US-2"]["ac"][0][1])
+            self.assertEqual(
+                cr.before_confirmation(items, folder),
+                ["06-prd.md:5 US-2 has an AC: line with an UNVERIFIED fact"],
+            )
+
+    def test_unknown_trace_is_still_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            (folder / "05-risk.md").write_text(
+                "- [RR-1] Must: Limit spend (source: owner, trace: BR-9, XX-1)\n",
+                encoding="utf-8",
+            )
+            _, errors = cr.structure(folder)
+            self.assertEqual(
+                errors,
+                [
+                    "05-risk.md:1 RR-1 traces to missing BR-9",
+                    "05-risk.md:1 RR-1 traces to missing XX-1",
+                ],
+            )
+
+    def test_misshapen_requirement_lines_are_not_dropped(self):
+        for line in ("* [BR-2] Must: x (source: owner)", "  - [BR-2] Must: x (source: owner)"):
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as tmp:
+                folder = pathlib.Path(tmp)
+                write_valid_requirements(folder)
+                brd = folder / "03-brd.md"
+                brd.write_text(brd.read_text(encoding="utf-8") + line + "\n", encoding="utf-8")
+                _, errors = cr.structure(folder)
+                self.assertEqual(errors, ["03-brd.md:3 not a valid requirement line"])
+
+    def test_misshapen_questions_cannot_pass_the_gate(self):
+        for line in (
+            "- [Q-1] Blocking: Which countries?",
+            "- [Q-1] blocking Which countries?",
+            "* [Q-1] blocking: Which countries?",
+            "- Q-1 blocking: Which countries?",
+        ):
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as tmp:
+                folder = pathlib.Path(tmp)
+                write_valid_requirements(folder)
+                (folder / "open-questions.md").write_text(line + "\n", encoding="utf-8")
+                _, errors = cr.structure(folder)
+                self.assertEqual(errors, ["open-questions.md:1 not a valid question line"])
+
+    def test_gate_needs_a_security_requirement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            write_valid_requirements(folder)
+            risk = folder / "05-risk.md"
+            lines = risk.read_text(encoding="utf-8").splitlines()
+            risk.write_text(
+                "\n".join(x for x in lines if "[SR-" not in x) + "\n", encoding="utf-8"
+            )
+            items, errors = cr.structure(folder)
+            self.assertEqual(errors, [])
+            self.assertEqual(cr.before_confirmation(items, folder), ["no SR requirements"])
+
+    def test_unknown_option_does_not_pass_as_a_check(self):
+        for option in ("--gates", "--gat", "gate"):
+            with self.subTest(option=option), mock.patch.object(sys, "stderr", io.StringIO()):
+                with self.assertRaises(SystemExit) as stopped:
+                    cr.main([option])
+                self.assertEqual(stopped.exception.code, 2)
+
+    def test_confirmation_refuses_a_date_that_does_not_exist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = pathlib.Path(tmp)
+            (folder / "confirmation.json").write_text(
+                json.dumps({"confirmed_by": "Alex", "date": "2026-99-99", "files": {}}),
+                encoding="utf-8",
+            )
+            self.assertEqual(cr.confirmation(folder), ["confirmation.json has an invalid date"])
+
     def test_confirm_script_refuses_non_tty(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = pathlib.Path(tmp)
