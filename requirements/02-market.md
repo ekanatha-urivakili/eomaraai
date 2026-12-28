@@ -13,3 +13,13 @@ Checked 28 December 2026.
 - **Local-first parity**: Eomara AI delivers the visual polish and ergonomic 4-tab mobile PWA navigation of leading commercial AI apps while keeping models, files, memory, and coding agents 100% local by default.
 - **No vendor lock-in or billing clutter**: Commercial "Billing / Pro plan" controls are replaced with local-first `Models & keys` and `Usage` summaries.
 - **Unified creator & coder workspace**: Combining `Code` (local host + agent/team sessions) and `Artifacts` (docs, carousels, diagrams, media) as first-class tabs eliminates burying core Eomara AI features under a generic `More` menu.
+
+# Hand-off: alternatives
+
+This part is short, because the feature connects parts of this app and competes with nothing outside it. Other products were not compared.
+
+| Alternative today | Why it is not enough |
+|---|---|
+| Copy and paste | Loses the mark for untrusted text, and the lock for cloud models |
+| Go on with a task | Works between agent tasks in the same folder only |
+| A team of agents | For one coding goal in one repository. It takes no answer of a chat and no review |

@@ -13,4 +13,21 @@ Date: 2026-12-28
 ## Findings
 - None blocking. Ready for human confirmation via `python3 scripts/confirm_requirements.py`.
 
+# Readiness review: hand-off
+
+Date: 2026-12-28. The part above is about the redesign, which was merged with pull request 59. Its requirements stay in force.
+
+## Checks performed
+1. `python3 scripts/check_requirements.py` finds no error in form, source or trace.
+2. **Questions:** Q-8 to Q-10 come from the owner. Q-11 to Q-13 are proposals, and the confirmation accepts them. None blocks.
+3. **Conflicts:** none found. Q-5 (nothing is done without approval) and RR-5 fit together. RR-5 is stricter than the modes edits, auto and turbo, because the text comes from outside.
+4. **Bounds:** each risk in the table of the hand-off has a control and a test in US-8 or US-9.
+5. **Facts from outside:** no new one. No `UNVERIFIED` fact is in a Must.
+6. **Design:** the size in LR-8 is a limit that people notice, and no choice of technology.
+
+## Findings
+- The need was never measured. The owner accepts this (Q-8).
+- More questions than usual are the price of RR-5. Whether people accept that is not known.
+- RR-4 also closes a gap of today: a task that goes on with no collection chosen is not checked against the collection of the task before.
+
 GATE: PASS

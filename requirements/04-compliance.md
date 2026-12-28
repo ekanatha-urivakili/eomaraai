@@ -17,3 +17,9 @@ Checked 28 December 2026. Reference baselines: `policies/countries.md` and `poli
 - [CR-2] Must: Clearly label AI-generated responses, coding session outputs, and artifacts in the redesigned UI so users distinguish model output from engine-verified facts (source: EU AI Act Art. 50 guidance in policies/countries.md and SECURITY.md, trace: BR-1, BR-5)
 - [CR-3] Must: Meet WCAG 2.1 AA contrast ratios (at least 4.5:1 for normal text and 3:1 for large text and interactive icons) in both Light and Dark themes, with full keyboard navigation and ARIA landmarks (source: policies/standards.md WCAG pointer, trace: BR-1, BR-2)
 - [CR-4] Must: Exclude all commercial billing, payment collection, and hardcoded personal names from the UI, repository, and demo artifacts (source: open-questions.md Q-6 and AGENTS.md rule 6, trace: BR-1, BR-4)
+
+## Hand-off
+The status of each country above does not change: no new kind of personal data, no new receiver and no decision about people.
+
+- [CR-5] Must: Keep results that are handed on and the record of it on the user's own machine, and send them only to a cloud model that the person chose for this task (source: SECURITY.md, trace: BR-8)
+- [CR-6] Must: Show in the form and in the task that the handed-on text was made by AI, and which answer, task or review it came from (source: CR-2, trace: BR-7)
