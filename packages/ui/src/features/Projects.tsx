@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { api, messageOf } from '../api/client';
 import type { Conversation, Folder, Project, Workspace } from '../api/types';
 import { shortDate } from '../lib/util';
@@ -6,7 +6,11 @@ import { MenuButton, Modal } from '../shell/Dialogs';
 import { Icon } from '../shell/Icon';
 import { app, changeConv, deleteProject, navigate, openDrawer, saveProject, toast, toggleProjectPin, type ProjectForm } from '../state/app';
 import { useStore } from '../state/store';
+import { convMenu } from './ChatList';
 import { Documents } from './Space';
+
+/** A press opens the page here. With a key held, the browser opens it in a tab or window of its own. */
+const go = (path: string) => (e: MouseEvent) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; e.preventDefault(); navigate(path); };
 
 export const projectMenu = (p: Project) => [
   { label: 'New chat', icon: 'compose' as const, run: () => navigate(`/app/p/${p.id}/new`) },
@@ -33,7 +37,7 @@ export function ProjectsHub() {
         <button className="circle-btn only-narrow" type="button" aria-label="Open menu" onClick={openDrawer}><Icon name="menu-2" /></button>
         <span className="grow" />
         <div className="pill-group">
-          <button className="pill-icon-btn" type="button" aria-label="Search projects" aria-pressed={searching} onClick={() => setSearching((v) => !v)}><Icon name="search" size="sm" /></button>
+          <button className="pill-icon-btn" type="button" aria-label="Search projects" aria-pressed={searching} onClick={() => { setSearching(!searching); setQuery(''); }}><Icon name="search" size="sm" /></button>
           <button className="pill-icon-btn" type="button" aria-label="New project" onClick={() => app.set({ projectForm: {} })}><Icon name="plus" size="sm" /></button>
         </div>
       </header>
@@ -87,15 +91,15 @@ export function ProjectsHub() {
 
 function ProjectCard({ project, chats }: { project: Project; chats: number }) {
   return (
-    <button className="project-card" type="button" onClick={() => navigate('/app/p/' + project.id)}>
-      <div className="project-card-top">
+    <a className="project-card" href={'/app/p/' + project.id} onClick={go('/app/p/' + project.id)}>
+      <span className="project-card-top">
         <span className="project-card-ic"><Icon name="project-box" size="sm" /></span>
         <span className="grow" />
         {project.pinned_at && <Icon name="pin" size="xs" />}
-      </div>
+      </span>
       <b>{project.name}</b>
       <small className="muted">{project.description || project.folder_name || project.repo_url || `${chats} ${chats === 1 ? 'chat' : 'chats'}`}</small>
-    </button>
+    </a>
   );
 }
 
@@ -139,16 +143,16 @@ export function ProjectPage({ id }: { id: string }) {
 
       <div className="hub-scroll" data-scroller="1">
         <div className="hub-inner">
-          <div className="project-info-card" onClick={() => app.set({ projectForm: { project } })} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); app.set({ projectForm: { project } }); } }}>
-            <div className="info-line">
+          <button className="project-info-card" type="button" onClick={() => app.set({ projectForm: { project } })}>
+            <span className="info-line">
               <Icon name="info" size="sm" />
               <span>{project.repo_url || project.description || 'Add a repository URL or description'}</span>
-            </div>
-            <div className="info-line muted">
+            </span>
+            <span className="info-line muted">
               <Icon name="folder" size="sm" />
               <span>{project.folder_name ? `Linked to files in ${project.folder_name}` : 'Link a local workspace folder'}</span>
-            </div>
-          </div>
+            </span>
+          </button>
 
           <div className="action-trio" role="group" aria-label="Project tools">
             <button className="trio-card" type="button" onClick={() => app.set({ projectForm: { project } })}>
@@ -165,22 +169,23 @@ export function ProjectPage({ id }: { id: string }) {
             </button>
           </div>
 
-          <section className="hub-section" aria-label="Recents">
+          <section className="hub-section" aria-label="Chats of the project">
             <h2 className="hub-label">Recents</h2>
             {chats.length ? (
               <ul className="project-recents">
                 {chats.map((c) => (
                   <li key={c.id}>
-                    <button className="recent-row" type="button" onClick={() => navigate('/app/c/' + c.id)}>
+                    <a className="recent-row" href={'/app/c/' + c.id} onClick={go('/app/c/' + c.id)}>
                       <span className="conv-title">{c.title || 'New chat'}</span>
-                      {c.generating ? <span className="live-dot" aria-label="Replying" /> : <small className="muted">{shortDate(c.updated_at)}</small>}
-                    </button>
+                      {c.generating ? <span className="live-dot" role="img" aria-label="Replying" /> : <time className="muted small" dateTime={c.updated_at}>{shortDate(c.updated_at)}</time>}
+                    </a>
+                    <MenuButton label={'Options for ' + (c.title || 'chat')} items={convMenu(c)} />
                   </li>
                 ))}
               </ul>
             ) : (
               <div className="empty-card">
-                <p className="muted">No chats yet. Tap + to start a new chat in {project.name}.</p>
+                <p className="muted">No chats yet. Start one with +, or choose “Move to project” in the options of a chat.</p>
               </div>
             )}
           </section>

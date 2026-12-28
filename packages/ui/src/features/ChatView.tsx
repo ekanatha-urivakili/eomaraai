@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { Project } from '../api/types';
 import { MenuButton } from '../shell/Dialogs';
 import { Icon } from '../shell/Icon';
-import { app, currentModel, navigate, openDrawer, providerOf } from '../state/app';
+import { app, currentModel, labelOf, navigate, openDrawer, providerOf } from '../state/app';
 import { answerAgain, chat, live, openChat, toggleWeb } from '../state/chat';
 import { useStore } from '../state/store';
 import { convMenu } from './ChatList';
@@ -100,7 +100,7 @@ function Welcome({ project, temporary }: { project?: Project; temporary: boolean
       <div className="welcome">
         <div className="welcome-emblem muted" aria-hidden="true"><Icon name="ghost" /></div>
         <h2 className="editorial-greeting">Temporary chat</h2>
-        <p className="muted small">Not saved to history or memory.{provider ? ` Uses ${provider}.` : ' Runs locally on your hardware.'}</p>
+        <p className="muted small">It is not saved, and it is gone when you leave it or close the app. Your own instructions still apply.{provider && ` Your messages are sent to ${provider} for a reply.`}</p>
       </div>
     );
   }
@@ -112,7 +112,7 @@ function Welcome({ project, temporary }: { project?: Project; temporary: boolean
       </h2>
       {project?.description && <p className="muted small">{project.description}</p>}
       <p className="muted small welcome-sub">
-        {provider ? `Model: ${provider}` : model ? `Local · ${model}` : 'Local-first AI on your hardware'}
+        {provider ? `Your messages are sent to ${provider} for a reply.` : model ? `${labelOf(model)} · Chats stay on your own hardware.` : ''}
       </p>
     </div>
   );
@@ -126,7 +126,7 @@ function useFollow(id: string, count: number) {
   const [away, setAway] = useState(false);
   const toEnd = useCallback(() => {
     following.current = true;
-    setAway(false);
+    setAway(false); // a shorter chat may open without a scroll event
     const el = scroller.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, []);
@@ -145,6 +145,7 @@ function useFollow(id: string, count: number) {
       setAway(left > 220);
     };
     el.addEventListener('scroll', onScroll, { passive: true });
+    // Also when a picture has loaded or the keyboard opens.
     const watch = new ResizeObserver(() => { if (following.current) toEnd(); else onScroll(); });
     watch.observe(inner);
     watch.observe(el);

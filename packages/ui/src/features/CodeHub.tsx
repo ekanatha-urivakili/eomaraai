@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, messageOf } from '../api/client';
 import type { CodeOverview, CodeSession } from '../api/types';
 import { shortDate } from '../lib/util';
@@ -18,17 +18,16 @@ export function CodeHub() {
   const [pickingFolder, setPickingFolder] = useState(false);
   const user = useStore(app, (s) => s.user?.id);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setError('');
     try {
       const got = await api<CodeOverview>('/api/code/overview');
-      setData(got);
-      if (!folder && got.folders[0]) setFolder(got.folders[0].id);
+      if (app.get().user?.id === user) setData(got); // another profile can be open by now
     } catch (err) {
       setError(messageOf(err));
     }
-  };
-  useEffect(() => { void load(); }, [user]);
+  }, [user]);
+  useEffect(() => { setData(null); void load(); }, [load]);
 
   const needle = query.trim().toLowerCase();
   const sessions = (data?.sessions ?? []).filter((s) => !needle || (s.title + ' ' + s.subtitle).toLowerCase().includes(needle));
@@ -59,7 +58,7 @@ export function CodeHub() {
         <button className="circle-btn only-narrow" type="button" aria-label="Open menu" onClick={openDrawer}><Icon name="menu-2" /></button>
         <span className="grow" />
         <div className="pill-group">
-          <button className="pill-icon-btn" type="button" aria-label="Search sessions" aria-pressed={searching} onClick={() => setSearching((v) => !v)}><Icon name="search" size="sm" /></button>
+          <button className="pill-icon-btn" type="button" aria-label="Search sessions" aria-pressed={searching} onClick={() => { setSearching(!searching); setQuery(''); }}><Icon name="search" size="sm" /></button>
           <MenuButton label="Code options" items={[
             { label: 'Agents workspace', icon: 'cpu', run: () => navigate('/app/agents') },
             { label: 'Start an agent team', icon: 'branch', run: () => navigate('/app/agents/team') },
@@ -83,17 +82,17 @@ export function CodeHub() {
 
           <section className="hub-section" aria-label="Devices">
             <h2 className="hub-label">Devices</h2>
-            <div className="device-row" onClick={() => setPickingFolder((v) => !v)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setPickingFolder((v) => !v); } }}>
+            <button className="device-row" type="button" aria-expanded={pickingFolder} onClick={() => setPickingFolder((v) => !v)}>
               <span className="device-ic">
                 <Icon name="laptop" />
-                <i className={'status-dot' + (data?.device.online !== false ? ' online' : '')} aria-label="Online" />
+                {data && !error && <i className="status-dot online" role="img" aria-label="Online" />}
               </span>
               <span className="cell-main">
                 <b>{data?.device.name || 'This computer'}</b>
-                <small>{activeFolder ? `Folder: ${activeFolder.name}` : `${data?.device.os ?? 'local'} · Eomara v${data?.device.version ?? '1.2.0'}`}</small>
+                <small>{activeFolder ? `Folder: ${activeFolder.name}` : data ? `${data.device.os} · Eomara AI ${data.device.version}` : 'Local'}</small>
               </span>
               <Icon name="chevrons-ud" size="sm" />
-            </div>
+            </button>
             {pickingFolder && (
               <div className="device-folders">
                 {(data?.folders ?? []).length ? (
@@ -129,7 +128,7 @@ export function CodeHub() {
                         <b>{s.title}</b>
                         <small>{s.subtitle} · {shortDate(s.updated_at)}</small>
                       </span>
-                      <span className={'session-ring ' + s.state} title={s.state} aria-label={s.state} />
+                      <span className={'session-ring ' + s.state} aria-hidden="true" />
                     </button>
                   </li>
                 ))}

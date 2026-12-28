@@ -5,8 +5,8 @@ import { copyText } from '../lib/util';
 import { app, navigate, toast } from '../state/app';
 import { useStore } from '../state/store';
 
-/** A page behind More, with the way back. */
-export function SubPage({ title, note, action, back = '/app/more', backTo = 'More', children }: { title: string; note?: string; action?: ReactNode; back?: string; backTo?: string; children: ReactNode }) {
+/** A page behind All tools, with the way back. */
+export function SubPage({ title, note, action, back = '/app/more', backTo = 'All tools', children }: { title: string; note?: string; action?: ReactNode; back?: string; backTo?: string; children: ReactNode }) {
   return (
     <div className="page page-wide" data-scroller="1">
       <button className="link-btn back-link" type="button" onClick={() => navigate(back)}><Icon name="arrow-left" size="sm" />{backTo}</button>

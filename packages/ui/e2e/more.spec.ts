@@ -1,10 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
-import { ask, box, finger, narrow, reply, signUp, watch } from './kit';
+import { ask, atHome, box, finger, menu, narrow, reply, signUp, tab, watch } from './kit';
 
 watch();
 const more = async (page: Page, name: string) => {
-  await page.getByRole('link', { name: 'More' }).filter({ visible: true }).click();
+  await tab(page, 'All tools');
   await page.getByRole('main').getByRole('link', { name }).or(page.getByRole('main').getByRole('button', { name })).first().click();
 };
 const signOut = async (page: Page) => {
@@ -23,14 +23,14 @@ test('a passkey signs in, alone and after the password', async ({ page }) => {
   await expect(page.getByText('not used yet')).toBeVisible();
   await signOut(page);
   await page.getByRole('button', { name: 'Use Touch ID or a passkey' }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
   await signOut(page);
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill('password1');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Two-step verification' })).toBeVisible();
   await page.getByRole('button', { name: 'Use Touch ID or a passkey' }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
   await page.goto('/app/security');
   await expect(page.getByText(/last used/)).toBeVisible();
   await page.getByRole('button', { name: /^Remove (Touch ID on Mac|Phone)/ }).click();
@@ -70,9 +70,8 @@ test('a file gives the Carousel Studio its style and its text, and a saved draft
 });
 test('an uploaded short video plays inside a saved chat', async ({ page }) => {
   await signUp(page);
-  if (narrow(page)) await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
   const buffer = await readFile(new URL('../../../docs/assets/social-cli-tui.mp4', import.meta.url));
-  await page.locator('input[type=file]').setInputFiles({ name: 'preview.mp4', mimeType: 'video/mp4', buffer });
+  await page.locator('.composer input.attach').setInputFiles({ name: 'preview.mp4', mimeType: 'video/mp4', buffer });
   await box(page).fill('What is shown in this upload?');
   await page.getByRole('button', { name: 'Send' }).click();
   const video = page.getByLabel('preview.mp4', { exact: true });
@@ -96,7 +95,6 @@ test('saving a theme twice keeps both templates', async ({ page }) => {
 });
 test('a link that cannot be read is named below the answer', async ({ page }) => {
   await signUp(page);
-  if (narrow(page)) await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
   await ask(page, 'What does http://127.0.0.1:9/secret say?');
   await expect(page.getByText(/Links that were not read: http:\/\/127\.0\.0\.1:9\/secret \(This address is not on the public internet\)/)).toBeVisible();
 });
@@ -228,6 +226,7 @@ test('chats go out as a file and come in again', async ({ page }) => {
   await put();
   await expect(page.getByText('0 chats were added. 1 were here already.')).toBeVisible();
   await page.goto('/app/');
+  await menu(page);
   await page.getByRole('link', { name: /From the earlier app/ }).filter({ visible: true }).click();
   await expect(reply(page)).toContainText('fake:1b');
 });
@@ -239,7 +238,6 @@ test('connects Buffer and saves a draft there', async ({ page }) => {
   await expect(page.getByText('Connected', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/app\/plugins$/);
   await page.goto('/app/');
-  if (narrow(page)) await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
   await ask(page, '/generate-image a red boat');
   await reply(page).last().getByRole('img', { name: /boat/ }).click();
   await page.getByRole('button', { name: 'Post with Buffer' }).click();

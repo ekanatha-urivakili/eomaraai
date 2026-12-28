@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { watch } from './kit';
+import { atHome, watch } from './kit';
 
 watch();
 const signIn = async (page: Page, project: string) => {
@@ -7,7 +7,7 @@ const signIn = async (page: Page, project: string) => {
   await page.getByLabel('Email').fill(`admin-${project}@example.com`);
   await page.getByLabel('Password').fill('password1');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
 };
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
@@ -76,7 +76,7 @@ test('plans, carries the plan out in a copy, takes the changes and commits them'
   await expect(page.locator('.code-mini')).toContainText(/exit code: 0[\s\S]*by hand\s+2/);
   await page.getByLabel('Command').fill('sleep 60');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await page.getByRole('button', { name: 'Stop' }).click();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click(); // not Pilot, which another test may have running
   await expect(page.getByText('Stopped.')).toBeVisible();
   expect(await fits(page)).toBe(true);
 

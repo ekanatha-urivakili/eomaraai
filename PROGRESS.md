@@ -364,3 +364,9 @@ Branch `review/dec-26-second-pass`. The owner asked for a review of all pull req
 - 28 Dec 2026, review of pull request 58: the checker no longer reads `UTF-8` or `ISO-27001` as a trace, reports requirement and question lines that it skipped before (`Blocking:` passed the gate), needs an `SR` line, and refuses unknown options. `guard_commands.py` stops the ways around the confirmation through a shell, and `requirements.yml` runs the hook tests. The owner decided that CI requires `--gate` only for pull requests from `feat/` branches. It stays red there until `requirements/` is filled in and confirmed.
 
 - 28 Dec 2026, follow-up to PR 58: the requirements checker and human confirmation use the same file snapshot. Fenced examples are ignored, additions and removals invalidate confirmation, and changes during the prompt cancel it. Skill validation checks boolean field types. The contributor guide links to walkthrough captions and the policy references cite primary sources for the updated entries.
+
+## Editorial redesign, pull request 59
+
+- 28 Dec 2026, review and repairs on `feat/pwa-redesign`: the browser tests still looked for the old tabs, so every one that signs in stopped there. They use the new navigation now, and `tabs.spec.ts` covers the menu, the tabs and Artifacts. Engine: a refused change of a project changes nothing, the code overview leaves out Pilot and closed folders, and Artifacts has diagrams and media and searches everything. Web: the options of chats and projects, the switch of Pilot and the notice about a cloud model are back, the shortcuts work, reviews open again, and Midnight and Sepia have their own colours.
+- [ ] The recordings in `docs/assets` (`web-settings.gif`, `pwa-ios-nav.gif` and others of the web app) still show the design before this.
+- [ ] Not tried on a real iPhone.

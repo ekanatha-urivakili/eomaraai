@@ -1,5 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
-import { ask, narrow, reply, signUp, watch } from './kit';
+import { ask, atHome, narrow, reply, signUp, tab, tools, watch } from './kit';
 
 watch();
 
@@ -8,7 +8,7 @@ async function owner(page: Page, info: TestInfo) {
   await page.getByLabel('Email').fill(`admin-${info.project.name}@example.com`);
   await page.getByLabel('Password', { exact: true }).fill('password1');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
 }
 
 test('answers come from a collection, with sources that open and a warning for what is not in them', async ({ page }) => {
@@ -53,7 +53,7 @@ test('answers come from a collection, with sources that open and a warning for w
 test('a collection is chosen beside the message box, and can be deleted', async ({ page }) => {
   await signUp(page);
   await page.evaluate(() => fetch('/api/knowledge', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"name":"House"}' }));
-  if (narrow(page)) await page.getByRole('button', { name: 'New chat' }).filter({ visible: true }).first().click();
+  await tools(page);
   await page.getByRole('button', { name: 'Answer from my documents' }).click();
   await page.getByRole('menuitemradio', { name: /House/ }).click();
   await expect(page.getByText('Answers come only from House')).toBeVisible();
@@ -211,12 +211,12 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   await goal.fill('Open Mail');
   await page.getByRole('button', { name: 'Do it' }).click();
   await expect(page.getByRole('alert')).toContainText('Opens Mail?');
-  await page.getByRole('link', { name: 'Create' }).click();
+  await tab(page, 'Create');
   const bar = page.getByRole('status').filter({ hasText: 'Pilot needs your answer: Open Mail' });
   await expect(bar).toBeVisible();
   await bar.getByRole('button', { name: 'Answer' }).click();
   await expect(page.getByRole('alert')).toContainText('Opens Mail?');
-  await page.getByRole('link', { name: 'Create' }).click();
+  await tab(page, 'Create');
   await bar.getByRole('button', { name: 'Stop Pilot' }).click();
   await expect(bar).toBeHidden();
 

@@ -528,6 +528,15 @@ export function CarouselStudio() {
     setStatus(lost ? `Loaded “${c.title}”. Its template was deleted, so it has another theme now.` : `Loaded “${c.title}”.`);
   };
 
+  // A deck that was chosen under Artifacts, as soon as the library is here with its kits and templates.
+  const askedDeck = useStore(studio, (s) => s.deck);
+  useEffect(() => {
+    const deck = askedDeck && savedList.find((c) => c.id === askedDeck);
+    if (!deck) return;
+    studio.set({ deck: '' });
+    loadDraft(deck);
+  }, [askedDeck, savedList]);
+
   /** Takes the style of a file as a theme, and saves it as an editable template. */
   const applyTemplate = async (t: Template) => {
     const reference = toReference(t.name, t.look);

@@ -54,7 +54,7 @@ export const CATEGORIES: { id: 'all' | GuideCategory | 'faq'; label: string }[] 
   { id: 'skills', label: 'Slash Skills' },
   { id: 'agents', label: '13 AI Agents' },
   { id: 'create', label: 'Create' },
-  { id: 'tools', label: 'Space, Tools & More' },
+  { id: 'tools', label: 'Projects, Space & Tools' },
   { id: 'security', label: 'Security & PWA' },
   { id: 'faq', label: 'FAQs' },
 ];
@@ -81,7 +81,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'models',
     title: 'Gemma and MedGemma as optional models, and what to do when the Mac gets slow',
     summary: 'gemma4:12b and medgemma2:e4b appear by themselves once Ollama has them. Each can be switched off without deleting it.',
-    where: 'More, Models and keys',
+    where: 'All tools, Models and keys',
     steps: [
       'Pull a model with Ollama, or download it in the app. A model that is larger than your memory starts switched off.',
       'Use the switch beside a model to turn it on or off. A model that is off stays on the disk, and nothing uses it.',
@@ -99,9 +99,9 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'models',
     title: 'Claude (Anthropic), OpenAI and Gemini with your API keys',
     summary: 'Use cloud models beside Ollama, or without it, in chats, slash skills, agents and code reviews.',
-    where: 'More → Models and keys',
+    where: 'All tools → Models and keys',
     steps: [
-      'Open More → Models and keys, paste the key of your provider, and press Save and check. The key is stored encrypted on this Mac and is never shown again.',
+      'Open All tools → Models and keys, paste the key of your provider, and press Save and check. The key is stored encrypted on this Mac and is never shown again.',
       'Or put ANTHROPIC_API_KEY, OPENAI_API_KEY or GEMINI_API_KEY into ~/.local/share/eomara/keys.env and start the engine again. A key from there wins.',
       'Pick a model that starts with anthropic/, openai/ or gemini/ in the model menu. The app shows which provider receives the request.',
       'Agents and reviews may use a cloud model in a folder only after you allow that for the folder.',
@@ -117,7 +117,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'chat',
     title: 'Streaming chat, thinking, branching & model comparison',
     summary: 'Real-time SSE streaming that survives page reloads, optional reasoning trace, message editing, version switching, and model-to-model regeneration.',
-    where: 'Chats tab',
+    where: 'Chat tab',
     steps: [
       'Pick an Ollama, OpenAI, or Claude model beside the message box, and High effort when the model should think first.',
       'Send your prompt. You can press Stop at any time, reload the page mid-stream, or switch tabs without losing the reply.',
@@ -133,12 +133,12 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'chat',
     title: 'Effort: how much work a model puts into an answer',
     summary: 'Low, Medium, High, Extra or Max. Higher is more thorough, and takes longer.',
-    where: 'Menu beside the message box → Effort · Settings → Models and effort',
+    where: 'Menu beside the message box → Effort · Settings → Models & keys',
     steps: [
       'Open the menu beside the message box, press Effort, and choose a level. It stays until you change it, on all your devices.',
       'A model shows only the levels that it has. Many local models can only think or not think: there, High lets them think first.',
       'The line below an answer says which level was used. Answer again offers the next one.',
-      'Settings → Models and effort sets one each for coding, reviews, thinking and design. Agents also get fewer or more steps.',
+      'Settings → Models & keys sets one each for coding, reviews, thinking and design. Agents also get fewer or more steps.',
     ],
     examples: [
       { label: 'High as the default, in the Terminal', kind: 'shell', text: './target/release/eomara effort high' },
@@ -243,11 +243,11 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'chat',
     title: 'Memory: facts about you, and your earlier chats (/remember)',
     summary: 'Tell the app something once. It uses it in later chats, and looks into earlier chats when a question is about them.',
-    where: 'More, Memory',
+    where: 'All tools, Memory',
     steps: [
       'Type /remember and what to keep, or say "remember that ...". Things you say about yourself are kept, too.',
       'Ask about something from another chat, for example: what did we decide about the staging server? The note below the reply names the chats that were used.',
-      'More, Memory lists every entry. Change or delete one there, or switch it all off.',
+      'All tools, Memory lists every entry. Change or delete one there, or switch it all off.',
     ],
     examples: [
       { label: '/remember example', kind: 'chat', text: '/remember I work with Rust and PostgreSQL, and I like answers with code first' },
@@ -260,9 +260,9 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'chat',
     title: 'Knowledge: answers from your own documents, with sources',
     summary: 'Put documents and folders into a collection, and let a chat answer from it. Each statement gets the number of the passage it comes from, and the app compares the answer with those passages.',
-    where: 'More → Knowledge, or the book button beside the message box',
+    where: 'All tools → Knowledge, or the book button beside the message box',
     steps: [
-      'Create a collection under More → Knowledge, and add files, a text, or a folder that agents may use.',
+      'Create a collection under All tools → Knowledge, and add files, a text, or a folder that agents may use.',
       'Choose it with the book button beside the message box, or press Ask about it.',
       'Press a number in the answer to read the passage. A warning below names statements that are not fully in the sources.',
       'With “Only from these documents”, the app says so when nothing fits, and asks no model.',
@@ -280,13 +280,13 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'tools',
     title: 'Pilot: control your computer by voice or text',
     summary: 'Pilot opens apps, presses buttons and writes for you, one step at a time, from a typed or spoken request. It is off until you switch it on, and it asks before everything that cannot be taken back.',
-    where: 'Pilot in the sidebar or under More, at the computer where Eomara AI runs. Its choices are under Settings → Pilot',
+    where: 'Pilot in the sidebar or under All tools, at the computer where Eomara AI runs. Its choices are under Settings → Voice & Pilot',
     steps: [
       'Press Practise first: the practice computer has pretend apps, so nothing real happens.',
       'Then switch Practice computer off. On a Mac, allow the app that runs Eomara AI under System Settings → Privacy & Security: Accessibility, and from macOS 26 on also Screen & System Audio Recording. Then start Eomara AI again.',
       'Type a request, or press the microphone and say it. “Open Notes” and “Press Save” need no model.',
       'Answer its questions. Sending, deleting, paying and accepting need a press of the button. A spoken yes is not enough for them.',
-      'Under Settings → Pilot, choose whether apps and websites that you name open without asking, or ask first.',
+      'Under Settings → Voice & Pilot, choose whether apps and websites that you name open without asking, or ask first.',
       'While it works, say or type more, such as “no, make it about coffee”. The change counts before the next step.',
       'Say stop, or press Stop. A bar on every page has the button too, and so has a phone that is signed in. On a Mac, Esc twice stops it, and it waits while you use the mouse or keyboard.',
       'In the desktop app, Ctrl+Alt+P opens a small Pilot window on top of your apps, and a frame shows what it is about to use.',
@@ -310,7 +310,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
       'The note below a reply says how many earlier messages were looked up, and how many were left out.',
     ],
     examples: [{ label: '/recall example', kind: 'chat', text: '/recall which port did we choose for the staging server?' }],
-    note: '/recall searches the open chat. Other chats are looked at when More, Memory allows it.',
+    note: '/recall searches the open chat. Other chats are looked at when All tools, Memory allows it.',
   },
   {
     id: 'skills-code',
@@ -367,10 +367,10 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'agents',
     title: 'Agents that only read (code-reviewer, security-auditor, debugger, architect, explorer, sql-reviewer, devops-reviewer)',
     summary: 'They look through a project folder that you allowed, step by step, with Ollama, Claude, OpenAI or Gemini.',
-    where: 'Agents tab, or eomara ask in the Terminal',
+    where: 'All tools → Agents, or eomara ask in the Terminal',
     steps: [
       'Allow a folder in Space → Project folders. Cloud models may read it only if you choose that too.',
-      'Open the Agents tab, pick a role, a model and the folder, and describe the goal.',
+      'Open Agents, under All tools or in the options of Code, and pick a role, a model and the folder, and describe the goal.',
       'Watch each step. Reading runs by itself. Files with passwords and keys, such as .env, stay closed.',
       'For a large question, an agent can ask up to three other agents. These only read, and each sees only its own question.',
     ],
@@ -390,13 +390,13 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'agents',
     title: 'Agents that change things, with your approval (engineer, test-writer, refactorer, doc-writer, researcher)',
     summary: 'Ask first, Accept edits or Plan first. Commands and web requests always wait for you, with the exact content.',
-    where: 'Agents tab, or eomara ask in the Terminal',
+    where: 'All tools → Agents, or eomara ask in the Terminal',
     steps: [
       'Pick a role such as engineer, and a folder that is set to Read and change.',
       'Ask first pauses at each change and shows the difference. Accept edits writes files without asking. Plan first only reads, and you can edit the plan before it is carried out.',
       'Tick Work in a separate copy to keep your folder as it is, and take the changes when they are good. When a task has ended, write the next step below it.',
       'On a Mac, commands run in a sandbox without network, and can write only inside the folder. Windows has no such sandbox.',
-      'Undo any approved change in More → Code review → Changes you can undo.',
+      'Undo any approved change in All tools → Code review → Changes you can undo.',
     ],
     examples: [
       { label: 'Software Engineer', kind: 'agent', agent: 'engineer', text: 'Fix the wrong total in the cart: it must multiply price by quantity.' },
@@ -449,7 +449,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'agents',
     title: 'GitHub: repositories for a time you choose, pull requests and tests (github-engineer, test-writer)',
     summary: 'Connect GitHub, open a repository for 1 hour to 30 days, and let agents work, test, push and open pull requests, each with your approval.',
-    where: 'More → GitHub, or the GitHub button in Agents',
+    where: 'All tools → GitHub, or the GitHub button in Agents',
     steps: [
       'Connect with the sign-in of the gh program, or with a token for single repositories, and choose how long. The key is erased when the time is over.',
       'Open a repository, or link a folder that you have already. You see its licence, and what it asks of you if you use or share the code.',
@@ -470,12 +470,12 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'agents',
     title: 'Project page, planned tasks, VS Code and the command line',
     summary: 'See and commit changes, edit files, use a terminal, and let an agent start at a set time.',
-    where: 'Agents → Project or Planned, More → Editor and command line',
+    where: 'Agents → Project or Planned, All tools → Editor and command line',
     steps: [
       'Project shows what changed in a git folder. Tick files, write a message and commit. Files and Terminal are beside it.',
       'Planned starts an agent on the days and at the time that you choose, while the engine runs. Its questions wait for you.',
-      'More → Editor and command line installs the extension for VS Code and the command eomara.',
-      'More → Models and keys downloads Ollama models, and sets one each for coding, reviews, thinking and design.',
+      'All tools → Editor and command line installs the extension for VS Code and the command eomara.',
+      'All tools → Models and keys downloads Ollama models, and sets one each for coding, reviews, thinking and design.',
     ],
     examples: [
       { label: 'Plan in the Terminal', kind: 'shell', text: './target/release/eomara ask --agent engineer --mode plan "Add a dark theme"' },
@@ -487,7 +487,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'agents',
     title: 'Review git changes and apply fixes',
     summary: 'Reads what changed since the last commit, what is staged, or a whole branch, and lists problems by weight.',
-    where: 'More → Code review, or eomara review in the Terminal',
+    where: 'All tools → Code review, or eomara review in the Terminal',
     steps: [
       'Choose a folder with a git project and what to review, and press Review.',
       'A finding is shown only if its file and lines exist in the change. A small local model can still be wrong or miss something.',
@@ -504,7 +504,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'create',
     title: 'Generate pictures and change photos',
     summary: 'FLUX.2 klein and Z-Image Turbo draw on your Mac. Nothing is sent anywhere.',
-    where: 'Create tab, or any chat',
+    where: 'All tools → Create, or any chat',
     steps: [
       'The app uses the picture engine and models in ~/Library/Application Support/Eomara AI. Without them the commands are not offered.',
       'Generate 1 to 6 pictures with /generate-image, or attach a photo and say what to change.',
@@ -525,24 +525,41 @@ export const GUIDE_ITEMS: GuideItem[] = [
     note: 'One picture takes from about 20 seconds to a few minutes. The chat model is unloaded meanwhile.',
   },
   {
+    id: 'tabs',
+    category: 'tools',
+    title: 'Projects, Code and Artifacts',
+    summary: 'Group chats, go on with coding sessions, and find what was made.',
+    where: 'The tabs Projects, Code and Artifacts',
+    steps: [
+      'Projects: press +, and give the project a name, instructions, a repository address or a folder that agents may use. A pin keeps it at the top of the menu.',
+      'Code: shows the folders and the newest sessions of agents and teams. Write a goal below, and choose the folder and the way of asking before it starts.',
+      'Code → options: code review, agent teams, changes and terminal, and GitHub.',
+      'Artifacts: documents, diagrams, pictures and videos from your chats, decks of the Carousel Studio, and files. The search looks through all of them. “Made by AI” stands at what a model made.',
+      'Menu: chats, projects and the search. All tools has every other page.',
+    ],
+    examples: [
+      { label: 'A document that appears under Artifacts', kind: 'chat', text: '/design-doc A booking service for a small hotel' },
+    ],
+  },
+  {
     id: 'space-projects',
     category: 'tools',
     title: 'Space files, projects, tool servers, Dot and voice',
     summary: 'Keep documents for later chats, group chats with shared instructions, and give agents more tools.',
-    where: 'Space tab · Chat list → Projects · More tab',
+    where: 'All tools → Space · Projects tab',
     steps: [
       'Space → Documents: upload what you use often, then press Use in chat.',
       'Projects: press + next to Projects in the chat list. The model gets the instructions of a project with every message in its chats.',
-      'Connect an app (More → Tool servers): search for it, for example Notion or Linear, press Connect and sign in there. Look at its tools, and press Save and switch on. Agents can then use them, and ask before each call.',
-      'Your own tool server (More → Tool servers → Add): enter a web address or a command that speaks the Model Context Protocol. Look in other apps on this computer finds the ones that you set up there. Prompts of a server have a button Use, which puts the text into the form for agents.',
+      'Connect an app (All tools → Tool servers): search for it, for example Notion or Linear, press Connect and sign in there. Look at its tools, and press Save and switch on. Agents can then use them, and ask before each call.',
+      'Your own tool server (All tools → Tool servers → Add): enter a web address or a command that speaks the Model Context Protocol. Look in other apps on this computer finds the ones that you set up there. Prompts of a server have a button Use, which puts the text into the form for agents.',
       'Permissions of tools (Tools and permissions): allow, ask or block for the whole server and for each tool. A tool that is new, or that the server changed, asks until you have looked at it.',
-      'Buffer (More → Tool servers → Connect): sign in at Buffer once. Then open a picture in a chat and press Post with Buffer. Nothing goes out before you confirm it.',
+      'Buffer (All tools → Tool servers → Connect): sign in at Buffer once. Then open a picture in a chat and press Post with Buffer. Nothing goes out before you confirm it.',
       'Terminal: eomara chat opens a chat in the Terminal, where agents ask you before each change.',
-      'Dot (More → Dot): short notes to yourself, and from the app about jobs, reviews and agents that wait for you.',
+      'Dot (All tools → Dot): short notes to yourself, and from the app about jobs, reviews and agents that wait for you.',
       'Voice: press the microphone, speak, and press it again. Whisper turns it into text on your Mac. The speaker below a reply reads it aloud.',
     ],
     examples: [
-      { label: 'Custom instructions (Settings → Personalization)', kind: 'config', text: 'About me: Rust and TypeScript engineer.\nHow to respond: Lead with the answer. Name edge cases and assumptions.' },
+      { label: 'Custom instructions (Settings → Your Eomara)', kind: 'config', text: 'About me: Rust and TypeScript engineer.\nHow to respond: Lead with the answer. Name edge cases and assumptions.' },
     ],
   },
   {
@@ -550,7 +567,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'tools',
     title: 'Carousel Studio',
     summary: 'Draft, style and export up to 20 slides for Instagram, Threads, X, LinkedIn and YouTube.',
-    where: 'Create tab → Carousel Studio',
+    where: 'All tools → Create → Carousel Studio',
     steps: [
       'Write a brief and press Generate draft, start from the topics of Google Trends, or begin with blank slides.',
       'For slides in the style of a file, press Template from file, or the button beside a file in a chat. The colours, fonts, paper, frame and highlights become a theme, which is kept in a brand kit. Its text can come along, one slide or more for each page.',
@@ -565,7 +582,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'tools',
     title: 'Job search',
     summary: 'Find jobs that fit you, by hand or every day.',
-    where: 'More tab → Jobs',
+    where: 'All tools → Jobs',
     steps: [
       'Jobs → Your search: enter job titles and skills. Place, pay, days since posting and words to avoid are optional. Matching uses rules, not a model.',
       'Where it looks: add a free Reed key, or import a JSON file with jobs. Your titles, skills and place are sent to Reed. A CV is optional and stays on your machine.',
@@ -581,11 +598,11 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'tools',
     title: 'Settings: usage, look, notifications, privacy and wellbeing',
     summary: 'Everything that you can choose, in parts, with a search over all of them.',
-    where: 'Your name at the foot of the sidebar → Settings · More → Settings on a phone',
+    where: 'The gear at the foot of the sidebar · on a phone, the menu, then the gear',
     steps: [
       'Type a word into Find a setting, for example quiet or font, and press Return.',
       'Usage counts messages and tokens by model and effort, on this computer only.',
-      'Voice and websites holds the websites that no agent may open.',
+      'Capabilities holds the websites that no agent may open.',
       'Privacy lists every chat that is shared. Account lists where you are signed in, and signs out one device.',
       'Wellbeing reminds you of breaks and quiet hours. It never locks anything.',
       'Pilot, for the owner of the Mac: on or off, opening apps with or without asking, steps inside apps, pace, instructions, notes, pictures of windows, and the practice computer.',
@@ -602,9 +619,9 @@ export const GUIDE_ITEMS: GuideItem[] = [
     category: 'security',
     title: 'Two-step verification, install as an app, backup',
     summary: 'Protect the account with an authenticator app, and keep Eomara AI in the Dock.',
-    where: 'More → Security · More → Install this app',
+    where: 'All tools → Security · All tools → Install this app',
     steps: [
-      'Security: in More → Security, add a passkey (Touch ID, Face ID or Windows Hello) or codes of an authenticator app, and save the recovery codes. Add a lock there when others use this computer too.',
+      'Security: in All tools → Security, add a passkey (Touch ID, Face ID or Windows Hello) or codes of an authenticator app, and save the recovery codes. Add a lock there when others use this computer too.',
       'Mac Dock: open http://localhost:5310/app/ in Safari (File → Add to Dock) or Chrome (install icon in the address bar).',
       'The engine listens only on this Mac. For a phone, a script makes an https address on your Wi-Fi, or a Cloudflare Tunnel leads to the app from anywhere. The steps are in docs/PHONE.md.',
       'Backup: stop the engine and copy the folder ~/.local/share/eomara. It holds everything, also the key that opens stored API keys.',
@@ -633,7 +650,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'agents-cloud-models',
     q: 'Can the 13 agents use Claude or OpenAI instead of Ollama?',
-    a: 'Yes. Pick the model on the Agents tab, or use --model with eomara ask. The folder has to allow cloud models first, because its files are sent to the provider.',
+    a: 'Yes. Pick the model on the page Agents, or use --model with eomara ask. The folder has to allow cloud models first, because its files are sent to the provider.',
     tags: ['agents', 'openai', 'claude', 'ollama', 'cli'],
   },
   {
@@ -712,7 +729,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'iphone-options',
     q: 'How can I use the app on my iPhone?',
-    a: 'At home, run bash scripts/https.sh on the Mac and install the certificate it makes on the iPhone. Away from home, use a Cloudflare Tunnel with scripts/tunnel.sh, or Tailscale Serve. docs/PHONE.md has every step. Pair the phone with a code from More → Security, and let it use Face ID from then on. Everyone who reaches the address can make an account and use your models, so protect a tunnel with Cloudflare Access. The Mac has to be awake, because the models, chats and files stay on it.',
+    a: 'At home, run bash scripts/https.sh on the Mac and install the certificate it makes on the iPhone. Away from home, use a Cloudflare Tunnel with scripts/tunnel.sh, or Tailscale Serve. docs/PHONE.md has every step. Pair the phone with a code from All tools → Security, and let it use Face ID from then on. Everyone who reaches the address can make an account and use your models, so protect a tunnel with Cloudflare Access. The Mac has to be awake, because the models, chats and files stay on it.',
     tags: ['iphone', 'phone', 'mobile', 'https', 'remote', 'tailscale', 'tunnel', 'cloudflare'],
   },
   {
@@ -737,16 +754,16 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'knowledge-nothing',
     q: 'Why does it find nothing, although it is in my document?',
-    a: 'Without a model for meaning, only words count. Use words of the document, or get embeddinggemma under More → Models and keys. Scanned pages are read when a model that sees is installed, such as qwen3.5:4b, and the file is added by itself. A folder leaves them out and says so. The field “Look into the documents” on the page of the collection shows what a question finds.',
+    a: 'Without a model for meaning, only words count. Use words of the document, or get embeddinggemma under All tools → Models and keys. Scanned pages are read when a model that sees is installed, such as qwen3.5:4b, and the file is added by itself. A folder leaves them out and says so. The field “Look into the documents” on the page of the collection shows what a question finds.',
     tags: ['knowledge', 'rag', 'search', 'embedding', 'pdf', 'scan'],
   },
   {
     id: 'voice-control',
     q: 'How do I control my laptop with voice commands?',
-    a: 'With Pilot, under More → Pilot, on the laptop itself at its address with localhost. Speech is turned into text on this computer, and simple requests need no model.',
+    a: 'With Pilot, under All tools → Pilot, on the laptop itself at its address with localhost. Speech is turned into text on this computer, and simple requests need no model.',
     steps: [
       'Get voice input once with the command below, and start Eomara AI again.',
-      'Open More → Pilot and press Practise first. Nothing real happens there.',
+      'Open All tools → Pilot and press Practise first. Nothing real happens there.',
       'Press the round microphone button and say “Open Notes”. It opens at once. Then say “Press Save”: now it asks whether it may use Notes. Say “yes”.',
       'Switch on Keep listening to go on talking without pressing again, also while it works. Say “stop” to end the task, and “stop listening” to end the listening.',
       'For your real apps, switch Practice computer off. On a Mac, allow the app that runs Eomara AI under System Settings → Privacy & Security: Accessibility, and from macOS 26 on also Screen & System Audio Recording. Then start Eomara AI again.',
@@ -783,7 +800,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'pilot-switch',
     q: 'How do I switch Pilot on or off, and make it ask before it opens an app?',
-    a: 'Use the switch beside Pilot in the sidebar, or Settings → Pilot. There, “Opening apps and websites” is “Without asking” or “Ask first”. The desktop app also has Stop Pilot and Turn off Pilot in the menu bar. In the terminal, use these commands, or the same words after /pilot in eomara chat.',
+    a: 'Use the switch beside Pilot in the sidebar, or Settings → Voice & Pilot. There, “Opening apps and websites” is “Without asking” or “Ask first”. The desktop app also has Stop Pilot and Turn off Pilot in the menu bar. In the terminal, use these commands, or the same words after /pilot in eomara chat.',
     code: 'eomara pilot on\neomara pilot set opening ask\neomara pilot set opening free\neomara pilot off',
     tags: ['pilot', 'voice', 'switch', 'turn off', 'ask', 'without asking', 'open', 'settings'],
   },
@@ -796,13 +813,13 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'pilot-app',
     q: 'Why can Pilot not use one of my apps?',
-    a: 'It reads what an app tells screen readers. Games and some older apps tell nothing. For them, allow Pictures of windows under Settings → Pilot, and use a model that reads pictures, such as gemma4:12b. Each step then shows you the place and asks. When it says that the window changed, something moved between your answer and the step, so it did nothing. Ask again, or use a larger model when it gets lost in several steps.',
+    a: 'It reads what an app tells screen readers. Games and some older apps tell nothing. For them, allow Pictures of windows under Settings → Voice & Pilot, and use a model that reads pictures, such as gemma4:12b. Each step then shows you the place and asks. When it says that the window changed, something moved between your answer and the step, so it did nothing. Ask again, or use a larger model when it gets lost in several steps.',
     tags: ['pilot', 'computer', 'app', 'accessibility', 'model', 'picture', 'screenshot'],
   },
   {
     id: 'pilot-steer',
     q: 'Can I change what Pilot does while it works, and can it learn how I like things?',
-    a: 'Yes. Say or type more while it works: it reads that before the next step. For every request, write Instructions under Settings → Pilot, or say “Remember that I like short notes”. Only your own words are kept, and they cannot switch off a question or a rule.',
+    a: 'Yes. Say or type more while it works: it reads that before the next step. For every request, write Instructions under Settings → Voice & Pilot, or say “Remember that I like short notes”. Only your own words are kept, and they cannot switch off a question or a rule.',
     code: 'eomara pilot tell "in blue, please"\neomara pilot instructions "Write in British English."\neomara pilot remember "I like short notes"\neomara pilot forget all',
     tags: ['pilot', 'voice', 'change', 'steer', 'remember', 'memory', 'instructions', 'notes', 'pause'],
   },
@@ -828,13 +845,13 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     id: 'cloud-errors',
     q: 'What do cloud API errors like "refused the API key" or "host not allowed" mean?',
-    a: '"Refused the API key" means that the key is wrong or was revoked: save a new one in More → Models and keys. "Does not offer this model" means that your account at the provider cannot use it. "Host not allowed" means that the address in the browser is not in EOMARA_HOSTS.',
+    a: '"Refused the API key" means that the key is wrong or was revoked: save a new one in All tools → Models and keys. "Does not offer this model" means that your account at the provider cannot use it. "Host not allowed" means that the address in the browser is not in EOMARA_HOSTS.',
     tags: ['errors', 'troubleshooting', '401', '404'],
   },
   {
     id: 'data-backup-preserve',
     q: 'How do I keep my chats safe while updating or testing?',
-    a: 'Stop the engine and copy the folder ~/.local/share/eomara; keep the copy private, because it holds the key that opens stored API keys. More → Your data also exports everything of your account as one file. To test something, start a second engine with its own EOMARA_DATA and EOMARA_PORT.',
+    a: 'Stop the engine and copy the folder ~/.local/share/eomara; keep the copy private, because it holds the key that opens stored API keys. All tools → Your data also exports everything of your account as one file. To test something, start a second engine with its own EOMARA_DATA and EOMARA_PORT.',
     tags: ['backup', 'export', 'data', 'testing'],
   },
 ];

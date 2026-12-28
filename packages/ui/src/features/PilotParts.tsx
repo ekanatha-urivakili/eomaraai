@@ -108,7 +108,7 @@ function Wishes({ pilot }: { pilot: PilotState }) {
   );
 }
 
-/** Settings, Pilot. */
+/** Settings, Voice & Pilot. */
 export function PilotSettings() {
   const pilot = useStore(pilotStore, (s) => s.pilot);
   const error = useStore(pilotStore, (s) => s.error);

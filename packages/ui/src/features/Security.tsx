@@ -8,7 +8,7 @@ import { Icon } from '../shell/Icon';
 import { SecretField } from '../shell/SecretField';
 import { app, ask, enter, enterAs, signInAs, toast } from '../state/app';
 import { useStore } from '../state/store';
-import { askForEmail, saveEmail } from './AccountMenu';
+import { askForEmail, saveEmail } from './account';
 import { Failure, SubPage } from './parts';
 
 type Locked = User & { recovery_codes?: string[] | null };

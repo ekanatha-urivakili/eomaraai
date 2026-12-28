@@ -62,7 +62,7 @@ interface AppState extends Docs {
   signInAs: string; // the locked profile that somebody wants to open
   pilotGoal: string; // a request for Pilot that was written in a chat
   jobs: number; // pictures and videos being made, in any chat; a reload would end them
-  drawerOpen: boolean;
+  drawerOpen: boolean; // the menu that slides in on a narrow window
 }
 
 export const app = createStore<AppState>({
@@ -74,7 +74,6 @@ export const app = createStore<AppState>({
 
 export const openDrawer = () => app.set({ drawerOpen: true });
 export const closeDrawer = () => app.set({ drawerOpen: false });
-export const toggleDrawer = () => app.set((s) => ({ drawerOpen: !s.drawerOpen }));
 
 // ---- Messages to the person ----
 
@@ -95,8 +94,8 @@ export const TABS = ['chats', 'projects', 'code', 'artifacts'] as const;
 export type Tab = (typeof TABS)[number];
 export const tabRoot = (tab: Tab) => (tab === 'chats' ? '/app/' : `/app/${tab}`);
 
-const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code-review', 'models', 'work', 'planned', 'computer', 'github', 'memory', 'knowledge', 'pilot', 'space', 'more', 'create', 'agents'] as const;
-export type Route = { tab: Tab; chat?: string; project?: string; page?: 'archive' | (typeof MORE)[number]; section?: string; team?: string; card?: number };
+const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code-review', 'models', 'work', 'planned', 'computer', 'github', 'memory', 'knowledge', 'pilot', 'space', 'more', 'create', 'agents'] as const; // pages that are no tab of their own
+export type Route = { tab: Tab; chat?: string; project?: string; page?: 'archive' | (typeof MORE)[number]; section?: string; team?: string; card?: number }; // section: of the settings. chat: an id, 'new' or 'temporary'. team: empty for the page that starts one
 const ID = /^[0-9A-Za-z-]{1,64}$/;
 export function routeOf(path: string): Route {
   const [first = '', second = '', third = '', fourth = ''] = path.replace(/^\/app\/?/, '').split('/');
@@ -122,17 +121,25 @@ export function routeOf(path: string): Route {
 export const sharedToken = () => (location.pathname === '/app/shared' ? location.hash.slice(1) : '');
 
 const lastPath = new Map<Tab, string>();
+/** The tab that a page belongs to, or none: the settings, Dot and other tools are opened from every tab. */
+export function tabOf(path: string): Tab | null {
+  const { tab, page } = routeOf(path);
+  return tab === 'chats' && page ? null : tab;
+}
+function remember(path: string): void {
+  const tab = tabOf(path);
+  if (tab) lastPath.set(tab, path);
+}
 export function navigate(path: string, replace = false): void {
   if (path !== location.pathname) history[replace ? 'replaceState' : 'pushState'](null, '', path);
-  lastPath.set(routeOf(path).tab, path);
+  remember(path);
   app.set({ path, drawerOpen: false });
 }
 /** A tab opens where it was left. A tap on the current tab goes to its first screen. */
 export function openTab(tab: Tab): void {
-  const current = routeOf(app.get().path).tab;
-  navigate(tab === current ? tabRoot(tab) : lastPath.get(tab) ?? tabRoot(tab));
+  navigate(tab === tabOf(app.get().path) ? tabRoot(tab) : lastPath.get(tab) ?? tabRoot(tab));
 }
-window.addEventListener('popstate', () => { lastPath.set(routeOf(location.pathname).tab, location.pathname); app.set({ path: location.pathname }); });
+window.addEventListener('popstate', () => { remember(location.pathname); app.set({ path: location.pathname, drawerOpen: false }); });
 
 // ---- Appearance ----
 
@@ -358,8 +365,8 @@ export async function toggleProjectPin(project: Project): Promise<void> {
 export function deleteProject(project: Project): void {
   ask({ title: 'Delete project?', text: `“${project.name}” and its instructions are removed. Its chats and documents stay.`, ok: 'Delete', danger: true, run: async () => {
     await api('/api/projects/' + project.id, 'DELETE');
-    if (routeOf(app.get().path).project === project.id) navigate('/app/', true);
-    if (lastPath.get('chats')?.startsWith('/app/p/' + project.id)) lastPath.delete('chats');
+    if (routeOf(app.get().path).project === project.id) navigate('/app/projects', true);
+    for (const [tab, path] of lastPath) if (routeOf(path).project === project.id) lastPath.delete(tab);
     await Promise.all([refreshProjects(), refreshConvs()]);
   } });
 }
@@ -410,7 +417,7 @@ export function leave(): void {
   early = {};
   for (const fn of leaving) fn();
   actAs('');
-  app.set({ phase: 'signed-out', user: null, name: '', work: '', settings: 'loading', prefs: DEFAULT_PREFS, ...DEFAULT_DOCS, convs: null, models: null, skills: [], unread: 0, projects: null, canPost: false, ask: null, picture: null, editingVideo: null, shareId: '', posting: null, moving: null, projectForm: null, agentPreset: null, agentRun: '', reviewPreset: null, pilotGoal: '' });
+  app.set({ phase: 'signed-out', user: null, name: '', work: '', settings: 'loading', prefs: DEFAULT_PREFS, ...DEFAULT_DOCS, convs: null, models: null, skills: [], unread: 0, projects: null, canPost: false, ask: null, picture: null, editingVideo: null, shareId: '', posting: null, moving: null, projectForm: null, agentPreset: null, agentRun: '', reviewPreset: null, pilotGoal: '', drawerOpen: false });
   applyPrefs();
 }
 whenSignedOut(leave);

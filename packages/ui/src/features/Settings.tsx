@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType, type FormEvent } from 'react';
 import { api, messageOf } from '../api/client';
-import type { Desktop, Report, SharedChat, Usage } from '../api/types';
+import type { Desktop, Health, Report, SharedChat, Usage } from '../api/types';
 import { effortName, explain, LEVELS, levelsOf, usedEffort } from '../lib/effort';
 import { chooseMode, MODES } from '../lib/look';
 import { hostName, voiceSetupMessage } from '../lib/setup';
 import { copyText, fileSize, saveFile, shortDate } from '../lib/util';
 import { Markdown } from '../markdown/Markdown';
 import { Icon, type IconName } from '../shell/Icon';
-import { app, ask, currentModel, installed, labelOf, loadSettings, navigate, routeOf, saveDoc, saveProfile, setPrefs, showTranscript, signOut, toast, transcriptOf, type Alerts, type Transcript, type Voice } from '../state/app';
+import { Pop } from '../shell/Pop';
+import { app, ask, currentModel, installed, labelOf, loadSettings, navigate, routeOf, saveDoc, saveProfile, openTab, setPrefs, showTranscript, toast, transcriptOf, type Alerts, type Transcript, type Voice } from '../state/app';
 import { bannersHere, device, setBanners, setSound } from '../state/alerts';
 import { useStore } from '../state/store';
 import { localVoices, speak } from '../state/voice';
 import { type Wellbeing } from '../lib/wellbeing';
+import { askToSignOut, canSignOut } from './account';
 import { Diff } from './Agents';
 import { WORK } from './LocalModels';
 import { Failure, OnlyHere, Pick, Switch, useElsewhere } from './parts';
@@ -38,7 +40,7 @@ const SECTIONS: Section[] = [
   { id: 'code', label: 'Code', icon: 'code-box', words: 'branch prefix worktree separate copy transcript focus verbose thinking plan check workflow agents', page: CodeSettings, group: 'Workspace' },
   { id: 'desktop', label: 'App', icon: 'phone', words: 'startup login menu bar tray shortcut keep awake downloads storage folder pwa', page: DesktopSettings, group: 'App', local: true },
   { id: 'keyboard', label: 'Keyboard & shortcuts', icon: 'grid', words: 'shortcuts keys single-key', page: Keys, group: 'App' },
-  { id: 'pilot', label: 'Voice & Pilot', icon: 'waveform', words: 'voice control computer apps open without asking ask first practice on off', page: PilotSettings, group: 'App', local: true, badge: 'Beta' },
+  { id: 'pilot', label: 'Voice & Pilot', icon: 'waveform', words: 'voice control computer apps open without asking ask first practice on off pause wait pace slow fast show frame pictures instructions remember memory notes', page: PilotSettings, group: 'App', local: true, badge: 'Beta' },
   { id: 'updates', label: 'Updates', icon: 'refresh', words: 'new version install download latest release', page: UpdateSettings, group: 'App', local: true },
 ];
 
@@ -47,6 +49,22 @@ const GROUPS = ['Account', 'Preferences', 'Workspace', 'App'] as const;
 function initialsOf(name: string, email: string): string {
   const parts = (name || email || 'EA').trim().split(/[\s@._-]+/).filter(Boolean);
   return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? parts[0]?.[1] ?? '')).toUpperCase() || 'EA';
+}
+
+/** The menu behind the i: what this is, and where its rules are. */
+function About({ close }: { close(): void }) {
+  const [version, setVersion] = useState('');
+  useEffect(() => { api<Health>('/api/health').then((h) => setVersion(h.version), () => undefined); }, []);
+  const to = (path: string) => () => { close(); navigate(path); };
+  return (
+    <div className="pop-panel" role="menu" aria-label="About Eomara AI">
+      <h3>Eomara AI {version}</h3>
+      <button type="button" role="menuitem" onClick={to('/app/guide')}><Icon name="book" size="sm" /><span>Guide and help</span></button>
+      <button type="button" role="menuitem" onClick={to('/app/settings/privacy')}><Icon name="shield" size="sm" /><span>Privacy and data</span></button>
+      <button type="button" role="menuitem" onClick={to('/app/logs')}><Icon name="logs" size="sm" /><span>Logs</span></button>
+      <a role="menuitem" href="https://github.com/ekanatha-urivakili/eomaraai/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" onClick={close}><Icon name="file" size="sm" /><span>License</span></a>
+    </div>
+  );
 }
 
 /** Grouped iOS-style Settings sheet on mobile, 2-column layout on desktop. */
@@ -58,17 +76,6 @@ export function Settings() {
   const admin = useStore(app, (s) => !!s.user?.is_admin);
   const asked = useStore(app, (s) => routeOf(s.path).section ?? '');
   const [query, setQuery] = useState('');
-  const [infoOpen, setInfoOpen] = useState(false);
-  const infoRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!infoOpen) return;
-    const onDown = (e: PointerEvent) => { if (!infoRef.current?.contains(e.target as Node)) setInfoOpen(false); };
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setInfoOpen(false); };
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey); };
-  }, [infoOpen]);
 
   const open = SECTIONS.find((s) => s.id === asked && !s.linkTo && (!s.local || admin));
   const needle = query.trim().toLowerCase();
@@ -81,25 +88,9 @@ export function Settings() {
     <div className={'page settings settings-sheet' + (open ? ' in-section' : '')} data-scroller="1">
       <aside className="settings-nav">
         <header className="settings-top-bar">
-          <button className="circle-btn sm" type="button" aria-label="Close settings" onClick={() => navigate('/app/')}><Icon name="x" size="sm" /></button>
+          <button className="circle-btn sm" type="button" aria-label="Close settings" onClick={() => openTab('chats')}><Icon name="x" size="sm" /></button>
           <h1 className="bar-title">Settings</h1>
-          <div className="info-wrap" ref={infoRef}>
-            <button className="circle-btn sm" type="button" aria-label="About Eomara AI" aria-expanded={infoOpen} onClick={() => setInfoOpen((v) => !v)}><Icon name="info" size="sm" /></button>
-            {infoOpen && (
-              <div className="info-popover" role="dialog" aria-label="About Eomara AI">
-                <div className="info-pop-head">
-                  <b>Eomara AI v1.2.0</b>
-                  <small className="muted">Local-first Rust &amp; PWA</small>
-                </div>
-                <div className="pop-sep" />
-                <button type="button" onClick={() => { setInfoOpen(false); navigate('/app/guide'); }}><Icon name="arrow-up-right" size="sm" /><span>Guide &amp; Usage</span></button>
-                <button type="button" onClick={() => { setInfoOpen(false); navigate('/app/settings/privacy'); }}><Icon name="shield" size="sm" /><span>Privacy &amp; Data</span></button>
-                <button type="button" onClick={() => { setInfoOpen(false); navigate('/app/logs'); }}><Icon name="file" size="sm" /><span>Activity &amp; Licenses</span></button>
-                <div className="pop-sep" />
-                <button type="button" onClick={() => { setInfoOpen(false); navigate('/app/guide'); }}><Icon name="book" size="sm" /><span>Help and support</span></button>
-              </div>
-            )}
-          </div>
+          <Pop className="info-menu" label="About Eomara AI" face={<Icon name="info" size="sm" />} panels={(close) => <About close={close} />} />
         </header>
 
         <button className="settings-profile-card" type="button" onClick={() => navigate('/app/settings/account')}>
@@ -137,9 +128,9 @@ export function Settings() {
             );
           })}
           {!shown.length && <p className="muted small">No setting has this name.</p>}
-          {!needle && (
+          {!needle && canSignOut(user) && (
             <div className="settings-card-group">
-              <button className="settings-signout" type="button" onClick={() => void signOut()}>
+              <button className="settings-signout" type="button" onClick={askToSignOut}>
                 <Icon name="logout" size="sm" /><span>Sign out</span>
               </button>
             </div>
@@ -303,7 +294,7 @@ function Color({ label, value, variable, change }: { label: string; value: strin
   );
 }
 
-// ---- Your AI ----
+// ---- Your Eomara ----
 
 function YourAI() {
   const saved = useStore(app, (s) => s.instructions);
@@ -331,7 +322,7 @@ function YourAI() {
   </>;
 }
 
-// ---- Models and effort ----
+// ---- Models & keys ----
 
 function ModelSettings() {
   const models = useStore(app, (s) => s.models);
@@ -360,7 +351,7 @@ function ModelSettings() {
   </>;
 }
 
-// ---- Voice and websites ----
+// ---- Capabilities ----
 
 function Capabilities() {
   const enter = useStore(app, (s) => s.prefs.send_on_enter);
@@ -508,7 +499,7 @@ function CodeSettings() {
     </div>
       <form className="card stack-sm" onSubmit={(e) => void submit(e)}><label className="field">Branch prefix<span className="row"><input className="input grow" value={prefix} maxLength={30} placeholder="eomara" autoCapitalize="none" spellCheck={false} onChange={(e) => setPrefix(e.target.value)} /><button className="btn" type="submit" disabled={prefix.trim() === prefs.branch_prefix}>Save</button></span></label>
         <p className="muted small">The branch of a separate copy is called {(prefix.trim() || 'eomara') + '/…'}</p></form></section>
-    <div className="group"><Go to="/app/settings/models" icon="cpu" label="Models and effort" hint="One for coding, reviews, thinking and architecture" /><Go to="/app/plugins" icon="plugin" label="Tool servers" hint="And what agents may do with each tool" />
+    <div className="group"><Go to="/app/settings/models" icon="cpu" label="Models & keys" hint="One for coding, reviews, thinking and architecture" /><Go to="/app/plugins" icon="plugin" label="Tool servers" hint="And what agents may do with each tool" />
       <Go to="/app/computer" icon="download" label="Editor and command line" hint="The VS Code extension and the eomara command" /><Go to="/app/settings/appearance" icon="sun" label="Code theme and font" hint="Under Appearance" /></div>
   </>;
 }

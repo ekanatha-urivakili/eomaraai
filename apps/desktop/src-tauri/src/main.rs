@@ -466,7 +466,7 @@ fn shortcut(chosen: Option<&str>, usual: Code) -> Result<Option<Shortcut>, Strin
         },
     }
 }
-/// What the person chose under Settings, Desktop app. The engine writes the file, and this app only reads it.
+/// What the person chose under Settings, App. The engine writes the file, and this app only reads it.
 #[derive(Clone, Debug, PartialEq)]
 struct Choices {
     /// None: the usual keys, or those of the older file `desktop.shortcut`.

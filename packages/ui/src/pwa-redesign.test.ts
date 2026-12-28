@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from 'vitest';
 vi.stubGlobal('location', { pathname: '/app/', hash: '' });
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
 vi.stubGlobal('window', { addEventListener: () => {}, setTimeout, clearTimeout });
+vi.stubGlobal('history', { pushState: (_: unknown, __: string, path: string) => { location.pathname = path; }, replaceState: (_: unknown, __: string, path: string) => { location.pathname = path; } });
 vi.stubGlobal('document', { addEventListener: () => {}, hidden: false });
 vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {} }));
 
@@ -39,5 +40,31 @@ describe('PWA redesign routing and greeting', () => {
     expect(timeGreeting(14)).toBe('Afternoon');
     expect(timeGreeting(21)).toBe('Evening');
     expect(timeGreeting(2)).toBe('Evening');
+  });
+
+  test('a tab opens where it was left, and never on a page of the tools', async () => {
+    const { app, navigate, openTab, tabOf } = await import('./state/app');
+    expect(tabOf('/app/settings/privacy')).toBeNull();
+    expect(tabOf('/app/code-review')).toBeNull();
+    expect(tabOf('/app/agents')).toBe('code');
+    navigate('/app/c/chat-1');
+    navigate('/app/settings');
+    openTab('chats');
+    expect(app.get().path).toBe('/app/c/chat-1');
+    openTab('chats'); // the current one goes to its first screen
+    expect(app.get().path).toBe('/app/');
+  });
+
+  test('a page that opens closes the menu', async () => {
+    const { app, navigate, openDrawer } = await import('./state/app');
+    openDrawer();
+    expect(app.get().drawerOpen).toBe(true);
+    navigate('/app/projects');
+    expect(app.get().drawerOpen).toBe(false);
+  });
+
+  test('a review that is ready opens the reviews, and not the tab for code', async () => {
+    const { placeOf } = await import('./state/alerts');
+    expect(placeOf({ resource_type: 'review', resource_id: 'r1' })).toBe('/app/code-review');
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { api, messageOf } from '../api/client';
 import type { ArtifactItem, ArtifactsResponse } from '../api/types';
 import { readStored, shortDate, store as keep } from '../lib/util';
@@ -7,6 +7,7 @@ import { Icon } from '../shell/Icon';
 import { app, navigate, openDrawer } from '../state/app';
 import { chat } from '../state/chat';
 import { useStore } from '../state/store';
+import { openDeck } from '../state/studio';
 import { Failure } from './parts';
 
 export function ArtifactsHub() {
@@ -18,35 +19,26 @@ export function ArtifactsHub() {
   const [bannerHidden, setBannerHidden] = useState(() => readStored<boolean>('eai.artifacts.bannerHidden', false));
   const user = useStore(app, (s) => s.user?.id);
 
-  const load = async (q = '') => {
+  const words = query.trim();
+  const newest = useRef(0);
+  const load = useCallback(async () => {
+    const turn = ++newest.current; // a slow answer to earlier words must not replace a later one
     setError('');
     try {
-      const qs = q.trim() ? '?q=' + encodeURIComponent(q.trim()) : '';
-      setData(await api<ArtifactsResponse>('/api/artifacts' + qs));
+      const got = await api<ArtifactsResponse>('/api/artifacts' + (words ? '?q=' + encodeURIComponent(words) : ''));
+      if (turn === newest.current) setData(got);
     } catch (err) {
-      setError(messageOf(err));
+      if (turn === newest.current) setError(messageOf(err));
     }
-  };
-  useEffect(() => { void load(); }, [user]);
+  }, [user, words]);
   useEffect(() => {
-    if (!searching && !query) return;
-    const t = setTimeout(() => { void load(query); }, 200);
-    return () => clearTimeout(t);
-  }, [query, searching]);
+    const t = setTimeout(() => void load(), words ? 200 : 0);
+    return () => { clearTimeout(t); newest.current++; };
+  }, [load]);
 
   const dismissBanner = () => {
     setBannerHidden(true);
     keep('eai.artifacts.bannerHidden', true);
-  };
-
-  const openArtifact = (item: ArtifactItem) => {
-    if (item.kind === 'doc' && item.conversation_id) {
-      navigate('/app/c/' + item.conversation_id);
-    } else if (item.kind === 'deck') {
-      navigate('/app/create');
-    } else if (item.url) {
-      window.open(item.url, '_blank', 'noopener,noreferrer');
-    }
   };
 
   const createArtifact = (e: FormEvent) => {
@@ -66,7 +58,7 @@ export function ArtifactsHub() {
         <button className="circle-btn only-narrow" type="button" aria-label="Open menu" onClick={openDrawer}><Icon name="menu-2" /></button>
         <span className="grow" />
         <div className="pill-group">
-          <button className="pill-icon-btn" type="button" aria-label="Search artifacts" aria-pressed={searching} onClick={() => setSearching((v) => !v)}><Icon name="search" size="sm" /></button>
+          <button className="pill-icon-btn" type="button" aria-label="Search artifacts" aria-pressed={searching} onClick={() => { setSearching(!searching); setQuery(''); }}><Icon name="search" size="sm" /></button>
           <MenuButton label="Artifacts options" items={[
             { label: 'Carousel Studio & Templates', icon: 'image', run: () => navigate('/app/create') },
             { label: 'Space & saved files', icon: 'space', run: () => navigate('/app/space') },
@@ -81,10 +73,10 @@ export function ArtifactsHub() {
           {searching && (
             <label className="hub-search">
               <Icon name="search" size="sm" />
-              <input type="search" placeholder="Search docs, decks, and files" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
+              <input type="search" placeholder="Search docs, decks, and files" aria-label="Search artifacts by text" maxLength={100} value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
             </label>
           )}
-          {error && <Failure text={error} retry={() => void load(query)} />}
+          {error && <Failure text={error} retry={() => void load()} />}
 
           {!bannerHidden && (
             <div className="artifact-banner">
@@ -110,19 +102,7 @@ export function ArtifactsHub() {
             <ul className="artifact-grid">
               {items.map((item) => (
                 <li key={`${item.kind}-${item.id}`}>
-                  <button className="artifact-card" type="button" onClick={() => openArtifact(item)}>
-                    <div className={'artifact-preview kind-' + item.kind}>
-                      <div className="artifact-preview-sheet">
-                        <span className="artifact-pill">{item.label}</span>
-                        <h3>{item.title}</h3>
-                        <p>{item.preview || (item.slide_count ? `${item.slide_count} slides · ${item.format ?? 'portrait'}` : 'Saved local artifact')}</p>
-                      </div>
-                    </div>
-                    <div className="artifact-meta">
-                      <b>{item.title}</b>
-                      <small className="muted">{item.label} · {shortDate(item.updated_at)}</small>
-                    </div>
-                  </button>
+                  <Card item={item} />
                 </li>
               ))}
             </ul>
@@ -141,5 +121,34 @@ export function ArtifactsHub() {
         <button className="circle-action" type="submit" aria-label="Create artifact" disabled={!prompt.trim()}><Icon name="arrow-up" /></button>
       </form>
     </section>
+  );
+}
+
+/** Where an artifact opens: a file by itself, a deck in the studio, and what a reply holds in its chat. */
+function Card({ item }: { item: ArtifactItem }) {
+  const file = item.kind === 'file';
+  const href = file ? item.url : item.kind === 'deck' ? '/app/create' : '/app/c/' + item.conversation_id;
+  const open = (e: MouseEvent) => {
+    if (file || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+    e.preventDefault();
+    if (item.kind === 'deck') openDeck(item.id);
+    navigate(href!);
+  };
+  return (
+    <a className="artifact-card" href={href} onClick={open} {...(file ? { target: '_blank', rel: 'noopener' } : {})}>
+      <span className={'artifact-preview kind-' + item.kind} aria-hidden="true">
+        {item.kind === 'media' ? (item.video ? <video src={item.url} preload="metadata" muted playsInline tabIndex={-1} /> : <img src={item.url} alt="" loading="lazy" />) : (
+          <span className="artifact-preview-sheet">
+            <span className="artifact-pill">{item.label}</span>
+            <b>{item.title}</b>
+            <span className="artifact-text">{item.preview || (item.slide_count ? `${item.slide_count} slides · ${item.format ?? 'portrait'}` : 'Saved on this computer')}</span>
+          </span>
+        )}
+      </span>
+      <span className="artifact-meta">
+        <b>{(item.kind === 'media' && item.preview) || item.title}</b>
+        <small className="muted">{[item.label, item.ai && 'Made by AI', shortDate(item.updated_at)].filter(Boolean).join(' · ')}</small>
+      </span>
+    </a>
   );
 }

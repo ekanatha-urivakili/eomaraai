@@ -160,8 +160,9 @@ export interface CodeOverview {
   sessions: CodeSession[];
 }
 export interface ArtifactItem {
-  id: string; kind: 'doc' | 'deck' | 'file'; label: string; title: string; preview: string;
-  conversation_id?: string; format?: string; slide_count?: number; media_type?: string; bytes?: number; url?: string;
+  id: string; kind: 'doc' | 'diagram' | 'media' | 'deck' | 'file'; label: string; title: string; preview: string;
+  ai: boolean; // a model made it
+  conversation_id?: string; format?: string; slide_count?: number; media_type?: string; bytes?: number; url?: string; video?: boolean;
   updated_at: string;
 }
 export interface ArtifactsResponse { artifacts: ArtifactItem[]; templates_count: number }
@@ -179,7 +180,7 @@ export interface Usage {
   conversations: number; archived_chats: number; messages: number; output_tokens: number; projects: number; space_files: number;
   attachment_files: number; uploads: number; storage_bytes: number; enabled_plugins: number; agent_tokens_read?: number; agent_tokens_written?: number;
 }
-export interface Health { storage?: string; status: string; ollama: string; model_service: string; postgres: string; redis: string; default_model: string }
+export interface Health { version: string; storage?: string; status: string; ollama: string; model_service: string; postgres: string; redis: string; default_model: string }
 
 /** A browser or app that is signed in. */
 export interface SignIn { id: string; device: string; created_at: string; seen_at?: string | null; current: boolean }

@@ -30,8 +30,8 @@ When **Pilot** is switched on at the Mac, your phone can also answer its approva
 
    A certificate from before December 2026 is called **EminentAI Rust CA**. It still works. `bash scripts/https.sh phone` prints the name that yours has.
 5. On the same Wi-Fi, open the address in Safari. Tap **Share → Add to Home Screen**, keep **Open as Web App** on, and tap **Add**.
-6. Open the new icon and sign in. The installed app has its own session. Without a password, use a pairing code: on the Mac, open **More → Security → Pair a phone or tablet → Get code**, and on the phone tap **Use pairing code**.
-7. Let the phone use Face ID, Touch ID or its fingerprint from then on. After a pairing code the app offers it at once. Otherwise open **More → Security → Passkeys → Add** on the phone.
+6. Open the new icon and sign in. The installed app has its own session. Without a password, use a pairing code: on the Mac, open **All tools → Security → Pair a phone or tablet → Get code**, and on the phone tap **Use pairing code**.
+7. Let the phone use Face ID, Touch ID or its fingerprint from then on. After a pairing code the app offers it at once. Otherwise open **All tools → Security → Passkeys → Add** on the phone.
 
 The authority can only sign certificates for this one Mac's name. A certificate for any other site, or for an IP address, is refused, even if someone copies the key. The server certificate lasts 397 days, and `./start.sh` replaces it in the last 30.
 
@@ -58,7 +58,7 @@ You need a Cloudflare account and a domain that it manages. The steps use `chat.
 4. Restart the app (`./start.sh`), then connect with `bash scripts/tunnel.sh start`. Back in Cloudflare, continue when the tunnel is connected. Open the tunnel, then **Routes → Add route → Published application**, and enter `chat.example.com` with the service URL `http://host.docker.internal:5310`. Cloudflare makes the DNS record. Add nothing else to this tunnel.
 5. On the iPhone, open `https://chat.example.com/app/` in Safari, pass the Cloudflare check, sign in, and add the app to the Home Screen as above.
 
-Turn on two-step verification, under More, Security, too, as this address is on the internet.
+Turn on two-step verification, under All tools, Security, too, as this address is on the internet.
 
 A quick tunnel (`trycloudflare.com`) does not work: it does not support Server-Sent Events, which carry a reply while it is written.
 
@@ -82,7 +82,7 @@ To stop, run `bash scripts/tunnel.sh off` and delete the tunnel in the dashboard
 | "This works only on the computer where Eomara AI runs", or "Open this page at its local address" | Connecting GitHub, the editor extension, the command line, the terminal and requests to Pilot work only at `http://localhost:5310/app/`. The address decides, so this also shows up on the Mac itself when you use the address for the phone there. No model or key is missing. Follow the link, and sign in there once. |
 | "This connection is not private" | Do step 4 of the certificate setup. |
 | Safari cannot open the page, or the connection was lost | Type the whole address, with `https://` and with the name of the Mac, not its IP address. |
-| It still does not open | Look under More, Logs on the Mac. `lan_refused` means that the phone reached the Mac but did not accept the certificate: do steps 3 and 4 again. No such line means that the phone does not reach the Mac: check the Wi-Fi, a VPN and the firewall, as below. |
+| It still does not open | Look under All tools, Logs on the Mac. `lan_refused` means that the phone reached the Mac but did not accept the certificate: do steps 3 and 4 again. No such line means that the phone does not reach the Mac: check the Wi-Fi, a VPN and the firewall, as below. |
 | The Home Screen icon is still the old one | iOS keeps the picture from the day you added it. Remove the icon and add it again. |
 | Safari cannot find the server | Use the same Wi-Fi and turn off a VPN. Guest networks often block devices from each other. |
 | The page loads on the Mac but not on the phone | Allow `eomara` in **System Settings → Network → Firewall**. |

@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState, type MouseEvent } from 'react';
 import type { Conversation, Project, SearchHit } from '../api/types';
+import { convMenu } from '../features/ChatList';
+import { PilotRow } from '../features/PilotParts';
+import { projectMenu } from '../features/Projects';
 import { shortDate, withoutPictures } from '../lib/util';
-import { app, closeDrawer, navigate, openTab, routeOf, searchMessages, tabRoot, TABS, type Tab } from '../state/app';
+import { app, closeDrawer, navigate, openTab, searchMessages, tabOf, tabRoot, TABS, type Tab } from '../state/app';
 import { useStore } from '../state/store';
 import { needs } from '../state/team';
+import { MenuButton, Modal } from './Dialogs';
 import { Icon, type IconName } from './Icon';
 
 const LOOK: Record<Tab, { label: string; icon: IconName }> = {
@@ -13,17 +17,18 @@ const LOOK: Record<Tab, { label: string; icon: IconName }> = {
   artifacts: { label: 'Artifacts', icon: 'artifacts' },
 };
 
+const FEW = 10; // recent chats before Show more
 const PIN_COLORS = ['#a78bfa', '#94a3b8', '#f472b6', '#818cf8', '#60a5fa', '#fb923c', '#4ade80'];
 
-function TabLink({ tab, current }: { tab: Tab; current: Tab }) {
+function TabLink({ tab, current }: { tab: Tab; current: Tab | null }) {
   const waiting = useStore(needs, (s) => s.count);
   const go = (e: MouseEvent) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; // a new browser tab or window
     e.preventDefault();
     openTab(tab);
   };
   return (
-    <a href={tabRoot(tab)} onClick={go} aria-current={tab === current ? 'page' : undefined} aria-label={LOOK[tab].label}>
+    <a href={tabRoot(tab)} onClick={go} aria-current={tab === current ? 'page' : undefined}>
       <Icon name={LOOK[tab].icon} />
       <span className="tab-label">{LOOK[tab].label}</span>
       {tab === 'code' && waiting > 0 && <b className="badge" aria-label={`${waiting} ${waiting === 1 ? 'needs' : 'need'} you`}>{waiting}</b>}
@@ -31,10 +36,10 @@ function TabLink({ tab, current }: { tab: Tab; current: Tab }) {
   );
 }
 
-/** Floating 4-tab bottom navigation bar on mobile. */
+/** Floats over the content on a phone. It gets smaller while the content moves down, as in iOS 26. */
 export function TabBar() {
   const path = useStore(app, (s) => s.path);
-  const current = routeOf(path).tab;
+  const current = tabOf(path);
   const [small, setSmall] = useState(false);
   useEffect(() => {
     setSmall(false);
@@ -47,17 +52,19 @@ export function TabBar() {
       seen.set(el, el.scrollTop);
       setSmall(el.scrollTop > before && el.scrollTop > 40 && el.scrollHeight - el.scrollTop - el.clientHeight > 40);
     };
-    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true }); // scroll does not bubble
     return () => document.removeEventListener('scroll', onScroll, { capture: true });
   }, [path]);
   return <nav className={'tabbar' + (small ? ' small' : '')} aria-label="Main">{TABS.map((t) => <TabLink key={t} tab={t} current={current} />)}</nav>;
 }
 
+/** The same in the sidebar and in the menu that slides in. */
 function DrawerContent({ inDrawer = false }: { inDrawer?: boolean }) {
   const convs = useStore(app, (s) => s.convs);
   const projects = useStore(app, (s) => s.projects);
   const path = useStore(app, (s) => s.path);
-  const current = routeOf(path).tab;
+  const current = tabOf(path);
+  const unread = useStore(app, (s) => s.unread);
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [pinnedOpen, setPinnedOpen] = useState(true);
@@ -78,11 +85,8 @@ function DrawerContent({ inDrawer = false }: { inDrawer?: boolean }) {
   const pinnedProjects = useMemo(() => (projects ?? []).filter((p) => p.pinned_at && (!q || p.name.toLowerCase().includes(q))), [projects, q]);
   const unpinnedProjects = useMemo(() => (projects ?? []).filter((p) => !p.pinned_at && (!q || p.name.toLowerCase().includes(q))), [projects, q]);
   const pinnedConvs = useMemo(() => (convs ?? []).filter((c) => c.pinned_at && (!q || c.title.toLowerCase().includes(q))), [convs, q]);
-  const recents = useMemo(() => {
-    const base = (convs ?? []).filter((c) => !c.pinned_at && (!onlyProject || !!c.project_id) && (!q || c.title.toLowerCase().includes(q)));
-    return showAll ? base : base.slice(0, 10);
-  }, [convs, onlyProject, q, showAll]);
-  const totalRecents = useMemo(() => (convs ?? []).filter((c) => !c.pinned_at && (!onlyProject || !!c.project_id) && (!q || c.title.toLowerCase().includes(q))).length, [convs, onlyProject, q]);
+  const recents = useMemo(() => (convs ?? []).filter((c) => !c.pinned_at && (!onlyProject || !!c.project_id) && (!q || c.title.toLowerCase().includes(q))), [convs, onlyProject, q]);
+  const shown = showAll ? recents : recents.slice(0, FEW);
   const titles = useMemo(() => new Map((convs ?? []).map((c) => [c.id, c.title])), [convs]);
 
   const go = (to: string) => (e: MouseEvent) => {
@@ -101,7 +105,7 @@ function DrawerContent({ inDrawer = false }: { inDrawer?: boolean }) {
       </div>
 
       {!inDrawer && (
-        <nav className="side-tabs" aria-label="Primary sections">
+        <nav className="side-tabs" aria-label="Main">
           {TABS.map((t) => <TabLink key={t} tab={t} current={current} />)}
         </nav>
       )}
@@ -138,8 +142,8 @@ function DrawerContent({ inDrawer = false }: { inDrawer?: boolean }) {
                     <a href={'/app/p/' + p.id} className="drawer-row" aria-current={path === '/app/p/' + p.id ? 'page' : undefined} onClick={go('/app/p/' + p.id)}>
                       <span className="pin-ic" style={{ color: p.color || PIN_COLORS[i % PIN_COLORS.length] }}><Icon name="project-box" size="sm" /></span>
                       <span className="conv-title">{p.name}</span>
-                      <Icon name="chevron-r" size="xs" />
                     </a>
+                    <MenuButton label={'Options for ' + p.name} items={projectMenu(p)} />
                   </li>
                 ))}
                 {pinnedConvs.map((c: Conversation, i: number) => (
@@ -147,7 +151,9 @@ function DrawerContent({ inDrawer = false }: { inDrawer?: boolean }) {
                     <a href={'/app/c/' + c.id} className="drawer-row" aria-current={path === '/app/c/' + c.id ? 'page' : undefined} onClick={go('/app/c/' + c.id)}>
                       <span className="pin-ic" style={{ color: PIN_COLORS[(i + 2) % PIN_COLORS.length] }}><Icon name="spark" size="sm" /></span>
                       <span className="conv-title">{c.title || 'New chat'}</span>
+                      {c.generating && <span className="live-dot" role="img" aria-label="Replying" />}
                     </a>
+                    <MenuButton label={'Options for ' + (c.title || 'chat')} items={convMenu(c)} />
                   </li>
                 ))}
               </ul>
@@ -155,27 +161,25 @@ function DrawerContent({ inDrawer = false }: { inDrawer?: boolean }) {
           </section>
         )}
 
-        {unpinnedProjects.length > 0 && (
-          <section className="drawer-sec">
-            <div className="drawer-sec-head">
-              <h2>Projects</h2>
-              <button className="icon-btn xs" type="button" aria-label="New project" onClick={() => app.set({ projectForm: {} })}><Icon name="plus" size="xs" /></button>
-            </div>
-            <ul className="drawer-list">
-              {unpinnedProjects.map((p) => (
-                <li key={p.id}>
-                  <a href={'/app/p/' + p.id} className="drawer-row" aria-current={path === '/app/p/' + p.id ? 'page' : undefined} onClick={go('/app/p/' + p.id)}>
-                    <Icon name="project-box" size="sm" />
-                    <span className="conv-title">{p.name}</span>
-                    <Icon name="chevron-r" size="xs" />
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
         <section className="drawer-sec">
+          <div className="drawer-sec-head">
+            <h2>Projects</h2>
+            <button className="icon-btn xs" type="button" aria-label="New project" onClick={() => app.set({ projectForm: {} })}><Icon name="plus" size="xs" /></button>
+          </div>
+          <ul className="drawer-list">
+            {unpinnedProjects.map((p) => (
+              <li key={p.id}>
+                <a href={'/app/p/' + p.id} className="drawer-row" aria-current={path === '/app/p/' + p.id ? 'page' : undefined} onClick={go('/app/p/' + p.id)}>
+                  <Icon name="project-box" size="sm" />
+                  <span className="conv-title">{p.name}</span>
+                </a>
+                <MenuButton label={'Options for ' + p.name} items={projectMenu(p)} />
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="drawer-sec" aria-label="Recents">
           <div className="drawer-sec-head">
             <h2>Recents</h2>
             <button className={'icon-btn xs' + (onlyProject ? ' active' : '')} type="button" aria-label={onlyProject ? 'Show all recents' : 'Filter to project chats'} aria-pressed={onlyProject} title="Filter recents" onClick={() => setOnlyProject((v) => !v)}>
@@ -184,26 +188,27 @@ function DrawerContent({ inDrawer = false }: { inDrawer?: boolean }) {
           </div>
           {convs === null ? (
             <p className="muted small pad-x" aria-busy="true">Loading…</p>
-          ) : recents.length ? (
+          ) : shown.length ? (
             <>
               <ul className="drawer-list">
-                {recents.map((c) => (
+                {shown.map((c) => (
                   <li key={c.id}>
                     <a href={'/app/c/' + c.id} className="drawer-row" aria-current={path === '/app/c/' + c.id ? 'page' : undefined} onClick={go('/app/c/' + c.id)}>
                       <span className="conv-title">{c.title || 'New chat'}</span>
-                      {c.generating ? <span className="live-dot" aria-label="Replying" /> : c.project_id ? <Icon name="project-box" size="xs" /> : <small className="muted">{shortDate(c.updated_at)}</small>}
+                      {c.generating ? <span className="live-dot" role="img" aria-label="Replying" /> : c.project_id ? <Icon name="project-box" size="xs" /> : <time dateTime={c.updated_at}>{shortDate(c.updated_at)}</time>}
                     </a>
+                    <MenuButton label={'Options for ' + (c.title || 'chat')} items={convMenu(c)} />
                   </li>
                 ))}
               </ul>
-              {totalRecents > 10 && (
+              {recents.length > FEW && (
                 <button className="show-more-btn" type="button" onClick={() => setShowAll((v) => !v)}>
                   {showAll ? 'Show less' : 'Show more'}
                 </button>
               )}
             </>
           ) : (
-            <p className="muted small pad-x">{q ? 'No matching chats.' : 'No recent chats yet.'}</p>
+            <p className="muted small pad-x">{q || onlyProject ? 'No matching chats.' : 'No chats yet.'}</p>
           )}
         </section>
 
@@ -213,9 +218,9 @@ function DrawerContent({ inDrawer = false }: { inDrawer?: boolean }) {
             <li><a href="/app/planned" className="drawer-row" onClick={go('/app/planned')}><Icon name="clock" size="sm" /><span className="conv-title">Scheduled</span></a></li>
             <li><a href="/app/plugins" className="drawer-row" onClick={go('/app/plugins')}><Icon name="plug" size="sm" /><span className="conv-title">Plugins</span></a></li>
             <li><a href="/app/knowledge" className="drawer-row" onClick={go('/app/knowledge')}><Icon name="book" size="sm" /><span className="conv-title">Knowledge</span></a></li>
-            <li><a href="/app/pilot" className="drawer-row" onClick={go('/app/pilot')}><Icon name="mic" size="sm" /><span className="conv-title">Pilot</span></a></li>
+            <li><PilotRow /></li>
             <li><a href="/app/archive" className="drawer-row" onClick={go('/app/archive')}><Icon name="archive" size="sm" /><span className="conv-title">Archived</span></a></li>
-            <li><a href="/app/more" className="drawer-row" onClick={go('/app/more')}><Icon name="grid" size="sm" /><span className="conv-title">All tools</span></a></li>
+            <li><a href="/app/more" className="drawer-row" onClick={go('/app/more')}><Icon name="grid" size="sm" /><span className="conv-title">All tools</span>{unread > 0 && <b className="badge" aria-label={`${unread} unread`}>{unread > 99 ? '99+' : unread}</b>}</a></li>
           </ul>
         </section>
       </div>
@@ -235,20 +240,9 @@ export function Sidebar() {
   return <aside className="sidebar" aria-label="Navigation"><DrawerContent /></aside>;
 }
 
+/** The menu of a narrow window. As a dialog it keeps the keyboard inside, and gives it back to the button that opened it. */
 export function Drawer() {
   const open = useStore(app, (s) => s.drawerOpen);
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeDrawer(); };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [open]);
   if (!open) return null;
-  return (
-    <div className="drawer-backdrop" onClick={closeDrawer}>
-      <aside className="drawer-panel" aria-label="Navigation menu" onClick={(e) => e.stopPropagation()}>
-        <DrawerContent inDrawer />
-      </aside>
-    </div>
-  );
+  return <Modal title="Navigation menu" onClose={closeDrawer} className="drawer-panel"><DrawerContent inDrawer /></Modal>;
 }

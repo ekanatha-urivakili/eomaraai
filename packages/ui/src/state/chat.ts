@@ -32,6 +32,8 @@ interface ChatState {
 }
 const EMPTY = { id: '', project: '', temporary: false, knowledge: '', web: false, conv: null, messages: [], revision: 0, loading: false, missing: '', busy: false, replyId: '', error: '' };
 export const chat = createStore<ChatState>({ ...EMPTY, notices: {}, draft: '', attachments: [] });
+/** The model, web search and documents below the message box. More in the menu of the + shows them. */
+export const tools = createStore<{ open: boolean }>({ open: false });
 export const toggleWeb = () => chat.set((s) => ({ web: !s.web }));
 
 /** The reply that is being written. Apart from the rest, so that a token repaints only one message. */

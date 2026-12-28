@@ -1,5 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
-import { signUp, watch } from './kit';
+import { atHome, signUp, watch } from './kit';
 
 watch();
 // The same engine under another name, as a phone or a tunnel reaches it. Chrome leads *.localhost to this computer.
@@ -10,7 +10,7 @@ async function signIn(page: Page, info: TestInfo, at: string) {
   await page.getByLabel('Email').fill(`admin-${info.project.name}@example.com`);
   await page.getByLabel('Password', { exact: true }).fill('password1');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
 }
 
 test('at another address, the owner is led to the one that works', async ({ page }, info) => {
@@ -18,7 +18,7 @@ test('at another address, the owner is led to the one that works', async ({ page
   await page.getByLabel('Email').fill(`admin-${info.project.name}@example.com`);
   await page.getByLabel('Password', { exact: true }).fill('password1');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
 
   const notice = page.getByRole('note', { name: 'Only at the computer' });
   for (const again of [false, true]) { // right after signing in, and after the page was opened again
@@ -80,7 +80,7 @@ test('a paired phone gives the password before it changes the email address', as
   await page.getByRole('button', { name: 'Use pairing code' }).click();
   await page.getByRole('textbox').fill(code);
   await page.getByRole('button', { name: 'Connect device' }).click();
-  await expect(page.getByRole('heading', { name: 'Chats' }).filter({ visible: true })).toBeVisible();
+  await atHome(page);
   await page.goto(far('/app/security'));
   await page.getByRole('button', { name: 'Change', exact: true }).click();
   await page.getByRole('button', { name: 'Save email' }).click(); // the same address, so that the other tests can still sign in

@@ -169,7 +169,7 @@ export function Guide() {
       <aside className="guide-sidebar" aria-label="Guide sections">
         <div className="guide-sidebar-head">
           <button className="link-btn back-link" type="button" onClick={() => navigate('/app/more')}>
-            <Icon name="arrow-left" size="sm" />Back to More
+            <Icon name="arrow-left" size="sm" />Back to All tools
           </button>
           <h1>Guide &amp; FAQs</h1>
         </div>
@@ -282,7 +282,7 @@ export function Guide() {
                                     <button
                                       className="example-link"
                                       type="button"
-                                      title="Load this goal in the Agents tab"
+                                      title="Load this goal in Agents"
                                       onClick={() => tryAgent(ex)}
                                     >
                                       <Icon name="cpu" size="xs" />

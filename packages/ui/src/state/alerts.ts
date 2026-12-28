@@ -56,7 +56,7 @@ async function tell(title: string, body: string, path: string): Promise<void> {
   } catch { /* the system refused it */ }
 }
 
-const PLACES: Record<string, string> = { jobs: '/app/jobs', agent_run: '/app/agents', review: '/app/code', team: '/app/agents/team' };
+const PLACES: Record<string, string> = { jobs: '/app/jobs', agent_run: '/app/agents', review: '/app/code-review', team: '/app/agents/team' };
 /** A note about a team opens that team. */
 export const placeOf = (n: Pick<Note, 'resource_type' | 'resource_id'>) => (n.resource_type === 'team' && n.resource_id ? `/app/agents/team/${n.resource_id}` : PLACES[n.resource_type ?? ''] ?? '/app/dot');
 let known: Set<string> | null = null;

@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { Icon } from '../shell/Icon';
-import { app, navigate } from '../state/app';
-import { attach, chat, detach, send, stopReply, toggleWeb } from '../state/chat';
+import { Pop } from '../shell/Pop';
+import { app, currentModel, navigate, providerOf } from '../state/app';
+import { attach, chat, detach, send, stopReply, toggleWeb, tools } from '../state/chat';
 import { useStore } from '../state/store';
 import { DOCUMENTS } from '../lib/files';
 import { insertAt } from '../lib/speech';
@@ -19,32 +20,33 @@ const MEDIA = [
 ];
 
 export function Composer({ onSend }: { onSend(): void }) {
-  const { draft, attachments, busy, replyId, web, conv } = useStore(chat, (s) => s);
+  const { draft, attachments, busy, replyId, web, conv, knowledge } = useStore(chat, (s) => s);
   const skills = useStore(app, (s) => s.skills);
   const enterSends = useStore(app, (s) => s.prefs.send_on_enter);
   const box = useRef<HTMLTextAreaElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
   const photoPicker = useRef<HTMLInputElement>(null);
   const cameraPicker = useRef<HTMLInputElement>(null);
-  const plusWrap = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
   const [closed, setClosed] = useState(false);
-  const [plusOpen, setPlusOpen] = useState(false);
-  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsOpen = useStore(tools, (s) => s.open);
+  const cloud = useStore(app, () => providerOf(currentModel()));
+  const telling = web || !!knowledge || !!cloud; // what leaves this computer, and where answers come from, is never hidden
 
   const fit = () => {
     const el = box.current;
-    if (!el?.offsetWidth) return;
+    if (!el?.offsetWidth) return; // hidden: it has no height to measure yet
     el.style.height = 'auto';
-    el.style.height = el.scrollHeight + 'px';
+    el.style.height = el.scrollHeight + 'px'; // the most is set in the stylesheet
   };
   useLayoutEffect(fit, [draft]);
-  useEffect(() => {
+  useEffect(() => { // on a phone the chat is hidden until it is opened, and turning the phone changes the lines
     let width = 0;
     const seen = new ResizeObserver(([entry]) => { if (entry!.contentRect.width !== width) { width = entry!.contentRect.width; fit(); } });
     seen.observe(box.current!);
     return () => seen.disconnect();
   }, []);
+  // A phone would open the keyboard over the chat.
   useEffect(() => {
     if (matchMedia('(min-width: 861px)').matches && box.current) {
       box.current.focus();
@@ -52,17 +54,6 @@ export function Composer({ onSend }: { onSend(): void }) {
       box.current.setSelectionRange(len, len);
     }
   }, []);
-  useEffect(() => {
-    if (!plusOpen) return;
-    const onDown = (e: PointerEvent) => {
-      if (!plusWrap.current?.contains(e.target as Node)) setPlusOpen(false);
-    };
-    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') setPlusOpen(false); };
-    document.addEventListener('pointerdown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => { document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey); };
-  }, [plusOpen]);
-
   const typed = /^\/([a-z-]*)$/i.exec(draft)?.[1]?.toLowerCase();
   const commands = typed === undefined || closed ? [] : [...skills.map((k) => ({ id: k.id, hint: k.hint })), ...MEDIA].filter((c) => c.id.includes(typed))
     .sort((a, b) => Number(b.id.startsWith(typed)) - Number(a.id.startsWith(typed)));
@@ -85,6 +76,7 @@ export function Composer({ onSend }: { onSend(): void }) {
       if (e.key === 'Escape') { e.preventDefault(); setClosed(true); return; }
     }
     if (e.key !== 'Enter' || e.shiftKey) return;
+    // The return key of a phone makes a new line; the button sends.
     const touch = matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches;
     if (e.metaKey || e.ctrlKey || (enterSends && !touch)) { e.preventDefault(); submit(); }
   };
@@ -125,30 +117,28 @@ export function Composer({ onSend }: { onSend(): void }) {
       <div className="composer-pill-main">
         <input ref={cameraPicker} type="file" hidden accept="image/*" capture="environment" onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
         <input ref={photoPicker} type="file" multiple hidden accept="image/*,video/mp4,video/webm,video/quicktime" onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
-        <input ref={filePicker} type="file" multiple hidden accept={'image/*,video/mp4,video/webm,video/quicktime,' + DOCUMENTS} onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
+        <input ref={filePicker} className="attach" type="file" multiple hidden accept={'image/*,video/mp4,video/webm,video/quicktime,' + DOCUMENTS} onChange={(e) => { void attach([...(e.target.files ?? [])]); e.target.value = ''; }} />
 
-        <div className="plus-wrap" ref={plusWrap}>
-          <button className="composer-plus" type="button" aria-label="Add attachments or tools" aria-expanded={plusOpen} aria-haspopup="menu" onClick={() => setPlusOpen((v) => !v)}>
-            <Icon name="plus" />
-          </button>
-          {plusOpen && (
-            <div className="plus-popover" role="menu" aria-label="Add to chat">
-              <button type="button" role="menuitem" onClick={() => { setPlusOpen(false); cameraPicker.current?.click(); }}><Icon name="camera" size="sm" /><span>Camera</span></button>
-              <button type="button" role="menuitem" onClick={() => { setPlusOpen(false); photoPicker.current?.click(); }}><Icon name="image" size="sm" /><span>Photos</span></button>
-              <button type="button" role="menuitem" onClick={() => { setPlusOpen(false); filePicker.current?.click(); }}><Icon name="file" size="sm" /><span>Files</span></button>
-              <button type="button" role="menuitem" onClick={() => { setPlusOpen(false); if (conv) app.set({ moving: conv }); else navigate('/app/projects'); }}><Icon name="project-box" size="sm" /><span>Project</span></button>
-              <div className="pop-sep" role="separator" />
-              <button type="button" role="menuitem" onClick={() => { setPlusOpen(false); navigate('/app/plugins'); }}><Icon name="plug" size="sm" /><span>Plugins</span></button>
-              <button type="button" role="menuitem" onClick={() => { setPlusOpen(false); setToolsOpen((v) => !v); }}><Icon name="more" size="sm" /><span>More</span></button>
+        <Pop className="plus-menu" label="Add attachments or tools" face={<Icon name="plus" />} panels={(close) => {
+          const then = (run: () => void) => () => { close(); run(); };
+          return (
+            <div className="pop-panel" role="menu" aria-label="Add to chat">
+              <button type="button" role="menuitem" onClick={then(() => cameraPicker.current?.click())}><Icon name="camera" size="sm" /><span>Camera</span></button>
+              <button type="button" role="menuitem" onClick={then(() => photoPicker.current?.click())}><Icon name="image" size="sm" /><span>Photos</span></button>
+              <button type="button" role="menuitem" onClick={then(() => filePicker.current?.click())}><Icon name="file" size="sm" /><span>Files</span></button>
+              <button type="button" role="menuitem" onClick={then(() => { if (conv) app.set({ moving: conv }); else navigate('/app/projects'); })}><Icon name="project-box" size="sm" /><span>Project</span></button>
+              <hr />
+              <button type="button" role="menuitem" onClick={then(() => navigate('/app/plugins'))}><Icon name="plug" size="sm" /><span>Plugins</span></button>
+              {!telling && <button type="button" role="menuitemcheckbox" aria-checked={toolsOpen} onClick={then(() => tools.set({ open: !toolsOpen }))}><Icon name="more" size="sm" /><span className="grow">Model and tools</span>{toolsOpen && <Icon name="check" size="sm" />}</button>}
             </div>
-          )}
-        </div>
+          );
+        }} />
 
         <textarea
           ref={box}
           rows={1}
           value={draft}
-          placeholder="Ask Eomara"
+          placeholder="Ask Eomara AI"
           aria-label="Message"
           enterKeyHint="enter"
           onChange={(e) => change(e.target.value)}
@@ -180,10 +170,10 @@ export function Composer({ onSend }: { onSend(): void }) {
         )}
       </div>
 
-      {toolsOpen && (
+      {(toolsOpen || telling) && (
         <div className="composer-tools-bar">
           <KnowledgeMenu />
-          <button className={'icon-btn sm' + (web ? ' active' : '')} type="button" aria-label={web ? 'Web access on' : 'Web access off'} aria-pressed={web} onClick={toggleWeb}>
+          <button className={'icon-btn sm' + (web ? ' active' : '')} type="button" aria-label={web ? 'Web access on' : 'Web access off'} aria-pressed={web} title={web ? 'Web search and link context enabled' : 'Enable web search in chat context (pasted links are always read)'} onClick={toggleWeb}>
             <Icon name="globe" size="sm" />
           </button>
           <span className="grow" />
@@ -204,7 +194,7 @@ function Mic({ onPress }: { onPress(): void }) {
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [mic]);
-  useEffect(() => cancelDictation, []);
+  useEffect(() => cancelDictation, []); // the page is left
   return (
     <>
       {on && <span className="mic-time" aria-hidden="true">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>}
