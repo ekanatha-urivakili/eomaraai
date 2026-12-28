@@ -35,7 +35,7 @@ jobs:
             case "$path" in
               .agents/*|.claude/*|.cursor/*|.github/*|docs/*|policies/*|domains/*|requirements/*|scripts/*)
                 ;;
-              AGENTS.md|CLAUDE.md|README.md|DISCLAIMER.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|SECURITY.md|CHANGELOG.md|.gitattributes|.gitignore|LICENSE)
+              AGENTS.md|CLAUDE.md|README.md|PROGRESS.md|SKILLS.md|COMPLAINCE.md|LEGAL.md|OBSERVABILITY.md|DISCLAIMER.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|SECURITY.md|CHANGELOG.md|.gitattributes|.gitignore|LICENSE)
                 ;;
               *)
                 python3 scripts/check_requirements.py --gate
