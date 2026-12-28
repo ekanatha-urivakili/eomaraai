@@ -115,6 +115,10 @@ test('a question of an agent is answered on the board, also with one key', async
   const panel = page.getByRole('dialog', { name: 'Task 1' });
   await expect(panel.locator('.diff .add').filter({ hasText: '+yes' })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Allow once (Y)' })).toBeVisible();
+  // Immediate single-key press within the 500 ms cooldown is ignored so unseen actions cannot be approved.
+  await page.keyboard.press('y');
+  await expect(panel.getByRole('button', { name: 'Allow once (Y)' })).toBeVisible();
+  await page.waitForTimeout(550);
   await page.keyboard.press('y');
   await expect(panel.getByRole('button', { name: 'Allow once (Y)' })).toHaveCount(0);
   await page.keyboard.press('Escape');

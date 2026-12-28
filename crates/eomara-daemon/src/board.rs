@@ -92,6 +92,9 @@ impl Board {
         list(&self.page.team["cards"])
             .filter(|c| c["column"] == "needs")
             .count()
+            + usize::from(
+                self.page.team["state"] == "paused" && !self.page.team["why_code"].is_null(),
+            )
     }
     /// Takes over what the engine said. An answer about a task that is no longer chosen changes only the list.
     pub fn show(&mut self, page: Page) {
@@ -362,10 +365,17 @@ impl Board {
     }
 }
 
-/// Fetches the board and everything about the chosen task.
-pub async fn fetch(api: &Api, id: &str, n: u64) -> Res<Page> {
+/// Fetches the board when its mark changed since `since`, returning `Ok(None)` when unchanged.
+pub async fn fetch_since(api: &Api, id: &str, n: u64, since: Option<&str>) -> Res<Option<Page>> {
     let path = format!("/api/teams/{id}");
-    let team = api.get(&format!("{path}?live={n}")).await?;
+    let url = match since {
+        Some(m) if !m.is_empty() => format!("{path}?live={n}&since={m}"),
+        _ => format!("{path}?live={n}"),
+    };
+    let team = api.get(&url).await?;
+    if team["same"] == true {
+        return Ok(None);
+    }
     let (mut o, mut can) = (String::new(), Can::Nothing);
     let mut add = |s: String| {
         if !s.trim().is_empty() {
@@ -399,12 +409,12 @@ pub async fn fetch(api: &Api, id: &str, n: u64) -> Res<Page> {
             add(format!("\n{}", t(&d["diff"])));
             can = Can::Take(t(&d["digest"]).into());
         }
-        return Ok(Page {
+        return Ok(Some(Page {
             team,
             n: 0,
             text: safe(&o),
             can,
-        });
+        }));
     };
     add(format!("{n}  {}", t(&c["title"])));
     add(format!("{}, {}\n", t(&c["role_name"]), t(&c["model"])));
@@ -464,12 +474,12 @@ pub async fn fetch(api: &Api, id: &str, n: u64) -> Res<Page> {
     } else if c["state"] == "stuck" {
         can = Can::Retry;
     }
-    Ok(Page {
+    Ok(Some(Page {
         team,
         n,
         text: safe(&o),
         can,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -578,5 +588,13 @@ mod tests {
             )
         );
         assert_eq!(press(&mut b, KeyCode::Tab), Act::Chat(String::new()));
+    }
+    #[test]
+    fn paused_team_with_reason_counts_as_needing_attention() {
+        let mut b = board();
+        let base = b.needs();
+        b.page.team["state"] = json!("paused");
+        b.page.team["why_code"] = json!("no_key");
+        assert_eq!(b.needs(), base + 1);
     }
 }

@@ -151,6 +151,9 @@ pub async fn read(app: &S, id: &str, r: Reading<'_>) -> R<Option<(Vec<Value>, bo
         ..Default::default()
     };
     for _ in 0..2 {
+        let t = super::team(app, id)?;
+        let f = tools::folder(app, &t.user_id, &t.folder)?;
+        check_cloud(Some(&f), &info.name)?;
         let a = app.llm.run(&req, &mut |_| {}).await?;
         spent(app, id, &a);
         let Some(v) = crate::review::json_in(&a.text).filter(|v| v["points"].is_array()) else {

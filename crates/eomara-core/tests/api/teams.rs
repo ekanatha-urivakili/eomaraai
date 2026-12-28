@@ -1914,3 +1914,104 @@ async fn dropping_proposed_dependency_and_moving_needed_card_to_later_never_dead
     assert_eq!(card(&v, 2)["state"], "stuck");
     assert_eq!(card(&v, 2)["why_code"], "needs");
 }
+
+#[tokio::test]
+async fn managed_team_run_cannot_be_cancelled_through_agent_route() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    plays(&t, vec![does("Task A", &[("a1.txt", "a\n")], "Done")]);
+    let (p, _) = t
+        .team(
+            &f,
+            json!(["Task A"]),
+            json!({ "second": false, "mode": "ask" }),
+        )
+        .await;
+    let v = t.until(&p, |v| !v["cards"][0]["asks"].is_null()).await;
+    let run = v["cards"][0]["run_id"].as_str().unwrap();
+    let (s, b) = t
+        .call("POST", &format!("/api/agent/runs/{run}/cancel"), json!({}))
+        .await;
+    assert_eq!((s, b["code"].as_str()), (409, Some("of_a_team")), "{b}");
+    t.ok("POST", &format!("{p}/stop"), json!({})).await;
+}
+
+#[tokio::test]
+async fn malformed_reviewer_output_is_preserved_bounded_in_coverage() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    std::fs::write(d.0.join("a.txt"), "changed line\n").unwrap();
+    let f = t.folder(&d).await;
+    *t.f.script.lock().unwrap() = Some(Box::new(|_| {
+        Some(json!({ "content": "not valid json at all: raw finding note" }))
+    }));
+    let v = t
+        .ok(
+            "POST",
+            "/api/teams",
+            json!({
+                "folder": f,
+                "kind": "review",
+                "preset": "custom",
+                "passes": ["security"]
+            }),
+        )
+        .await;
+    let p = team_path(&v);
+    let v = t.ends(&p, "finished").await;
+    let batch = v["reviews"][0]["id"].as_str().unwrap();
+    let r = t
+        .ok("GET", &format!("{p}/reviews/{batch}"), Value::Null)
+        .await;
+    let pass = r["passes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["pass"] == "security")
+        .unwrap();
+    assert_eq!(pass["state"], "partial");
+    assert!(
+        pass["coverage"]["raw"]
+            .as_str()
+            .unwrap_or("")
+            .contains("raw finding note"),
+        "expected bounded raw output in coverage: {pass}"
+    );
+}
+
+#[tokio::test]
+async fn stale_rev_is_rejected_on_team_change_and_start() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let v = t
+        .ok(
+            "POST",
+            "/api/teams",
+            json!({
+                "folder": f,
+                "goal": "g",
+                "kind": "own",
+                "tasks": [{ "title": "Task A" }],
+                "options": { "mode": "edits" }
+            }),
+        )
+        .await;
+    let p = team_path(&v);
+    let old_rev = v["rev"].as_i64().unwrap();
+    // Valid update bumps rev.
+    let v2 = t
+        .ok("PATCH", &p, json!({ "rev": old_rev, "name": "Renamed" }))
+        .await;
+    assert!(v2["rev"].as_i64().unwrap() > old_rev);
+    // Stale rev on PATCH and POST /start must return 409 changed.
+    let (s1, b1) = t
+        .call("PATCH", &p, json!({ "rev": old_rev, "name": "Stale" }))
+        .await;
+    assert_eq!((s1, b1["code"].as_str()), (409, Some("changed")), "{b1}");
+    let (s2, b2) = t
+        .call("POST", &format!("{p}/start"), json!({ "rev": old_rev }))
+        .await;
+    assert_eq!((s2, b2["code"].as_str()), (409, Some("changed")), "{b2}");
+}

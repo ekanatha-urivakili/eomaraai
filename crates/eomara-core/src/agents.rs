@@ -675,6 +675,7 @@ pub async fn say(State(app): State<S>, u: User, Path(id): Path<String>, b: Body)
     Ok(Json(view(&app, &u.id, &id)?))
 }
 pub async fn cancel(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {
+    not_of_a_team(&app, &u.id, &id)?;
     view(&app, &u.id, &id)?;
     app.runs.cancel(&id);
     for _ in 0..50 {
@@ -1069,6 +1070,10 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
             };
             if task.card.is_some() {
                 app.teams.pulses.reads(id);
+            }
+            if let Some(f) = f {
+                let live = tools::folder(app, &task.user, &f.id)?;
+                check_cloud(Some(&live), &info.name)?;
             }
             // Only the board of a team listens.
             app.llm

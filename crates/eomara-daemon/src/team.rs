@@ -646,7 +646,7 @@ pub async fn run(api: &Api, data: &Path, a: TeamArgs) -> Res<()> {
             };
             if ask_yes(&format!(
                 "Delete the team “{}” with its history?{lost}",
-                t(&v["name"])
+                safe(t(&v["name"]))
             ))? {
                 api.call(Method::DELETE, &path(&id), None).await?;
                 out("Deleted.");

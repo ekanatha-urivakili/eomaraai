@@ -1,7 +1,7 @@
 //! `eomara chat`: a chat and the agents in the terminal. It is a client of the engine, as the web app is.
 use crate::{
     Api, Res,
-    board::{Act, Board, Page, fetch},
+    board::{Act, Board, Page, fetch_since},
     safe, t,
 };
 use futures::StreamExt;
@@ -719,13 +719,26 @@ async fn keep_up(
     to: UnboundedSender<Ev>,
 ) {
     let mut said = String::new();
+    let mut last_key = (String::new(), 0u64);
+    let mut last_mark = String::new();
     loop {
         let (id, n, looks) = seen.borrow_and_update().clone();
         if !id.is_empty() {
-            let e = match fetch(&api, &id, n).await {
-                Ok(p) => {
+            if last_key != (id.clone(), n) {
+                last_key = (id.clone(), n);
+                last_mark.clear();
+            }
+            let since = (!last_mark.is_empty()).then_some(last_mark.as_str());
+            match fetch_since(&api, &id, n, since).await {
+                Ok(Some(p)) => {
                     said.clear();
-                    Ev::Board(p)
+                    last_mark = t(&p.team["mark"]).to_string();
+                    if to.send(Ev::Board(p)).is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => {
+                    said.clear();
                 }
                 // The same trouble is said once, not every second.
                 Err(e) if e != said => {
@@ -733,12 +746,8 @@ async fn keep_up(
                     if to.send(Ev::Say(Who::Problem, e)).is_err() {
                         return;
                     }
-                    continue;
                 }
-                Err(_) => continue,
-            };
-            if to.send(e).is_err() {
-                return;
+                Err(_) => {}
             }
         }
         let rest = Duration::from_millis(if looks { 1000 } else { 5000 });
