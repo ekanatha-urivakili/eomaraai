@@ -23,6 +23,7 @@ pub mod gifs;
 pub mod github;
 pub mod grounded;
 pub mod guard;
+mod handoff;
 pub mod host;
 pub mod http;
 pub mod import;

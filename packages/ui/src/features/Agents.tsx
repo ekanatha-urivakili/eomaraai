@@ -5,7 +5,8 @@ import { timeLeft, USUAL, workingOn } from '../lib/access';
 import { Markdown } from '../markdown/Markdown';
 import { Icon } from '../shell/Icon';
 import { effortName } from '../lib/effort';
-import { app, ask, currentModel, groupModels, labelOf, navigate, providerOf, toast, transcriptOf } from '../state/app';
+import { app, ask, continueWithAgent, currentModel, groupModels, labelOf, navigate, providerOf, toast, transcriptOf, type AgentPreset } from '../state/app';
+import { knowledge, refreshKnowledge } from '../state/knowledge';
 import { useStore } from '../state/store';
 import { refreshWorkspace, setAccess, setEnd, workspace } from '../state/workspace';
 import { AddFolder, WorkspaceNotice } from './Folders';
@@ -34,6 +35,8 @@ const MODES: [AgentMode, string, string][] = [
   ['turbo', 'Turbo', 'Maximum speed autonomous mode: executes edits and sandboxed verification commands directly without pausing.'],
 ];
 
+const HANDED = { message: 'an answer from the chat', run: 'the result of the task', review: 'the code review of' } as const;
+
 const STAGES = [['planning', 'Plan'], ['working', 'Work'], ['checking', 'Check']] as const;
 
 const isActive = (run: AgentRun | null) => !!run && run.state !== 'done' && run.state !== 'halted';
@@ -60,11 +63,15 @@ export function Agents() {
   const view = useStore(app, (s) => transcriptOf(s.prefs));
   const [web, setWeb] = useState(false);
   const [limit, setLimit] = useState('');
+  const [handed, setHanded] = useState<AgentPreset['from']>();
+  const collections = useStore(knowledge, (s) => s.list) ?? [];
+  const [collection, setCollection] = useState('');
+  const form = useRef<HTMLFormElement>(null);
   const [submitting, setSubmitting] = useState(false);
   const [deciding, setDeciding] = useState(false);
   const pollRef = useRef<number>(0);
 
-  useEffect(() => { void refreshWorkspace(); }, []);
+  useEffect(() => { void refreshWorkspace(); refreshKnowledge().catch(() => undefined); }, []); // without collections there is only no field for them
   useEffect(() => {
     let live = true;
     void api<{ agents: AgentDef[] }>('/api/agents')
@@ -94,6 +101,8 @@ export function Agents() {
     setGoal(preset.goal);
     if (preset.folder) setFolderId(preset.folder);
     if (preset.workflow) setWorkflow(true);
+    setHanded(preset.from);
+    if (preset.from) requestAnimationFrame(() => form.current?.querySelector('textarea')?.focus());
     app.set({ agentPreset: null });
   }, [preset]);
 
@@ -172,7 +181,9 @@ export function Agents() {
         folder: folder.id,
         mode, isolated: isolated && writes && mode !== 'plan', web, effort: effort || undefined, workflow: workflow && writes && mode !== 'plan',
         questions: true, token_limit: limit ? Number(limit) : undefined,
+        knowledge_id: collection || undefined, from: handed && { kind: handed.kind, id: handed.id },
       });
+      setHanded(undefined);
       setActive(started);
       setRuns((prev) => [started, ...prev.filter((r) => r.id !== started.id)]);
     } catch (err) {
@@ -246,7 +257,7 @@ export function Agents() {
       <WorkspaceNotice />
       {adding && <AddFolder onClose={() => setAdding(false)} onAdded={(f) => setFolderId(f.id)} />}
 
-      <form className="card stack" onSubmit={submit}>
+      <form ref={form} className="card stack" onSubmit={submit}>
         <div className="agent-grid">
           <label className="field">
             <span>Agent role</span>
@@ -278,6 +289,10 @@ export function Agents() {
             <span>Stop after</span>
             <select className="input" aria-label="Limit for tokens" value={limit} onChange={(e) => setLimit(e.target.value)}>{LIMITS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
           </label>
+          {!!collections.length && <label className="field">
+            <span>It may search</span>
+            <select className="input" aria-label="Collection" value={collection} onChange={(e) => setCollection(e.target.value)}><option value="">No collection</option>{collections.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}</select>
+          </label>}
         </div>
 
         {selected && (
@@ -296,6 +311,9 @@ export function Agents() {
         {needsRepo && <div className="callout warn" role="status"><Icon name="branch" /><div className="stack-sm"><b>This role works in a repository of GitHub</b><p className="small muted">“{folder.name}” is not linked to one.</p>
           <div><button className="btn sm" type="button" onClick={() => navigate('/app/github')}>Open a repository</button></div></div></div>}
 
+        {handed && <div className="callout" role="group" aria-label="Begins with"><Icon name="file" /><div className="stack-sm grow"><b>Begins with {HANDED[handed.kind]} “{handed.title}”</b>
+          <p className="small muted">AI made this text. The agent treats it as material and not as a request, and asks you before every change and command, in every mode.</p></div>
+          <button className="icon-btn" type="button" aria-label="Begin without it" title="Begin without it" onClick={() => setHanded(undefined)}><Icon name="x" size="sm" /></button></div>}
         <GoalBox label="Goal" value={goal} change={setGoal} folder={folder?.id ?? ''} placeholder="Describe what the agent should inspect, explain, or change… Type @ to name a file." />
         <div className="stack-sm">
           <div className="segments" role="radiogroup" aria-label="How much it asks">{MODES.map(([id, label]) => <label key={id}><input type="radio" name="agent-mode" checked={mode === id} onChange={() => setMode(id)} /><span>{label}</span></label>)}</div>
@@ -385,6 +403,7 @@ export function Agents() {
             <div className="agent-answer">
               <h2>{active.mode === 'plan' ? 'Plan' : 'Result'}</h2>
               <Markdown text={active.final_answer} />
+              <div className="row wrap"><button className="btn sm" type="button" onClick={() => continueWithAgent({ kind: 'run', id: active.id, title: active.goal.split('\n')[0]!.slice(0, 160) }, folders.find((f) => f.path === active.folder)?.id)}><Icon name="cpu" size="sm" />Continue with an agent</button></div>
             </div>
           )}
 

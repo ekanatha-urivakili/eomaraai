@@ -313,10 +313,10 @@ pub struct Recall {
     pub chats: Vec<Value>,
 }
 /// Finds what helps with a question, in at most `room` tokens. An unrelated chat would only confuse a small model, so few pass.
-pub fn recall(app: &S, user: &str, conv: &str, question: &str, cloud: bool, room: usize) -> Recall {
+pub fn recall(app: &S, user: &str, conv: &str, question: &str, model: &str, room: usize) -> Recall {
     let c = choice(app, user);
     let mut out = Recall::default();
-    if cloud && !c.cloud {
+    if crate::llm::is_cloud(model) && !c.cloud {
         return out;
     }
     let mut left = room;
@@ -349,7 +349,7 @@ pub fn recall(app: &S, user: &str, conv: &str, question: &str, cloud: bool, room
         }
     }
     if c.chats {
-        for (chat, part) in earlier(app, user, conv, question).unwrap_or_default() {
+        for (chat, part) in earlier(app, user, conv, question, model).unwrap_or_default() {
             let most = (left * 3).min(1200);
             if most < 300 {
                 break;
@@ -382,8 +382,15 @@ pub fn recall(app: &S, user: &str, conv: &str, question: &str, cloud: bool, room
     }
     out
 }
-/// The best question with its answer of each of up to three other chats.
-fn earlier(app: &S, user: &str, conv: &str, question: &str) -> R<Vec<(Value, String)>> {
+/// The best question with its answer of each of up to three other chats. A cloud model gets no answer from documents that
+/// stay on this computer.
+fn earlier(
+    app: &S,
+    user: &str,
+    conv: &str,
+    question: &str,
+    model: &str,
+) -> R<Vec<(Value, String)>> {
     let asked: Vec<String> = key_words(question).take(16).collect();
     let refers = BEFORE.is_match(question);
     if asked.is_empty() {
@@ -417,23 +424,39 @@ fn earlier(app: &S, user: &str, conv: &str, question: &str) -> R<Vec<(Value, Str
     found.sort_by_key(|f| std::cmp::Reverse(f.0)); // stable, so the better rank stays first
     let mut seen = HashSet::new();
     found.retain(|f| seen.insert(s(&f.1["id"])));
-    found.truncate(3);
     // A question alone does not help, and an answer is clearer with its question.
-    found
-        .into_iter()
-        .map(|(_, r, text)| {
-            let asked = r["role"] == "user";
-            let other = if asked {
-                app.db.text("SELECT content FROM messages WHERE parent_id=?1 AND role='assistant' AND status='complete' ORDER BY created_at DESC, id DESC LIMIT 1", [s(&r["message"])])?
-            } else {
-                app.db.text("SELECT content FROM messages WHERE id=?1", [s(&r["parent"])])?
-            };
-            let other = crate::diagrams::for_model(&IMAGE.replace_all(&other.unwrap_or_default(), ""));
-            let (question, answer) = if asked { (text, other) } else { (other, text) };
-            let part = format!("The user: {}\nYour answer: {answer}", clip(question.trim(), 500));
-            Ok((r, part))
-        })
-        .collect()
+    let mut out = vec![];
+    for (_, r, text) in found {
+        let asked = r["role"] == "user";
+        let other = if asked {
+            app.db.row("SELECT id,content FROM messages WHERE parent_id=?1 AND role='assistant' AND status='complete' ORDER BY created_at DESC, id DESC LIMIT 1", [s(&r["message"])])?
+        } else {
+            app.db.row(
+                "SELECT id,content FROM messages WHERE id=?1",
+                [s(&r["parent"])],
+            )?
+        }
+        .unwrap_or_default();
+        let answer = if asked { &other["id"] } else { &r["message"] };
+        if crate::llm::is_cloud(model)
+            && crate::handoff::of_message(app, &s(answer))?
+                .check(app, user, model)
+                .is_err()
+        {
+            continue;
+        }
+        let other = crate::diagrams::for_model(&IMAGE.replace_all(&s(&other["content"]), ""));
+        let (question, answer) = if asked { (text, other) } else { (other, text) };
+        let part = format!(
+            "The user: {}\nYour answer: {answer}",
+            clip(question.trim(), 500)
+        );
+        out.push((r, part));
+        if out.len() == 3 {
+            break;
+        }
+    }
+    Ok(out)
 }
 /// Saves what a message asks to remember, before it is answered.
 pub fn keep_told(app: &S, user: &str, content: &str) -> R<()> {

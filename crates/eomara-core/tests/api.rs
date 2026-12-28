@@ -18,6 +18,10 @@ use std::{
     time::Duration,
 };
 
+#[path = "api/chat_locks.rs"]
+mod chat_locks;
+#[path = "api/handoff.rs"]
+mod handoff;
 #[path = "api/runs.rs"]
 mod runs;
 #[path = "api/steer.rs"]
@@ -6223,6 +6227,41 @@ async fn an_agent_looks_into_the_documents() {
         )
         .await;
     assert_eq!(r["steps"][0]["decision"], "denied");
+}
+#[tokio::test]
+async fn a_cloud_model_never_goes_on_from_a_task_with_a_locked_collection() {
+    let t = T::new().await;
+    let k = t.collection(json!({})).await;
+    let d = repo();
+    // The folder may be read by a cloud model, so only the collection is in the way.
+    let f = json!({ "path": d.0.to_str().unwrap(), "access": "read", "cloud_allowed": true });
+    let f = t.ok("POST", "/api/workspace/folders", f).await["folder"]["id"].clone();
+    let key = json!({ "key": "test-key-anthropic-0001", "base_url": t.model_url });
+    t.ok("PUT", "/api/providers/anthropic", key).await;
+    t.replies([
+        call("search_knowledge", json!({ "query": "refunds" })),
+        json!({ "content": "Refunds take 14 days (travel.md)." }),
+    ]);
+    let first = json!({ "agent": "explorer", "goal": "Refunds?", "folder": f, "knowledge_id": k });
+    let (first, _) = t.task(first, "done").await;
+    // A local model goes on without the collection, and knows the answer.
+    t.replies([json!({ "content": "As I said, 14 days." })]);
+    let second = json!({ "agent": "explorer", "goal": "Sure?", "knowledge_id": "", "parent": first.rsplit('/').next().unwrap() });
+    let (second, r) = t.task(second, "done").await;
+    assert!(r.get("knowledge_id").is_none(), "{r}");
+    let cloud = |parent: &str| json!({ "agent": "explorer", "goal": "And now?", "knowledge_id": "", "model": "anthropic/claude-test", "parent": parent.rsplit('/').next().unwrap() });
+    for parent in [&first, &second] {
+        let (code, v) = t.call("POST", "/api/agent/runs", cloud(parent)).await;
+        assert_eq!((code, &v["code"]), (403, &json!("cloud_locked")), "{v}");
+    }
+    // It may when the person allows it for the collection.
+    let path = format!("/api/knowledge/{k}");
+    t.ok("PATCH", &path, json!({ "cloud_allowed": true })).await;
+    t.ok("POST", "/api/agent/runs", cloud(&second)).await;
+    // What is gone can no longer be allowed, so it counts as locked.
+    t.ok("DELETE", &path, Value::Null).await;
+    let (code, v) = t.call("POST", "/api/agent/runs", cloud(&second)).await;
+    assert_eq!((code, &v["code"]), (403, &json!("cloud_locked")), "{v}");
 }
 
 impl T {

@@ -8,6 +8,7 @@ use crate::{
     effort::Effort,
     err::{ApiError, R, bad, gone},
     guard::{clip, wrap_untrusted},
+    handoff::{self, Handed, Origin},
     http::Body,
     keys::sha,
     knowledge::{self, Collection},
@@ -261,6 +262,7 @@ pub(crate) fn says(tool: &str, a: &Value) -> String {
         crate::mcp_client::SAMPLE => format!("{} asks the model ({})", t("server"), t("model")),
         steer::NOTE => format!("Suggests a note for later: {}", t("text")),
         steer::SAID => format!("You wrote: “{}”", t("text")),
+        handoff::TOOL => handoff::says(a),
         "edit_file" => format!("Changes {}", at("path")),
         "write_file" => format!("Writes {}", at("path")),
         "run_command" => {
@@ -412,11 +414,23 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
     let (turns, mut tainted, last) = if parent.is_empty() {
         (vec![], false, Value::Null)
     } else {
+        // The answers before it can hold text of places that this task does not use itself.
+        handoff::of_run(app, user, &parent)?.check(app, user, &model.name)?;
         before(app, user, &parent)?
     };
     // Pilot has a page of its own, and what it saw on the screen has its own lock for cloud models.
     if last["agent"] == crate::pilot::ID {
         return Err(bad("A request to Pilot goes on only in Pilot."));
+    }
+    let handed = handoff::load(app, user, &b.0["from"])?;
+    if let Some(h) = &handed {
+        if !parent.is_empty() {
+            return Err(bad(
+                "Go on from a task, or begin with a result. Both at once is not possible.",
+            ));
+        }
+        h.origin.check(app, user, &model.name)?;
+        tainted = true; // every change and every command asks from the start
     }
     let name = if last.is_null() {
         b.str("folder")
@@ -510,6 +524,10 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
     app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted,web,effort,workflow,knowledge_id,card_id,token_limit) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
         rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted, web, model.at(effort).map(Effort::name), workflow, known.as_ref().map(|k| &k.id), card.as_ref().map(|c| &c.card), limit])?;
     app.audit(user, "agent.start", Some(&role.id), Some(&mode), None);
+    if let Some(h) = &handed {
+        handoff::keep(&app.db, &id, &h.origin)?;
+        app.audit(user, "agent.hand_off", Some(&role.id), None, Some(h.kind));
+    }
     let cancel = place.started();
     tokio::spawn(drive(
         app.clone(),
@@ -524,6 +542,7 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
             turns,
             tainted,
             attached,
+            handed,
             web,
             effort,
             workflow,
@@ -551,6 +570,8 @@ struct Task {
     turns: Vec<Msg>,
     tainted: bool,
     attached: Vec<(String, String)>,
+    /// The result of earlier work that the person gave to it.
+    handed: Option<Handed>,
     /// The person lets this task ask for web pages. Each page is still a question of its own.
     web: bool,
     effort: Option<Effort>,
@@ -1004,9 +1025,31 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
         system.push_str(&format!("\n{told}"));
     }
     task.take_turn(app).await;
+    let mut given = String::new();
+    if let Some(h) = &task.handed {
+        // A lock can have changed while the task waited for its turn.
+        h.origin.check(app, &task.user, model)?;
+        let cloud = is_cloud(&info.name);
+        let context = {
+            let _lane = if cloud {
+                None
+            } else {
+                Some(app.llm.take_lane().await)
+            };
+            app.llm.context_of(&info).await
+        };
+        let (text, left) = h.fit(context, cloud);
+        seq += 1;
+        let args = h.args(left).to_string();
+        app.db.exec("INSERT INTO run_steps(id,run_id,seq,tool,args,action_digest,decision,result,created_at) VALUES(?1,?2,?3,?4,?5,?6,'told',?7,?8)", (new_id(), id, seq, handoff::TOOL, &args, sha(&args), &text, now()))?;
+        given = h.told(&text);
+        if let Some(m) = messages.last_mut() {
+            m.content.push_str(&given);
+        }
+    }
     if let Some(f) = f.filter(|_| task.workflow) {
         seq += 1;
-        if let Some(plan) = first_plan(app, task, f, seq).await? {
+        if let Some(plan) = first_plan(app, task, f, seq, &given).await? {
             system.push_str("\nThis is a large task. Follow the plan where it fits what you find, use ask_agents for separate questions about the folder, and check your work with the tests or commands of the project before you answer.");
             if let Some(m) = messages.last_mut() {
                 m.content.push_str(&format!(
@@ -1309,10 +1352,10 @@ async fn aside(
     )?;
     Ok(out)
 }
-async fn first_plan(app: &S, task: &Task, f: &Folder, seq: i64) -> R<Option<String>> {
+async fn first_plan(app: &S, task: &Task, f: &Folder, seq: i64, given: &str) -> R<Option<String>> {
     stage(app, &task.id, "planning");
     let ask = format!(
-        "Make a plan for the task below. Look at the files that matter first. Give numbered steps with the paths they touch, what to watch out for, and how to check the result. Do not do the task itself.\n\nThe task:\n{}",
+        "Make a plan for the task below. Look at the files that matter first. Give numbered steps with the paths they touch, what to watch out for, and how to check the result. Do not do the task itself.\n\nThe task:\n{}{given}",
         task.goal
     );
     aside(app, task, f, seq, PLAN, "architect", &ask).await
@@ -1980,7 +2023,16 @@ async fn act(
                 let k = task.known.as_ref().map_or("", |k| k.id.as_str());
                 let k = knowledge::open(app, user, k, Some(model))?;
                 *tainted = true;
-                knowledge::for_agent(app, &k, &s(&call.args["query"]), is_cloud(model)).await
+                let (text, folders) =
+                    knowledge::for_agent(app, &k, &s(&call.args["query"]), is_cloud(model)).await?;
+                // Kept for whoever goes on from the answer, also when the collection is changed or deleted by then.
+                let from = Origin {
+                    folders: folders.into_iter().collect(),
+                    collections: [k.id].into(),
+                    gone: false,
+                };
+                handoff::keep(&app.db, id, &from)?;
+                Ok(text)
             }
             "ask_agents" => ask_agents(app, task, f.expect("known"), &call.args).await,
             TELL => match &task.card {
