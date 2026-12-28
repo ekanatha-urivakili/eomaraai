@@ -392,7 +392,7 @@ fn remember(app: &S, user: &str, text: &str) -> R<String> {
     })?;
     if full {
         return Err(bad(format!(
-            "Pilot keeps at most {NOTES} notes. Delete one under Settings, Pilot."
+            "Pilot keeps at most {NOTES} notes. Delete one under Settings, Voice & Pilot."
         )));
     }
     app.audit(user, "pilot.remember", None, None, None);

@@ -483,16 +483,22 @@ fn project(app: &S, user: &str, id: &str) -> R<Value> {
         )?
         .ok_or_else(|| gone("project"))
 }
-fn own_folder(app: &S, user: &str, id: &str) -> R<()> {
+/// The folder that a request links to a project, or none. Only one that this person allowed.
+fn linked_folder(app: &S, user: &str, b: &Body) -> R<Option<String>> {
+    let id = match &b.0["folder_id"] {
+        Value::Null => return Ok(None),
+        Value::String(id) if id.is_empty() => return Ok(None),
+        Value::String(id) => id,
+        _ => return Err(bad("The folder is not valid.")),
+    };
     if app.db.int(
         "SELECT COUNT(*) FROM folders WHERE id=?1 AND user_id=?2",
         (id, user),
-    )? == 1
+    )? == 0
     {
-        Ok(())
-    } else {
-        Err(gone("folder"))
+        return Err(gone("folder"));
     }
+    Ok(Some(id.clone()))
 }
 fn at_most(b: &Body, k: &str, n: usize) -> R<String> {
     let v = b.str(k);
@@ -504,10 +510,7 @@ fn at_most(b: &Body, k: &str, n: usize) -> R<String> {
 }
 pub async fn project_new(State(app): State<S>, u: User, b: Body) -> R<Response> {
     let id = new_id();
-    let folder = b.0["folder_id"].as_str().filter(|f| !f.is_empty());
-    if let Some(f) = folder {
-        own_folder(&app, &u.id, f)?;
-    }
+    let folder = linked_folder(&app, &u.id, &b)?;
     let pinned_at = b.0["pinned"].as_bool().unwrap_or(false).then(now);
     app.db.exec(
         "INSERT INTO projects(id,user_id,name,description,instructions,color,icon,repo_url,folder_id,pinned_at,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
@@ -544,35 +547,34 @@ pub async fn project_patch(State(app): State<S>, u: User, Path(id): Path<String>
             Ok(None)
         }
     };
+    // Everything is checked before the one statement that writes, so a refused request changes nothing.
+    let folder = linked_folder(&app, &u.id, &b)?;
+    let pinned = b.0["pinned"].as_bool();
+    // A pin is no change of the project, and saving a pinned one again keeps its place among the others.
+    let changed =
+        b.0.as_object()
+            .is_some_and(|fields| fields.keys().any(|k| k != "pinned"));
     app.db.exec(
-        "UPDATE projects SET name=COALESCE(?2,name),description=COALESCE(?3,description),instructions=COALESCE(?4,instructions),color=COALESCE(?5,color),icon=COALESCE(?6,icon),repo_url=COALESCE(?7,repo_url),updated_at=?8 WHERE id=?1",
-        (
-            &id,
+        "UPDATE projects SET name=COALESCE(?3,name),description=COALESCE(?4,description),instructions=COALESCE(?5,instructions),color=COALESCE(?6,color),icon=COALESCE(?7,icon),repo_url=COALESCE(?8,repo_url),
+            folder_id=CASE WHEN ?9 THEN ?10 ELSE folder_id END,
+            pinned_at=CASE WHEN ?11 IS NULL THEN pinned_at WHEN ?11 THEN COALESCE(pinned_at,?13) END,
+            updated_at=CASE WHEN ?12 THEN ?13 ELSE updated_at END WHERE id=?1 AND user_id=?2",
+        rusqlite::params![
+            id,
+            u.id,
             name,
             opt("description", 500)?,
             opt("instructions", 8000)?,
             opt("color", 20)?,
             opt("icon", 32)?,
             opt("repo_url", 300)?,
+            b.has("folder_id"),
+            folder,
+            pinned,
+            changed,
             now(),
-        ),
+        ],
     )?;
-    if let Some(p) = b.0["pinned"].as_bool() {
-        app.db.exec(
-            "UPDATE projects SET pinned_at=?2 WHERE id=?1",
-            (&id, p.then(now)),
-        )?;
-    }
-    if b.has("folder_id") {
-        let folder = b.0["folder_id"].as_str().filter(|f| !f.is_empty());
-        if let Some(f) = folder {
-            own_folder(&app, &u.id, f)?;
-        }
-        app.db.exec(
-            "UPDATE projects SET folder_id=?2 WHERE id=?1",
-            (&id, folder),
-        )?;
-    }
     Ok(Json(json!({ "project": project(&app, &u.id, &id)? })))
 }
 pub async fn project_delete(State(app): State<S>, u: User, Path(id): Path<String>) -> J {
@@ -606,13 +608,15 @@ fn host_device_name() -> &'static str {
 }
 
 pub async fn code_overview(State(app): State<S>, u: User) -> J {
+    // A folder whose time is over is of no use for a new session.
     let folders = app.db.rows(
-        "SELECT id,name,path,access,repo AS \"repo!o\",created_at FROM folders WHERE user_id=?1 ORDER BY created_at DESC LIMIT 50",
-        [&u.id],
+        "SELECT id,name,path,access,repo AS \"repo!o\",created_at FROM folders WHERE user_id=?1 AND (expires_at IS NULL OR expires_at>?2) ORDER BY created_at DESC LIMIT 50",
+        (&u.id, now()),
     )?;
+    // As in the list of agents: what Pilot was asked for is no coding session, and the runs of a team belong to the team.
     let runs = app.db.rows(
-        "SELECT id,agent,model,folder,goal,state,branch AS \"branch!o\",created_at,updated_at FROM runs WHERE user_id=?1 ORDER BY updated_at DESC LIMIT 20",
-        [&u.id],
+        "SELECT id,agent,model,folder,goal,state,branch AS \"branch!o\",created_at,updated_at FROM runs WHERE user_id=?1 AND agent<>?2 AND card_id IS NULL ORDER BY updated_at DESC LIMIT 20",
+        (&u.id, crate::pilot::ID),
     )?;
     let teams = app.db.rows(
         "SELECT id,name,goal,folder,kind,state,created_at,updated_at FROM teams WHERE user_id=?1 ORDER BY updated_at DESC LIMIT 10",
@@ -678,111 +682,135 @@ pub async fn code_overview(State(app): State<S>, u: User) -> J {
     })))
 }
 
-fn plain_excerpt(raw: &str, max_chars: usize) -> String {
-    let cleaned: String = raw
+/// The beginning of a text on one line, without the marks of headings and code.
+fn plain_excerpt(raw: &str, most: usize) -> String {
+    let line = raw
         .lines()
         .map(|l| l.trim().trim_start_matches('#').trim())
         .filter(|l| !l.is_empty() && !l.starts_with("```"))
         .collect::<Vec<_>>()
         .join(" ");
-    crate::guard::clip(&cleaned, max_chars)
+    match line.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", line[..end].trim_end()),
+        None => line,
+    }
 }
+/// The most artifacts in one reply, and of each kind.
+const ARTIFACTS: usize = 50;
+/// What replies made: a document, a diagram, or pictures and videos. The words find the messages through the search
+/// index, so that not every message has to be read.
+const MADE: [(&str, &str, &str); 3] = [
+    ("doc", "Doc", "m.intent='design-doc'"),
+    (
+        "diagram",
+        "Diagram",
+        "COALESCE(m.intent,'')<>'design-doc' AND instr(m.content,'```mermaid')>0 AND m.rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH 'mermaid')",
+    ),
+    (
+        "media",
+        "Media",
+        "instr(m.content,'](/api/uploads/')>0 AND m.rowid IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH '\"api uploads\"')",
+    ),
+];
 
+/// What the person and the models made here, newest first: `kind` keeps one kind, and `q` searches titles and texts.
 pub async fn artifacts(State(app): State<S>, u: User, q: Q) -> J {
-    let needle = q
-        .get("q")
-        .map(|v| v.trim().to_lowercase())
-        .filter(|v| !v.is_empty() && v.chars().count() <= 100);
-    let kind_filter = q
-        .get("kind")
-        .map(|v| v.trim().to_lowercase())
-        .filter(|v| matches!(v.as_str(), "doc" | "deck" | "file"));
+    let given = |k: &str| q.get(k).map(|v| v.trim()).filter(|v| !v.is_empty());
+    let kind = given("kind");
+    if kind.is_some_and(|k| !["doc", "diagram", "media", "deck", "file"].contains(&k)) {
+        return Err(bad("Unknown kind of artifact."));
+    }
+    let words = given("q");
+    if words.is_some_and(|w| w.chars().count() > 100) {
+        return Err(bad("A search can have at most 100 characters."));
+    }
+    let like = words.map(|w| {
+        let w = w
+            .replace('\\', r"\\")
+            .replace('%', r"\%")
+            .replace('_', r"\_");
+        format!("%{w}%")
+    });
+    let wanted = |k: &str| kind.is_none_or(|only| only == k);
     let mut items: Vec<Value> = Vec::new();
-    if kind_filter.is_none() || kind_filter.as_deref() == Some("doc") {
-        let docs = app.db.rows(
-            "SELECT m.id,m.conversation_id,c.title,m.content,m.created_at FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.user_id=?1 AND m.role='assistant' AND m.intent='design-doc' ORDER BY m.created_at DESC LIMIT 30",
-            [&u.id],
+    for (kind, label, which) in MADE {
+        if !wanted(kind) {
+            continue;
+        }
+        let found = app.db.rows(
+            &format!(r"SELECT m.id,m.conversation_id,c.title,substr(m.content,1,2000) AS text,CASE WHEN ?4 THEN m.content END AS media,m.created_at
+                FROM conversations c JOIN messages m ON m.conversation_id=c.id
+                WHERE c.user_id=?1 AND m.role='assistant' AND {which} AND (?2 IS NULL OR c.title LIKE ?2 ESCAPE '\' OR m.content LIKE ?2 ESCAPE '\')
+                ORDER BY m.created_at DESC LIMIT ?3"),
+            (&u.id, &like, ARTIFACTS as i64, kind == "media"),
         )?;
-        for d in docs {
-            items.push(json!({
-                "id": d["id"],
-                "kind": "doc",
-                "label": "Docs",
-                "title": d["title"],
-                "preview": plain_excerpt(&s(&d["content"]), 240),
-                "conversation_id": d["conversation_id"],
-                "updated_at": d["created_at"],
-            }));
+        for m in found {
+            let mut item = json!({
+                "id": m["id"], "kind": kind, "label": label, "title": m["title"], "ai": true,
+                "conversation_id": m["conversation_id"], "updated_at": m["created_at"],
+            });
+            if kind == "media" {
+                let text = s(&m["media"]);
+                let Some(first) = chat::IMAGE.captures(&text) else {
+                    continue; // an address in the words, and no picture
+                };
+                item["preview"] = json!(plain_excerpt(&first[1], 240));
+                item["url"] = json!(format!("/api/uploads/{}", &first[2]));
+                item["video"] = json!(first[3].contains("type=video"));
+            } else {
+                item["preview"] = json!(plain_excerpt(&s(&m["text"]), 240));
+            }
+            items.push(item);
         }
     }
-    if kind_filter.is_none() || kind_filter.as_deref() == Some("deck") {
+    if wanted("deck") {
         let decks = app.db.rows(
-            "SELECT id,title,format,caption,raw_text,slides AS \"slides!j\",updated_at FROM studio_carousels WHERE user_id=?1 ORDER BY updated_at DESC LIMIT 30",
-            [&u.id],
+            r#"SELECT id,title,format,substr(caption,1,2000) AS caption,substr(raw_text,1,2000) AS raw_text,slides AS "slides!j",updated_at FROM studio_carousels
+                WHERE user_id=?1 AND (?2 IS NULL OR title LIKE ?2 ESCAPE '\' OR caption LIKE ?2 ESCAPE '\' OR raw_text LIKE ?2 ESCAPE '\' OR slides LIKE ?2 ESCAPE '\')
+                ORDER BY updated_at DESC LIMIT ?3"#,
+            (&u.id, &like, ARTIFACTS as i64),
         )?;
         for c in decks {
-            let slides = c["slides"].as_array().map_or(0, Vec::len);
-            let fallback = c["slides"]
-                .as_array()
-                .and_then(|arr| arr.first())
-                .map(|slide| format!("{} {}", s(&slide["title"]), s(&slide["body"])))
-                .unwrap_or_default();
-            let raw = if !s(&c["caption"]).is_empty() {
-                s(&c["caption"])
-            } else if !s(&c["raw_text"]).is_empty() {
-                s(&c["raw_text"])
-            } else {
-                fallback
-            };
+            let first = &c["slides"][0];
+            let text = [
+                s(&c["caption"]),
+                s(&c["raw_text"]),
+                format!("{} {}", s(&first["title"]), s(&first["body"])),
+            ]
+            .into_iter()
+            .find(|t| !t.trim().is_empty())
+            .unwrap_or_default();
             items.push(json!({
-                "id": c["id"],
-                "kind": "deck",
-                "label": "Deck",
-                "title": c["title"],
-                "preview": plain_excerpt(&raw, 240),
-                "format": c["format"],
-                "slide_count": slides,
-                "updated_at": c["updated_at"],
+                "id": c["id"], "kind": "deck", "label": "Deck", "title": c["title"], "ai": false,
+                "preview": plain_excerpt(&text, 240), "format": c["format"],
+                "slide_count": c["slides"].as_array().map_or(0, Vec::len), "updated_at": c["updated_at"],
             }));
         }
     }
-    if kind_filter.is_none() || kind_filter.as_deref() == Some("file") {
+    if wanted("file") {
         let files = app.db.rows(
-            "SELECT id,name,kind,media_type,bytes,text,created_at FROM files WHERE user_id=?1 AND kind IN ('generated','space') ORDER BY created_at DESC LIMIT 30",
-            [&u.id],
+            r"SELECT id,name,kind,media_type,bytes,substr(text,1,2000) AS text,created_at FROM files
+                WHERE user_id=?1 AND kind IN ('generated','space') AND (?2 IS NULL OR name LIKE ?2 ESCAPE '\' OR text LIKE ?2 ESCAPE '\')
+                ORDER BY created_at DESC LIMIT ?3",
+            (&u.id, &like, ARTIFACTS as i64),
         )?;
         for f in files {
-            let id = s(&f["id"]);
             items.push(json!({
-                "id": id,
-                "kind": "file",
-                "label": "File",
-                "title": f["name"],
-                "preview": plain_excerpt(&s(&f["text"]), 240),
-                "media_type": f["media_type"],
-                "bytes": f["bytes"],
-                "url": format!("/api/files/{id}"),
-                "updated_at": f["created_at"],
+                "id": f["id"], "kind": "file", "label": "File", "title": f["name"], "ai": f["kind"] == "generated",
+                "preview": plain_excerpt(&s(&f["text"]), 240), "media_type": f["media_type"], "bytes": f["bytes"],
+                "url": format!("/api/files/{}", s(&f["id"])), "updated_at": f["created_at"],
             }));
         }
     }
-    if let Some(n) = &needle {
-        items.retain(|it| {
-            s(&it["title"]).to_lowercase().contains(n)
-                || s(&it["preview"]).to_lowercase().contains(n)
-                || s(&it["label"]).to_lowercase().contains(n)
-        });
-    }
     items.sort_by(|a, b| s(&b["updated_at"]).cmp(&s(&a["updated_at"])));
-    items.truncate(50);
-    let templates_count = app.db.int(
+    items.truncate(ARTIFACTS);
+    let templates = app.db.int(
         "SELECT COUNT(*) FROM studio_templates WHERE user_id=?1",
         [&u.id],
     )?;
-    Ok(Json(json!({
-        "artifacts": items,
-        "templates_count": templates_count,
-    })))
+    Ok(Json(
+        json!({ "artifacts": items, "templates_count": templates }),
+    ))
 }
 
 // ---- settings and provider keys ----

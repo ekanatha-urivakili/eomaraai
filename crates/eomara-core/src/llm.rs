@@ -721,7 +721,7 @@ impl Llm {
                 )
             };
             return Err(bad(format!(
-                "The model {model} is switched off.{why} You can switch it on under More, Models and keys."
+                "The model {model} is switched off.{why} You can switch it on under All tools, Models and keys."
             ))
             .code("model_off"));
         }

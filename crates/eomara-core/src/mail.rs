@@ -1,6 +1,6 @@
 //! Mail from this app to its own accounts: digests of the job search and notes about the account.
 //!
-//! Each one is kept in the app, under More, Mail. With `EOMARA_SMTP_URL` it also goes to the address of the account.
+//! Each one is kept in the app, under All tools, Mail. With `EOMARA_SMTP_URL` it also goes to the address of the account.
 //! There is no way to write to anyone else.
 use crate::{
     app::{Config, S},

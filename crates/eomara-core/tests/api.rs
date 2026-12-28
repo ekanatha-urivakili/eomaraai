@@ -868,6 +868,46 @@ async fn one_account_never_sees_another() {
     )
     .await;
     assert_eq!(t.as_(&b, "GET", &link, Value::Null).await.0, 404);
+    // A project, the folder that it links to, the sessions and the artifacts.
+    let d = repo();
+    let folder = t.folder(&d).await;
+    let mine = t
+        .ok(
+            "POST",
+            "/api/projects",
+            json!({ "name": "Mine", "folder_id": folder }),
+        )
+        .await["project"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let file =
+        json!({ "name": "private.md", "kind": "generated", "data": encoded(b"private words") });
+    t.ok("POST", "/api/files", file).await;
+    t.app.db.exec("INSERT INTO runs(id,user_id,agent,model,goal,state,created_at,updated_at) SELECT 'r1',user_id,'engineer','test:1b','private goal','done','2026','2026' FROM projects", ()).unwrap();
+    for me in ["GET", "PATCH", "DELETE"] {
+        let p = format!("/api/projects/{mine}");
+        let body = if me == "GET" {
+            Value::Null
+        } else {
+            json!({ "pinned": true })
+        };
+        assert_eq!(t.as_(&b, me, &p, body).await.0, 404, "{me} {p}");
+    }
+    let theirs = json!({ "name": "Theirs", "folder_id": folder });
+    assert_eq!(t.as_(&b, "POST", "/api/projects", theirs).await.0, 404);
+    let seen = t.as_(&b, "GET", "/api/code/overview", Value::Null).await.1;
+    assert_eq!(
+        (&seen["folders"], &seen["sessions"]),
+        (&json!([]), &json!([]))
+    );
+    for q in ["", "?q=private", "?kind=file"] {
+        let seen = t
+            .as_(&b, "GET", &format!("/api/artifacts{q}"), Value::Null)
+            .await
+            .1;
+        assert_eq!(seen["artifacts"], json!([]), "{q}");
+    }
 }
 #[tokio::test]
 async fn other_websites_are_kept_out() {
@@ -9931,4 +9971,141 @@ async fn pwa_redesign_projects_code_and_artifacts() {
     let (code, other_artifacts) = t.as_(&other, "GET", "/api/artifacts", Value::Null).await;
     assert_eq!(code, 200);
     assert_eq!(other_artifacts["artifacts"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn a_refused_change_of_a_project_changes_nothing() {
+    let t = T::new().await;
+    let made = t
+        .ok(
+            "POST",
+            "/api/projects",
+            json!({ "name": "Before", "pinned": true }),
+        )
+        .await["project"]
+        .clone();
+    let path = format!("/api/projects/{}", made["id"].as_str().unwrap());
+    for (folder, code) in [(json!("missing"), 404), (json!(7), 400)] {
+        let change = json!({ "name": "After", "pinned": false, "folder_id": folder });
+        assert_eq!(t.call("PATCH", &path, change).await.0, code);
+        let now = t.ok("GET", &path, Value::Null).await["project"].clone();
+        assert_eq!(now, made);
+    }
+    // Saving a pinned project again keeps its place, and a pin alone is no change of the project.
+    let saved = t
+        .ok("PATCH", &path, json!({ "name": "After", "pinned": true }))
+        .await["project"]
+        .clone();
+    assert_eq!(saved["name"], "After");
+    assert_eq!(saved["pinned_at"], made["pinned_at"]);
+    let loose = t.ok("PATCH", &path, json!({ "pinned": false })).await["project"].clone();
+    assert!(loose["pinned_at"].is_null());
+    assert_eq!(loose["updated_at"], saved["updated_at"]);
+}
+
+#[tokio::test]
+async fn the_code_overview_has_only_coding_sessions_and_open_folders() {
+    let t = T::new().await;
+    let (open, over) = (repo(), repo());
+    let open = t.folder(&open).await;
+    let over = t.folder(&over).await;
+    t.end_folder(&over);
+    for (id, agent, card) in [
+        ("task", "engineer", None),
+        ("voice", eomara_core::pilot::ID, None),
+        ("part-of-a-team", "engineer", Some("card")),
+    ] {
+        t.app.db.exec("INSERT INTO runs(id,user_id,agent,model,goal,state,card_id,created_at,updated_at) SELECT ?1,id,?2,'test:1b',?1,'done',?3,'2026','2026' FROM users", (id, agent, card)).unwrap();
+    }
+    let seen = t.ok("GET", "/api/code/overview", Value::Null).await;
+    let ids = |list: &Value| -> Vec<Value> {
+        let list = list.as_array().unwrap();
+        list.iter().map(|x| x["id"].clone()).collect()
+    };
+    assert_eq!(ids(&seen["folders"]), [open]);
+    assert_eq!(ids(&seen["sessions"]), ["task"]);
+}
+
+#[tokio::test]
+async fn artifacts_hold_what_replies_made_and_a_search_reaches_the_old_ones() {
+    let t = T::new().await;
+    let c = t.chat().await;
+    let pic = "00000000-0000-0000-0000-000000000001";
+    let add = |id: &str, role: &str, intent: Option<&str>, text: &str, at: &str| {
+        t.app.db.exec("INSERT INTO messages(id,conversation_id,role,intent,content,created_at) VALUES(?1,?2,?3,?4,?5,?6)", (id, &c, role, intent, text, at)).unwrap();
+    };
+    add(
+        "doc",
+        "assistant",
+        Some("design-doc"),
+        "# Shop\n```mermaid\nflowchart LR\n```",
+        "2026-01-04",
+    );
+    add(
+        "drawn",
+        "assistant",
+        None,
+        "Here:\n```mermaid\nflowchart LR\n```",
+        "2026-01-03",
+    );
+    let media = format!("![a slow boat](/api/uploads/{pic})");
+    add("media", "assistant", None, &media, "2026-01-02");
+    add("asked", "user", None, &media, "2026-01-02"); // sent by the person
+    add(
+        "words",
+        "assistant",
+        None,
+        "Open /api/uploads/x or say mermaid.",
+        "2026-01-02",
+    );
+    let ids = async |q: &str| -> Vec<String> {
+        let got = t
+            .ok("GET", &format!("/api/artifacts{q}"), Value::Null)
+            .await;
+        let list = got["artifacts"].as_array().unwrap();
+        list.iter()
+            .map(|a| a["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(ids("").await, ["doc", "drawn", "media"]);
+    assert_eq!(ids("?kind=diagram").await, ["drawn"]);
+    let got = t.ok("GET", "/api/artifacts?kind=media", Value::Null).await;
+    assert_eq!(
+        got["artifacts"][0]["url"],
+        json!(format!("/api/uploads/{pic}"))
+    );
+    assert_eq!(got["artifacts"][0]["preview"], "a slow boat");
+
+    // The oldest of many files is not among the newest, and a search finds it by its name and its text.
+    let file = |name: &str, text: &str| json!({ "name": name, "kind": "space", "data": encoded(text.as_bytes()) });
+    let old = t
+        .ok(
+            "POST",
+            "/api/files",
+            file("100%_old.txt", &"heron é ".repeat(200)),
+        )
+        .await["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    for n in 0..55 {
+        t.ok("POST", "/api/files", file(&format!("{n}.txt"), "new"))
+            .await;
+    }
+    let newest = ids("").await;
+    assert_eq!(newest.len(), 50);
+    assert!(!newest.contains(&old));
+    for q in ["?q=HERON", "?q=100%25_", "?q=old.txt"] {
+        assert_eq!(ids(q).await, std::slice::from_ref(&old), "{q}");
+    }
+    let got = t.ok("GET", "/api/artifacts?q=heron", Value::Null).await;
+    let preview = got["artifacts"][0]["preview"].as_str().unwrap();
+    assert!(
+        preview.ends_with('…') && preview.chars().count() <= 241,
+        "{preview}"
+    );
+    for q in ["kind=other".to_string(), format!("q={}", "x".repeat(101))] {
+        let p = format!("/api/artifacts?{q}");
+        assert_eq!(t.call("GET", &p, Value::Null).await.0, 400, "{q}");
+    }
 }
