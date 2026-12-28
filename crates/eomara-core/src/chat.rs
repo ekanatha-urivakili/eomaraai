@@ -11,6 +11,7 @@ use crate::{
     err::{ApiError, R, bad, gone},
     grounded::{self, Found, Ground},
     guard::clip,
+    handoff::{self, Origin},
     http::Body,
     keys::sha,
     knowledge::{self, Collection},
@@ -447,6 +448,25 @@ pub async fn remove(State(app): State<S>, u: User, Path(id): Path<String>) -> R<
     let before = m["parent_id"].as_str();
     let content = s(&m["content"]);
     app.db.tx(|t| {
+        let mut removed = Origin::default();
+        if m["role"] == "assistant" {
+            removed.add_sources(&m["sources"]);
+        }
+        if !removed.is_empty() {
+            // Older answers can rely on the origin of the message being removed.
+            let descendants = rows(t, "WITH RECURSIVE branch(id) AS (
+                SELECT id FROM messages WHERE conversation_id=?1 AND parent_id=?2
+                UNION SELECT m.id FROM messages m JOIN branch b ON m.parent_id=b.id WHERE m.conversation_id=?1)
+                SELECT m.id,m.sources AS \"sources!j\" FROM branch b JOIN messages m ON m.id=b.id WHERE m.role='assistant'", (&c, &id))?;
+            for r in descendants {
+                let mut sources = r["sources"].clone();
+                let mut origin = Origin::default();
+                origin.add_sources(&sources);
+                origin.merge(&removed);
+                origin.attach(&mut sources);
+                t.execute("UPDATE messages SET sources=?3 WHERE id=?2 AND conversation_id=?1", (&c, s(&r["id"]), sources.to_string()))?;
+            }
+        }
         let other = rows(
             t,
             "SELECT id FROM messages WHERE conversation_id=?1 AND parent_id IS ?2 AND role=?3 AND id<>?4 ORDER BY created_at DESC, id DESC LIMIT 1",
@@ -569,6 +589,8 @@ struct Asked {
     words: String,
     /// The collection that the answer has to come from.
     knowledge: Option<Collection>,
+    /// The locks of the earlier answers that the model can see.
+    origin: Origin,
 }
 impl Asked {
     /// Tells the model one more thing about this answer.
@@ -585,6 +607,16 @@ fn collection(app: &S, user: &str, id: &Value, model: &Installed) -> R<Option<Co
     match id.as_str().filter(|i| !i.is_empty()) {
         Some(id) => knowledge::open(app, user, id, Some(&model.name)).map(Some),
         None => Ok(None),
+    }
+}
+
+/// Refuses a cloud model when an answer up to this message came from documents that stay on this computer.
+fn may_read(app: &S, user: &str, upto: Option<&str>, model: &Installed) -> R<()> {
+    match upto {
+        Some(id) if !id.is_empty() && crate::llm::is_cloud(&model.name) => {
+            handoff::of_message(app, user, id)?.check_chat(app, user, &model.name)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -780,6 +812,7 @@ fn gather(
         document,
         words: IMAGE.replace_all(&last, "").into_owned(),
         knowledge: None,
+        origin: Origin::default(),
     })
 }
 fn check_sight(content: &str, m: &Installed) -> R<usize> {
@@ -863,6 +896,18 @@ pub async fn generate(
     let model = app.llm.pick(b.0["model"].as_str()).await?;
     check_sight(&content, &model)?;
     collection(&app, &u.id, &c["knowledge_id"], &model)?;
+    // Before the question is stored, so that a refused one leaves the chat as it was.
+    let upto = match b.0["replace_message_id"].as_str() {
+        Some(r) => app.db.text(
+            "SELECT COALESCE(parent_id,'') FROM messages WHERE id=?1 AND conversation_id=?2",
+            (r, &id),
+        )?,
+        None => app.db.text(
+            "SELECT COALESCE(leaf,'') FROM conversations WHERE id=?1",
+            [&id],
+        )?,
+    };
+    may_read(&app, &u.id, upto.as_deref(), &model)?;
     let mut files = vec![];
     for f in &ids {
         files.push(
@@ -953,6 +998,7 @@ pub async fn regenerate(
     let model = app.llm.pick(b.0["model"].as_str()).await?;
     check_sight(&s(&question["content"]), &model)?;
     collection(&app, &u.id, &c["knowledge_id"], &model)?;
+    may_read(&app, &u.id, Some(&asked), &model)?;
     idle(&app, &id)?;
     let rev = app.db.tx(|t| {
         expect(t, &id, &b)?;
@@ -984,8 +1030,11 @@ pub async fn temporary(State(app): State<S>, u: User, b: Body) -> R<Response> {
     let model = app.llm.pick(b.0["model"].as_str()).await?;
     check_sight(&s(&list[list.len() - 1]["content"]), &model)?;
     let known = collection(&app, &u.id, &b.0["knowledge_id"], &model)?;
+    let origin = handoff::of_answers(&app, &u.id, &list)?;
+    origin.check_chat(&app, &u.id, &model.name)?;
     let mut asked = gather(&app, &u.id, None, &list, model, how)?;
     asked.knowledge = known;
+    asked.origin = origin;
     // VS Code keeps its chats to itself, but they are not meant to be private from the same person.
     asked.recalls = b.0["memory"] == true;
     let g = app.gens.add(&u.id, "", "");
@@ -1003,8 +1052,12 @@ fn begin(app: &S, user: &str, c: &Value, model: Installed, how: How, parent: &st
         .cloned()
         .unwrap_or_default();
     let known = collection(app, user, &c["knowledge_id"], &model)?;
+    // Again, because the chat or a lock can have changed since the request was checked.
+    let origin = handoff::of_answers(app, user, &list)?;
+    origin.check_chat(app, user, &model.name)?;
     let mut asked = gather(app, user, c["project_id"].as_str(), &list, model, how)?;
     asked.knowledge = known;
+    asked.origin = origin;
     asked.conv = id.clone();
     asked.recalls = true;
     let g = app.gens.add(user, &id, parent);
@@ -1415,6 +1468,11 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
     let cloud = crate::llm::is_cloud(&a.model.name);
     let local = !cloud;
     let sees = a.model.capabilities.iter().any(|c| c == "vision");
+    let mut sources = Value::Null;
+    a.origin.attach(&mut sources);
+    if sources.is_object() {
+        g.emit("sources", sources.clone());
+    }
 
     // Extract keyframes from uploaded short videos so vision models (and template extraction) can inspect them.
     let mut visual_bytes: Vec<(String, Vec<u8>)> = vec![];
@@ -1654,15 +1712,16 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
         }
     }
     let mut ground = None;
-    let mut sources = Value::Null;
     if let Some(c) = a.knowledge.take() {
         // Re-verify collection and folder cloud permissions right before retrieval in case they changed mid-turn.
-        let c = crate::knowledge::open(app, &a.user, &c.id, Some(&a.model.name))?;
+        let c = knowledge::open_id(app, &a.user, &c.id, Some(&a.model.name))?;
         g.emit("progress", json!({ "stage": "searching" }));
         for t in a.turns.iter_mut().filter(|t| t.role == "assistant") {
             t.content = grounded::without_marks(&t.content);
         }
         let ask = grounded::Asked {
+            user: &a.user,
+            origin: &a.origin,
             collection: &c,
             model: &a.model,
             turns: &a.turns,
@@ -1674,8 +1733,9 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
             room: budget * 3 / 2,
         };
         let (found, shown) = grounded::prepare(app, &ask).await?;
-        g.emit("sources", shown.clone());
         sources = shown;
+        a.origin.attach(&mut sources);
+        g.emit("sources", sources.clone());
         match found {
             Found::Nothing(text) => {
                 g.emit("context", json!(without));
@@ -1700,8 +1760,13 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
         Recall::default()
     } else {
         let room = (budget / 5).min(4000);
-        memory::recall(app, &a.user, &a.conv, &a.words, cloud, room)
+        memory::recall(app, &a.user, &a.conv, &a.words, &a.model.name, room)
     };
+    if !known.origin.is_empty() {
+        a.origin.merge(&known.origin);
+        a.origin.attach(&mut sources);
+        g.emit("sources", sources.clone());
+    }
     if let Some(x) = &ground {
         known.text.push_str(&x.text);
     }
@@ -1783,6 +1848,9 @@ async fn answer(app: &S, g: &Arc<Gen>, mut a: Asked) -> R<(i64, Option<Effort>)>
         ..Default::default()
     };
     let mut tidy = a.document.is_some().then(Tidy::whole);
+    let mut origin = a.origin;
+    origin.add_sources(&sources);
+    origin.check_chat(app, &a.user, &a.model.name)?;
     let r = app
         .llm
         .run(&req, &mut |d| match (d, &mut tidy) {

@@ -371,6 +371,18 @@ Branch `review/dec-26-second-pass`. The owner asked for a review of all pull req
 - [ ] The recordings in `docs/assets` (`web-settings.gif`, `pwa-ios-nav.gif` and others of the web app) still show the design before this.
 - [ ] Not tried on a real iPhone.
 
+## One goal across all engines: the design, and phase 1 (hand-off)
+
+- 28 Dec 2026: `docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md` was reviewed against the code and rewritten. The owner accepted its recommendations: section 12 has the decisions.
+- 28 Dec 2026, start of phase 1 on `feat/hand-off`: the owner asked for the hand-off now, without waiting for the list in section 13. The requirements are written (BR-7 and US-8 onwards).
+- [x] The owner confirmed the requirements. Built: `handoff.rs`, `from` in `POST /api/agent/runs`, `runs.origin` (`schema_21.sql`), “Continue with an agent” and the choice of a collection in the web app, `--from-task` and `--from-review` of `eomara ask`.
+- [x] Repaired on the way: a cloud model could go on from a task with a locked collection when the request named no collection. `Origin::check` now looks at all tasks before it.
+- [ ] VS Code (the second half of US-11): its chats are not stored, so the engine cannot load an answer by its id. It needs a decision first, for example to store these chats.
+- [x] The same gap in chats, which the owner asked to close: an answer from a locked collection went to a cloud model when the chat went on without the collection, from a temporary chat or VS Code, and as a part of an earlier chat. Tests in `tests/api/chat_locks.rs`. A chat whose collection was deleted needs a local model from that answer on.
+- [x] Follow-up to PR 60: local answers now keep the origins of recalled excerpts and earlier messages. Agent runs keep the original folder and collection IDs and recheck their cloud locks before each model request. The web form keeps a newly selected result when an earlier submission finishes, and the hand-off controls fit on a narrow screen.
+- [ ] The example of section 1.3 as a whole, and the number of questions in ten real tasks (section 10), were not tried.
+- [ ] The list in section 13 goes on until 10 Jan 2027, and counts for phase 2.
+
 ## Teams audit hardening
 
 - 28 Dec 2026: added reference link to `projects-first-agent-skills` in `README.md`, hardened Teams engine concurrency/security/recovery (`agents::cancel` team guard, per-turn folder/cloud revalidation, `refs/eomara/{team}/team` rollback on concurrent card drop, SQL `AND rev=?` CAS on team change/start, lock-guarded branch digest check, exact `card_n` binding in `report::task`, bounded raw malformed reviewer output in coverage), and fixed cross-client regressions across CLI (sanitized delete prompt), TUI (`?since=` polling and paused-team needs count), Web/PWA (`<NeedsYou />` on `CodeHub`, 500 ms `y`/`n` approval cooldown, calmer streaming status line), and VS Code (dirty-buffer 3-way prompt before Take preview digest, subfolder team matching).

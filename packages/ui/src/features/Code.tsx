@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, messageOf } from '../api/client';
 import type { Checkpoint, Finding, Review } from '../api/types';
 import { Icon } from '../shell/Icon';
-import { app, ask, currentModel, providerOf, toast } from '../state/app';
+import { app, ask, continueWithAgent, currentModel, providerOf, toast } from '../state/app';
 import { useStore } from '../state/store';
 import { workspace } from '../state/workspace';
 import { effortName } from '../lib/effort';
@@ -104,9 +104,10 @@ export function Code() {
       </form>}
 
       {active && <section aria-label="Review" aria-live="polite">
-        <div className="page-head-row"><div><h2>{active.pr ? `${active.repo ?? active.folder} #${active.pr}` : active.folder}</h2><p className="muted small">{active.files} files, {active.model}{active.effort ? `, effort ${effortName(active.effort)}` : ''}</p></div>
+        <div className="page-head-row review-head"><div><h2>{active.pr ? `${active.repo ?? active.folder} #${active.pr}` : active.folder}</h2><p className="muted small">{active.files} files, {active.model}{active.effort ? `, effort ${effortName(active.effort)}` : ''}</p></div>
           {active.status === 'running' ? <button className="btn sm danger" type="button" onClick={() => void api(`/api/reviews/${active.id}/cancel`, 'POST', {}).catch((err) => toast(messageOf(err)))}><Icon name="stop" size="sm" />Stop</button>
-            : active.status === 'done' && <button className="btn sm" type="button" onClick={() => void sarif()}><Icon name="download" size="sm" />SARIF</button>}</div>
+            : active.status === 'done' && <div className="row wrap"><button className="btn sm" type="button" onClick={() => continueWithAgent({ kind: 'review', id: active.id, title: active.folder }, active.folder_id)}><Icon name="cpu" size="sm" />Continue with an agent</button>
+              <button className="btn sm" type="button" onClick={() => void sarif()}><Icon name="download" size="sm" />SARIF</button></div>}</div>
         {!!active.pr && active.status === 'done' && (active.posted_url ? <p className="small">Sent to GitHub.{active.posted_url.startsWith('https://') && <> <a href={active.posted_url} target="_blank" rel="noopener noreferrer">See the comments</a></>}</p>
           : unsent > 0 && <div><button className="btn sm primary" type="button" onClick={post}><Icon name="branch" size="sm" />Send {unsent === 1 ? 'the finding' : `${unsent} findings`} to GitHub</button></div>)}
         {active.status === 'running' && <p className="muted" aria-busy="true"><span className="spinner" /> Reading the changes…</p>}

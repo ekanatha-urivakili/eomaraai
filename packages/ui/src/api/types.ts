@@ -42,7 +42,9 @@ export interface Message {
 export interface Passage { n: number; source_id: string; name: string; place: string; heading?: string; text: string; orders: boolean; used?: boolean }
 /** What was found in a collection for a question, and how the answer compares with it. */
 export interface Sources {
-  id: string; name: string; strict: boolean; state: 'found' | 'nothing'; question?: string; passages: Passage[];
+  id?: string; name?: string; strict?: boolean; state?: 'found' | 'nothing'; question?: string; passages?: Passage[];
+  folders?: string[]; // the folders of the passages
+  origin?: { folders: string[]; collections: string[]; gone: boolean }; // inherited locks
   sent?: number; whole?: number; /* characters */ not_sent?: number; // passages
   check?: { checked: number; covered: number; open: { text: string; state: 'missing' | 'partly'; why: string }[] };
 }
@@ -115,6 +117,8 @@ export interface AgentRun {
   plan?: PlanStep[]; token_limit?: number; suggested_notes?: FolderNote[];
   record?: string[]; // what the engine did in this run, in words. Only of a task that has ended
 }
+/** A result that a person gives to an agent. The engine loads its text by the id. */
+export interface HandedOn { kind: 'message' | 'run' | 'review'; id: string }
 /** ask: every change waits. edits: file edits are written at once. plan: only a plan. auto: autonomous edits and sandboxed commands. turbo: fastest autonomous execution. */
 export type AgentMode = 'ask' | 'edits' | 'plan' | 'auto' | 'turbo';
 

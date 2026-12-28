@@ -15,3 +15,8 @@ Checked 28 December 2026. Reference baseline: `policies/company-apis.md` and `do
 - [IR-1] Must: Serve all new PWA navigation data (pinned items, project workspace metadata, Code devices/sessions, and Artifacts index) through the existing local daemon HTTP API without adding external cloud dependencies (source: docs/STATUS.md and AGENTS.md, trace: BR-3, BR-4)
 - [IR-2] Must: Ensure cloud model providers are never invoked by the redesigned Chat, Code, or Artifacts composers unless the user explicitly selects a `provider/model` name (source: AGENTS.md Rules for models, trace: BR-5)
 - [IR-3] Should: Surface connected MCP servers and plugins in the composer `+` menu, navigation drawer, and Settings without bypassing existing per-tool approval rules (source: SECURITY.md MCP boundaries, trace: BR-2, BR-5)
+
+## Hand-off
+No new supplier. Local models through Ollama and optional cloud models are used as they are today.
+
+- [IR-4] Must: Work through the local daemon alone, without a new outside service, download or dependency (source: AGENTS.md, trace: BR-7)

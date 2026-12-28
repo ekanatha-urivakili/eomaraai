@@ -395,6 +395,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
       'Pick a role such as engineer, and a folder that is set to Read and change.',
       'Ask first pauses at each change and shows the difference. Accept edits writes files without asking. Plan first only reads, and you can edit the plan before it is carried out.',
       'Tick Work in a separate copy to keep your folder as it is, and take the changes when they are good. When a task has ended, write the next step below it.',
+      'Press Continue with an agent below an answer, a finished task or a review to begin with that text. The agent then asks before every change and command.',
       'On a Mac, commands run in a sandbox without network, and can write only inside the folder. Windows has no such sandbox.',
       'Undo any approved change in All tools → Code review → Changes you can undo.',
     ],

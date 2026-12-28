@@ -269,7 +269,7 @@ All files are in `crates/eomara-core/src`. The first lines of each file say what
 | Chat | `chat.rs`, `data.rs`, `memory.rs`, `catalog.rs`, `prefs.rs`, `web_context.rs` | Answers and message trees, lists, memory, skills and roles, settings, web & social link context, short video keyframes |
 | Documents | `docs.rs`, `reader.rs`, `pages.rs`, `look.rs`, `pdf.rs`, `design.rs`, `diagrams.rs` | Reading files, scanned pages, the style of a file, writing PDF, architecture documents, changed diagrams |
 | Knowledge | `knowledge.rs`, `grounded.rs` | Collections, search, answers with sources |
-| Agents | `agents.rs`, `steer.rs`, `notes.rs`, `tools.rs`, `compact.rs`, `symbols.rs`, `style.rs`, `license.rs`, `fetch.rs`, `schedules.rs`, `awake.rs` | Runs, questions, plan and limits of a run, notes about a project, tools and the sandbox, shorter output, symbols, working style, licences, web pages, planned tasks |
+| Agents | `agents.rs`, `handoff.rs`, `steer.rs`, `notes.rs`, `tools.rs`, `compact.rs`, `symbols.rs`, `style.rs`, `license.rs`, `fetch.rs`, `schedules.rs`, `awake.rs` | Runs, questions, plan and limits of a run, results that a person gives to an agent, notes about a project, tools and the sandbox, shorter output, symbols, working style, licences, web pages, planned tasks |
 | Git | `work.rs`, `repo.rs`, `github.rs`, `review.rs` | Changes and copies, commits of agents, the connection to GitHub, code review |
 | Teams | `teams/` | `rules.rs` decides, `drive.rs` acts, `join.rs` puts copies together, `check.rs` checks. Also `plan.rs`, `planner.rs`, `ready.rs`, `report.rs`, `shared.rs`, `live.rs`, `ending.rs` |
 | Tool servers | `mcp.rs`, `mcp_auth.rs`, `mcp_client.rs`, `mcp_found.rs` | Client, sign-in, elicitation and sampling callbacks, suggestions from other apps |
@@ -401,7 +401,7 @@ This is a map, not a full list. All routes are in one place, `router` in `server
 | Code overview | `/api/code/overview`: this computer, the folders that are open to agents, and recent sessions. Folders whose time is over, runs of Pilot and the single runs of a team are left out |
 | Models | `/api/models`, `/api/models/local`, `/api/models/pulls`, `/api/models/free`, `/api/providers` |
 | Memory and Knowledge | `/api/memories`, `/api/knowledge` |
-| Agents | `/api/agents`, `/api/agent/runs`, `/api/agent/runs/{id}/approvals/{step}`, `/api/agent/runs/{id}/say`, `/api/checkpoints`, `/api/schedules` |
+| Agents | `/api/agents`, `/api/agent/runs` (with `from` it begins with a result), `/api/agent/runs/{id}/approvals/{step}`, `/api/agent/runs/{id}/say`, `/api/checkpoints`, `/api/schedules` |
 | Folders and changes | `/api/workspace`, `/api/workspace/folders`, `/api/workspace/folders/{id}/notes`, `/api/workspace/notes/{id}`, `/api/changes`, `/api/github` |
 | Teams | `/api/teams`, `/api/teams/{id}/cards`, `/api/teams/{id}/take`, `/api/teams/{id}/branch`, `/api/teams/{id}/reviews`, `/api/needs-you` |
 | Reviews | `/api/reviews`, `/api/reviews/{id}/sarif`, `/api/reviews/{id}/findings/{fid}/apply` |
@@ -580,6 +580,7 @@ stateDiagram-v2
 - If retrieval still finds no usable source for a strict collection and the request has no applicable attachments, the engine writes the refusal itself. A model can be used earlier to rewrite the search query.
 - After the answer, Rust compares each sentence with the passage that it cites. What is not covered is marked. The check compares words and numbers, and does not understand meaning.
 - A cloud model gets passages only when the collection and each folder in it allow that.
+- The answers keep that lock (`Origin` in `handoff.rs`). A chat with such an answer before the question is refused with `cloud_locked` for a cloud model, also when the chat does not use the collection any more, and other chats do not remind a cloud model of it. A chat that is not stored sends `sources` or `run` with each answer, because the engine has no copy of it.
 
 The full design, with threats and choices, is in [docs/KNOWLEDGE_AND_PILOT.md](docs/KNOWLEDGE_AND_PILOT.md).
 
@@ -695,6 +696,15 @@ Limits of a run:
 | Helpers | Up to 3 questions at once, 8 steps each, only reading. A helper cannot ask others |
 
 A run can go on from an earlier one. It can also work in a copy of its own (`work.rs`), and then nothing reaches the folder until the person takes the changes.
+
+**A run can begin with a result** (`handoff.rs`). `from` in `POST /api/agent/runs` names a chat answer, a finished run or a finished review by its kind and id, and the engine loads the text. Results of Pilot, of teams and of tasks in a team are refused.
+
+| Part | Rule |
+|---|---|
+| Goal | Only from the person. The text is wrapped as untrusted, and the run is tainted from the start, so every change and command asks in every mode |
+| Size | At most a quarter of the context of the model, and 16,000 bytes. The step `hand_off` shows the text and how much was left out |
+| Origin | The folders and collections that the text came from. Chat answers keep inherited locks from their branch and recalled chats in `messages.sources.origin`, apart from their own citations. `runs.origin` records the IDs of the run's folder and collection, inherits earlier results, and gains the folder IDs of retrieved passages. Deleting a source keeps its recorded ID unavailable, even when a new folder uses the same path |
+| Cloud models | The engine checks the current locks at launch and just before every agent or workflow-helper model request. An origin that disallows cloud use, has expired or was deleted stops the request with `cloud_locked`. The same check holds when a run goes on from an earlier one |
 
 ### 9.2 Roles and tools
 

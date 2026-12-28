@@ -21,3 +21,20 @@ Reference baselines: `policies/owasp.md` (OWASP Web Top 10, API Top 10, LLM Top 
 - [SR-3] Must: Render all artifact previews, project descriptions, device names, and session titles without raw HTML injection or inline event handlers per OWASP XSS and LLM Output Handling controls (source: policies/owasp.md and SECURITY.md, trace: RR-1, CR-2)
 - [SR-4] Must: Preserve human-in-the-loop approval gates, macOS command sandboxing, and `guard::wrap_untrusted` boundaries for all agent runs started from the Code tab or composer per OWASP Agentic Top 10 (ASI01, ASI02, ASI05) (source: policies/owasp.md and SECURITY.md, trace: RR-2)
 - [SR-5] Must: Never expose API keys, session tokens, or private local filesystem secrets in the Settings sheet, `(i)` info popover, Code device card, or Service Worker cache per OWASP Secrets controls (source: policies/owasp.md and SECURITY.md, trace: CR-1, CR-4)
+
+## Hand-off
+
+| Risk | Worst-case impact | Bound / Control |
+|---|---|---|
+| Text of a locked folder or collection reaches a cloud model inside a result | Private content leaves the computer | RR-4: refused before anything is sent |
+| An order hidden in a document reaches an agent inside a result | A file is changed or a command runs that nobody wanted | RR-5: every change and command asks first |
+| Text from the screen reaches other agents | What Pilot saw gets past its own lock | RR-6: refused |
+
+- [RR-4] Must: Prevent a cloud model from getting a result when any of its origins is locked for cloud models, has ended or no longer exists, checked at the start of the task and again when a task goes on from it (source: SECURITY.md, trace: BR-8, CR-5)
+- [RR-5] Must: Prevent a change of a file, a command or a call of a tool that writes from running without a question in any mode of a task that began with a hand-off (source: Q-9 and SECURITY.md, trace: BR-8)
+- [RR-6] Must: Prevent results of Pilot, of teams and of tasks in a team from being handed on (source: Q-12 and SECURITY.md, trace: BR-8)
+- [SR-6] Must: Answer with 404 when the result belongs to another account or does not exist (source: policies/owasp.md and AGENTS.md, trace: RR-1, RR-4)
+- [SR-7] Must: Give the result to the model only as marked untrusted text, whose end no text inside it can fake (source: policies/owasp.md and AGENTS.md, trace: RR-5)
+- [SR-8] Must: Refuse a request with an unknown kind, and never let a request set the marks, the origin or the text of a result (source: policies/owasp.md, trace: RR-4, RR-5)
+- [SR-9] Must: Take known forms of secrets out of a result before it goes to a cloud model (source: SECURITY.md, trace: CR-5)
+- [SR-10] Must: Record each hand-off in the audit log with the kind of result and without its text or title (source: SECURITY.md, trace: BR-8)

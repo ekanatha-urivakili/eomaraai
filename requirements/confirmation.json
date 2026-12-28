@@ -2,16 +2,16 @@
   "confirmed_by": "Ekanatha",
   "date": "2026-12-28",
   "files": {
-    "01-discovery.md": "969e56f36bad3c9a11f30a2d903b555a36b09ec4cd9ae84d26b4e9b8c2c117f6",
-    "02-market.md": "984931ed2f5e2e0feaeeec4911a8c73d83b4afd4b34d5ba13391b9ab7b76e394",
-    "03-brd.md": "5f867a27723d822c0abbe62975adc026ed3cd1ab69b8e8174e0dbf36beeb8bce",
-    "04-compliance.md": "36398eecbf0dd0080e0fcd4c227ad4f89c61c74554153ddcab62d5f749fc69f2",
-    "04-integrations.md": "51c5d4a9637f3a23285ca51a755530d7952aa08cd3843f8d77bdf262af3a0ba6",
-    "05-logic.md": "2aac6a1f7d12f10a2addd29536df5c38d5bc0e3637d8783f762225a5bcdb0362",
-    "05-nfr.md": "6db6ae3d7bbf7e0fbbe9c8e87e4a154a89d2a871cec48434804cc05ea34de82a",
-    "05-risk.md": "379de253e66ed67ac782a7bf56607721f0e59bed5ead0a4bc8dcada9775579d7",
-    "06-prd.md": "6c914f00445d7ed7569132f8ce27ecea9122b67be9cb187846e8dd5b0118d0fc",
-    "07-readiness-review.md": "0cbd31da811928446a16e81b5fa77a251f8dde7f774f9ecfb15e1853cb90d6f6",
-    "open-questions.md": "19bc3167d8f4b277568ba0cb1fbc07d6928f55af11ac2f4c084ac6793093ece2"
+    "01-discovery.md": "6c22c76b44b0437c9b8dc5a1e3f9792cde3a5d525e52bc04d46b96c0fe4a9186",
+    "02-market.md": "b2166c4e1623855373211df12f9817ff0d0c3f476c4ac4ec4e8510d9bffe6d24",
+    "03-brd.md": "b8bc255da89800c07db6148b72da8cb519d954a9b0d243eddf95fada3c74310a",
+    "04-compliance.md": "807830297ca0c799bfd84f3e124775b9a558d49f7fd9e45a8ffc6d9220aa118f",
+    "04-integrations.md": "e0dbfa4ed62778781540c9533f7b0ee56980a38fc5e5780503c950f6858ab135",
+    "05-logic.md": "bafc01c34fc27cbdade2fb2f87e3866f7417f0b184a86d3bd290143c4a43c9b3",
+    "05-nfr.md": "91bef4a42512042dc36ff272d31f8a6a205ec11a4b16a43d8211776c7beebd5b",
+    "05-risk.md": "34ea63d8846320117a38ed169cfd927c211a5b74feb41d02be82ebd7ad39a16b",
+    "06-prd.md": "fd3fd00fa00334b84f72c81121b5f88cf6e83a247727004072b50598b7dcc0ab",
+    "07-readiness-review.md": "a09f1c78942fdcce2b0423b9d89d4c0c6418e8fd0312949f65eadf6517215e69",
+    "open-questions.md": "a3df1246a3543af0d37fcf41af35b07ef81d60cf0ae05413a37a5899a5e21e09"
   }
 }

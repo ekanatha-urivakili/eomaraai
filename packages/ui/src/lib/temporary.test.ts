@@ -15,6 +15,19 @@ it('sends the documents, and only the newest pictures', () => {
   expect(forModel(chat, false).messages.some((m) => m.images)).toBe(false); // a model without vision would fail
 });
 
+it('says which documents an answer came from, without their text', () => {
+  const answer = { ...said('assistant', 'Within 14 days.'), sources: { id: 'k', name: 'Travel', strict: true, state: 'found' as const, passages: [], folders: ['f'] } };
+  expect(forModel([said('user', 'When?'), answer, said('user', 'Sure?')], true).messages[1]).toEqual({ role: 'assistant', content: 'Within 14 days.', sources: { id: 'k', folders: ['f'] } });
+});
+
+it('keeps an inherited lock when the original answer is outside the transcript budget', () => {
+  const origin = { folders: ['folder'], collections: ['collection'], gone: false };
+  const inherited = { ...said('assistant', 'As I said, within 14 days.'), sources: { origin } };
+  const sent = forModel([said('assistant', 'x'.repeat(96 * 1024)), inherited, said('user', 'Sure?')], false);
+  expect(sent.left).toBe(1);
+  expect(sent.messages[0]?.sources).toEqual({ id: undefined, folders: undefined, origin });
+});
+
 it('says how many of the oldest messages do not fit, and always sends the question', () => {
   const long = 'é'.repeat(20 * 1024); // 40 KB
   const chat = [said('user', 'first'), said('assistant', long), said('user', long), said('assistant', long), said('user', 'question')];

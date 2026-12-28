@@ -204,6 +204,7 @@ bash scripts/engines.sh voice  # voice dictation only
 | Agents: plan first, accept edits, going on from an earlier task, tasks side by side, a separate git copy, files named with @ | Automated, browser |
 | Agents: questions to the person, a reason with a no, words while they work, a visible plan, notes about a project, what the engine recorded | Automated, browser on a phone and on a desktop, real `qwen3.5:4b`. Questions, reasons and the record in VS Code and in `eomara chat`: automated, and driven once in a real VS Code and in a pseudo terminal, wide and narrow, with real `qwen3.5:4b` in the terminal. `eomara ask` with a question: driven in a pseudo terminal |
 | Agents: a limit for tokens | Automated, browser with a fake model |
+| Agents: a chat answer, a task or a review goes on to an agent, with the locks of the places that it came from. A collection in the form of the web app | Automated, browser on a phone and on a desktop with a fake model. From a review in the command line, and from an answer with a planted order in the web app: once each with real `qwen3.5:4b` |
 | Project page: changes, stage, commit, files, terminal | Automated, browser |
 | Planned tasks | Automated, browser. The clock was tested with set times, not by waiting for a day |
 | Ollama models: download, stop, delete, suggestions for the memory of this computer, one model each for coding, reviews, thinking and design | Automated, browser, with a stand-in for Ollama. No large model was downloaded |
@@ -308,6 +309,7 @@ bash scripts/engines.sh voice  # voice dictation only
 - Pilot with a 4B model handles one or two steps. Use a larger model for more. An app that tells screen readers nothing can be used only with pictures of its window, and each step then asks. Under Wayland, apps that do not answer the accessibility interface cannot be pressed.
 - Voice input understands best what it expects. For Pilot it gets typical English requests as a hint.
 - High effort with a small local model can take minutes. In one test `qwen3.5:4b` thought for 117 seconds about a question that it also answered right in 7.
+- An answer in the side bar of VS Code cannot be given to an agent as in the web app. These chats are not stored, so the engine can neither load the answer nor know where it came from.
 - Agents do not ask questions in planned tasks, in teams and in `eomara ask` without a terminal. There they decide by themselves.
 - Words to an agent while it works, its plan as a list, and keeping a note that it suggests are only in the web app and the desktop app.
 - A small model often guesses where it could ask. In one test `qwen3.5:4b` asked only when the goal told it to.

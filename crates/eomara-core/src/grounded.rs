@@ -190,7 +190,9 @@ pub enum Found {
     Nothing(String),
     Enough(Ground),
 }
-pub struct Asked<'a> {
+pub(crate) struct Asked<'a> {
+    pub user: &'a str,
+    pub origin: &'a crate::handoff::Origin,
     pub collection: &'a Collection,
     pub model: &'a Installed,
     pub turns: &'a [Turn],
@@ -202,7 +204,7 @@ pub struct Asked<'a> {
 }
 
 /// Searches, once more in other words if needed, and decides whether there is enough to answer. The value describes it for the page.
-pub async fn prepare(app: &S, a: &Asked<'_>) -> R<(Found, Value)> {
+pub(crate) async fn prepare(app: &S, a: &Asked<'_>) -> R<(Found, Value)> {
     let c = a.collection;
     let mut list = knowledge::search(app, c, a.question, MOST).await?;
     let (mut best, mut all) = grade(a.question, &list);
@@ -210,7 +212,7 @@ pub async fn prepare(app: &S, a: &Asked<'_>) -> R<(Found, Value)> {
     // A question such as “and how much is that?” needs what was said before it.
     let follows = a.turns.len() > 1 && roots(a.question).len() < 3;
     if ((best < GOOD && !near(&list)) || follows)
-        && let Some(q) = rewrite(app, a).await
+        && let Some(q) = rewrite(app, a).await?
     {
         let more = knowledge::search(app, c, &q, MOST).await?;
         let g = grade(&q, &more);
@@ -244,6 +246,7 @@ pub async fn prepare(app: &S, a: &Asked<'_>) -> R<(Found, Value)> {
         "state": if nothing { "nothing" } else { "found" },
         "by_meaning": list.iter().any(|p| p.near.is_some()),
         "sent": sent, "whole": knowledge::whole(app, &list)?, "not_sent": before - list.len(),
+        "folders": knowledge::folders_of(&list),
         "passages": list.iter().enumerate().map(|(i, p)| json!({
             "n": i + 1, "source_id": p.source, "name": p.name, "place": p.place, "heading": p.heading,
             "text": p.text, "orders": guard::orders(&p.text),
@@ -311,7 +314,7 @@ fn rules(strict: bool, nothing: bool, attached: bool) -> String {
     )
 }
 /// Asks the model for the question in words that stand alone. When that fails, the search stays as it is.
-async fn rewrite(app: &S, a: &Asked<'_>) -> Option<String> {
+async fn rewrite(app: &S, a: &Asked<'_>) -> R<Option<String>> {
     let mut talk = String::new();
     for t in &a.turns[a.turns.len().saturating_sub(5)..] {
         talk.push_str(&format!("{}: {}\n", t.role, clip(&t.content, 700)));
@@ -328,7 +331,10 @@ async fn rewrite(app: &S, a: &Asked<'_>) -> Option<String> {
         max_tokens: Some(300),
         ..Default::default()
     };
-    let r = app.llm.run(&req, &mut |_| {}).await.ok()?;
+    a.origin.check_chat(app, a.user, &a.model.name)?;
+    let Ok(r) = app.llm.run(&req, &mut |_| {}).await else {
+        return Ok(None);
+    };
     let q = r
         .text
         .trim()
@@ -337,7 +343,7 @@ async fn rewrite(app: &S, a: &Asked<'_>) -> Option<String> {
         .unwrap_or("")
         .trim_matches(['"', '“', '”', '*', ' '])
         .to_string();
-    (!q.is_empty() && q.chars().count() <= 400 && q != a.question).then_some(q)
+    Ok((!q.is_empty() && q.chars().count() <= 400 && q != a.question).then_some(q))
 }
 
 /// Citations of an earlier answer point to other passages than the ones of now.
@@ -534,6 +540,7 @@ mod tests {
         Passage {
             piece: 1,
             source: "s".into(),
+            folder_id: None,
             name: "handbook.md".into(),
             place: "line 1".into(),
             heading: String::new(),

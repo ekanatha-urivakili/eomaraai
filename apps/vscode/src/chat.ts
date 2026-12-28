@@ -33,7 +33,11 @@ interface Message {
 
 /** Where an answer comes from, and what in it is not in the documents. */
 export interface Sources {
-  name: string;
+  id?: string;
+  /** The folders of the passages. */
+  folders?: string[];
+  origin?: { folders: string[]; collections: string[]; gone: boolean };
+  name?: string;
   passages?: { n: number; name: string; place?: string; heading?: string; text: string; used?: boolean }[];
   check?: { open?: { text: string; why: string }[] };
 }
@@ -529,6 +533,9 @@ export class Chat implements vscode.WebviewViewProvider {
         content: m.content,
         ...(m.files?.length ? { files: m.files } : {}),
         ...(m.images?.length ? { images: m.images } : {}),
+        // Where an answer came from, so that the engine can keep locked documents from a cloud model.
+        ...(m.sources ? { sources: { id: m.sources.id, folders: m.sources.folders, origin: m.sources.origin } } : {}),
+        ...(m.run ? { run: m.run } : {}),
       }));
       ({ id } = await api<{ id: string }>('/api/chat/generations', 'POST', {
         messages: payload,

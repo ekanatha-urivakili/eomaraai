@@ -29,3 +29,27 @@ Eomara AI's current PWA uses a five-tab layout (`Chats`, `Create`, `Agents`, `Sp
 - Every primary workflow (`Chat`, `Projects`, `Code`, `Artifacts`, Drawer, Settings) is reachable within 1–2 taps on a 390×844 mobile PWA viewport and scales cleanly to desktop (1280×800+).
 - Both Light and Dark themes achieve at least WCAG 2.1 AA text contrast (4.5:1 for normal text, 3:1 for large text and UI controls).
 - All existing and new automated checks pass (Rust formatting, clippy, unit/API tests, UI unit tests, UI build, and browser verification with a recorded walkthrough GIF).
+
+# Discovery: Hand-off of a result to an agent
+
+## Problem
+Chat, agents and code review each make results. To use one in another place, a person copies its text by hand. The copied text then counts as the person's own words: it is not marked as untrusted, and a lock on the folder or collection that it came from no longer protects it.
+
+There is no record yet of how often this happens. The owner decided to build it without one (Q-8).
+
+## Users
+The same as above: one person on their own computer, with the web app, the command line or VS Code.
+
+## Scope
+1. "Continue with an agent" below a chat answer, a finished agent task and a finished review.
+2. A choice of a collection in the form for agents of the web app.
+3. The same lock for cloud models when a task goes on from an earlier one.
+
+## Non-goals
+- Missions of several steps, a plan by a model, a router, and starts after an event.
+- Any step that starts without a person.
+- Handing on results of Pilot, of teams or of tasks in a team.
+
+## Success measures
+- The example "find the rules in the handbook, add the endpoint, review it, fix what the review found" works without copying text.
+- No test can bring text of a locked folder or collection to a cloud model through a hand-off.

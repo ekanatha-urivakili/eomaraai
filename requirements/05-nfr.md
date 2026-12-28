@@ -8,3 +8,7 @@ Reference baseline: ISO/IEC 25010 quality characteristics (`policies/standards.m
 - [NF-3] Must: Keep new backend overview and artifact index queries synchronous, short, and non-blocking (p95 response under 100 ms on local SQLite with 1,000 rows) without holding the database lock across `.await` (source: AGENTS.md Rules for code, trace: BR-3)
 - [NF-4] Must: Compile and pass all Rust and web checks cleanly on both macOS and Windows without Unix-only imports outside `#[cfg(unix)]` (source: AGENTS.md Layout, trace: BR-3)
 - [NF-5] Should: Respect `prefers-reduced-motion` for slide-over drawer, popover, and tab transitions while maintaining smooth 60 fps animation when motion is enabled (source: policies/standards.md WCAG pointer, trace: BR-1, CR-3)
+
+## Hand-off
+- [NF-6] Must: Add less than 100 ms to the start of a task for a chat with 1,000 messages, with the time for the model left out (source: NF-3, trace: BR-7)
+- [NF-7] Must: Make every new control usable with the keyboard and a screen reader, at 390x844 and 1280x800, in light and dark (source: CR-3 and NF-2, trace: BR-7)
