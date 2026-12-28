@@ -1,0 +1,17 @@
+{
+  "confirmed_by": "Ekanatha",
+  "date": "2026-12-28",
+  "files": {
+    "01-discovery.md": "969e56f36bad3c9a11f30a2d903b555a36b09ec4cd9ae84d26b4e9b8c2c117f6",
+    "02-market.md": "984931ed2f5e2e0feaeeec4911a8c73d83b4afd4b34d5ba13391b9ab7b76e394",
+    "03-brd.md": "5f867a27723d822c0abbe62975adc026ed3cd1ab69b8e8174e0dbf36beeb8bce",
+    "04-compliance.md": "36398eecbf0dd0080e0fcd4c227ad4f89c61c74554153ddcab62d5f749fc69f2",
+    "04-integrations.md": "51c5d4a9637f3a23285ca51a755530d7952aa08cd3843f8d77bdf262af3a0ba6",
+    "05-logic.md": "2aac6a1f7d12f10a2addd29536df5c38d5bc0e3637d8783f762225a5bcdb0362",
+    "05-nfr.md": "6db6ae3d7bbf7e0fbbe9c8e87e4a154a89d2a871cec48434804cc05ea34de82a",
+    "05-risk.md": "379de253e66ed67ac782a7bf56607721f0e59bed5ead0a4bc8dcada9775579d7",
+    "06-prd.md": "6c914f00445d7ed7569132f8ce27ecea9122b67be9cb187846e8dd5b0118d0fc",
+    "07-readiness-review.md": "0cbd31da811928446a16e81b5fa77a251f8dde7f774f9ecfb15e1853cb90d6f6",
+    "open-questions.md": "19bc3167d8f4b277568ba0cb1fbc07d6928f55af11ac2f4c084ac6793093ece2"
+  }
+}

@@ -9807,3 +9807,128 @@ async fn what_could_not_be_read_on_the_web_is_told_to_the_person_and_the_model()
     assert!(!e.contains("unread_links") && !e.contains("search_empty"));
     assert!(!asked(&t).contains("could not be opened"));
 }
+
+#[tokio::test]
+async fn pwa_redesign_projects_code_and_artifacts() {
+    let t = T::new().await;
+    // Create a workspace folder and a project linked to it, pinned with icon and repo_url.
+    let dir = temp().join("demo-repo");
+    std::fs::create_dir_all(&dir).unwrap();
+    let folder = t
+        .ok(
+            "POST",
+            "/api/workspace/folders",
+            json!({ "path": dir, "name": "DemoRepo", "access": "read" }),
+        )
+        .await;
+    let fid = folder["folder"]["id"].as_str().unwrap().to_string();
+
+    let created = t
+        .ok(
+            "POST",
+            "/api/projects",
+            json!({
+                "name": "DemoRepo",
+                "description": "Local-first workspace",
+                "instructions": "Keep answers concise.",
+                "icon": "code",
+                "repo_url": "https://github.com/example/demo-repo",
+                "folder_id": fid,
+                "pinned": true,
+            }),
+        )
+        .await;
+    let pid = created["project"]["id"].as_str().unwrap().to_string();
+    assert_eq!(created["project"]["icon"], "code");
+    assert_eq!(
+        created["project"]["repo_url"],
+        "https://github.com/example/demo-repo"
+    );
+    assert_eq!(created["project"]["folder_id"], fid);
+    assert_eq!(created["project"]["folder_name"], "demo-repo");
+    assert!(created["project"]["pinned_at"].as_str().is_some());
+
+    // Unpin and re-pin project via PATCH.
+    let unpinned = t
+        .ok(
+            "PATCH",
+            &format!("/api/projects/{pid}"),
+            json!({ "pinned": false }),
+        )
+        .await;
+    assert!(unpinned["project"]["pinned_at"].is_null());
+    let repinned = t
+        .ok(
+            "PATCH",
+            &format!("/api/projects/{pid}"),
+            json!({ "pinned": true }),
+        )
+        .await;
+    assert!(repinned["project"]["pinned_at"].as_str().is_some());
+
+    // Linking a non-existent folder fails with 404 (SR-1).
+    let (code, _) = t
+        .call(
+            "PATCH",
+            &format!("/api/projects/{pid}"),
+            json!({ "folder_id": "missing-folder-id" }),
+        )
+        .await;
+    assert_eq!(code, 404);
+
+    // Code overview returns device info, folders, and sessions list.
+    let overview = t.ok("GET", "/api/code/overview", Value::Null).await;
+    assert_eq!(overview["device"]["online"], true);
+    assert!(!overview["device"]["name"].as_str().unwrap().is_empty());
+    assert_eq!(overview["folders"].as_array().unwrap().len(), 1);
+    assert!(overview["sessions"].is_array());
+
+    // Artifacts endpoint returns user's saved files and carousels, supporting q and kind filters.
+    t.ok(
+        "POST",
+        "/api/files",
+        json!({
+            "name": "launch-plan.md",
+            "kind": "generated",
+            "data": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "# Launch Plan\nReady to ship."),
+        }),
+    )
+    .await;
+    let all_artifacts = t.ok("GET", "/api/artifacts", Value::Null).await;
+    let list = all_artifacts["artifacts"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["kind"], "file");
+    assert_eq!(list[0]["title"], "launch-plan.md");
+    assert!(list[0]["preview"].as_str().unwrap().contains("Launch Plan"));
+
+    let filtered = t.ok("GET", "/api/artifacts?kind=doc", Value::Null).await;
+    assert_eq!(filtered["artifacts"].as_array().unwrap().len(), 0);
+    let searched = t.ok("GET", "/api/artifacts?q=launch", Value::Null).await;
+    assert_eq!(searched["artifacts"].as_array().unwrap().len(), 1);
+
+    // Cross-user isolation: a second user cannot see the first user's project, folders, or artifacts (SR-1).
+    let other = client();
+    assert_eq!(
+        t.as_(
+            &other,
+            "POST",
+            "/api/auth/register",
+            json!({ "email": "other@example.test", "password": "strong-password-123" }),
+        )
+        .await
+        .0,
+        201
+    );
+    let (code, _) = t
+        .as_(&other, "GET", &format!("/api/projects/{pid}"), Value::Null)
+        .await;
+    assert_eq!(code, 404);
+    let (code, other_code) = t
+        .as_(&other, "GET", "/api/code/overview", Value::Null)
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(other_code["folders"].as_array().unwrap().len(), 0);
+    let (code, other_artifacts) = t.as_(&other, "GET", "/api/artifacts", Value::Null).await;
+    assert_eq!(code, 200);
+    assert_eq!(other_artifacts["artifacts"].as_array().unwrap().len(), 0);
+}

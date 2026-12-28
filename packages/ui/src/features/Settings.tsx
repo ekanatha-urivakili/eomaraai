@@ -7,7 +7,7 @@ import { hostName, voiceSetupMessage } from '../lib/setup';
 import { copyText, fileSize, saveFile, shortDate } from '../lib/util';
 import { Markdown } from '../markdown/Markdown';
 import { Icon, type IconName } from '../shell/Icon';
-import { app, ask, currentModel, installed, labelOf, loadSettings, navigate, routeOf, saveDoc, saveProfile, setPrefs, showTranscript, toast, transcriptOf, type Alerts, type Transcript, type Voice } from '../state/app';
+import { app, ask, currentModel, installed, labelOf, loadSettings, navigate, routeOf, saveDoc, saveProfile, setPrefs, showTranscript, signOut, toast, transcriptOf, type Alerts, type Transcript, type Voice } from '../state/app';
 import { bannersHere, device, setBanners, setSound } from '../state/alerts';
 import { useStore } from '../state/store';
 import { localVoices, speak } from '../state/voice';
@@ -23,45 +23,128 @@ const LOOK = { color_mode: 'system', theme: 'default', high_contrast: 'system', 
   response_font: 'system', width: 'normal', motion: 'system', code_light: 'default', code_dark: 'default', code_font: 'system', code_size: '13' };
 const says = (err: unknown) => toast('Could not save: ' + messageOf(err));
 
-interface Section { id: string; label: string; icon: IconName; words: string; page: ComponentType; group?: string; local?: boolean }
+interface Section { id: string; label: string; icon: IconName; words: string; page: ComponentType; group: string; local?: boolean; badge?: string; linkTo?: string }
 const SECTIONS: Section[] = [
-  { id: 'account', label: 'Account', icon: 'finger', words: 'display name work greet password two-step passkey devices signed in log out', page: Account },
-  { id: 'usage', label: 'Usage', icon: 'logs', words: 'tokens replies models effort storage report', page: UsageSettings },
-  { id: 'appearance', label: 'Appearance', icon: 'sun', words: 'theme color dark light font size width accent contrast motion popups scroll code theme', page: Appearance, group: 'You' },
-  { id: 'instructions', label: 'Your AI', icon: 'spark', words: 'instructions style about memory remember import export', page: YourAI },
-  { id: 'models', label: 'Models and effort', icon: 'cpu', words: 'default model effort thinking level coding review low medium high extra max', page: ModelSettings },
-  { id: 'capabilities', label: 'Voice and websites', icon: 'mic', words: 'voice dictation read aloud speed blocked sites websites enter sends', page: Capabilities },
-  { id: 'notifications', label: 'Notifications', icon: 'mail', words: 'banner sound alerts agent planned review reply', page: AlertSettings },
-  { id: 'privacy', label: 'Privacy', icon: 'shield', words: 'data shared chats export delete files cloud location', page: Privacy },
-  { id: 'wellbeing', label: 'Wellbeing', icon: 'bulb', words: 'break reminders quiet hours reflect report', page: WellbeingSettings },
-  { id: 'code', label: 'Code', icon: 'branch', words: 'branch prefix worktree separate copy transcript focus verbose thinking plan check workflow agents', page: CodeSettings, group: 'Work' },
-  { id: 'pilot', label: 'Pilot', icon: 'mic', words: 'voice control computer apps open without asking ask first practice on off pause wait pace slow fast show frame pictures instructions remember memory notes', page: PilotSettings, local: true },
-  { id: 'keyboard', label: 'Keyboard', icon: 'grid', words: 'shortcuts keys single-key', page: Keys },
-  { id: 'desktop', label: 'Desktop app', icon: 'download', words: 'startup login menu bar tray shortcut keep awake downloads storage folder', page: DesktopSettings, local: true },
-  { id: 'updates', label: 'Updates', icon: 'refresh', words: 'new version install download latest release', page: UpdateSettings, local: true },
+  { id: 'account', label: 'Account', icon: 'user', words: 'display name work greet password two-step passkey devices signed in log out', page: Account, group: 'Account' },
+  { id: 'models', label: 'Models & keys', icon: 'card', words: 'default model effort thinking level coding review low medium high extra max api keys billing plan', page: ModelSettings, group: 'Account' },
+  { id: 'usage', label: 'Usage', icon: 'clock', words: 'tokens replies models effort storage report', page: UsageSettings, group: 'Account' },
+  { id: 'appearance', label: 'Appearance', icon: 'palette', words: 'theme color dark light font size width accent contrast motion popups scroll code theme', page: Appearance, group: 'Preferences' },
+  { id: 'instructions', label: 'Your Eomara', icon: 'spark', words: 'instructions style about memory remember import export', page: YourAI, group: 'Preferences' },
+  { id: 'capabilities', label: 'Capabilities', icon: 'work', words: 'voice dictation read aloud speed blocked sites websites enter sends', page: Capabilities, group: 'Preferences' },
+  { id: 'notifications', label: 'Notifications', icon: 'bell', words: 'banner sound alerts agent planned review reply', page: AlertSettings, group: 'Preferences' },
+  { id: 'privacy', label: 'Privacy', icon: 'shield', words: 'data shared chats export delete files cloud location', page: Privacy, group: 'Preferences' },
+  { id: 'wellbeing', label: 'Wellbeing', icon: 'heart', words: 'break reminders quiet hours reflect report', page: WellbeingSettings, group: 'Preferences' },
+  { id: 'plugins', label: 'Plugins', icon: 'plug', words: 'mcp tool servers connectors plugins', page: Account, group: 'Workspace', linkTo: '/app/plugins' },
+  { id: 'code', label: 'Code', icon: 'code-box', words: 'branch prefix worktree separate copy transcript focus verbose thinking plan check workflow agents', page: CodeSettings, group: 'Workspace' },
+  { id: 'desktop', label: 'App', icon: 'phone', words: 'startup login menu bar tray shortcut keep awake downloads storage folder pwa', page: DesktopSettings, group: 'App', local: true },
+  { id: 'keyboard', label: 'Keyboard & shortcuts', icon: 'grid', words: 'shortcuts keys single-key', page: Keys, group: 'App' },
+  { id: 'pilot', label: 'Voice & Pilot', icon: 'waveform', words: 'voice control computer apps open without asking ask first practice on off', page: PilotSettings, group: 'App', local: true, badge: 'Beta' },
+  { id: 'updates', label: 'Updates', icon: 'refresh', words: 'new version install download latest release', page: UpdateSettings, group: 'App', local: true },
 ];
 
-/** The sections are beside the page on a wide screen. On a phone the list is a page of its own. */
+const GROUPS = ['Account', 'Preferences', 'Workspace', 'App'] as const;
+
+function initialsOf(name: string, email: string): string {
+  const parts = (name || email || 'EA').trim().split(/[\s@._-]+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? parts[0]?.[1] ?? '')).toUpperCase() || 'EA';
+}
+
+/** Grouped iOS-style Settings sheet on mobile, 2-column layout on desktop. */
 export function Settings() {
   const state = useStore(app, (s) => s.settings);
+  const user = useStore(app, (s) => s.user);
+  const displayName = useStore(app, (s) => s.name);
+  const model = useStore(app, () => currentModel());
   const admin = useStore(app, (s) => !!s.user?.is_admin);
   const asked = useStore(app, (s) => routeOf(s.path).section ?? '');
   const [query, setQuery] = useState('');
-  const open = SECTIONS.find((s) => s.id === asked && (!s.local || admin));
+  const [infoOpen, setInfoOpen] = useState(false);
+  const infoRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!infoOpen) return;
+    const onDown = (e: PointerEvent) => { if (!infoRef.current?.contains(e.target as Node)) setInfoOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setInfoOpen(false); };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [infoOpen]);
+
+  const open = SECTIONS.find((s) => s.id === asked && !s.linkTo && (!s.local || admin));
   const needle = query.trim().toLowerCase();
   const shown = SECTIONS.filter((s) => (!s.local || admin) && (s.label + ' ' + s.words).toLowerCase().includes(needle));
   const section = open ?? SECTIONS[0]!;
   const Page = section.page;
+  const profileLabel = displayName.trim() || user?.email || 'Local Profile';
+
   return (
-    <div className={'page settings' + (open ? ' in-section' : '')} data-scroller="1">
+    <div className={'page settings settings-sheet' + (open ? ' in-section' : '')} data-scroller="1">
       <aside className="settings-nav">
-        <button className="link-btn back-link" type="button" onClick={() => navigate('/app/more')}><Icon name="arrow-left" size="sm" />More</button>
-        <h1>Settings</h1>
+        <header className="settings-top-bar">
+          <button className="circle-btn sm" type="button" aria-label="Close settings" onClick={() => navigate('/app/')}><Icon name="x" size="sm" /></button>
+          <h1 className="bar-title">Settings</h1>
+          <div className="info-wrap" ref={infoRef}>
+            <button className="circle-btn sm" type="button" aria-label="About Eomara AI" aria-expanded={infoOpen} onClick={() => setInfoOpen((v) => !v)}><Icon name="info" size="sm" /></button>
+            {infoOpen && (
+              <div className="info-popover" role="dialog" aria-label="About Eomara AI">
+                <div className="info-pop-head">
+                  <b>Eomara AI v1.2.0</b>
+                  <small className="muted">Local-first Rust &amp; PWA</small>
+                </div>
+                <div className="pop-sep" />
+                <button type="button" onClick={() => { setInfoOpen(false); navigate('/app/guide'); }}><Icon name="arrow-up-right" size="sm" /><span>Guide &amp; Usage</span></button>
+                <button type="button" onClick={() => { setInfoOpen(false); navigate('/app/settings/privacy'); }}><Icon name="shield" size="sm" /><span>Privacy &amp; Data</span></button>
+                <button type="button" onClick={() => { setInfoOpen(false); navigate('/app/logs'); }}><Icon name="file" size="sm" /><span>Activity &amp; Licenses</span></button>
+                <div className="pop-sep" />
+                <button type="button" onClick={() => { setInfoOpen(false); navigate('/app/guide'); }}><Icon name="book" size="sm" /><span>Help and support</span></button>
+              </div>
+            )}
+          </div>
+        </header>
+
+        <button className="settings-profile-card" type="button" onClick={() => navigate('/app/settings/account')}>
+          <span className="avatar">{initialsOf(displayName, user?.email ?? '')}</span>
+          <span className="cell-main">
+            <b>{profileLabel}</b>
+            <small>Personal · Local</small>
+          </span>
+          <Icon name="chevron-r" size="xs" />
+        </button>
+
         <label className="search"><Icon name="search" size="sm" /><input type="search" placeholder="Find a setting" aria-label="Find a setting" value={query} onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && shown[0]) navigate('/app/settings/' + shown[0].id); }} /></label>
-        <nav aria-label="Settings">{shown.map((s) => <a key={s.id} href={'/app/settings/' + s.id} className={s.group && !needle ? 'first' : ''} aria-current={s === section ? 'page' : undefined}
-          onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); navigate('/app/settings/' + s.id); }}><Icon name={s.icon} size="sm" /><span className="grow">{s.label}</span><Icon name="chevron-r" size="xs" /></a>)}
-          {!shown.length && <p className="muted small">No setting has this name.</p>}</nav>
+          onKeyDown={(e) => { if (e.key === 'Enter' && shown[0]) navigate(shown[0].linkTo ?? '/app/settings/' + shown[0].id); }} /></label>
+
+        <nav className="settings-groups" aria-label="Settings">
+          {GROUPS.map((g) => {
+            const list = shown.filter((s) => s.group === g);
+            if (!list.length) return null;
+            return (
+              <div key={g} className="settings-card-group">
+                {list.map((s) => {
+                  const href = s.linkTo ?? '/app/settings/' + s.id;
+                  return (
+                    <a key={s.id} href={href} aria-current={s === section ? 'page' : undefined}
+                      onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); navigate(href); }}>
+                      <Icon name={s.icon} size="sm" />
+                      <span className="grow">{s.label}</span>
+                      {s.id === 'models' && model && <small className="muted settings-meta">{labelOf(model)}</small>}
+                      {s.badge && <span className="pill-badge">{s.badge}</span>}
+                      <Icon name="chevron-r" size="xs" />
+                    </a>
+                  );
+                })}
+              </div>
+            );
+          })}
+          {!shown.length && <p className="muted small">No setting has this name.</p>}
+          {!needle && (
+            <div className="settings-card-group">
+              <button className="settings-signout" type="button" onClick={() => void signOut()}>
+                <Icon name="logout" size="sm" /><span>Sign out</span>
+              </button>
+            </div>
+          )}
+        </nav>
       </aside>
       <div className="settings-body">
         <button className="link-btn back-link only-narrow" type="button" onClick={() => navigate('/app/settings')}><Icon name="arrow-left" size="sm" />Settings</button>

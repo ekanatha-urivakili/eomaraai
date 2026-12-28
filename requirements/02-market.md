@@ -1,0 +1,15 @@
+# Market & Reference Analysis
+
+Checked 28 December 2026.
+
+## Alternatives compared
+| Product | Strengths | Limitations for Eomara AI users | Reference |
+|---|---|---|---|
+| Claude iOS / Web App | Calm dark/light surfaces, serif greeting, 4-tab bottom bar (`Chat`, `Projects`, `Code`, `Artifacts`), slide-over drawer with Pinned/Recents, grouped Settings sheet with `(i)` popover | Cloud-only, proprietary, subscription billing, data leaves user's machine | [claude.ai](https://claude.ai) (2026-12-28) |
+| ChatGPT Mobile / Web App | Fast voice/composer bar, project folders, drawer search | Cloud-only, no local Ollama/daemon ownership, no local sandboxed coding agent | [chatgpt.com](https://chatgpt.com) (2026-12-28) |
+| Open WebUI | Self-hosted, Ollama support, PWA installable | Dense admin-style sidebar, lacks dedicated mobile 4-tab `Code` and `Artifacts` hubs and grouped iOS-style Settings sheet | [docs.openwebui.com](https://docs.openwebui.com) (2026-12-28) |
+
+## Positioning & Gaps Closed
+- **Local-first parity**: Eomara AI delivers the visual polish and ergonomic 4-tab mobile PWA navigation of leading commercial AI apps while keeping models, files, memory, and coding agents 100% local by default.
+- **No vendor lock-in or billing clutter**: Commercial "Billing / Pro plan" controls are replaced with local-first `Models & keys` and `Usage` summaries.
+- **Unified creator & coder workspace**: Combining `Code` (local host + agent/team sessions) and `Artifacts` (docs, carousels, diagrams, media) as first-class tabs eliminates burying core Eomara AI features under a generic `More` menu.

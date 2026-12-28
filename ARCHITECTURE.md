@@ -317,7 +317,7 @@ Interrupted agent runs are halted. Running teams pause and return working cards 
 | Terminal app (`eomara chat`) | The same | Chat, agents, the board of a team |
 | MCP server (`eomara mcp-serve`) | JSON-RPC on standard input and output, then HTTP to the engine | Offers one folder (search, reading, review) or one collection to another app. Nothing in it changes a file |
 
-The web app is split by task: `api/` talks to the engine, `state/` holds the stores, `features/` has the pages, `shell/` the frame and navigation, `markdown/` the text of answers and diagrams, `lib/` the rules without a page.
+The web app is split by task: `api/` talks to the engine, `state/` holds the stores, `features/` has the pages (`ChatView`, `Projects`, `CodeHub`, `ArtifactsHub`, `Settings`, and secondary tools), `shell/` the 4-tab bottom bar (`Chat`, `Projects`, `Code`, `Artifacts`), slide-over navigation drawer, and desktop sidebar, `markdown/` the text of answers and diagrams, `lib/` the rules without a page.
 
 ![Phone, the same app in one column](docs/assets/pwa-ios-nav.gif)
 
@@ -397,7 +397,8 @@ This is a map, not a full list. All routes are in one place, `router` in `server
 | Health | `/livez`, `/readyz`, `/api/health` |
 | Accounts | `/api/auth/*`, `/api/profiles`, `/api/account` |
 | Chats | `/api/conversations`, `/api/branches/{id}/generations`, `/api/generations/{id}/events`, `/api/chat/generations` (temporary), `/api/search`, `/api/shares` |
-| Projects and files | `/api/projects`, `/api/files`, `/api/uploads` |
+| Projects and files | `/api/projects` (with pinning, icon, `repo_url`, and `folder_id` link), `/api/files`, `/api/uploads`, `/api/artifacts` |
+| Code overview | `/api/code/overview` (local host device status, workspace folders, recent agent and team sessions) |
 | Models | `/api/models`, `/api/models/local`, `/api/models/pulls`, `/api/models/free`, `/api/providers` |
 | Memory and Knowledge | `/api/memories`, `/api/knowledge` |
 | Agents | `/api/agents`, `/api/agent/runs`, `/api/agent/runs/{id}/approvals/{step}`, `/api/agent/runs/{id}/say`, `/api/checkpoints`, `/api/schedules` |

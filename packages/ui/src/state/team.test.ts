@@ -39,8 +39,8 @@ describe('teams', () => {
   });
   test('addresses of a team, of a task and of the page that starts one', () => {
     const id = '01a2af84-43d6-7036-98b0-c360a34aec30';
-    expect(routeOf('/app/agents')).toEqual({ tab: 'agents' });
-    expect(routeOf('/app/agents/team')).toMatchObject({ tab: 'agents', team: '' });
+    expect(routeOf('/app/agents')).toEqual({ tab: 'code', page: 'agents' });
+    expect(routeOf('/app/agents/team')).toMatchObject({ tab: 'code', page: 'agents', team: '' });
     expect(routeOf(`/app/agents/team/${id}`)).toMatchObject({ team: id, card: 0 });
     expect(routeOf(`/app/agents/team/${id}/3`)).toMatchObject({ team: id, card: 3 });
     expect(routeOf('/app/agents/team/../x')).toMatchObject({ team: '' });

@@ -114,6 +114,8 @@ pub fn router(app: S) -> Router {
                 .patch(data::project_patch)
                 .delete(data::project_delete),
         )
+        .route("/code/overview", get(data::code_overview))
+        .route("/artifacts", get(data::artifacts))
         .route("/files", get(data::files).post(data::file_new))
         .route("/files/{id}", get(data::file_get).delete(data::file_delete))
         .route("/uploads", post(data::upload))

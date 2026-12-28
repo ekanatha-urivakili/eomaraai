@@ -1,0 +1,31 @@
+# Discovery: Eomara AI PWA Redesign (Light & Dark Themes)
+
+## Problem
+Eomara AI's current PWA uses a five-tab layout (`Chats`, `Create`, `Agents`, `Space`, `More`) with utilitarian cards and separate pages that feel fragmented on phones and narrow viewports. Users want a cohesive, calm, mobile-first PWA experience in both Light and Dark themes that surfaces everyday workflows—Chat, Projects, Code sessions, and Artifacts—through a unified 4-tab bottom bar, a slide-over navigation drawer, and an organized grouped Settings sheet, backed by real Eomara AI data.
+
+## Users
+- **Primary**: Individual developers and power users self-hosting Eomara AI on their own Mac, Windows, or Linux machine and accessing it via desktop browser or installed phone PWA.
+- **Secondary**: Open-source contributors evaluating or customizing Eomara AI locally.
+- **Excluded**: Children under 16 and hosted multi-tenant SaaS subscribers.
+
+## Scope
+1. **Visual & Theme System**: Refined editorial Light and Dark themes (plus existing accessibility contrast support) with warm neutral surfaces, pill-shaped glass/elevated controls, serif display greeting, and clean iconography.
+2. **4-Tab Primary Navigation**: `Chat`, `Projects`, `Code`, and `Artifacts` in a floating bottom tab bar on mobile and harmonized responsive navigation on desktop.
+3. **Slide-Over Navigation Drawer**: Collapsible `Pinned` section (pinned chats and projects), project quick list, `Recents` with sort/filter and `Show more`, `More` links (`Scheduled`, `Plugins`, and existing secondary pages like `Pilot`, `Knowledge`, `Archive`), plus sticky footer (`Settings` gear, `Search` pill, `New chat` button).
+4. **Chat Home & Composer**: Centered Eomara emblem and time-of-day greeting, top-bar menu and utility pill (web search / temporary chat), pill-shaped composer with `+` popover menu (`Camera`, `Photos`, `Files`, `Project`, `Plugins`, `More`), voice dictation, and send/voice action.
+5. **Projects Hub & Detail View**: Project list and project detail page with back navigation, Pin toggle, `...` menu, linked repository/folder summary card, three quick-action cards (`Instructions`, `Files`, `Memory`), `Recents` chat list, and floating `+` new-chat button.
+6. **Code Tab**: Connected local device/host indicator, recent coding sessions (agent runs and team sessions with status), and a dedicated "Start a coding session" composer.
+7. **Artifacts Tab**: Dismissible template/widget strip, stacked preview cards of generated artifacts (architecture docs, carousels, diagrams, generated media) with type and relative time, and a "Make a doc, deck, or design" composer.
+8. **Grouped Settings Sheet**: Modal/sheet Settings view with `X` close, `(i)` version/policy/help popover, profile card, grouped rounded sections (mapping Billing to `Models & keys`), Appearance (Light/Dark/System), and Sign out.
+9. **Targeted Backend Support**: Minimal, user-scoped endpoints and schema additions for pinning projects/chats, linking a project to a workspace/repo path, summarizing connected local host and recent coding sessions, and indexing user artifacts.
+
+## Non-goals
+- Hosted cloud SaaS, user billing, subscriptions, or payment processing.
+- Cloud-synced multi-device accounts or telemetry/analytics servers.
+- Removing existing Eomara AI capabilities (Pilot, Knowledge, Teams, Jobs, Inbox, MCP, Passkeys remain reachable via the drawer and Settings).
+- Weakening any existing agent approval, sandbox, or local-first privacy boundary.
+
+## Success measures
+- Every primary workflow (`Chat`, `Projects`, `Code`, `Artifacts`, Drawer, Settings) is reachable within 1–2 taps on a 390×844 mobile PWA viewport and scales cleanly to desktop (1280×800+).
+- Both Light and Dark themes achieve at least WCAG 2.1 AA text contrast (4.5:1 for normal text, 3:1 for large text and UI controls).
+- All existing and new automated checks pass (Rust formatting, clippy, unit/API tests, UI unit tests, UI build, and browser verification with a recorded walkthrough GIF).

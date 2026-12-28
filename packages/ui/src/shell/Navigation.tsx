@@ -1,38 +1,37 @@
-import { useEffect, useState, type MouseEvent } from 'react';
-import { AccountMenu } from '../features/AccountMenu';
-import { ChatList } from '../features/ChatList';
-import { PilotRow } from '../features/PilotParts';
-import { app, openTab, routeOf, tabRoot, TABS, type Tab } from '../state/app';
+import { useEffect, useMemo, useState, type MouseEvent } from 'react';
+import type { Conversation, Project, SearchHit } from '../api/types';
+import { shortDate, withoutPictures } from '../lib/util';
+import { app, closeDrawer, navigate, openTab, routeOf, searchMessages, tabRoot, TABS, type Tab } from '../state/app';
 import { useStore } from '../state/store';
 import { needs } from '../state/team';
 import { Icon, type IconName } from './Icon';
-import { Logo } from './Logo';
 
 const LOOK: Record<Tab, { label: string; icon: IconName }> = {
-  chats: { label: 'Chats', icon: 'compose' }, create: { label: 'Create', icon: 'image' }, agents: { label: 'Agents', icon: 'cpu' },
-  space: { label: 'Space', icon: 'space' }, more: { label: 'More', icon: 'grid' },
+  chats: { label: 'Chat', icon: 'chat-bubble' },
+  projects: { label: 'Projects', icon: 'project-box' },
+  code: { label: 'Code', icon: 'code-box' },
+  artifacts: { label: 'Artifacts', icon: 'artifacts' },
 };
 
+const PIN_COLORS = ['#a78bfa', '#94a3b8', '#f472b6', '#818cf8', '#60a5fa', '#fb923c', '#4ade80'];
+
 function TabLink({ tab, current }: { tab: Tab; current: Tab }) {
-  const unread = useStore(app, (s) => s.unread);
   const waiting = useStore(needs, (s) => s.count);
   const go = (e: MouseEvent) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return; // a new browser tab or window
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
     e.preventDefault();
     openTab(tab);
   };
   return (
-    <a href={tabRoot(tab)} onClick={go} aria-current={tab === current ? 'page' : undefined}>
-      <Icon name={LOOK[tab].icon} /><span>{LOOK[tab].label}</span>
-      {tab === 'more' && unread > 0 && <b className="badge" aria-label={`${unread} unread`}>{unread > 99 ? '99+' : unread}</b>}
-      {tab === 'agents' && waiting > 0 && <b className="badge" aria-label={`${waiting} ${waiting === 1 ? 'needs' : 'need'} you`}>{waiting}</b>}
+    <a href={tabRoot(tab)} onClick={go} aria-current={tab === current ? 'page' : undefined} aria-label={LOOK[tab].label}>
+      <Icon name={LOOK[tab].icon} />
+      <span className="tab-label">{LOOK[tab].label}</span>
+      {tab === 'code' && waiting > 0 && <b className="badge" aria-label={`${waiting} ${waiting === 1 ? 'needs' : 'need'} you`}>{waiting}</b>}
     </a>
   );
 }
 
-const useTab = () => routeOf(useStore(app, (s) => s.path)).tab;
-
-/** Floats over the content on a phone. It gets smaller while the content moves down, as in iOS 26. */
+/** Floating 4-tab bottom navigation bar on mobile. */
 export function TabBar() {
   const path = useStore(app, (s) => s.path);
   const current = routeOf(path).tab;
@@ -48,21 +47,208 @@ export function TabBar() {
       seen.set(el, el.scrollTop);
       setSmall(el.scrollTop > before && el.scrollTop > 40 && el.scrollHeight - el.scrollTop - el.clientHeight > 40);
     };
-    document.addEventListener('scroll', onScroll, { capture: true, passive: true }); // scroll does not bubble
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
     return () => document.removeEventListener('scroll', onScroll, { capture: true });
   }, [path]);
   return <nav className={'tabbar' + (small ? ' small' : '')} aria-label="Main">{TABS.map((t) => <TabLink key={t} tab={t} current={current} />)}</nav>;
 }
 
-export function Sidebar() {
-  const current = useTab();
+function DrawerContent({ inDrawer = false }: { inDrawer?: boolean }) {
+  const convs = useStore(app, (s) => s.convs);
+  const projects = useStore(app, (s) => s.projects);
+  const path = useStore(app, (s) => s.path);
+  const current = routeOf(path).tab;
+  const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [pinnedOpen, setPinnedOpen] = useState(true);
+  const [onlyProject, setOnlyProject] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+
+  const q = query.trim().toLowerCase();
+  useEffect(() => {
+    setHits([]);
+    if (q.length < 3) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      searchMessages(q).then((found) => { if (active) setHits(found.slice(0, 6)); }, () => {});
+    }, 240);
+    return () => { active = false; clearTimeout(timer); };
+  }, [q]);
+
+  const pinnedProjects = useMemo(() => (projects ?? []).filter((p) => p.pinned_at && (!q || p.name.toLowerCase().includes(q))), [projects, q]);
+  const unpinnedProjects = useMemo(() => (projects ?? []).filter((p) => !p.pinned_at && (!q || p.name.toLowerCase().includes(q))), [projects, q]);
+  const pinnedConvs = useMemo(() => (convs ?? []).filter((c) => c.pinned_at && (!q || c.title.toLowerCase().includes(q))), [convs, q]);
+  const recents = useMemo(() => {
+    const base = (convs ?? []).filter((c) => !c.pinned_at && (!onlyProject || !!c.project_id) && (!q || c.title.toLowerCase().includes(q)));
+    return showAll ? base : base.slice(0, 10);
+  }, [convs, onlyProject, q, showAll]);
+  const totalRecents = useMemo(() => (convs ?? []).filter((c) => !c.pinned_at && (!onlyProject || !!c.project_id) && (!q || c.title.toLowerCase().includes(q))).length, [convs, onlyProject, q]);
+  const titles = useMemo(() => new Map((convs ?? []).map((c) => [c.id, c.title])), [convs]);
+
+  const go = (to: string) => (e: MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+    e.preventDefault();
+    navigate(to);
+  };
+
+  const hasPinned = pinnedProjects.length > 0 || pinnedConvs.length > 0;
+
   return (
-    <div className="sidebar">
-      <Logo />
-      <nav aria-label="Main">{TABS.map((t) => <TabLink key={t} tab={t} current={current} />)}</nav>
-      <PilotRow />
-      <ChatList />
-      <AccountMenu />
+    <div className="drawer-inner">
+      <div className="drawer-head">
+        <a href="/app/" className="brand-wordmark" onClick={go('/app/')}>Eomara</a>
+        {inDrawer && <button className="circle-btn sm" type="button" aria-label="Close menu" onClick={closeDrawer}><Icon name="x" size="sm" /></button>}
+      </div>
+
+      {!inDrawer && (
+        <nav className="side-tabs" aria-label="Primary sections">
+          {TABS.map((t) => <TabLink key={t} tab={t} current={current} />)}
+        </nav>
+      )}
+
+      <div className="drawer-scroll" data-scroller="1">
+        {hits.length > 0 && (
+          <section className="drawer-sec">
+            <div className="drawer-sec-head"><h2>Messages</h2></div>
+            <ul className="drawer-list">
+              {hits.map((h) => (
+                <li key={h.id}>
+                  <a href={'/app/c/' + h.conversation_id} className="drawer-row" onClick={go('/app/c/' + h.conversation_id)}>
+                    <span className="cell-main">
+                      <b>{titles.get(h.conversation_id) || 'Chat'}</b>
+                      <small>{withoutPictures(h.content, '[picture]').replace(/\s+/g, ' ').slice(0, 80)}</small>
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {hasPinned && (
+          <section className="drawer-sec">
+            <button className="drawer-sec-head toggle-head" type="button" aria-expanded={pinnedOpen} onClick={() => setPinnedOpen((v) => !v)}>
+              <h2>Pinned</h2>
+              <Icon name="chevron" size="xs" />
+            </button>
+            {pinnedOpen && (
+              <ul className="drawer-list">
+                {pinnedProjects.map((p: Project, i: number) => (
+                  <li key={'pp-' + p.id}>
+                    <a href={'/app/p/' + p.id} className="drawer-row" aria-current={path === '/app/p/' + p.id ? 'page' : undefined} onClick={go('/app/p/' + p.id)}>
+                      <span className="pin-ic" style={{ color: p.color || PIN_COLORS[i % PIN_COLORS.length] }}><Icon name="project-box" size="sm" /></span>
+                      <span className="conv-title">{p.name}</span>
+                      <Icon name="chevron-r" size="xs" />
+                    </a>
+                  </li>
+                ))}
+                {pinnedConvs.map((c: Conversation, i: number) => (
+                  <li key={'pc-' + c.id}>
+                    <a href={'/app/c/' + c.id} className="drawer-row" aria-current={path === '/app/c/' + c.id ? 'page' : undefined} onClick={go('/app/c/' + c.id)}>
+                      <span className="pin-ic" style={{ color: PIN_COLORS[(i + 2) % PIN_COLORS.length] }}><Icon name="spark" size="sm" /></span>
+                      <span className="conv-title">{c.title || 'New chat'}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {unpinnedProjects.length > 0 && (
+          <section className="drawer-sec">
+            <div className="drawer-sec-head">
+              <h2>Projects</h2>
+              <button className="icon-btn xs" type="button" aria-label="New project" onClick={() => app.set({ projectForm: {} })}><Icon name="plus" size="xs" /></button>
+            </div>
+            <ul className="drawer-list">
+              {unpinnedProjects.map((p) => (
+                <li key={p.id}>
+                  <a href={'/app/p/' + p.id} className="drawer-row" aria-current={path === '/app/p/' + p.id ? 'page' : undefined} onClick={go('/app/p/' + p.id)}>
+                    <Icon name="project-box" size="sm" />
+                    <span className="conv-title">{p.name}</span>
+                    <Icon name="chevron-r" size="xs" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section className="drawer-sec">
+          <div className="drawer-sec-head">
+            <h2>Recents</h2>
+            <button className={'icon-btn xs' + (onlyProject ? ' active' : '')} type="button" aria-label={onlyProject ? 'Show all recents' : 'Filter to project chats'} aria-pressed={onlyProject} title="Filter recents" onClick={() => setOnlyProject((v) => !v)}>
+              <Icon name="filter" size="xs" />
+            </button>
+          </div>
+          {convs === null ? (
+            <p className="muted small pad-x" aria-busy="true">Loading…</p>
+          ) : recents.length ? (
+            <>
+              <ul className="drawer-list">
+                {recents.map((c) => (
+                  <li key={c.id}>
+                    <a href={'/app/c/' + c.id} className="drawer-row" aria-current={path === '/app/c/' + c.id ? 'page' : undefined} onClick={go('/app/c/' + c.id)}>
+                      <span className="conv-title">{c.title || 'New chat'}</span>
+                      {c.generating ? <span className="live-dot" aria-label="Replying" /> : c.project_id ? <Icon name="project-box" size="xs" /> : <small className="muted">{shortDate(c.updated_at)}</small>}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+              {totalRecents > 10 && (
+                <button className="show-more-btn" type="button" onClick={() => setShowAll((v) => !v)}>
+                  {showAll ? 'Show less' : 'Show more'}
+                </button>
+              )}
+            </>
+          ) : (
+            <p className="muted small pad-x">{q ? 'No matching chats.' : 'No recent chats yet.'}</p>
+          )}
+        </section>
+
+        <section className="drawer-sec">
+          <div className="drawer-sec-head"><h2>More</h2></div>
+          <ul className="drawer-list">
+            <li><a href="/app/planned" className="drawer-row" onClick={go('/app/planned')}><Icon name="clock" size="sm" /><span className="conv-title">Scheduled</span></a></li>
+            <li><a href="/app/plugins" className="drawer-row" onClick={go('/app/plugins')}><Icon name="plug" size="sm" /><span className="conv-title">Plugins</span></a></li>
+            <li><a href="/app/knowledge" className="drawer-row" onClick={go('/app/knowledge')}><Icon name="book" size="sm" /><span className="conv-title">Knowledge</span></a></li>
+            <li><a href="/app/pilot" className="drawer-row" onClick={go('/app/pilot')}><Icon name="mic" size="sm" /><span className="conv-title">Pilot</span></a></li>
+            <li><a href="/app/archive" className="drawer-row" onClick={go('/app/archive')}><Icon name="archive" size="sm" /><span className="conv-title">Archived</span></a></li>
+            <li><a href="/app/more" className="drawer-row" onClick={go('/app/more')}><Icon name="grid" size="sm" /><span className="conv-title">All tools</span></a></li>
+          </ul>
+        </section>
+      </div>
+
+      <footer className="drawer-foot">
+        <button className="circle-btn" type="button" aria-label="Settings" onClick={() => navigate('/app/settings')}><Icon name="gear" size="sm" /></button>
+        <label className="drawer-search">
+          <input type="search" placeholder="Search" aria-label="Search chats and projects" value={query} onChange={(e) => setQuery(e.target.value)} />
+        </label>
+        <button className="circle-action" type="button" aria-label="New chat" onClick={() => navigate('/app/new')}><Icon name="compose" size="sm" /></button>
+      </footer>
+    </div>
+  );
+}
+
+export function Sidebar() {
+  return <aside className="sidebar" aria-label="Navigation"><DrawerContent /></aside>;
+}
+
+export function Drawer() {
+  const open = useStore(app, (s) => s.drawerOpen);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeDrawer(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open]);
+  if (!open) return null;
+  return (
+    <div className="drawer-backdrop" onClick={closeDrawer}>
+      <aside className="drawer-panel" aria-label="Navigation menu" onClick={(e) => e.stopPropagation()}>
+        <DrawerContent inDrawer />
+      </aside>
     </div>
   );
 }

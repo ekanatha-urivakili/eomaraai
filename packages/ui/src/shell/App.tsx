@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { Agents } from '../features/Agents';
 import { Archive } from '../features/Archive';
+import { ArtifactsHub } from '../features/ArtifactsHub';
 import { Auth } from '../features/Auth';
-import { ChatList } from '../features/ChatList';
 import { ChatView } from '../features/ChatView';
+import { CodeHub } from '../features/CodeHub';
 import { Create } from '../features/Create';
 import { Dot } from '../features/Dot';
 import { Guide } from '../features/Guide';
 import { More } from '../features/More';
 import { PilotBar } from '../features/PilotParts';
-import { ProjectPage } from '../features/Projects';
+import { ProjectPage, ProjectsHub } from '../features/Projects';
 import { Reminder } from '../features/Reminder';
 import { Space } from '../features/Space';
 import { NewVersion } from '../features/Updates';
@@ -20,7 +21,7 @@ import { useStore } from '../state/store';
 import { Dialogs } from './Dialogs';
 import { later } from './later';
 import { Logo } from './Logo';
-import { Sidebar, TabBar } from './Navigation';
+import { Drawer, Sidebar, TabBar } from './Navigation';
 
 // Seldom opened, so they do not make the start slower.
 const Code = later(() => import('../features/Code').then((m) => m.Code));
@@ -43,7 +44,11 @@ const Security = later(() => import('../features/Security').then((m) => m.Securi
 const Settings = later(() => import('../features/Settings').then((m) => m.Settings));
 const Shared = later<{ token: string }>(() => import('../features/Shared').then((m) => m.Shared));
 
-const PAGES: Partial<Record<NonNullable<Route['page']>, ComponentType>> = { guide: Guide, code: Code, models: Models, dot: Dot, plugins: Plugins, logs: Logs, settings: Settings, security: Security, data: Data, inbox: Inbox, jobs: Jobs, work: Work, planned: Planned, computer: Computer, github: GitHub, memory: Memory, knowledge: Knowledge, pilot: Pilot };
+const PAGES: Partial<Record<NonNullable<Route['page']>, ComponentType>> = {
+  guide: Guide, 'code-review': Code, models: Models, dot: Dot, plugins: Plugins, logs: Logs, settings: Settings,
+  security: Security, data: Data, inbox: Inbox, jobs: Jobs, work: Work, planned: Planned, computer: Computer,
+  github: GitHub, memory: Memory, knowledge: Knowledge, pilot: Pilot, space: Space, more: More, create: Create, archive: Archive,
+};
 
 export function App() {
   const phase = useStore(app, (s) => s.phase);
@@ -70,28 +75,29 @@ export function App() {
 
 function Shell() {
   const route = routeOf(useStore(app, (s) => s.path));
-  const Page = (route.page && PAGES[route.page]) || More;
-  const inChat = route.tab === 'chats' && !!route.chat;
-  const chats = route.tab === 'chats' && (inChat || (!route.project && !route.page));
-  useEffect(() => { document.getElementById('main')?.focus({ preventScroll: true }); }, [route.tab, route.page, route.project, route.team, inChat]);
-  if (route.page === 'pilot' && route.section === 'small') return <main id="main" className="pilot-small" tabIndex={-1}><Page /></main>;
+  const Page = route.page ? PAGES[route.page] : undefined;
+  const inChat = route.tab === 'chats' && !route.page;
+  const hideTabBar = route.page === 'settings' || route.page === 'pilot';
+  useEffect(() => { document.getElementById('main')?.focus({ preventScroll: true }); }, [route.tab, route.page, route.project, route.team, route.chat]);
+  if (route.page === 'pilot' && route.section === 'small') return <main id="main" className="pilot-small" tabIndex={-1}><Pilot /></main>;
   return (
-    <div className={'app' + (inChat ? ' in-chat' : '')}>
+    <div className={'app' + (inChat && route.chat && route.chat !== 'new' && route.chat !== 'temporary' ? ' in-chat' : '')}>
       <Sidebar />
+      <Drawer />
       <main id="main" tabIndex={-1}>
         <UpdateBanner />
         <NewVersion />
         <PilotBar />
         <Reminder />
-        {chats && !inChat && <div className="only-narrow"><ChatList /></div>}
-        {chats && <div className={'chat-slot' + (inChat ? '' : ' only-wide')}><ChatView id={route.chat === 'new' || route.chat === 'temporary' ? '' : route.chat ?? ''} project={route.project} temporary={route.chat === 'temporary'} /></div>}
-        {route.tab === 'chats' && !chats && (route.page === 'archive' ? <Archive /> : <ProjectPage key={route.project} id={route.project!} />)}
-        {route.tab === 'agents' && (route.team === undefined ? <Agents /> : route.team ? <TeamPage key={route.team} id={route.team} card={route.card ?? 0} /> : <TeamStart />)}
-        {route.tab === 'space' && <Space />}
-        {route.tab === 'more' && <Page />}
-        {route.tab === 'create' && <Create />}
+        {route.page === 'agents' ? (route.team === undefined ? <Agents /> : route.team ? <TeamPage key={route.team} id={route.team} card={route.card ?? 0} /> : <TeamStart />)
+          : Page ? <Page />
+          : route.tab === 'chats' ? <div className="chat-slot"><ChatView id={route.chat === 'new' || route.chat === 'temporary' ? '' : route.chat ?? ''} project={route.project} temporary={route.chat === 'temporary'} /></div>
+          : route.tab === 'projects' ? (route.project ? <ProjectPage key={route.project} id={route.project} /> : <ProjectsHub />)
+          : route.tab === 'code' ? <CodeHub />
+          : route.tab === 'artifacts' ? <ArtifactsHub />
+          : <More />}
       </main>
-      <TabBar />
+      {!hideTabBar && <TabBar />}
     </div>
   );
 }
