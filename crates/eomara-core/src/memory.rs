@@ -9,6 +9,7 @@ use crate::{
     db::{new_id, now},
     err::{ApiError, R, bad, gone},
     guard::{clip, redact, wrap_untrusted},
+    handoff::{self, Origin},
     http::Body,
     llm::{Msg, Req, s},
     meaning::Near,
@@ -311,6 +312,7 @@ pub struct Recall {
     pub facts: usize,
     /// The chats that parts were taken from.
     pub chats: Vec<Value>,
+    pub(crate) origin: Origin,
 }
 /// Finds what helps with a question, in at most `room` tokens. An unrelated chat would only confuse a small model, so few pass.
 pub fn recall(app: &S, user: &str, conv: &str, question: &str, model: &str, room: usize) -> Recall {
@@ -349,7 +351,7 @@ pub fn recall(app: &S, user: &str, conv: &str, question: &str, model: &str, room
         }
     }
     if c.chats {
-        for (chat, part) in earlier(app, user, conv, question, model).unwrap_or_default() {
+        for (chat, part, origin) in earlier(app, user, conv, question, model).unwrap_or_default() {
             let most = (left * 3).min(1200);
             if most < 300 {
                 break;
@@ -378,6 +380,7 @@ pub fn recall(app: &S, user: &str, conv: &str, question: &str, model: &str, room
             left = left.saturating_sub(tokens(&block));
             out.chats
                 .push(json!({ "id": chat["id"], "title": clip(&title, 80) }));
+            out.origin.merge(&origin);
         }
     }
     out
@@ -390,7 +393,7 @@ fn earlier(
     conv: &str,
     question: &str,
     model: &str,
-) -> R<Vec<(Value, String)>> {
+) -> R<Vec<(Value, String, Origin)>> {
     let asked: Vec<String> = key_words(question).take(16).collect();
     let refers = BEFORE.is_match(question);
     if asked.is_empty() {
@@ -438,11 +441,11 @@ fn earlier(
         }
         .unwrap_or_default();
         let answer = if asked { &other["id"] } else { &r["message"] };
-        if crate::llm::is_cloud(model)
-            && crate::handoff::of_message(app, &s(answer))?
-                .check(app, user, model)
-                .is_err()
-        {
+        let Some(answer) = answer.as_str() else {
+            continue;
+        };
+        let origin = handoff::of_message(app, user, answer)?;
+        if origin.check(app, user, model).is_err() {
             continue;
         }
         let other = crate::diagrams::for_model(&IMAGE.replace_all(&s(&other["content"]), ""));
@@ -451,7 +454,7 @@ fn earlier(
             "The user: {}\nYour answer: {answer}",
             clip(question.trim(), 500)
         );
-        out.push((r, part));
+        out.push((r, part, origin));
         if out.len() == 3 {
             break;
         }

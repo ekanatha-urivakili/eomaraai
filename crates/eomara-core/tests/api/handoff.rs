@@ -118,6 +118,73 @@ async fn an_agent_gets_an_answer_as_data_and_asks_before_it_changes_something() 
     assert_eq!(kept.as_deref(), Some("engineer/message"));
 }
 #[tokio::test]
+async fn a_cloud_agent_stops_resending_a_handoff_after_its_origin_is_locked() {
+    let t = T::new().await;
+    let source = t.collection(json!({})).await;
+    let chat = t.asks_in(&source).await;
+    t.replies([json!({ "content": "Refunds are paid within 14 days [1]." })]);
+    t.say(
+        &chat,
+        "When are refunds for cancelled flights paid?",
+        json!({}),
+    )
+    .await;
+    let message = t.last_answer(&chat).await;
+    let collection = format!("/api/knowledge/{source}");
+    t.ok("PATCH", &collection, json!({ "cloud_allowed": true }))
+        .await;
+    t.ok(
+        "PUT",
+        "/api/providers/openai",
+        json!({ "key": "test-key-openai-0001", "base_url": format!("{}/v1", t.model_url) }),
+    )
+    .await;
+    let work = repo();
+    let folder = t.open_folder(&work).await;
+    *t.f.script.lock().unwrap() = Some(Box::new(|request| {
+        Some(
+            if request["messages"]
+                .to_string()
+                .contains("\"role\":\"tool\"")
+            {
+                json!({ "content": "Done." })
+            } else {
+                call(
+                    "write_file",
+                    json!({ "path": "note.txt", "content": "14 days" }),
+                )
+            },
+        )
+    }));
+    let (path, run) = t
+        .task(
+            from(
+                "message",
+                &message,
+                &folder,
+                json!({ "model": "openai/gpt-test" }),
+            ),
+            "awaiting_approval",
+        )
+        .await;
+    assert!(t.read_last().contains("Refunds are paid within 14 days"));
+    let asked = t.asked();
+    t.ok("PATCH", &collection, json!({ "cloud_allowed": false }))
+        .await;
+    t.answer(&path, &run, false).await;
+    let end = t
+        .until(&path, |v| v["state"] == "halted" || v["state"] == "done")
+        .await;
+    assert_eq!(
+        t.asked(),
+        asked,
+        "the conversation did not go to the cloud again"
+    );
+    assert_eq!(end["state"], "halted");
+    assert!(end["halt_reason"].as_str().unwrap().contains("Travel"));
+}
+
+#[tokio::test]
 async fn a_long_answer_is_cut_and_the_person_is_told() {
     let t = T::new().await;
     let d = repo();
@@ -379,6 +446,136 @@ async fn a_folder_keeps_its_lock_when_its_text_moves_on() {
         assert_eq!(t.refused(b.clone()).await.1, "cloud_locked");
     }
 }
+#[tokio::test]
+async fn a_run_with_legacy_partial_origin_still_keeps_its_own_folder_lock() {
+    let t = T::new().await;
+    t.with_key().await;
+    let work = repo();
+    let locked = t.folder(&work).await;
+    let other = repo();
+    let open = t.open_folder(&other).await;
+    let (run, _) = t
+        .task(
+            json!({ "agent": "explorer", "goal": "Read notes", "folder": locked }),
+            "done",
+        )
+        .await;
+    t.app
+        .db
+        .exec(
+            "UPDATE runs SET origin=?2 WHERE id=?1",
+            (
+                id_of(&run),
+                r#"{"folders":[],"collections":[],"gone":false}"#,
+            ),
+        )
+        .unwrap();
+    assert_eq!(
+        t.refused(from("run", id_of(&run), &open, json!({ "model": CLOUD })))
+            .await
+            .1,
+        "cloud_locked"
+    );
+}
+
+#[tokio::test]
+async fn origin_identity_keeps_removed_folders_locked_after_readding_the_path() {
+    let t = T::new().await;
+    t.with_key().await;
+    let d = repo();
+    let old = t.folder(&d).await;
+    t.replies([json!({ "content": "Private notes." })]);
+    let (run, _) = t
+        .task(
+            json!({ "agent": "explorer", "goal": "Read the notes", "folder": old }),
+            "done",
+        )
+        .await;
+    t.ok(
+        "DELETE",
+        &format!("/api/workspace/folders/{}", old.as_str().unwrap()),
+        Value::Null,
+    )
+    .await;
+    let new = t.open_folder(&d).await;
+    assert_ne!(old, new);
+    assert_eq!(
+        t.refused(from("run", id_of(&run), &new, json!({ "model": CLOUD })))
+            .await
+            .1,
+        "cloud_locked"
+    );
+}
+
+#[tokio::test]
+async fn origin_identity_keeps_removed_collections_locked_when_a_name_matches() {
+    let t = T::new().await;
+    t.with_key().await;
+    let d = repo();
+    let f = t.open_folder(&d).await;
+    let k = t.collection(json!({})).await;
+    let c = t.asks_in(&k).await;
+    t.replies([json!({ "content": "Within 14 days [1]." })]);
+    t.say(
+        &c,
+        "When are refunds for cancelled flights paid?",
+        json!({}),
+    )
+    .await;
+    let m = t.last_answer(&c).await;
+    t.ok("DELETE", &format!("/api/knowledge/{k}"), Value::Null)
+        .await;
+    t.ok(
+        "POST",
+        "/api/knowledge",
+        json!({ "name": k, "cloud_allowed": true }),
+    )
+    .await;
+    assert_eq!(
+        t.refused(from("message", &m, &f, json!({ "model": CLOUD })))
+            .await
+            .1,
+        "cloud_locked"
+    );
+}
+
+#[tokio::test]
+async fn origin_identity_is_kept_with_a_retrieved_passage_after_its_source_is_removed() {
+    let t = T::new().await;
+    let d = repo();
+    std::fs::write(
+        d.0.join("notes.md"),
+        "Refunds are paid within fourteen days.\n",
+    )
+    .unwrap();
+    let f = t.folder(&d).await;
+    let k = t.collection(json!({})).await;
+    t.call(
+        "POST",
+        &format!("/api/knowledge/{k}/sources"),
+        json!({ "folder_id": f }),
+    )
+    .await;
+    t.read(&k).await;
+    let user = t.ok("GET", "/api/auth/me", Value::Null).await;
+    let c = eomara_core::knowledge::open(&t.app, user["id"].as_str().unwrap(), &k, None).unwrap();
+    let passages = eomara_core::knowledge::search(&t.app, &c, "fourteen days", 6)
+        .await
+        .unwrap();
+    assert!(passages.iter().any(|p| p.text.contains("fourteen days")));
+    t.app
+        .db
+        .exec(
+            "DELETE FROM knowledge_sources WHERE folder_id=?1",
+            [f.as_str().unwrap()],
+        )
+        .unwrap();
+    assert_eq!(
+        eomara_core::knowledge::folders_of(&passages),
+        [f.as_str().unwrap()]
+    );
+}
+
 #[tokio::test]
 async fn an_agent_gets_the_open_findings_of_a_review() {
     let t = T::new().await;

@@ -1,9 +1,9 @@
-import type { Message } from '../api/types';
+import type { Message, Sources } from '../api/types';
 import { picturesOf, withoutPictures } from './util';
 
 // A temporary chat lives in this page only. The gateway gets all of it with every question, and saves nothing.
 
-export interface Said { role: string; content: string; images?: string[]; documents?: { name: string; text: string; look?: string }[]; sources?: { id: string; folders?: string[] } }
+export interface Said { role: string; content: string; images?: string[]; documents?: { name: string; text: string; look?: string }[]; sources?: Pick<Sources, 'id' | 'folders' | 'origin'> }
 
 const ROOM = 96 * 1024; // the gateway refuses more than 128 KB of text
 const sizeOf = (text: string) => new TextEncoder().encode(text).length;
@@ -21,7 +21,7 @@ export function forModel(messages: Message[], sees: boolean): { messages: Said[]
     if (documents.length) said.documents = documents;
     const pictures = looked || m.role !== 'user' ? [] : picturesOf(m.content).slice(0, 4);
     if (pictures.length) { looked = true; said.images = pictures.map((p) => p.src.slice(p.src.indexOf(',') + 1)); }
-    if (m.sources) said.sources = { id: m.sources.id, folders: m.sources.folders }; // so that the gateway can keep locked documents from a cloud model
+    if (m.sources) said.sources = { id: m.sources.id, folders: m.sources.folders, ...(m.sources.origin ? { origin: m.sources.origin } : {}) }; // so that the gateway can keep locked documents from a cloud model
     out.push(said);
   }
   return { messages: out.reverse(), left: messages.length - out.length };

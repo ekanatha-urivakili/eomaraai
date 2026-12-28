@@ -309,7 +309,6 @@ bash scripts/engines.sh voice  # voice dictation only
 - Pilot with a 4B model handles one or two steps. Use a larger model for more. An app that tells screen readers nothing can be used only with pictures of its window, and each step then asks. Under Wayland, apps that do not answer the accessibility interface cannot be pressed.
 - Voice input understands best what it expects. For Pilot it gets typical English requests as a hint.
 - High effort with a small local model can take minutes. In one test `qwen3.5:4b` thought for 117 seconds about a question that it also answered right in 7.
-- When a local model was reminded of an answer from a locked collection in another chat, its own answer does not carry the lock, and a cloud model can go on from it.
 - An answer in the side bar of VS Code cannot be given to an agent as in the web app. These chats are not stored, so the engine can neither load the answer nor know where it came from.
 - Agents do not ask questions in planned tasks, in teams and in `eomara ask` without a terminal. There they decide by themselves.
 - Words to an agent while it works, its plan as a list, and keeping a note that it suggests are only in the web app and the desktop app.

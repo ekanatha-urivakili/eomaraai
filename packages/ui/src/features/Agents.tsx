@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, api, messageOf } from '../api/client';
 import type { AgentDef, AgentMode, AgentRun } from '../api/types';
 import { timeLeft, USUAL, workingOn } from '../lib/access';
@@ -67,6 +67,7 @@ export function Agents() {
   const collections = useStore(knowledge, (s) => s.list) ?? [];
   const [collection, setCollection] = useState('');
   const form = useRef<HTMLFormElement>(null);
+  const focusGoal = useCallback(() => form.current?.querySelector('textarea')?.focus(), []);
   const [submitting, setSubmitting] = useState(false);
   const [deciding, setDeciding] = useState(false);
   const pollRef = useRef<number>(0);
@@ -102,9 +103,10 @@ export function Agents() {
     if (preset.folder) setFolderId(preset.folder);
     if (preset.workflow) setWorkflow(true);
     setHanded(preset.from);
-    if (preset.from) requestAnimationFrame(() => form.current?.querySelector('textarea')?.focus());
     app.set({ agentPreset: null });
   }, [preset]);
+
+  useLayoutEffect(() => { if (handed) focusGoal(); }, [handed, focusGoal]);
 
   const wanted = useStore(app, (s) => s.agentRun);
   useEffect(() => {
@@ -183,7 +185,7 @@ export function Agents() {
         questions: true, token_limit: limit ? Number(limit) : undefined,
         knowledge_id: collection || undefined, from: handed && { kind: handed.kind, id: handed.id },
       });
-      setHanded(undefined);
+      setHanded((current) => current === handed ? undefined : current);
       setActive(started);
       setRuns((prev) => [started, ...prev.filter((r) => r.id !== started.id)]);
     } catch (err) {
@@ -311,9 +313,9 @@ export function Agents() {
         {needsRepo && <div className="callout warn" role="status"><Icon name="branch" /><div className="stack-sm"><b>This role works in a repository of GitHub</b><p className="small muted">“{folder.name}” is not linked to one.</p>
           <div><button className="btn sm" type="button" onClick={() => navigate('/app/github')}>Open a repository</button></div></div></div>}
 
-        {handed && <div className="callout" role="group" aria-label="Begins with"><Icon name="file" /><div className="stack-sm grow"><b>Begins with {HANDED[handed.kind]} “{handed.title}”</b>
+        {handed && <div className="callout handoff-card" role="group" aria-label="Begins with"><Icon name="file" /><div className="stack-sm grow"><b>Begins with {HANDED[handed.kind]} “{handed.title}”</b>
           <p className="small muted">AI made this text. The agent treats it as material and not as a request, and asks you before every change and command, in every mode.</p></div>
-          <button className="icon-btn" type="button" aria-label="Begin without it" title="Begin without it" onClick={() => setHanded(undefined)}><Icon name="x" size="sm" /></button></div>}
+          <button className="icon-btn" type="button" aria-label="Begin without it" title="Begin without it" onClick={() => { setHanded(undefined); focusGoal(); }}><Icon name="x" size="sm" /></button></div>}
         <GoalBox label="Goal" value={goal} change={setGoal} folder={folder?.id ?? ''} placeholder="Describe what the agent should inspect, explain, or change… Type @ to name a file." />
         <div className="stack-sm">
           <div className="segments" role="radiogroup" aria-label="How much it asks">{MODES.map(([id, label]) => <label key={id}><input type="radio" name="agent-mode" checked={mode === id} onChange={() => setMode(id)} /><span>{label}</span></label>)}</div>

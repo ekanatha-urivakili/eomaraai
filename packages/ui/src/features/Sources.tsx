@@ -34,6 +34,7 @@ export function Cited({ sources, children }: { sources?: Sources; children: Reac
 export function SourcesView({ sources: s }: { sources: Sources }) {
   const [open, setOpen] = useState<Passage | null>(null);
   if (s.state === 'nothing') return <p className="muted small sources-none"><Icon name="book" size="sm" /> Nothing in “{s.name}” fits this question{s.strict ? ', so no answer was made up' : ''}.</p>;
+  if (!s.passages) return null;
   const used = s.passages.filter((p) => p.used);
   const list = used.length ? used : s.passages;
   const check = s.check;

@@ -49,6 +49,7 @@ pub struct Collection {
 pub struct Passage {
     pub piece: i64,
     pub source: String,
+    pub folder_id: Option<String>,
     pub name: String,
     pub place: String,
     pub heading: String,
@@ -516,7 +517,20 @@ fn busy() -> ApiError {
 // ---- searching ----
 /// The collection of this person, and whether this model may see it.
 pub fn open(app: &S, user: &str, id_or_name: &str, model: Option<&str>) -> R<Collection> {
-    let r = app.db.row("SELECT id,name,strict AS \"strict!b\",cloud_allowed AS \"cloud!b\" FROM knowledge WHERE user_id=?1 AND (id=?2 OR name=?2)", (user, id_or_name))?.ok_or_else(|| gone("collection"))?;
+    open_collection(app, user, id_or_name, true, model)
+}
+/// Stored identifiers refer to the original collection even when another collection uses the ID as its name.
+pub(crate) fn open_id(app: &S, user: &str, id: &str, model: Option<&str>) -> R<Collection> {
+    open_collection(app, user, id, false, model)
+}
+fn open_collection(
+    app: &S,
+    user: &str,
+    id_or_name: &str,
+    allow_name: bool,
+    model: Option<&str>,
+) -> R<Collection> {
+    let r = app.db.row("SELECT id,name,strict AS \"strict!b\",cloud_allowed AS \"cloud!b\" FROM knowledge WHERE user_id=?1 AND (id=?2 OR (?3 AND name=?2)) ORDER BY id=?2 DESC", (user, id_or_name, allow_name))?.ok_or_else(|| gone("collection"))?;
     let c = Collection {
         id: s(&r["id"]),
         name: s(&r["name"]),
@@ -629,7 +643,7 @@ pub async fn search(app: &S, c: &Collection, question: &str, most: usize) -> R<V
         if out.len() == most {
             break;
         }
-        let Some(r) = app.db.row("SELECT p.place,p.heading,p.text,s.id AS source,s.name FROM knowledge_pieces p JOIN knowledge_sources s ON s.id=p.source_id WHERE p.id=?1 AND s.knowledge_id=?2", (id, &c.id))? else {
+        let Some(r) = app.db.row("SELECT p.place,p.heading,p.text,s.id AS source,s.name,s.folder_id FROM knowledge_pieces p JOIN knowledge_sources s ON s.id=p.source_id WHERE p.id=?1 AND s.knowledge_id=?2", (id, &c.id))? else {
             continue;
         };
         let text = s(&r["text"]);
@@ -641,6 +655,7 @@ pub async fn search(app: &S, c: &Collection, question: &str, most: usize) -> R<V
         out.push(Passage {
             piece: id,
             source: s(&r["source"]),
+            folder_id: r["folder_id"].as_str().map(str::to_string),
             name: s(&r["name"]),
             place: s(&r["place"]),
             heading: s(&r["heading"]),
@@ -670,19 +685,17 @@ pub async fn for_agent(
         .map(|p| format!("--- {}\n{}", p.label(), p.text))
         .collect::<Vec<_>>()
         .join("\n\n");
-    let folders = folders_of(app, &l)?;
+    let folders = folders_of(&l);
     Ok((if cloud { guard::redact(&t).0 } else { t }, folders))
 }
 /// The folders that passages come from. A folder keeps its lock after it was taken out of the collection.
-pub fn folders_of(app: &S, list: &[Passage]) -> R<Vec<String>> {
-    let mut out: Vec<String> = vec![];
-    for p in list {
-        let sql = "SELECT folder_id FROM knowledge_sources WHERE id=?1 AND folder_id IS NOT NULL";
-        if let Some(f) = app.db.text(sql, [&p.source])?.filter(|f| !out.contains(f)) {
-            out.push(f);
-        }
-    }
-    Ok(out)
+pub fn folders_of(list: &[Passage]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    list.iter()
+        .filter_map(|p| p.folder_id.as_ref())
+        .filter(|id| seen.insert(*id))
+        .cloned()
+        .collect()
 }
 /// The number of characters of the documents that the passages come from.
 pub fn whole(app: &S, list: &[Passage]) -> R<i64> {

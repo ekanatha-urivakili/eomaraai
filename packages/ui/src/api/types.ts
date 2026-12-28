@@ -42,8 +42,9 @@ export interface Message {
 export interface Passage { n: number; source_id: string; name: string; place: string; heading?: string; text: string; orders: boolean; used?: boolean }
 /** What was found in a collection for a question, and how the answer compares with it. */
 export interface Sources {
-  id: string; name: string; strict: boolean; state: 'found' | 'nothing'; question?: string; passages: Passage[];
+  id?: string; name?: string; strict?: boolean; state?: 'found' | 'nothing'; question?: string; passages?: Passage[];
   folders?: string[]; // the folders of the passages
+  origin?: { folders: string[]; collections: string[]; gone: boolean }; // inherited locks
   sent?: number; whole?: number; /* characters */ not_sent?: number; // passages
   check?: { checked: number; covered: number; open: { text: string; state: 'missing' | 'partly'; why: string }[] };
 }
