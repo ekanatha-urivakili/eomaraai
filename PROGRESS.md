@@ -379,6 +379,6 @@ Branch `review/dec-26-second-pass`. The owner asked for a review of all pull req
 - [x] Repaired on the way: a cloud model could go on from a task with a locked collection when the request named no collection. `Origin::check` now looks at all tasks before it.
 - [ ] VS Code (the second half of US-11): its chats are not stored, so the engine cannot load an answer by its id. It needs a decision first, for example to store these chats.
 - [x] The same gap in chats, which the owner asked to close: an answer from a locked collection went to a cloud model when the chat went on without the collection, from a temporary chat or VS Code, and as a part of an earlier chat. Tests in `tests/api/chat_locks.rs`. A chat whose collection was deleted needs a local model from that answer on.
-- [ ] Still open: a local answer that was reminded of a locked answer in another chat does not carry its lock.
+- [x] Follow-up to PR 60: local answers now keep the origins of recalled excerpts and earlier messages. Agent runs keep the original folder and collection IDs and recheck their cloud locks before each model request. The web form keeps a newly selected result when an earlier submission finishes, and the hand-off controls fit on a narrow screen.
 - [ ] The example of section 1.3 as a whole, and the number of questions in ten real tasks (section 10), were not tried.
 - [ ] The list in section 13 goes on until 10 Jan 2027, and counts for phase 2.

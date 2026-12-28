@@ -411,11 +411,13 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
         )));
     }
     let parent = b.str("parent");
+    let mut origin = Origin::default();
     let (turns, mut tainted, last) = if parent.is_empty() {
         (vec![], false, Value::Null)
     } else {
         // The answers before it can hold text of places that this task does not use itself.
-        handoff::of_run(app, user, &parent)?.check(app, user, &model.name)?;
+        origin = handoff::of_run(app, user, &parent)?;
+        origin.check(app, user, &model.name)?;
         before(app, user, &parent)?
     };
     // Pilot has a page of its own, and what it saw on the screen has its own lock for cloud models.
@@ -430,6 +432,7 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
             ));
         }
         h.origin.check(app, user, &model.name)?;
+        origin.merge(&h.origin);
         tainted = true; // every change and every command asks from the start
     }
     let name = if last.is_null() {
@@ -521,11 +524,14 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
         .as_ref()
         .and_then(|f| f.tree.as_ref())
         .map(|t| t.display().to_string());
-    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted,web,effort,workflow,knowledge_id,card_id,token_limit) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
-        rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted, web, model.at(effort).map(Effort::name), workflow, known.as_ref().map(|k| &k.id), card.as_ref().map(|c| &c.card), limit])?;
+    origin.folders.extend(f.as_ref().map(|f| f.id.clone()));
+    origin
+        .collections
+        .extend(known.as_ref().map(|k| k.id.clone()));
+    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted,web,effort,workflow,knowledge_id,card_id,token_limit,origin) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
+        rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted, web, model.at(effort).map(Effort::name), workflow, known.as_ref().map(|k| &k.id), card.as_ref().map(|c| &c.card), limit, origin.encoded()])?;
     app.audit(user, "agent.start", Some(&role.id), Some(&mode), None);
     if let Some(h) = &handed {
-        handoff::keep(&app.db, &id, &h.origin)?;
         app.audit(user, "agent.hand_off", Some(&role.id), None, Some(h.kind));
     }
     let cancel = place.started();
@@ -1027,8 +1033,6 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
     task.take_turn(app).await;
     let mut given = String::new();
     if let Some(h) = &task.handed {
-        // A lock can have changed while the task waited for its turn.
-        h.origin.check(app, &task.user, model)?;
         let cloud = is_cloud(&info.name);
         let context = {
             let _lane = if cloud {
@@ -1113,6 +1117,7 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
             if task.card.is_some() {
                 app.teams.pulses.reads(id);
             }
+            check_run_origin(app, &task.user, id, model)?;
             // Only the board of a team listens.
             app.llm
                 .run(&req, &mut |d| app.teams.pulses.hears(id, &d))
@@ -1404,6 +1409,14 @@ fn passed(text: &str) -> bool {
 }
 
 const HELP_STEPS: usize = 8;
+/// A run can keep or derive text across an approval wait. Recheck its current policy before each model request.
+fn check_run_origin(app: &S, user: &str, run: &str, model: &str) -> R<()> {
+    if is_cloud(model) {
+        handoff::of_run(app, user, run)?.check(app, user, model)?;
+    }
+    Ok(())
+}
+
 fn helpers() -> crate::llm::ToolDef {
     let who: Vec<&str> = ROLES
         .iter()
@@ -1490,6 +1503,7 @@ pub(crate) async fn help(
                 effort,
                 ..Default::default()
             };
+            check_run_origin(app, user, run, model)?;
             app.llm.run(&req, &mut |_| {}).await?
         };
         spent(app, run, &reply);
@@ -2021,7 +2035,7 @@ async fn act(
             SEARCH => {
                 // The locks of the collection and its folders are read again, as for any other call.
                 let k = task.known.as_ref().map_or("", |k| k.id.as_str());
-                let k = knowledge::open(app, user, k, Some(model))?;
+                let k = knowledge::open_id(app, user, k, Some(model))?;
                 *tainted = true;
                 let (text, folders) =
                     knowledge::for_agent(app, &k, &s(&call.args["query"]), is_cloud(model)).await?;
@@ -2031,7 +2045,7 @@ async fn act(
                     collections: [k.id].into(),
                     gone: false,
                 };
-                handoff::keep(&app.db, id, &from)?;
+                handoff::keep(&app.db, user, id, &from)?;
                 Ok(text)
             }
             "ask_agents" => ask_agents(app, task, f.expect("known"), &call.args).await,

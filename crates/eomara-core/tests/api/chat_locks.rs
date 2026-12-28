@@ -150,3 +150,115 @@ async fn a_cloud_model_is_not_reminded_of_an_answer_from_a_locked_collection() {
     t.say(&c, ask, json!({ "model": CLOUD })).await;
     assert!(last().contains("within 14 days"), "{}", last());
 }
+
+#[tokio::test]
+async fn deleting_the_first_answer_keeps_the_lock_on_its_descendants() {
+    deletion_keeps_origins(false).await;
+}
+
+#[tokio::test]
+async fn deleting_the_first_answer_keeps_the_lock_on_legacy_descendants() {
+    deletion_keeps_origins(true).await;
+}
+
+async fn deletion_keeps_origins(legacy: bool) {
+    let t = T::new().await;
+    t.with_key().await;
+    let (c, _) = t.answered().await;
+    let original = t.last_answer(&c).await;
+    t.replies([json!({ "content": "Yes, within 14 days." })]);
+    t.say(&c, "Can you confirm the deadline?", json!({})).await;
+    let derived = t.last_answer(&c).await;
+    if legacy {
+        t.app
+            .db
+            .exec("UPDATE messages SET sources=NULL WHERE id=?1", [&derived])
+            .unwrap();
+    }
+    t.ok("DELETE", &format!("/api/messages/{original}"), Value::Null)
+        .await;
+    assert_eq!(t.last_answer(&c).await, derived);
+    t.locked(
+        &format!("/api/branches/{c}/generations"),
+        json!({ "model": CLOUD, "content": "Why?" }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn an_answer_derived_from_recall_keeps_the_lock_when_the_original_chat_is_deleted() {
+    let t = T::new().await;
+    t.with_key().await;
+    let (original, _) = t.answered().await;
+    let derived = t.chat().await;
+    t.replies([json!({ "content": "Refunds are paid within 14 days." })]);
+    t.say(
+        &derived,
+        "Refunds for cancelled flights: when are they paid, as we said before?",
+        json!({}),
+    )
+    .await;
+    assert!(
+        t.f.asked
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("Parts of earlier chats")
+    );
+    t.ok(
+        "DELETE",
+        &format!("/api/conversations/{original}"),
+        Value::Null,
+    )
+    .await;
+    t.locked(
+        &format!("/api/branches/{derived}/generations"),
+        json!({ "model": CLOUD, "content": "Why?" }),
+    )
+    .await;
+    let from = t.last_answer(&derived).await;
+    t.locked(
+        "/api/agent/runs",
+        json!({ "agent": "explorer", "goal": "Explain the result", "model": CLOUD, "from": { "kind": "message", "id": from } }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_temporary_answer_keeps_origins_when_earlier_messages_no_longer_fit() {
+    let t = T::new().await;
+    t.with_key().await;
+    let k = t.collection(json!({})).await;
+    t.replies([json!({ "content": "Refunds are paid within 14 days." })]);
+    let g = t
+        .ok(
+            "POST",
+            "/api/chat/generations",
+            json!({ "model": "test:1b", "messages": [
+            { "role": "user", "content": REFUNDS },
+            { "role": "assistant", "content": "Within 14 days.", "sources": { "id": k } },
+            { "role": "user", "content": "Can you repeat that?" }
+        ] }),
+        )
+        .await;
+    t.events(g["events_url"].as_str().unwrap()).await;
+    let id = g["id"].as_str().unwrap();
+    let reply = t
+        .ok(
+            "GET",
+            &format!("/api/generations/{id}/snapshot"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(reply["sources"]["origin"]["collections"], json!([k]));
+    t.locked(
+        "/api/chat/generations",
+        json!({ "model": CLOUD, "messages": [
+            { "role": "assistant", "content": reply["content"], "sources": reply["sources"] },
+            { "role": "user", "content": "Why?" }
+        ] }),
+    )
+    .await;
+}

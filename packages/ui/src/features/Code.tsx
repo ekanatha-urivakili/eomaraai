@@ -104,7 +104,7 @@ export function Code() {
       </form>}
 
       {active && <section aria-label="Review" aria-live="polite">
-        <div className="page-head-row"><div><h2>{active.pr ? `${active.repo ?? active.folder} #${active.pr}` : active.folder}</h2><p className="muted small">{active.files} files, {active.model}{active.effort ? `, effort ${effortName(active.effort)}` : ''}</p></div>
+        <div className="page-head-row review-head"><div><h2>{active.pr ? `${active.repo ?? active.folder} #${active.pr}` : active.folder}</h2><p className="muted small">{active.files} files, {active.model}{active.effort ? `, effort ${effortName(active.effort)}` : ''}</p></div>
           {active.status === 'running' ? <button className="btn sm danger" type="button" onClick={() => void api(`/api/reviews/${active.id}/cancel`, 'POST', {}).catch((err) => toast(messageOf(err)))}><Icon name="stop" size="sm" />Stop</button>
             : active.status === 'done' && <div className="row wrap"><button className="btn sm" type="button" onClick={() => continueWithAgent({ kind: 'review', id: active.id, title: active.folder }, active.folder_id)}><Icon name="cpu" size="sm" />Continue with an agent</button>
               <button className="btn sm" type="button" onClick={() => void sarif()}><Icon name="download" size="sm" />SARIF</button></div>}</div>

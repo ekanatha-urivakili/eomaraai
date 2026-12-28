@@ -9,6 +9,7 @@ use crate::{
     knowledge,
     llm::{is_cloud, s},
 };
+use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
@@ -26,6 +27,19 @@ pub(crate) struct Origin {
     pub gone: bool,
 }
 impl Origin {
+    pub fn merge(&mut self, more: &Self) {
+        self.folders.extend(more.folders.iter().cloned());
+        self.collections.extend(more.collections.iter().cloned());
+        self.gone |= more.gone;
+    }
+    pub fn encoded(&self) -> String {
+        let mut value = self.value();
+        value["complete"] = json!(true);
+        value.to_string()
+    }
+    fn value(&self) -> Value {
+        json!({ "folders": self.folders, "collections": self.collections, "gone": self.gone })
+    }
     /// Adds what was kept as JSON, by `keep` or with the sources of an answer.
     fn add(&mut self, v: &Value) {
         let ids = |v: &Value| -> Vec<String> {
@@ -35,6 +49,26 @@ impl Origin {
         self.folders.extend(ids(&v["folders"]));
         self.collections.extend(ids(&v["collections"]));
         self.gone |= v["gone"] == true;
+    }
+    /// Adds the direct sources and the origins inherited by a stored answer.
+    pub fn add_sources(&mut self, sources: &Value) {
+        self.add(sources);
+        self.add(&sources["origin"]);
+        self.collections.extend(
+            sources["id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_string),
+        );
+    }
+    pub fn is_empty(&self) -> bool {
+        self.folders.is_empty() && self.collections.is_empty() && !self.gone
+    }
+    /// Keep inherited provenance distinct from the passages the answer can cite.
+    pub fn attach(&self, sources: &mut Value) {
+        if !self.is_empty() {
+            sources["origin"] = self.value();
+        }
     }
     /// Refuses a cloud model when one of the places does not allow it. The locks are read now, not when the text was made.
     pub fn check(&self, app: &S, user: &str, model: &str) -> R<()> {
@@ -69,7 +103,7 @@ impl Origin {
             }
         }
         for id in &self.collections {
-            match knowledge::open(app, user, id, Some(model)) {
+            match knowledge::open_id(app, user, id, Some(model)) {
                 Err(e) if e.status == 404 => return deleted(),
                 r => r?,
             };
@@ -88,36 +122,48 @@ impl Origin {
     }
 }
 /// Remembers where a run got text from. What is there already stays.
-pub(crate) fn keep(db: &Db, run: &str, more: &Origin) -> R<()> {
-    let mut o = Origin::default();
-    if let Some(t) = db.text("SELECT origin FROM runs WHERE id=?1", [run])? {
-        o.add(&serde_json::from_str(&t).unwrap_or_default());
-    }
-    o.folders.extend(more.folders.iter().cloned());
-    o.collections.extend(more.collections.iter().cloned());
-    let v =
-        json!({ "folders": o.folders, "collections": o.collections, "gone": o.gone || more.gone });
-    db.exec(
-        "UPDATE runs SET origin=?2 WHERE id=?1",
-        (run, v.to_string()),
-    )?;
-    Ok(())
+pub(crate) fn keep(db: &Db, user: &str, run: &str, more: &Origin) -> R<()> {
+    db.tx(|tx| {
+        let kept = tx
+            .query_row(
+                "SELECT origin FROM runs WHERE id=?1 AND user_id=?2",
+                (run, user),
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .ok_or_else(|| gone("task"))?;
+        let mut origin = Origin::default();
+        if let Some(kept) = kept {
+            origin.add(&serde_json::from_str(&kept).unwrap_or_default());
+        }
+        origin.merge(more);
+        tx.execute(
+            "UPDATE runs SET origin=?3 WHERE id=?1 AND user_id=?2",
+            (run, user, origin.encoded()),
+        )?;
+        Ok(())
+    })
 }
 
 /// Where a task got its text from: its folder, its collection, its searches, what was handed to it, and all tasks before it.
 pub(crate) fn of_run(app: &S, user: &str, id: &str) -> R<Origin> {
     let mut o = Origin::default();
     for r in app.db.rows(
-        "WITH RECURSIVE line(id,parent_id) AS (
-            SELECT id,parent_id FROM runs WHERE id=?1 AND user_id=?2
-            UNION SELECT r.id,r.parent_id FROM runs r JOIN line l ON r.id=l.parent_id WHERE r.user_id=?2)
-        SELECT r.folder,(SELECT f.id FROM folders f WHERE f.user_id=?2 AND f.path=r.folder) AS \"folder_id!o\",
+        "WITH RECURSIVE line(id,parent_id,origin) AS (
+            SELECT id,parent_id,origin FROM runs WHERE id=?1 AND user_id=?2
+            UNION SELECT r.id,r.parent_id,r.origin FROM runs r JOIN line l ON r.id=l.parent_id
+            WHERE r.user_id=?2 AND COALESCE(json_extract(l.origin, '$.complete'), 0)=0)
+        SELECT r.folder,(SELECT f.id FROM folders f WHERE f.user_id=?2 AND f.path=r.folder AND f.created_at<=r.created_at) AS \"folder_id!o\",
             r.knowledge_id AS \"collection!o\",r.origin AS \"origin!jo\",
             EXISTS(SELECT 1 FROM run_steps s WHERE s.run_id=r.id AND s.tool='search_knowledge' AND s.decision IN ('auto','approved')) AS \"searched!b\"
         FROM line JOIN runs r ON r.id=line.id",
         (id, user),
     )? {
         o.add(&r["origin"]);
+        // Older rows stored only what was handed in or found by a search.
+        if r["origin"]["complete"] == true {
+            continue;
+        }
         match r["folder_id"].as_str() {
             Some(f) => _ = o.folders.insert(f.into()),
             None => o.gone |= r["folder"] != "",
@@ -125,23 +171,31 @@ pub(crate) fn of_run(app: &S, user: &str, id: &str) -> R<Origin> {
         match r["collection"].as_str() {
             Some(k) => _ = o.collections.insert(k.into()),
             // A deleted collection is taken out of the task. A task from before `origin` kept nothing else about it.
-            None => o.gone |= r["searched"] == true && r["origin"].is_null(),
+            None => o.gone |= r["searched"] == true,
         }
     }
     Ok(o)
 }
 /// Where an answer got its text from. It can repeat every answer before it, so those count too.
-pub(crate) fn of_message(app: &S, id: &str) -> R<Origin> {
+pub(crate) fn of_message(app: &S, user: &str, id: &str) -> R<Origin> {
+    let rows = app.db.rows(
+        "WITH RECURSIVE line(id,parent_id,conversation_id,role,sources) AS (
+            SELECT m.id,m.parent_id,m.conversation_id,m.role,m.sources
+            FROM messages m JOIN conversations c ON c.id=m.conversation_id
+            WHERE m.id=?1 AND c.user_id=?2
+            UNION SELECT m.id,m.parent_id,m.conversation_id,m.role,m.sources
+            FROM messages m JOIN line l ON m.id=l.parent_id AND m.conversation_id=l.conversation_id)
+        SELECT role,sources AS \"sources!j\" FROM line WHERE id=?1 OR (role='assistant' AND sources IS NOT NULL)",
+        (id, user),
+    )?;
+    if rows.is_empty() {
+        return Err(gone("message"));
+    }
     let mut o = Origin::default();
-    for r in app.db.rows(
-        "WITH RECURSIVE line(id,parent_id,role,sources) AS (
-            SELECT id,parent_id,role,sources FROM messages WHERE id=?1
-            UNION SELECT m.id,m.parent_id,m.role,m.sources FROM messages m JOIN line l ON m.id=l.parent_id)
-        SELECT sources AS \"sources!j\" FROM line WHERE role='assistant' AND sources IS NOT NULL",
-        [id],
-    )? {
-        o.add(&r["sources"]);
-        o.collections.extend(r["sources"]["id"].as_str().map(str::to_string));
+    for r in rows {
+        if r["role"] == "assistant" {
+            o.add_sources(&r["sources"]);
+        }
     }
     Ok(o)
 }
@@ -150,19 +204,16 @@ pub(crate) fn of_message(app: &S, id: &str) -> R<Origin> {
 /// it with each answer: the `sources` that it got, or the task that wrote it as `run`.
 pub(crate) fn of_answers(app: &S, user: &str, list: &[Value]) -> R<Origin> {
     let mut o = Origin::default();
-    for m in list {
-        o.add(&m["sources"]);
-        o.collections
-            .extend(m["sources"]["id"].as_str().map(str::to_string));
+    for m in list.iter().filter(|m| m["role"] == "assistant") {
+        o.add_sources(&m["sources"]);
         if let Some(run) = m["run"].as_str() {
             let r = of_run(app, user, run)?;
             let known = app.db.row(
                 "SELECT 1 AS x FROM runs WHERE id=?1 AND user_id=?2",
                 (run, user),
             )?;
-            o.gone |= r.gone || known.is_none();
-            o.folders.extend(r.folders);
-            o.collections.extend(r.collections);
+            o.gone |= known.is_none();
+            o.merge(&r);
         }
     }
     Ok(o)
@@ -197,7 +248,7 @@ pub(crate) fn load(app: &S, user: &str, from: &Value) -> R<Option<Handed>> {
             (
                 "message",
                 s(&m["title"]),
-                of_message(app, &id)?,
+                of_message(app, user, &id)?,
                 s(&m["content"]),
             )
         }

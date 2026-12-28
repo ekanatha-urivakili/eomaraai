@@ -703,8 +703,8 @@ A run can go on from an earlier one. It can also work in a copy of its own (`wor
 |---|---|
 | Goal | Only from the person. The text is wrapped as untrusted, and the run is tainted from the start, so every change and command asks in every mode |
 | Size | At most a quarter of the context of the model, and 16,000 bytes. The step `hand_off` shows the text and how much was left out |
-| Origin | The folders and collections that the text came from: those of all earlier answers in the same branch of a chat, or of all runs before it. `runs.origin` keeps what a search or a hand-off brought in |
-| Cloud models | Refused with `cloud_locked` when one of these places does not allow it now, when its time is over, or when it was deleted. The same check holds when a run goes on from an earlier one |
+| Origin | The folders and collections that the text came from. Chat answers keep inherited locks from their branch and recalled chats in `messages.sources.origin`, apart from their own citations. `runs.origin` records the IDs of the run's folder and collection, inherits earlier results, and gains the folder IDs of retrieved passages. Deleting a source keeps its recorded ID unavailable, even when a new folder uses the same path |
+| Cloud models | The engine checks the current locks at launch and just before every agent or workflow-helper model request. An origin that disallows cloud use, has expired or was deleted stops the request with `cloud_locked`. The same check holds when a run goes on from an earlier one |
 
 ### 9.2 Roles and tools
 
