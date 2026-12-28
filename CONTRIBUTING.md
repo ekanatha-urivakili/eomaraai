@@ -96,7 +96,7 @@ python3 .claude/hooks/test_hooks.py
 
 ### The `requirements` check on GitHub
 
-A pull request that changes anything besides documents, skills, policies and scripts also runs `python3 scripts/check_requirements.py --gate`. It fails until the maintainer has confirmed the files in `requirements/`. If it is red for that reason only, say so in the pull request: a contributor cannot repair it, and must not write `requirements/confirmation.json`.
+Put a new feature on a `feat/` branch. A pull request from such a branch that changes anything besides documents, skills, policies and scripts also runs `python3 scripts/check_requirements.py --gate`. That fails until the maintainer has confirmed the files in `requirements/`. If it is red for that reason only, say so in the pull request: a contributor cannot repair it, and must not write `requirements/confirmation.json`. Fixes, chores and documents, on branches with other names, do not need it.
 
 ### Testing Guidelines
 

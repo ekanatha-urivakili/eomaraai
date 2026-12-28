@@ -4,7 +4,7 @@ description: Enforce test-driven verification and always-run-tests discipline af
 ---
 # Always run tests and verify acceptance criteria
 
-Use this skill for every code, script, or configuration change (for product code, only after `python3 scripts/check_requirements.py --gate` passes).
+Use this skill for every code, script, or configuration change (for a new feature, only after `python3 scripts/check_requirements.py --gate` passes).
 
 1. **Trace tests to requirements**:
    - Every `US` acceptance criterion (`AC:` Given / When / Then) must have at least one automated test covering both the happy path and the failure path.
@@ -21,4 +21,4 @@ Use this skill for every code, script, or configuration change (for product code
    - Safe data only: use synthetic fixtures, never real credentials, tokens, or personal data.
    - Fast and isolated: clean up temporary files and state after each test.
 5. **Before handing off**:
-   - Run repository gates (`python3 scripts/sync_skills.py --check`, `python3 scripts/check_requirements.py`, and `--gate` when product code changed) alongside the test suite.
+   - Run repository gates (`python3 scripts/sync_skills.py --check`, `python3 scripts/check_requirements.py`, and `--gate` for a new feature) alongside the test suite.

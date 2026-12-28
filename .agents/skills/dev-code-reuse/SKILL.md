@@ -4,7 +4,7 @@ description: Enforce code reusability, modularity, single source of truth and mi
 ---
 # Code reusability and maintainability
 
-Use this skill when implementing features or refactoring (for product code, only after `python3 scripts/check_requirements.py --gate` passes).
+Use this skill when implementing features or refactoring (for a new feature, only after `python3 scripts/check_requirements.py --gate` passes).
 
 1. **Search before writing**:
    - Search the codebase for existing utilities, validators, models, constants, and patterns before creating new ones.
@@ -19,5 +19,5 @@ Use this skill when implementing features or refactoring (for product code, only
    - Extract a shared helper when logic is genuinely shared or represents a domain rule; do not invent speculative frameworks or unused extension points.
    - Follow the repository's existing conventions, types, and error-handling patterns.
 5. **Traceability and cleanliness**:
-   - Every piece of product code should trace to a confirmed requirement ID.
+   - The code of a new feature should trace to a confirmed requirement ID.
    - Remove dead code, unused imports, and temporary debug statements, then run the full test suite (`dev-testing`).
