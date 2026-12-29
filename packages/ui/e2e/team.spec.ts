@@ -178,3 +178,20 @@ test('a folder without git gets it with one button, and a change is reviewed', a
   await expect(page.getByRole('region', { name: 'Tasks from this review' })).toContainText('Wrong word');
   expect(await fits(page)).toBe(true);
 });
+
+test('review changes directly from a completed agent run', async ({ page }, info) => {
+  await signIn(page, info.project.name);
+  await page.goto('/app/agents');
+  await allow(page, 'change-' + info.project.name, false);
+  await page.getByLabel('Agent role').selectOption('explorer');
+  await page.getByLabel('Project folder').selectOption({ label: `change-${info.project.name} (read only)` });
+  await page.getByLabel('Goal').fill('Summarize the current notes');
+  await page.getByRole('button', { name: 'Run agent' }).click();
+  await expect(page.getByRole('button', { name: 'Review changes' })).toBeVisible({ timeout: 20_000 });
+  await page.getByRole('button', { name: 'Review changes' }).click();
+  const report = page.getByRole('region', { name: 'Report', exact: true });
+  await expect(report).toContainText('Wrong word', { timeout: 20_000 });
+  await report.getByRole('button', { name: 'Make a task of it' }).click();
+  await expect(page.getByRole('region', { name: 'Tasks from this review' })).toContainText('Wrong word');
+  expect(await fits(page)).toBe(true);
+});

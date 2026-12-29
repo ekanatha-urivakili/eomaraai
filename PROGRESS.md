@@ -23,6 +23,7 @@ Read this first when work resumes. Update it after each step.
 - [x] 9 Tests, browser check, report
 - [x] Plans follow-up from PR #66: atomic edits and revision checks at Start, visible git copy setup failures, and review findings preserved for correction steps.
 - [x] Plans acceptance follow-up: web proposal editing, shared token reservations, inherited review locks, and additional restart and trigger coverage.
+- [x] Teams Section 15 hardening: direct completed-run review (Web + CLI + API), pinned snapshot diff endpoint, deleted-file/old-side evidence (`schema_24.sql`) and binary coverage, revision-bound review mutations, and destination folder fingerprint guard on Take.
 - [x] Pilot Particle Live screen (`/app/pilot/live`), upgraded compact desktop Pilot window (`/app/pilot/small`), and pure white Light / neutral Dark themes (removed Sepia).
 
 ## Logo and icons

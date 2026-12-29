@@ -22,9 +22,9 @@ export interface TeamOptions {
   tests: string[]; tests_at_start: string | null; second: boolean; one_test: boolean; things: string[]; bring: string[]; points: string[]; no_limit: boolean;
 }
 export type PassState = 'queued' | 'running' | 'clear' | 'findings' | 'partial' | 'failed' | 'skipped' | 'canceled';
-export interface Pass { id: string; pass: string; name: string; n: number; chosen: string | null; state: PassState; why: string | null; coverage: { read?: string[]; left?: string[]; unread?: string[]; dropped?: number; raw?: string }; points: Point[]; facts: string[]; findings: number }
-export interface Review { id: string; source: string; preset: string; model: string; state: 'running' | 'finished' | 'canceled'; created_at: string; stale: boolean; findings: number; passes: Pass[]; found?: Finding[] }
-export interface Finding { id: string; pass: string; severity: string; title: string; claim: string; remedy: string; path: string; line: number; quote: string; same_as: string | null; card_n: number | null }
+export interface Pass { id: string; pass: string; name: string; n: number; chosen: string | null; state: PassState; why: string | null; coverage: { read?: string[]; left?: string[]; unread?: string[]; binary?: string[]; deleted?: string[]; dropped?: number; raw?: string }; points: Point[]; facts: string[]; findings: number }
+export interface Review { id: string; source: string; base_tree?: string; target_tree?: string; preset: string; model: string; state: 'running' | 'finished' | 'canceled'; created_at: string; stale: boolean; findings: number; passes: Pass[]; found?: Finding[] }
+export interface Finding { id: string; pass: string; severity: string; title: string; claim: string; remedy: string; path: string; line: number; side?: 'old' | 'new'; quote: string; same_as: string | null; card_n: number | null }
 export type TeamState = 'planning' | 'failed' | 'ready' | 'running' | 'paused' | 'stopped' | 'finished' | 'taken';
 export interface Team {
   id: string; name: string; goal: string; kind: string; state: TeamState; why: string | null; why_code: string | null; folder: { path: string; name: string }; options: TeamOptions; rev: number; round: number;

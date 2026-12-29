@@ -2234,3 +2234,312 @@ async fn of_changes_at_the_same_moment_only_one_counts() {
         }
     }
 }
+/// A completed standalone run can be reviewed directly, and its pinned snapshot diff is served read-only to its owner.
+#[tokio::test]
+async fn review_existing_completed_run_and_snapshot_diff() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    // Start a standalone agent run in an isolated worktree that writes a file.
+    *t.f.script.lock().unwrap() = Some(Box::new(|b| {
+        if b.to_string().contains("with one question only") {
+            return Some(json!({
+                "content": json!({
+                    "findings": [{
+                        "path": "solo.txt", "line": 1, "quote": "hello solo",
+                        "severity": "medium", "title": "Solo check", "claim": "Needs check", "remedy": "Fix it"
+                    }]
+                }).to_string()
+            }));
+        }
+        let saw_tool = b["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|m| m["role"] == "tool");
+        if !saw_tool {
+            Some(json!({
+                "content": "",
+                "tool_calls": [{
+                    "function": {
+                        "name": "write_file",
+                        "arguments": { "path": "solo.txt", "content": "hello solo\n" }
+                    }
+                }]
+            }))
+        } else {
+            Some(json!({ "content": "Finished solo change" }))
+        }
+    }));
+    let run = t
+        .ok(
+            "POST",
+            "/api/agent/runs",
+            json!({ "agent": "engineer", "folder": f, "goal": "Write solo.txt", "mode": "edits", "isolated": true }),
+        )
+        .await;
+    let run_id = run["id"].as_str().unwrap().to_string();
+    let mut done = false;
+    for _ in 0..100 {
+        let r = t
+            .ok("GET", &format!("/api/agent/runs/{run_id}"), json!({}))
+            .await;
+        if r["state"] == "done" {
+            done = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert!(done, "standalone run did not finish");
+
+    // Another user cannot review this run.
+    let other = client();
+    t.as_(
+        &other,
+        "POST",
+        "/api/auth/register",
+        json!({ "email": "other@example.test", "password": "test-password-2" }),
+    )
+    .await;
+    let (s, _) = t
+        .as_(
+            &other,
+            "POST",
+            "/api/teams",
+            json!({ "kind": "review", "run_id": run_id, "preset": "quick" }),
+        )
+        .await;
+    assert_eq!(s, 404);
+
+    // Owner reviews the completed run directly.
+    let v = t
+        .ok(
+            "POST",
+            "/api/teams",
+            json!({ "kind": "review", "run_id": run_id, "preset": "quick" }),
+        )
+        .await;
+    let p = team_path(&v);
+    let v = t.ends(&p, "finished").await;
+    let batch = v["reviews"][0]["id"].as_str().unwrap();
+    let full = t
+        .ok("GET", &format!("{p}/reviews/{batch}"), json!({}))
+        .await;
+    assert!(
+        full["source"].as_str().unwrap().starts_with("run "),
+        "{full:#}"
+    );
+    assert_eq!(full["found"][0]["path"], "solo.txt");
+
+    // Pinned snapshot diff endpoint returns the exact diff and hides it from other users.
+    let diff = t
+        .ok("GET", &format!("{p}/reviews/{batch}/diff"), json!({}))
+        .await;
+    assert_eq!(diff["stale"], false);
+    assert!(diff["diff"].as_str().unwrap().contains("hello solo"));
+    assert!(
+        diff["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["path"] == "solo.txt")
+    );
+    let (s, _) = t
+        .as_(
+            &other,
+            "GET",
+            &format!("{p}/reviews/{batch}/diff"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(s, 404);
+}
+/// Deleted files are proven on the old side and binary files are explicitly tracked in coverage.
+#[tokio::test]
+async fn review_proves_deleted_file_old_side_and_tracks_binary_coverage() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    std::fs::write(d.0.join("dropme.txt"), "important line\nsecond line\n").unwrap();
+    std::fs::write(d.0.join("logo.bin"), [0u8, 159, 146, 150, 1, 2, 3]).unwrap();
+    git_in(&d.0, &["add", "dropme.txt", "logo.bin"]);
+    git_in(&d.0, &["commit", "-q", "-m", "add files"]);
+    std::fs::remove_file(d.0.join("dropme.txt")).unwrap();
+    std::fs::write(d.0.join("logo.bin"), [0u8, 159, 146, 150, 9, 8, 7]).unwrap();
+    let f = t.folder(&d).await;
+    *t.f.script.lock().unwrap() = Some(Box::new(|b| {
+        reviews(
+            b,
+            &json!([{
+                "path": "dropme.txt",
+                "line": 1,
+                "side": "old",
+                "quote": "important line",
+                "severity": "high",
+                "title": "Important file removed",
+                "claim": "Removing dropme.txt breaks callers",
+                "remedy": "Restore dropme.txt"
+            }]),
+        )
+    }));
+    let v = t
+        .ok(
+            "POST",
+            "/api/teams",
+            json!({ "kind": "review", "folder": f, "preset": "quick" }),
+        )
+        .await;
+    let p = team_path(&v);
+    let v = t.ends(&p, "finished").await;
+    let batch = v["reviews"][0]["id"].as_str().unwrap();
+    let full = t
+        .ok("GET", &format!("{p}/reviews/{batch}"), json!({}))
+        .await;
+    assert_eq!(full["found"][0]["path"], "dropme.txt", "{full:#}");
+    assert_eq!(full["found"][0]["side"], "old", "{full:#}");
+    assert_eq!(full["found"][0]["line"], 1, "{full:#}");
+    let code_pass = full["passes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["pass"] == "code")
+        .unwrap();
+    assert_eq!(code_pass["coverage"]["deleted"], json!(["dropme.txt"]));
+    assert_eq!(code_pass["coverage"]["binary"], json!(["logo.bin"]));
+}
+/// Review mutations reject stale revisions and Take rejects stale folder fingerprints to preserve user edits.
+#[tokio::test]
+async fn stale_rev_rejected_on_review_mutations_and_folder_digest_guards_take() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    *t.f.script.lock().unwrap() = Some(Box::new(|b| {
+        if b.to_string().contains("with one question only") {
+            return Some(json!({
+                "content": json!({
+                    "findings": [{
+                        "path": "a1.txt", "line": 1, "quote": "from team",
+                        "severity": "low", "title": "Check line", "claim": "Minor", "remedy": "Tidy"
+                    }]
+                }).to_string()
+            }));
+        }
+        let saw_tool = b["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|m| m["role"] == "tool");
+        if !saw_tool {
+            Some(json!({
+                "content": "",
+                "tool_calls": [{
+                    "function": {
+                        "name": "write_file",
+                        "arguments": { "path": "a1.txt", "content": "from team\n" }
+                    }
+                }]
+            }))
+        } else {
+            Some(json!({ "content": "Done" }))
+        }
+    }));
+    let (p, _) = t
+        .team(&f, json!(["Task A"]), json!({ "second": false }))
+        .await;
+    let v = t.ends(&p, "finished").await;
+    let rev = v["rev"].as_i64().unwrap();
+    let digest = v["digest"].as_str().unwrap().to_string();
+
+    // Stale rev and stale target_snapshot are rejected when starting a review.
+    let (s, b) = t
+        .call(
+            "POST",
+            &format!("{p}/reviews"),
+            json!({ "preset": "quick", "rev": 0 }),
+        )
+        .await;
+    assert_eq!((s, b["code"].as_str()), (409, Some("changed")));
+    let (s, b) = t
+        .call(
+            "POST",
+            &format!("{p}/reviews"),
+            json!({ "preset": "quick", "rev": rev, "target_snapshot": "deadbeef" }),
+        )
+        .await;
+    assert_eq!((s, b["code"].as_str()), (409, Some("stale_change")));
+
+    // Valid review start succeeds.
+    let r = t
+        .ok(
+            "POST",
+            &format!("{p}/reviews"),
+            json!({ "preset": "quick", "rev": rev, "target_snapshot": digest }),
+        )
+        .await;
+    let batch = r["id"].as_str().unwrap().to_string();
+    let mut full = r;
+    for _ in 0..100 {
+        full = t
+            .ok("GET", &format!("{p}/reviews/{batch}"), json!({}))
+            .await;
+        if full["state"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert_eq!(full["state"], "finished");
+    let finding_id = full["found"][0]["id"].as_str().unwrap();
+
+    // Stale rev rejected on pass retry and finding-to-task.
+    let (s, b) = t
+        .call(
+            "POST",
+            &format!("{p}/reviews/{batch}/passes/code/retry"),
+            json!({ "rev": 0 }),
+        )
+        .await;
+    assert_eq!((s, b["code"].as_str()), (409, Some("changed")));
+    let (s, b) = t
+        .call(
+            "POST",
+            &format!("{p}/reviews/{batch}/findings/{finding_id}/task"),
+            json!({ "rev": 0 }),
+        )
+        .await;
+    assert_eq!((s, b["code"].as_str()), (409, Some("changed")));
+
+    // Destination fingerprint guards Take if the user's folder changed since preview.
+    let preview = t.ok("GET", &format!("{p}/changes"), json!({})).await;
+    let fp = preview["folder_digest"].as_str().unwrap().to_string();
+    assert!(!fp.is_empty());
+    std::fs::write(d.0.join("user_edit.txt"), "keep me\n").unwrap();
+    let (s, b) = t
+        .call(
+            "POST",
+            &format!("{p}/take"),
+            json!({ "digest": digest, "folder_digest": fp }),
+        )
+        .await;
+    assert_eq!((s, b["code"].as_str()), (409, Some("folder_changed")));
+    assert!(
+        !d.0.join("a1.txt").exists(),
+        "patch should not have applied"
+    );
+
+    // Re-fetching preview gives the fresh folder_digest, and Take succeeds while preserving user_edit.txt.
+    let fresh = t.ok("GET", &format!("{p}/changes"), json!({})).await;
+    let fresh_fp = fresh["folder_digest"].as_str().unwrap().to_string();
+    t.ok(
+        "POST",
+        &format!("{p}/take"),
+        json!({ "digest": digest, "folder_digest": fresh_fp }),
+    )
+    .await;
+    assert_eq!(
+        std::fs::read_to_string(d.0.join("a1.txt")).unwrap(),
+        "from team\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(d.0.join("user_edit.txt")).unwrap(),
+        "keep me\n"
+    );
+}

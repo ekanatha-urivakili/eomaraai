@@ -204,6 +204,18 @@ export function Agents() {
       setRuns((prev) => [next, ...prev]);
     } catch (err) { toast('Could not go on: ' + messageOf(err)); }
   };
+  const [reviewing, setReviewing] = useState(false);
+  const reviewRun = async (run: AgentRun) => {
+    setReviewing(true);
+    try {
+      const created = await api<{ id: string }>('/api/teams', 'POST', { kind: 'review', run_id: run.id, folder: run.folder, preset: 'recommended' });
+      navigate(`/app/agents/team/${created.id}`);
+    } catch (err) {
+      toast(messageOf(err));
+    } finally {
+      setReviewing(false);
+    }
+  };
   const inTree = async (run: AgentRun, what: 'bring' | 'discard') => {
     const next = what === 'bring' ? await api<AgentRun>(`/api/agent/runs/${run.id}/bring`, 'POST', {}) : await api<AgentRun>(`/api/agent/runs/${run.id}/worktree`, 'DELETE');
     setActive(next);
@@ -405,7 +417,10 @@ export function Agents() {
             <div className="agent-answer">
               <h2>{active.mode === 'plan' ? 'Plan' : 'Result'}</h2>
               <Markdown text={active.final_answer} />
-              <div className="row wrap"><button className="btn sm" type="button" onClick={() => continueWithAgent({ kind: 'run', id: active.id, title: active.goal.split('\n')[0]!.slice(0, 160) }, folders.find((f) => f.path === active.folder)?.id)}><Icon name="cpu" size="sm" />Continue with an agent</button></div>
+              <div className="row wrap">
+                <button className="btn sm" type="button" onClick={() => continueWithAgent({ kind: 'run', id: active.id, title: active.goal.split('\n')[0]!.slice(0, 160) }, folders.find((f) => f.path === active.folder)?.id)}><Icon name="cpu" size="sm" />Continue with an agent</button>
+                {active.folder && <button className="btn sm" type="button" disabled={reviewing} onClick={() => void reviewRun(active)}><Icon name="shield" size="sm" />Review changes</button>}
+              </div>
             </div>
           )}
 

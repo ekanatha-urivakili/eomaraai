@@ -68,14 +68,14 @@ export function Files({ files }: { files: FileChange[] }) {
 }
 
 /** The changes of the whole result, or of one task. mark: asks again when it changes. */
-export function Change({ team, card, mark, seen }: { team: string; card?: number; mark: string; seen?(digest: string): void }) {
-  const [got, setGot] = useState<{ files: FileChange[]; diff: string; cut: boolean; digest: string | null } | null>(null);
+export function Change({ team, card, mark, seen, folderSeen }: { team: string; card?: number; mark: string; seen?(digest: string): void; folderSeen?(digest: string): void }) {
+  const [got, setGot] = useState<{ files: FileChange[]; diff: string; cut: boolean; digest: string | null; folder_digest?: string } | null>(null);
   const [error, setError] = useState('');
   const [again, setAgain] = useState(0);
   useEffect(() => {
     let live = true;
     api<NonNullable<typeof got>>(`/api/teams/${team}/changes${card ? `?card=${card}` : ''}`)
-      .then((r) => { if (live) { setGot(r); setError(''); if (r.digest) seen?.(r.digest); } }, (err) => { if (live) setError(messageOf(err)); });
+      .then((r) => { if (live) { setGot(r); setError(''); if (r.digest) seen?.(r.digest); if (r.folder_digest) folderSeen?.(r.folder_digest); } }, (err) => { if (live) setError(messageOf(err)); });
     return () => { live = false; };
     // seen is only told, and never a reason to ask again
     // eslint-disable-next-line react-hooks/exhaustive-deps

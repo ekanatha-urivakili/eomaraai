@@ -248,6 +248,7 @@ pub fn router(app: S) -> Router {
         .route("/teams/passes", get(teams::report::passes))
         .route("/teams/{id}/reviews", post(teams::report::start))
         .route("/teams/{id}/reviews/{batch}", get(teams::report::get))
+        .route("/teams/{id}/reviews/{batch}/diff", get(teams::report::diff))
         .route(
             "/teams/{id}/reviews/{batch}/stop",
             post(teams::report::stop),
