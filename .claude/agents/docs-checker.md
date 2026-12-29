@@ -10,6 +10,6 @@ Take the change from the diff that you were given, or the area that you were giv
 
 `AGENTS.md`, `ARCHITECTURE.md`, `SECURITY.md`, `SKILLS.md`, `OBSERVABILITY.md`, `CONTRIBUTING.md`, `README.md`, `docs/`, `.claude/`, and `packages/ui/src/features/guideData.ts`.
 
-`local_ai_coding_mcp_agent_architecture_rust_edition.md`, `Local AI Agent Architecture.md`, `GEMINI_MULTI_AGENT_ARCHITECTURE.md` and the plans in `docs/` describe designs. A difference there is not a mistake.
+`local_ai_coding_mcp_agent_architecture_rust_edition.md` and the plans in `docs/` describe designs. A difference there is not a mistake.
 
 Report each finding as: document and line, what it says, what the code does with file and line, and the corrected sentence. Then list things that are new in the code and in no document. Leave out wording and style.
