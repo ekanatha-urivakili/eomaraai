@@ -7,6 +7,7 @@ use crate::{
     db::{new_id, now},
     err::{R, bad, gone},
     guard::{clip, wrap_untrusted},
+    handoff::Origin,
     http::Body,
     llm::{Msg, Req, s},
     prompt::tokens,
@@ -251,7 +252,7 @@ pub async fn start(State(app): State<S>, u: User, b: Body) -> R<Response> {
     let (a, rid, user) = (app.clone(), id.clone(), u.id.clone());
     tokio::spawn(async move {
         let span = a.llm.trace.begin("review_code", &[]);
-        let r = tokio::select! { biased; _ = cancel.cancelled() => Err(bad("Stopped.")), r = span.inside(work(&a, &rid, &model, effort, here.then_some(f.root.as_path()), files)) => r };
+        let r = tokio::select! { biased; _ = cancel.cancelled() => Err(bad("Stopped.")), r = span.inside(work(&a, &rid, &model, effort, here.then_some(f.root.as_path()), files, None)) => r };
         span.end(r.is_ok());
         let (status, error, summary) = match r {
             Ok(t) => ("done", None, t),
@@ -286,6 +287,8 @@ pub(crate) async fn review_trees(
     chosen_model: Option<&str>,
     effort: Option<crate::effort::Effort>,
     node_id: &str,
+    origin: &Origin,
+    token_limit: i64,
 ) -> R<(String, usize, String)> {
     let chosen = chosen_model
         .filter(|m| !m.is_empty())
@@ -293,6 +296,7 @@ pub(crate) async fn review_trees(
         .or_else(|| crate::models::for_work(app, user, "review"));
     let model = app.llm.pick(chosen.as_deref()).await?;
     check_cloud(Some(folder), &model.name)?;
+    origin.check(app, user, &model.name)?;
     let diff = if from_tree.is_empty() || to_tree.is_empty() || from_tree == to_tree {
         String::new()
     } else {
@@ -341,7 +345,9 @@ pub(crate) async fn review_trees(
     let r = tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(bad("Stopped.")),
-        r = work(app, &id, &model, effort, Some(root), files) => r,
+        r = work(app, &id, &model, effort, Some(root), files, Some(PlanReview {
+            user, origin, remaining: token_limit,
+        })) => r,
     };
     app.runs.end(&id);
     match r {
@@ -395,6 +401,12 @@ fn at_level(
 ) -> Option<crate::effort::Effort> {
     model.at(wanted.filter(|_| model.provider.is_some()))
 }
+struct PlanReview<'a> {
+    user: &'a str,
+    origin: &'a Origin,
+    remaining: i64,
+}
+
 async fn work(
     app: &S,
     id: &str,
@@ -402,6 +414,7 @@ async fn work(
     effort: Option<crate::effort::Effort>,
     root: Option<&std::path::Path>,
     files: Vec<FileDiff>,
+    mut plan: Option<PlanReview<'_>>,
 ) -> R<String> {
     // Code around the change helps, but only when it is of the same version.
     let index = match root.map(std::path::Path::to_path_buf) {
@@ -440,7 +453,7 @@ async fn work(
                 system.push_str("\n\n");
                 system.push_str(told);
             }
-            let req = Req {
+            let mut req = Req {
                 model: model.name.clone(),
                 system,
                 messages: vec![Msg::user(ask)],
@@ -461,9 +474,47 @@ async fn work(
                 ..Default::default()
             };
             // A small model sometimes breaks the form of its answer. One more try mostly helps.
-            let mut read = json_in(&app.llm.run(&req, &mut |_| {}).await?.text);
-            if read.is_none() {
-                read = json_in(&app.llm.run(&req, &mut |_| {}).await?.text);
+            let mut read = None;
+            for _ in 0..2 {
+                let input = (tokens(&req.system)
+                    + tokens(&req.messages[0].content)
+                    + req
+                        .schema
+                        .as_ref()
+                        .map_or(0, |schema| tokens(&schema.to_string())))
+                    as i64;
+                if let Some(plan) = &plan {
+                    plan.origin.check(app, plan.user, &model.name)?;
+                    let output = plan.remaining - input;
+                    if output <= 0 {
+                        return Err(bad("The review step reached its Plan token budget.")
+                            .code("token_limit"));
+                    }
+                    req.max_tokens = req.max_tokens.map(|max| max.min(output as u32));
+                }
+                let answer = app.llm.run(&req, &mut |_| {}).await?;
+                if let Some(plan) = &mut plan {
+                    let input = if answer.input_tokens > 0 {
+                        answer.input_tokens
+                    } else {
+                        input
+                    };
+                    let output = if answer.output_tokens > 0 {
+                        answer.output_tokens
+                    } else {
+                        tokens(&answer.text) as i64
+                    };
+                    let used = input + output;
+                    app.db.exec(
+                        "UPDATE reviews SET tokens_used=tokens_used+?2 WHERE id=?1 AND user_id=?3",
+                        (id, used, plan.user),
+                    )?;
+                    plan.remaining -= used;
+                }
+                read = json_in(&answer.text);
+                if read.is_some() {
+                    break;
+                }
             }
             let Some(v) = read else {
                 unread += 1;

@@ -668,6 +668,8 @@ A link that opens Pilot carries only words that the person wrote.
 | 3 | The engine ends at each point of LLD-04 and starts on the same database. No action happens twice |
 | 4 | The same event twice, a change made by the engine itself, a clock that jumps, no tokens left for the day |
 
+The local suite covers GitHub pull request polling against a fake GitHub server, backwards clock jumps for schedules, and recovery from persisted states before and after child launch. Killing a real daemon at every interruption point in LLD-04 remains a separate verification task.
+
 API tests use fake model servers, and a prompt is also tried with a real Ollama model. Requirement ids are added here when G0 is met.
 
 **To be measured, because no number exists:**

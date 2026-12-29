@@ -711,6 +711,8 @@ A run can go on from an earlier one. It can also work in a copy of its own (`wor
 
 Plan edits save the metadata, revision, and replacement steps in one transaction. Start checks the reviewed revision when it changes the Plan state. If preparing a step's git copy fails, the step records the reason and the Plan pauses when it has no further work it can start.
 
+The web editor uses the revision it opened and lets a person revise an AI proposal or replace a failed draft before Start. Paused Plans keep their step identities and execution history. The scheduler reserves part of the remaining token budget for each active model step and counts recorded agent and review usage against it. Model requests cap output using an estimate of input tokens. When a provider reports usage, the engine records those counts. Delegating work to another agent within a Plan uses a separate step with its own reservation. Cloud review requests check current locks for the shared copy and its inherited sources before the review and before each model request.
+
 ### 9.2 Roles and tools
 
 The 13 roles are data in `data/roles.json`. The kind of a role decides its tools:
@@ -1055,6 +1057,7 @@ erDiagram
 | Files | `files`, `uploads`, `vectors` |
 | Knowledge | `knowledge`, `knowledge_sources`, `knowledge_folders`, `knowledge_pieces`, `knowledge_fts` |
 | Agents | `folders`, `folder_notes`, `runs`, `run_steps`, `checkpoints`, `schedules`, `reviews`, `findings`, `github` |
+| Plans | `missions`, `mission_nodes`, `mission_needs`, `mission_events`, `mission_triggers`. Plan reviews track per-attempt usage in `reviews.tokens_used` from `schema_23.sql`. |
 | Teams | `teams`, `cards`, `card_needs`, `card_notes`, `team_events`, `team_rounds`, `review_batches`, `review_passes`, `review_findings` |
 | Tool servers | `plugins`, `plugin_tools` |
 | Create, jobs and mail | `studio_carousels`, `studio_brand_kits`, `studio_templates`, `job_state`, `job_listings`, `job_runs`, `mails` |

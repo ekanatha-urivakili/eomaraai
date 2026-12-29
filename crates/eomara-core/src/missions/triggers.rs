@@ -253,10 +253,21 @@ async fn eval_one(app: &S, t: &Value, at: DateTime<Utc>, local_at: DateTime<Loca
 
     // 4. Daily token budget (`tokens_day`) check (LR-21, SR-16).
     let day_start = at.format("%Y-%m-%dT00:00:00.000Z").to_string();
-    let used_today = app.db.int(
-        "SELECT COALESCE(SUM(tokens_used), 0) FROM missions WHERE user_id=?1 AND created_at>=?2 AND json_extract(options, '$.trigger_id')=?3",
+    let plans = app.db.rows(
+        "SELECT id,state,tokens_used,tokens_most FROM missions WHERE user_id=?1 AND (created_at>=?2 OR state IN ('running','paused')) AND json_extract(options, '$.trigger_id')=?3",
         (&user, &day_start, &id),
     )?;
+    let mut used_today = 0i64;
+    for plan in plans {
+        let recorded = plan["tokens_used"].as_i64().unwrap_or_default();
+        let live = super::drive::tokens_used(app, &s(&plan["id"]))?;
+        let held = if matches!(plan["state"].as_str(), Some("running" | "paused")) {
+            plan["tokens_most"].as_i64().unwrap_or_default()
+        } else {
+            0
+        };
+        used_today = used_today.saturating_add(recorded.max(live).max(held));
+    }
     let cap = t["tokens_day"].as_i64().unwrap_or(DEFAULT_TOKENS_DAY);
     let remaining_today = cap - used_today;
     if remaining_today < super::drive::MIN_STEP_TOKENS {
@@ -266,10 +277,13 @@ async fn eval_one(app: &S, t: &Value, at: DateTime<Utc>, local_at: DateTime<Loca
 
     // 5. Persist `last_mark` and `last_fired_at` FIRST so a crash can never repeat the event (LR-21).
     let fired_at = at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    app.db.exec(
-        "UPDATE mission_triggers SET last_mark=?2, last_fired_at=?3, last_error=NULL, updated_at=?4 WHERE id=?1",
-        (&id, &new_mark, &fired_at, now()),
+    let marked = app.db.exec(
+        "UPDATE mission_triggers SET last_mark=?2, last_fired_at=?3, last_error=NULL, updated_at=?4 WHERE id=?1 AND user_id=?5 AND enabled=1 AND last_mark=?6",
+        (&id, &new_mark, &fired_at, now(), &user, &last_mark),
     )?;
+    if marked == 0 {
+        return Ok(());
+    }
 
     // 6. Create and start the saved human-accepted Plan, tainted from the start with untrusted event metadata (SR-13).
     let mut plan_body = t["plan"].clone();
@@ -310,7 +324,8 @@ fn check_schedule(options: &Value, last_mark: &str, at: DateTime<Utc>) -> Option
         time_zone: s(&options["zone"]),
     };
     let day = sched.due(at)?;
-    if last_mark == day {
+    if chrono::NaiveDate::parse_from_str(last_mark, "%Y-%m-%d").is_ok() && day.as_str() <= last_mark
+    {
         return None;
     }
     let weekday = day
@@ -386,4 +401,28 @@ async fn check_github_pr(
         num.to_string(),
         format!("New GitHub pull request #{num} in {repo}: {title}"),
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schedule_ignores_days_already_passed_when_clock_moves_back() {
+        let options = json!({ "days": [1, 2, 3, 4, 5, 6, 7], "at": "09:00", "zone": "UTC" });
+        let at = |day| {
+            DateTime::parse_from_rfc3339(day)
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        let mark = "2026-12-29";
+        assert!(check_schedule(&options, mark, at("2026-12-28T10:00:00Z")).is_none());
+        assert!(check_schedule(&options, mark, at("2026-12-29T10:00:00Z")).is_none());
+        assert_eq!(
+            check_schedule(&options, mark, at("2026-12-30T10:00:00Z"))
+                .unwrap()
+                .0,
+            "2026-12-30"
+        );
+    }
 }

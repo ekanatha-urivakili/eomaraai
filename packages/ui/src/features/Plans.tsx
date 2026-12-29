@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import { api, messageOf } from '../api/client';
 import type { PlanDetail, PlanNode, PlanSummary, PlanTrigger } from '../api/types';
 import { shortDate } from '../lib/util';
@@ -14,6 +14,8 @@ interface StepDraft {
   title: string;
   detail: string;
   needs: string;
+  model?: string;
+  effort?: string;
 }
 
 const MODES = [
@@ -30,8 +32,108 @@ const ROLES = [
   ['github-engineer', 'GitHub Engineer'],
 ] as const;
 
-function emptyStep(n: number): StepDraft {
-  return { n, kind: 'agent', role: 'engineer', title: '', detail: '', needs: n > 1 ? String(n - 1) : '' };
+function emptyStep(n: number, previous?: number): StepDraft {
+  return { n, kind: 'agent', role: 'engineer', title: '', detail: '', needs: previous?.toString() ?? '' };
+}
+
+function planSteps(steps: StepDraft[]) {
+  return steps.map((step) => ({
+    ...step,
+    role: step.kind === 'agent' ? step.role : '',
+    title: step.title.trim(),
+    detail: step.detail.trim(),
+    needs: step.needs.split(',').map((value) => value.trim()).filter(Boolean).map(Number),
+  }));
+}
+
+function StepFields({ steps, setSteps }: { steps: StepDraft[]; setSteps: Dispatch<SetStateAction<StepDraft[]>> }) {
+  return (
+    <div className="stack">
+      <h3>Steps</h3>
+      {steps.map((st, idx) => (
+        <div key={st.n} className="card stack">
+          <div className="row wrap">
+            <b>Step {st.n}</b>
+            <span className="grow" />
+            {steps.length > 1 && (
+              <button className="btn sm" type="button" onClick={() => setSteps((list) => list.filter((_, i) => i !== idx))}>Remove</button>
+            )}
+          </div>
+          <div className="row wrap">
+            <label className="field grow">Kind
+              <select className="input" value={st.kind} onChange={(e) => setSteps((list) => list.map((x, i) => i === idx ? { ...x, kind: e.target.value as StepDraft['kind'] } : x))}>
+                <option value="passages">Knowledge passages</option>
+                <option value="agent">Coding agent</option>
+                <option value="review">Code review</option>
+              </select>
+            </label>
+            {st.kind === 'agent' && (
+              <label className="field grow">Role
+                <select className="input" value={st.role} onChange={(e) => setSteps((list) => list.map((x, i) => i === idx ? { ...x, role: e.target.value } : x))}>
+                  {!ROLES.some(([id]) => id === st.role) && <option value={st.role}>{st.role}</option>}
+                  {ROLES.map(([id, lbl]) => <option key={id} value={id}>{lbl}</option>)}
+                </select>
+              </label>
+            )}
+            <label className="field grow">Waits for steps
+              <input className="input" value={st.needs} onChange={(e) => setSteps((list) => list.map((x, i) => i === idx ? { ...x, needs: e.target.value } : x))} placeholder="e.g. 1" />
+            </label>
+          </div>
+          <label className="field">Title<input className="input" required value={st.title} onChange={(e) => setSteps((list) => list.map((x, i) => i === idx ? { ...x, title: e.target.value } : x))} placeholder="Short imperative title" /></label>
+          <label className="field">Details<textarea className="input" rows={2} value={st.detail} onChange={(e) => setSteps((list) => list.map((x, i) => i === idx ? { ...x, detail: e.target.value } : x))} placeholder="Instructions or search query" /></label>
+        </div>
+      ))}
+      {steps.length < 12 && (
+        <div><button className="btn sm" type="button" onClick={() => setSteps((list) => [...list, emptyStep(Math.max(...list.map((step) => step.n)) + 1, list.at(-1)?.n)])}>Add step</button></div>
+      )}
+    </div>
+  );
+}
+
+function PlanEditor({ detail, onSave, onCancel }: {
+  detail: PlanDetail; onSave: (next: PlanDetail) => void; onCancel: () => void;
+}) {
+  const { id, rev } = detail.mission;
+  const [goal, setGoal] = useState(detail.mission.goal);
+  const [steps, setSteps] = useState<StepDraft[]>(() => {
+    const numbers = new Map(detail.nodes.map((node) => [node.id, node.n]));
+    return detail.nodes.length ? detail.nodes.map((node) => ({
+      n: node.n, kind: node.kind, role: node.role || 'engineer', title: node.title,
+      detail: node.detail, model: node.model, effort: node.effort,
+      needs: node.needs.map((dependency) => numbers.get(dependency)).join(', '),
+    })) : [emptyStep(1)];
+  });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const next = await api<PlanDetail>(`/api/missions/${id}`, 'PATCH', {
+        rev, goal: goal.trim(), steps: planSteps(steps),
+      });
+      onSave(next);
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <form className="card stack" aria-label="Edit Plan" onSubmit={save}>
+      <label className="field">Goal<textarea className="input" required value={goal} onChange={(e) => setGoal(e.target.value)} /></label>
+      <StepFields steps={steps} setSteps={setSteps} />
+      {error && <p className="callout warn small" role="alert">{error}</p>}
+      <div className="row wrap">
+        <button className="btn sm primary" type="submit" disabled={saving || !goal.trim()}>Save Plan</button>
+        <button className="btn sm" type="button" disabled={saving} onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
+  );
 }
 
 /** Multi-step Plans across Knowledge, coding agents, and code review (Phases 2-4). */
@@ -45,6 +147,7 @@ export function Plans({ id }: { id: string }) {
   const markRef = useRef('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<PlanDetail | null>(null);
 
   // New Plan form
   const [name, setName] = useState('');
@@ -105,6 +208,7 @@ export function Plans({ id }: { id: string }) {
   useEffect(() => {
     markRef.current = '';
     setDetail(null);
+    setEditing(null);
     if (id) void loadDetail(id, false);
   }, [id, loadDetail]);
 
@@ -130,17 +234,7 @@ export function Plans({ id }: { id: string }) {
         propose,
       };
       if (!propose) {
-        payload.steps = steps.map((st, idx) => ({
-          n: idx + 1,
-          kind: st.kind,
-          role: st.kind === 'agent' ? st.role : '',
-          title: st.title.trim(),
-          detail: st.detail.trim(),
-          needs: st.needs
-            .split(',')
-            .map((x) => Number(x.trim()))
-            .filter((n) => Number.isInteger(n) && n > 0),
-        }));
+        payload.steps = planSteps(steps);
       }
       const created = await api<PlanDetail>('/api/missions', 'POST', payload);
       setName('');
@@ -269,7 +363,10 @@ export function Plans({ id }: { id: string }) {
           <div className="row wrap">
             <button className="btn sm" type="button" onClick={() => navigate('/app/plans')}><Icon name="arrow-left" size="sm" />All Plans</button>
             <span className="grow" />
-            {['ready', 'paused'].includes(detail.mission.state) && (
+            {!editing && ['ready', 'failed'].includes(detail.mission.state) && (
+              <button className="btn sm" type="button" disabled={busy} onClick={() => setEditing(detail)}>Edit Plan</button>
+            )}
+            {!editing && ['ready', 'paused'].includes(detail.mission.state) && (
               <button className="btn sm primary" type="button" disabled={busy} onClick={() => void actPlan('start')}>Start</button>
             )}
             {detail.mission.state === 'running' && (
@@ -282,6 +379,15 @@ export function Plans({ id }: { id: string }) {
               <button className="btn sm" type="button" disabled={busy} onClick={() => deletePlan(detail.mission.id)}>Delete</button>
             )}
           </div>
+
+          {editing?.mission.id === detail.mission.id && (
+            <PlanEditor detail={editing} onCancel={() => setEditing(null)} onSave={(next) => {
+              markRef.current = next.mark;
+              setDetail(next);
+              setEditing(null);
+              void loadList();
+            }} />
+          )}
 
           <article className="card stack">
             <div className="chips">
@@ -416,44 +522,7 @@ export function Plans({ id }: { id: string }) {
             </label>
 
             {!propose && (
-              <div className="stack">
-                <h3>Steps</h3>
-                {steps.map((st, idx) => (
-                  <div key={idx} className="card stack">
-                    <div className="row wrap">
-                      <b>Step {idx + 1}</b>
-                      <span className="grow" />
-                      {steps.length > 1 && (
-                        <button className="btn sm" type="button" onClick={() => setSteps((list) => list.filter((_, i) => i !== idx))}>Remove</button>
-                      )}
-                    </div>
-                    <div className="row wrap">
-                      <label className="field grow">Kind
-                        <select className="input" value={st.kind} onChange={(e) => setSteps((list) => list.map((x, i) => i === idx ? { ...x, kind: e.target.value as StepDraft['kind'] } : x))}>
-                          <option value="passages">Knowledge passages</option>
-                          <option value="agent">Coding agent</option>
-                          <option value="review">Code review</option>
-                        </select>
-                      </label>
-                      {st.kind === 'agent' && (
-                        <label className="field grow">Role
-                          <select className="input" value={st.role} onChange={(e) => setSteps((list) => list.map((x, i) => i === idx ? { ...x, role: e.target.value } : x))}>
-                            {ROLES.map(([id, lbl]) => <option key={id} value={id}>{lbl}</option>)}
-                          </select>
-                        </label>
-                      )}
-                      <label className="field grow">Waits for steps
-                        <input className="input" value={st.needs} onChange={(e) => setSteps((list) => list.map((x, i) => i === idx ? { ...x, needs: e.target.value } : x))} placeholder="e.g. 1" />
-                      </label>
-                    </div>
-                    <label className="field">Title<input className="input" required value={st.title} onChange={(e) => setSteps((list) => list.map((x, i) => i === idx ? { ...x, title: e.target.value } : x))} placeholder="Short imperative title" /></label>
-                    <label className="field">Details<textarea className="input" rows={2} value={st.detail} onChange={(e) => setSteps((list) => list.map((x, i) => i === idx ? { ...x, detail: e.target.value } : x))} placeholder="Instructions or search query" /></label>
-                  </div>
-                ))}
-                {steps.length < 12 && (
-                  <div><button className="btn sm" type="button" onClick={() => setSteps((list) => [...list, emptyStep(list.length + 1)])}>Add step</button></div>
-                )}
-              </div>
+              <StepFields steps={steps} setSteps={setSteps} />
             )}
 
             <div><button className="btn sm primary" type="submit" disabled={busy || !goal.trim()}>Create Plan</button></div>

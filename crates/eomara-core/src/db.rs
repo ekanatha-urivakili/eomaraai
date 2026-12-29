@@ -38,6 +38,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../data/schema_20.sql"),
     include_str!("../data/schema_21.sql"),
     include_str!("../data/schema_22.sql"),
+    include_str!("../data/schema_23.sql"),
 ];
 
 /// Whether the pages of a database file fit together. The file is only read.
@@ -186,6 +187,29 @@ pub fn rows(conn: &Connection, sql: &str, p: impl Params) -> R<Vec<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_reviews_start_with_zero_counted_tokens() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..22] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 22).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users(id,email,password_hash,is_admin,created_at) VALUES('u','a@example.test','x',1,'2026');
+             INSERT INTO folders(id,user_id,path,name,access,created_at) VALUES('f','u','project','Project','read','2026');
+             INSERT INTO reviews(id,user_id,folder_id,mode,model,status,summary,created_at)
+             VALUES('r','u','f','working','m','done','Kept review','2026');",
+        )
+        .unwrap();
+        let db = Db::prepare(conn).unwrap();
+        assert_eq!(
+            db.row("SELECT summary,tokens_used FROM reviews WHERE id='r'", [])
+                .unwrap(),
+            Some(json!({ "summary": "Kept review", "tokens_used": 0 }))
+        );
+    }
+
     #[test]
     fn tasks_from_before_the_origin_stay_as_they_are() {
         let conn = Connection::open_in_memory().unwrap();

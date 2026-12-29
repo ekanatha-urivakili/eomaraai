@@ -28,6 +28,13 @@ pub const MIN_STEP_TOKENS: i64 = 5_000;
 const DEFAULT_MAX_CLOUD: usize = 3;
 const HARD_MAX_CLOUD: usize = 6;
 
+struct ActiveStep {
+    task: tokio::task::JoinHandle<()>,
+    node_id: String,
+    allocation: i64,
+    previous_usage: i64,
+}
+
 /// Wakes or starts the background driver for a running Plan.
 pub fn wake(app: &S, mission_id: &str) {
     if !app.missions.claim(mission_id) {
@@ -36,19 +43,31 @@ pub fn wake(app: &S, mission_id: &str) {
     }
     let (a, id) = (app.clone(), mission_id.to_string());
     tokio::spawn(async move {
-        let _guard = super::DriveGuard(a.clone(), id.clone());
-        let _ = run_loop(&a, &id).await;
+        let guard = super::DriveGuard(a.clone(), id.clone());
+        let result = run_loop(&a, &id).await;
+        drop(guard);
+        // Resume may have raced the driver releasing its claim while paused.
+        if result.is_ok()
+            && super::load_mission_row(&a, &id)
+                .is_ok_and(|row| row.is_some_and(|mission| mission["state"] == "running"))
+        {
+            wake(&a, &id);
+        }
     });
 }
 
 async fn run_loop(app: &S, mission_id: &str) -> R<()> {
-    let mut active: Vec<tokio::task::JoinHandle<()>> = Vec::new();
+    let mut active: Vec<ActiveStep> = Vec::new();
     loop {
-        active.retain(|h| !h.is_finished());
+        active.retain(|step| !step.task.is_finished());
         let Some(m) = super::load_mission_row(app, mission_id)? else {
             break;
         };
-        if s(&m["state"]) != "running" {
+        if m["state"] == "paused" && !active.is_empty() {
+            wait_for_work(app).await;
+            continue;
+        }
+        if m["state"] != "running" {
             break;
         }
         // Check wall-clock deadline (LR-16).
@@ -61,34 +80,50 @@ async fn run_loop(app: &S, mission_id: &str) -> R<()> {
                 "Time limit reached for this Plan.",
                 "time_limit",
             )?;
-            break;
+            continue;
         }
         // Check token budget (LR-16).
-        let used = tokens_used(app, mission_id)?;
+        let usage = token_usage(app, mission_id)?;
+        let used: i64 = usage.values().sum();
         let most = m["tokens_most"].as_i64().unwrap_or(200_000);
-        let remaining = most - used;
+        let reserved: i64 = active
+            .iter()
+            .map(|step| {
+                let recorded = usage.get(&step.node_id).copied().unwrap_or_default();
+                (step.allocation - (recorded - step.previous_usage)).max(0)
+            })
+            .sum();
+        let mut remaining = most - used - reserved;
 
         let nodes = super::load_nodes(app, mission_id)?;
         let default_model = default_model_of(app, &s(&m["user_id"]), &m["options"]);
         let (board, idx_by_id) = build_board(&nodes, &default_model);
         let lim = compute_limits(app, &s(&m["user_id"]), &m["options"], &board)?;
         let moves = next(&board, &lim);
+        let mut model_starts = moves
+            .iter()
+            .filter(|mv| matches!(mv, Move::Start(i) if nodes[*i]["kind"] != "passages"))
+            .count() as i64;
 
         let mut started_any = false;
+        let mut waiting_for_tokens = false;
         for mv in moves {
             match mv {
                 Move::Start(i) => {
                     let node = &nodes[i];
                     let kind = s(&node["kind"]);
-                    if kind != "passages" && remaining < MIN_STEP_TOKENS {
-                        pause_mission(
-                            app,
-                            mission_id,
-                            "Token budget is too low to start another step (minimum 5,000 tokens).",
-                            "token_limit",
-                        )?;
-                        return Ok(());
-                    }
+                    let allocation = if kind == "passages" {
+                        0
+                    } else {
+                        let affordable = remaining / MIN_STEP_TOKENS;
+                        if affordable <= 0 {
+                            waiting_for_tokens = true;
+                            continue;
+                        }
+                        let allocation = remaining / model_starts.min(affordable);
+                        model_starts -= 1;
+                        allocation
+                    };
                     // Ensure isolated copy exists if mission has a git folder and this step needs it.
                     let m_now = super::load_mission_row(app, mission_id)?
                         .ok_or_else(|| bad("Plan not found."))?;
@@ -125,14 +160,19 @@ async fn run_loop(app: &S, mission_id: &str) -> R<()> {
                     let a = app.clone();
                     let mid = mission_id.to_string();
                     let nid = node_id.clone();
-                    let rem = remaining.max(MIN_STEP_TOKENS);
+                    remaining -= allocation;
                     let handle = tokio::spawn(async move {
-                        if let Err(e) = execute_node(&a, &mid, &nid, copy, rem).await {
+                        if let Err(e) = execute_node(&a, &mid, &nid, copy, allocation).await {
                             let _ = mark_stuck(&a, &mid, &nid, &e.msg, e.code.unwrap_or("error"));
                         }
                         a.missions.ring();
                     });
-                    active.push(handle);
+                    active.push(ActiveStep {
+                        task: handle,
+                        previous_usage: usage.get(&node_id).copied().unwrap_or_default(),
+                        node_id,
+                        allocation,
+                    });
                     started_any = true;
                 }
                 Move::Finish => {
@@ -165,6 +205,15 @@ async fn run_loop(app: &S, mission_id: &str) -> R<()> {
             .iter()
             .any(|n| matches!(s(&n["state"]).as_str(), "working" | "asking"));
         if !started_any && !any_open {
+            if waiting_for_tokens && active.is_empty() {
+                pause_mission(
+                    app,
+                    mission_id,
+                    "Token budget is too low to start another step (minimum 5,000 tokens).",
+                    "token_limit",
+                )?;
+                continue;
+            }
             let any_stuck = fresh.iter().any(|n| s(&n["state"]) == "stuck");
             if any_stuck {
                 pause_mission(
@@ -209,12 +258,16 @@ async fn run_loop(app: &S, mission_id: &str) -> R<()> {
         }
 
         // Wait for a wake signal or poll briefly while child tasks run.
-        tokio::select! {
-            _ = app.missions.wait() => {}
-            _ = tokio::time::sleep(Duration::from_millis(250)) => {}
-        }
+        wait_for_work(app).await;
     }
     Ok(())
+}
+
+async fn wait_for_work(app: &S) {
+    tokio::select! {
+        _ = app.missions.wait() => {}
+        _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+    }
 }
 
 fn default_model_of(app: &S, user: &str, options: &Value) -> String {
@@ -351,7 +404,7 @@ async fn ensure_copy(app: &S, m: &Value, kind: &str) -> R<Option<PathBuf>> {
     let mid = s(&m["id"]);
     let snap = join::snapshot(app, &f.root, true, false).await?;
     join::keep(&f.root, &mid, "start", &snap.tree).await?;
-    let copy_name = format!("plan-{}", &mid[..mid.len().min(12)]);
+    let copy_name = format!("plan-{mid}");
     let copy = join::copy(app, &f.root, &copy_name, &snap.base, &snap.tree).await?;
     let wt_str = copy.display().to_string();
     app.db.exec(
@@ -542,6 +595,10 @@ async fn execute_node(
                 origin: origin.clone(),
                 talks: false,
             };
+            app.db.exec(
+                "UPDATE mission_nodes SET sources=?2 WHERE id=?1",
+                (node_id, origin.encoded()),
+            )?;
             let run_id = agents::launch_for(app, &user, &body, Some(managed)).await?;
             app.db.exec(
                 "UPDATE mission_nodes SET run_id=?2, updated_at=?3 WHERE id=?1",
@@ -621,6 +678,19 @@ async fn execute_node(
             }
             let wt = copy.ok_or_else(|| bad("A review step needs a git repository copy."))?;
             let f = tools::folder(app, &user, &folder_id)?;
+            // Reviews read the shared copy, including changes from steps outside their dependency chain.
+            origin.folders.insert(f.id.clone());
+            for other in &nodes {
+                if other["kind"] == "agent" {
+                    origin.add(&other["sources"]);
+                }
+            }
+            if let Some(collection) = m["options"]["knowledge_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+            {
+                origin.collections.insert(collection.to_owned());
+            }
             let from_tree = s(&m["start_tree"]);
             let to_tree = join::capture(app, &wt, &from_tree).await?;
             let chosen_model = node["model"]
@@ -631,6 +701,10 @@ async fn execute_node(
             let effort = node["effort"]
                 .as_str()
                 .and_then(crate::effort::Effort::read);
+            app.db.exec(
+                "UPDATE mission_nodes SET sources=?2 WHERE id=?1",
+                (node_id, origin.encoded()),
+            )?;
             let (review_id, open_findings, report) = review::review_trees(
                 app,
                 &user,
@@ -641,9 +715,10 @@ async fn execute_node(
                 chosen_model.as_deref(),
                 effort,
                 node_id,
+                &origin,
+                token_budget,
             )
             .await?;
-            origin.folders.insert(f.id.clone());
             app.db.exec(
                 "UPDATE mission_nodes SET review_id=?2, tainted=1, sources=?3, output=?4, updated_at=?5 WHERE id=?1",
                 (node_id, &review_id, origin.encoded(), &report, now()),
@@ -742,11 +817,23 @@ fn gather_upstream(m: &Value, nodes: &[Value], node: &Value) -> (Origin, bool, V
     (origin, tainted, texts)
 }
 
-fn tokens_used(app: &S, mission_id: &str) -> R<i64> {
-    app.db.int(
-        "SELECT COALESCE(SUM(r.input_tokens + r.output_tokens), 0) FROM runs r JOIN mission_nodes n ON n.id = r.node_id WHERE n.mission_id = ?1",
+pub(super) fn tokens_used(app: &S, mission_id: &str) -> R<i64> {
+    Ok(token_usage(app, mission_id)?.values().sum())
+}
+
+fn token_usage(app: &S, mission_id: &str) -> R<HashMap<String, i64>> {
+    let rows = app.db.rows(
+        "SELECT node_id,SUM(tokens) AS used FROM (
+            SELECT r.node_id,r.input_tokens + r.output_tokens AS tokens FROM runs r JOIN mission_nodes n ON n.id = r.node_id WHERE n.mission_id = ?1
+            UNION ALL
+            SELECT r.node_id,r.tokens_used FROM reviews r JOIN mission_nodes n ON n.id = r.node_id WHERE n.mission_id = ?1
+        ) GROUP BY node_id",
         [mission_id],
-    )
+    )?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (s(&row["node_id"]), row["used"].as_i64().unwrap_or_default()))
+        .collect())
 }
 
 fn pause_mission(app: &S, mission_id: &str, why: &str, code: &str) -> R<()> {

@@ -22,6 +22,7 @@ Read this first when work resumes. Update it after each step.
 - [x] 8 Job search, documents (PDF, Word), CLI
 - [x] 9 Tests, browser check, report
 - [x] Plans follow-up from PR #66: atomic edits and revision checks at Start, visible git copy setup failures, and review findings preserved for correction steps.
+- [x] Plans acceptance follow-up: web proposal editing, shared token reservations, inherited review locks, and additional restart and trigger coverage.
 
 ## Logo and icons
 
