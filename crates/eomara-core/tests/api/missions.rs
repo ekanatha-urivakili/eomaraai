@@ -3,6 +3,156 @@
 use super::*;
 
 #[tokio::test]
+async fn rejected_plan_edit_preserves_steps_and_revision() {
+    let t = T::new().await;
+    let (status, created) = t
+        .call(
+            "POST",
+            "/api/missions",
+            json!({
+                "goal": "Original goal",
+                "steps": [{ "n": 1, "kind": "agent", "title": "Original step" }]
+            }),
+        )
+        .await;
+    assert_eq!(status, 201, "{created}");
+    let path = format!(
+        "/api/missions/{}",
+        created["mission"]["id"].as_str().unwrap()
+    );
+    let rev = &created["mission"]["rev"];
+    let steps = json!([{ "n": 1, "kind": "agent", "title": "Replacement step" }]);
+
+    let (status, _) = t
+        .call(
+            "PATCH",
+            &path,
+            json!({ "rev": rev, "goal": " ", "steps": steps }),
+        )
+        .await;
+    assert_eq!(status, 400);
+    let (status, current) = t.call("GET", &path, Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(current["mark"], created["mark"]);
+    assert_eq!(current["nodes"], created["nodes"]);
+
+    let (status, edited) = t
+        .call(
+            "PATCH",
+            &path,
+            json!({ "rev": rev, "goal": "New goal", "steps": steps }),
+        )
+        .await;
+    assert_eq!(status, 200, "{edited}");
+    assert_eq!(edited["mission"]["rev"], 2);
+    assert_eq!(edited["nodes"][0]["title"], "Replacement step");
+    let (status, stale) = t
+        .call("POST", &format!("{path}/start"), json!({ "rev": rev }))
+        .await;
+    assert_eq!(status, 409);
+    assert_eq!(stale["code"], "stale_rev");
+}
+
+#[tokio::test]
+async fn plan_pauses_when_its_folder_was_removed_before_start() {
+    let t = T::new().await;
+    let repo = repo();
+    let folder = t.folder(&repo).await;
+    let created = t
+        .ok(
+            "POST",
+            "/api/missions",
+            json!({
+                "goal": "Check the project",
+                "folder_id": folder,
+                "steps": [{ "n": 1, "kind": "agent", "title": "Check the project" }]
+            }),
+        )
+        .await;
+    t.ok(
+        "DELETE",
+        &format!("/api/workspace/folders/{}", folder.as_str().unwrap()),
+        Value::Null,
+    )
+    .await;
+
+    let path = format!(
+        "/api/missions/{}",
+        created["mission"]["id"].as_str().unwrap()
+    );
+    t.ok(
+        "POST",
+        &format!("{path}/start"),
+        json!({ "rev": created["mission"]["rev"] }),
+    )
+    .await;
+    let paused = t.until(&path, |v| v["mission"]["state"] == "paused").await;
+    assert_eq!(paused["nodes"][0]["state"], "stuck");
+    assert!(!paused["nodes"][0]["why"].as_str().unwrap().is_empty());
+    assert!(paused["nodes"][0]["run_id"].is_null());
+}
+
+#[tokio::test]
+async fn plan_retry_receives_review_findings_as_untrusted_text() {
+    let t = T::new().await;
+    let repo = repo();
+    let folder = t.folder(&repo).await;
+    let created = t
+        .ok(
+            "POST",
+            "/api/missions",
+            json!({
+                "goal": "Apply the correction",
+                "folder_id": folder,
+                "steps": [{ "n": 1, "kind": "agent", "title": "Correct the result" }]
+            }),
+        )
+        .await;
+    // The reviewing step schedules a correction by persisting this state.
+    let finding = "Validate the missing closing delimiter.";
+    t.app
+        .db
+        .exec(
+            "UPDATE mission_nodes SET why=?2, why_code='review_fix' WHERE id=?1",
+            (created["nodes"][0]["id"].as_str().unwrap(), finding),
+        )
+        .unwrap();
+    let path = format!(
+        "/api/missions/{}",
+        created["mission"]["id"].as_str().unwrap()
+    );
+    t.ok(
+        "POST",
+        &format!("{path}/start"),
+        json!({ "rev": created["mission"]["rev"] }),
+    )
+    .await;
+
+    let done = t
+        .until(&path, |v| {
+            matches!(v["mission"]["state"].as_str(), Some("finished" | "paused"))
+        })
+        .await;
+    assert_eq!(done["mission"]["state"], "finished", "{done}");
+    let requests = t.f.asked.lock().unwrap();
+    assert!(requests.iter().any(|request| {
+        request["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|message| {
+                message["content"].as_str().is_some_and(|text| {
+                    text.contains(&eomara_core::guard::wrap_untrusted(
+                        "review_findings",
+                        finding,
+                    ))
+                })
+            })
+    }));
+    assert_eq!(done["nodes"][0]["tainted"], true);
+}
+
+#[tokio::test]
 async fn plan_validation_rev_polling_and_bola_404() {
     let t = T::new().await;
 

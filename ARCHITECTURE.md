@@ -705,9 +705,11 @@ A run can go on from an earlier one. It can also work in a copy of its own (`wor
 | Goal | Only from the person. The text is wrapped as untrusted, and the run is tainted from the start, so every change and command asks in every mode |
 | Size | At most a quarter of the context of the model, and 16,000 bytes. The step `hand_off` shows the text and how much was left out |
 | Origin | The folders and collections that the text came from. Chat answers keep inherited locks from their branch and recalled chats in `messages.sources.origin`, apart from their own citations. `runs.origin` records the IDs of the run's folder and collection, inherits earlier results, and gains the folder IDs of retrieved passages. Deleting a source keeps its recorded ID unavailable, even when a new folder uses the same path |
+| Cloud models | The engine checks the current locks at launch and just before every agent or workflow-helper model request. An origin that disallows cloud use, has expired or was deleted stops the request with `cloud_locked`. The same check holds when a run goes on from an earlier one |
 
 **Multi-step Plans** (`missions/`, tables in `schema_22.sql`, UI at `/app/plans`, CLI `eomara plan`) chain up to 12 `passages`, `agent`, and `review` steps using `teams/rules.rs` without ever holding the LLM turn or lane permit. Plans share one isolated git copy (`teams/join.rs`), keep pre-step git trees (`start_tree`) and pre-execution tool action logs (`run_steps` with `result IS NULL`) for crash-safe restart recovery (`missions::after_a_restart`, **Again** / **Leave out**), support up to 2 automatic review correction retries, and support saved human-accepted Plan triggers (`mission_triggers`: schedule, git commit ref polling ignoring Eomara-made commits, and GitHub PR polling) bounded by engine-side quiet hours (`prefs::is_quiet`), cooldowns, and daily token caps.
-| Cloud models | The engine checks the current locks at launch and just before every agent or workflow-helper model request. An origin that disallows cloud use, has expired or was deleted stops the request with `cloud_locked`. The same check holds when a run goes on from an earlier one |
+
+Plan edits save the metadata, revision, and replacement steps in one transaction. Start checks the reviewed revision when it changes the Plan state. If preparing a step's git copy fails, the step records the reason and the Plan pauses when it has no further work it can start.
 
 ### 9.2 Roles and tools
 
