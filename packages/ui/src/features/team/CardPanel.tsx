@@ -48,14 +48,17 @@ export function CardPanel({ c, team, pulse, act, busy, close }: { c: Card; team:
   }, [pending, c.run_id]);
   useEffect(() => {
     if (!keys || !pending) return;
+    // Sleep 500 ms after a question appears or changes so quick presses cannot approve unseen actions.
+    const readyAt = Date.now() + 500;
     const onKey = (e: KeyboardEvent) => {
-      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.repeat || document.querySelectorAll('dialog[open]').length > 1 || (e.target instanceof HTMLElement && e.target.closest('input, textarea, select'))) return;
+      if (Date.now() < readyAt) return;
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.repeat || document.querySelectorAll('dialog[open]').length > 1 || (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, [contenteditable], [role="menu"]'))) return;
       const key = e.key.toLowerCase();
       if (key === 'y' || key === 'n') { e.preventDefault(); void decide(key === 'y'); }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [keys, pending, decide]);
+  }, [keys, pending?.step_id, pending?.action_digest, decide]);
 
   const does = async (what: Act) => {
     const at = `/cards/${c.n}`;
@@ -80,7 +83,7 @@ export function CardPanel({ c, team, pulse, act, busy, close }: { c: Card; team:
       <div className="card-panel">
         <header><div><h2>{c.n} {c.title}</h2><p className="small muted">{[c.role_name, labelOf(c.model), c.steps ? plural(c.steps, 'step') : '', c.tokens ? `${tokens(c.tokens)} tokens` : '', c.tries > 1 ? `try ${c.tries}` : ''].filter(Boolean).join(', ')}</p></div>
           <button className="icon-btn" type="button" aria-label="Close" onClick={close}><Icon name="x" /></button></header>
-        {c.column !== 'needs' && <p className="now-line" role="status"><Now c={c} pulse={pulse} /></p>}
+        {c.column !== 'needs' && <p className="now-line"><Now c={c} pulse={pulse} /></p>}
         {pulse?.quiet && <div className="callout warn"><div className="stack-sm"><p className="small">The model has not said a word since {clock(pulse.quiet)}. A large task on this computer can take so long. Look at it, write to it, or stop it.</p></div></div>}
 
         {asks && <div className="callout warn" role="alert"><Icon name="shield" /><div className="stack-sm">

@@ -1,6 +1,6 @@
 # Architecture: a team of agents in Eomara AI
 
-**Status:** proposed. This is the product and runtime design. The [Gemini implementation companion](../GEMINI_MULTI_AGENT_ARCHITECTURE.md) uses the same board, scheduler, API and approval rules.
+**Status:** implemented (Phases 0–5); Section 15 hardening in progress. This is the product and runtime design.
 **Scope:** a Teams module in `crates/eomara-core`, additive migrations, and one daemon-backed experience for web, PWA, desktop, CLI, TUI and VS Code.
 **Goal:** give one goal, get a plan with several tasks, let agents work on them side by side like a small Scrum or Kanban team, and take the result into your folder when you are happy with it. You can also review an existing agent run, team result or selected Git changes without starting implementation work.
 

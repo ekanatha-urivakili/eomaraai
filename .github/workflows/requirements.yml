@@ -41,7 +41,7 @@ jobs:
                 ;;
               AGENTS.md|CLAUDE.md|README.md|PROGRESS.md|SKILLS.md|COMPLAINCE.md|LEGAL.md|OBSERVABILITY.md|DISCLAIMER.md|CONTRIBUTING.md|CODE_OF_CONDUCT.md|SECURITY.md|CHANGELOG.md|.gitattributes|.gitignore|LICENSE)
                 ;;
-              ARCHITECTURE.md|GEMINI_MULTI_AGENT_ARCHITECTURE.md|"Local AI Agent Architecture.md"|local_ai_coding_mcp_agent_architecture_rust_edition.md)
+              ARCHITECTURE.md|local_ai_coding_mcp_agent_architecture_rust_edition.md)
                 ;;
               *)
                 python3 scripts/check_requirements.py --gate

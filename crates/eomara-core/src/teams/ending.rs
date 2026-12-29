@@ -166,6 +166,8 @@ pub async fn look(State(app): State<S>, u: User, Part(id): Part<String>) -> J {
 }
 /// Makes the branch with the words that the person confirmed. The folder, its branch and its index stay as they are.
 pub async fn make(State(app): State<S>, u: User, Part(id): Part<String>, b: Body) -> J {
+    let live = app.teams.of(&id);
+    let _one = live.join.lock().await;
     let t = team_of(&app, &u.id, &id)?;
     ended(&t)?;
     let f = tools::folder(&app, &u.id, &t.folder)?;
@@ -181,8 +183,6 @@ pub async fn make(State(app): State<S>, u: User, Part(id): Part<String>, b: Body
         )
         .code("stale_change"));
     }
-    let live = app.teams.of(&id);
-    let _one = live.join.lock().await;
     let root = &f.root;
     let name = b.str("name").trim().to_string();
     let good = !name.is_empty()

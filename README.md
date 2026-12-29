@@ -29,6 +29,8 @@
 
 Eomara AI runs as one fast, self-contained Rust binary (`eomarad`) backed by SQLite, serving the React web app and installable PWA. The Tauri desktop app, VS Code extension, CLI and terminal UI connect to the engine. The CLI also exposes a separate MCP server over stdio.
 
+Eomara AI is built using [Projects First Agent Skills](https://github.com/ekanatha-urivakili/projects-first-agent-skills) for structured requirements, guardrails, and engineering workflows.
+
 ## Table of contents
 
 - [Download](#-download)
@@ -604,6 +606,7 @@ npm run e2e
 ## 📚 Documentation
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Implemented Rust architecture, HLD, and indexed low-level sequences
+- [CHANGELOG.md](CHANGELOG.md) — Notable changes and release history
 - [docs/STATUS.md](docs/STATUS.md) — Detailed feature matrix, setup recipes, and known limits
 - [docs/KNOWLEDGE_AND_PILOT_GUIDE.md](docs/KNOWLEDGE_AND_PILOT_GUIDE.md) — How to use Knowledge and Pilot, with questions and answers
 - [docs/architecture/](docs/architecture/README.md) — Draw.io system and use-case diagrams
@@ -657,6 +660,7 @@ Eomara AI builds on outstanding open-source software:
 - **[Tauri](https://tauri.app)** — Native macOS and Windows desktop app wrapper
 - **[Mermaid](https://mermaid.js.org)** — Live architecture and sequence diagram rendering
 - **[Playwright](https://playwright.dev) & [Vitest](https://vitest.dev)** — End-to-end browser and unit testing
+- **[Projects First Agent Skills](https://github.com/ekanatha-urivakili/projects-first-agent-skills)** — Structured requirements, guardrails, and engineering agent skills used to build Eomara AI
 
 ---
 

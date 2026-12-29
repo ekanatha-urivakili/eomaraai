@@ -96,9 +96,13 @@ export class Teams implements vscode.Disposable, vscode.TreeDataProvider<Node> {
     const open = vscode.workspace.workspaceFolders?.filter((f) => f.uri.scheme === 'file') ?? [];
     if (!open.length) return;
     const { realpath } = await import('node:fs/promises');
-    const norm = (p: string) => process.platform === 'win32' ? p.toLowerCase() : p;
+    const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p).replace(/[\\/]+$/, '');
+    const sep = process.platform === 'win32' ? '\\' : '/';
     const here = (await Promise.all(open.map((f) => realpath(f.uri.fsPath).catch(() => f.uri.fsPath)))).map(norm);
-    return (await api<{ teams: { id: string; folder: string }[] }>('/api/teams')).teams.find((t) => here.includes(norm(t.folder)))?.id;
+    return (await api<{ teams: { id: string; folder: string }[] }>('/api/teams')).teams.find((t) => {
+      const folder = norm(t.folder);
+      return here.some((h) => h === folder || h.startsWith(folder + sep));
+    })?.id;
   }
   private needsCount(t?: Team): number {
     if (!t) return 0;
@@ -238,7 +242,8 @@ export class Teams implements vscode.Disposable, vscode.TreeDataProvider<Node> {
   async take(): Promise<void> {
     if (!this.team) await this.refresh();
     if (!this.team || !this.result) { void vscode.window.showInformationMessage('There is no result to take yet.'); return; }
-    const t = this.team, digest = await this.differences(t.name);
+    const t = this.team;
+    const digest = await this.differences(t.name);
     if (!digest) return;
     const pick = await vscode.window.showInformationMessage(`Take the result of ${t.done} ${t.done === 1 ? 'task' : 'tasks'} into your folder? Nothing is committed.`, 'Take It');
     if (pick !== 'Take It') return;
@@ -246,10 +251,20 @@ export class Teams implements vscode.Disposable, vscode.TreeDataProvider<Node> {
       const rel = relative(t.folder.path, file);
       return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
     };
+    // Asked last, because the person can go on writing while the change is open. The result does not depend on these files.
     const dirty = vscode.workspace.textDocuments.filter((d) => d.isDirty && d.uri.scheme === 'file' && inside(d.uri.fsPath));
     if (dirty.length) {
-      if (await vscode.window.showWarningMessage('Some files are not saved.', { modal: true, detail: dirty.map((d) => vscode.workspace.asRelativePath(d.uri)).join('\n') }, 'Save and Take') !== 'Save and Take') return;
-      for (const d of dirty) if (!(await d.save())) throw new Error('A file could not be saved, so nothing was taken.');
+      const choice = await vscode.window.showWarningMessage(
+        'Some files are not saved.',
+        { modal: true, detail: dirty.map((d) => vscode.workspace.asRelativePath(d.uri)).join('\n') },
+        'Save and Take',
+        'Use On-Disk Files',
+      );
+      if (choice === 'Save and Take') {
+        for (const d of dirty) if (!(await d.save())) throw new Error('A file could not be saved, so nothing was taken.');
+      } else if (choice !== 'Use On-Disk Files') {
+        return;
+      }
     }
     await this.send('/take', { digest });
     void vscode.window.showInformationMessage('The result is in your folder. You find it in Source Control.');

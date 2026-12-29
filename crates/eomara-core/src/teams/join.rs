@@ -129,6 +129,11 @@ pub async fn keep(root: &Path, team: &str, name: &str, tree: &str) -> R<()> {
     git(root, &["update-ref", &name_of(team, name), tree]).await?;
     Ok(())
 }
+/// Removes one private state ref.
+pub async fn drop_ref(root: &Path, team: &str, name: &str) -> R<()> {
+    git(root, &["update-ref", "-d", &name_of(team, name)]).await?;
+    Ok(())
+}
 /// Takes all names of a team away.
 pub async fn forget(root: &Path, team: &str) -> R<()> {
     let of = format!("refs/eomara/{team}/");
