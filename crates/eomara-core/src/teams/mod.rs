@@ -1133,14 +1133,14 @@ pub async fn change(State(app): State<S>, u: User, Part(id): Part<String>, b: Bo
         v if *v == 0 => None,
         _ => number(&b.0["options"], "tokens", 1_000_000_000)?,
     };
+    // The same statement looks at `rev` and raises it, so of two changes of one board only the first counts.
     let n = app.db.exec(
-        "UPDATE teams SET name=?2,goal=?3,options=?4,tokens_most=?5 WHERE id=?1 AND rev=?6",
-        (&id, name, goal, serde_json::to_string(&o)?, most, t.rev),
+        "UPDATE teams SET name=?2,goal=?3,options=?4,tokens_most=?5,rev=rev+1,updated_at=?7 WHERE id=?1 AND rev=?6",
+        (&id, name, goal, serde_json::to_string(&o)?, most, t.rev, now()),
     )?;
     if n == 0 {
         return Err(changed_err());
     }
-    touched(&app, &id)?;
     drive::wake(&app, &id);
     shown(&app, &u, &id)
 }
@@ -1185,7 +1185,7 @@ async fn begin(app: &S, u: &User, id: &str, b: &Value) -> R<()> {
     let n = app
         .db
         .exec(
-            "UPDATE teams SET state='running', why=NULL, why_code=NULL, ends_at=?2 WHERE id=?1 AND state IN ('ready','paused','stopped') AND rev=?3",
+            "UPDATE teams SET state='running', why=NULL, why_code=NULL, ends_at=?2, rev=rev+1 WHERE id=?1 AND state IN ('ready','paused','stopped') AND rev=?3",
             (id, t.options.minutes.map(|m| after(m * 60)), t.rev),
         )
         .map_err(|e| if app.db.int("SELECT COUNT(*) FROM teams WHERE repo=?1 AND id<>?2 AND state IN ('running','paused')", (&t.repo, id)).unwrap_or(0) > 0 { one_there() } else { e })?;

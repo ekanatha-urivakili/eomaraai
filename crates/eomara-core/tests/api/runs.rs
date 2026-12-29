@@ -262,3 +262,24 @@ async fn reading_again_after_a_change_is_no_loop() {
         .await;
     assert!(r["halt_reason"].as_str().unwrap().contains("three times"));
 }
+/// A local model gets no more of a folder either when its time is over, also when the agent only wants to answer.
+#[tokio::test]
+async fn an_agent_is_not_asked_again_after_its_folder_was_closed() {
+    let t = T::new().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let new = json!({ "path": "new.txt", "content": "x" });
+    t.replies([call("write_file", new), json!({ "content": "Done." })]);
+    let b = json!({ "agent": "engineer", "goal": "g", "folder": f, "mode": "ask" });
+    let (path, run) = t.task(b, "awaiting_approval").await;
+    let asked = t.asked();
+    t.app
+        .db
+        .exec("UPDATE folders SET expires_at='2020-01-01T00:00:00Z'", ())
+        .unwrap();
+    t.answer(&path, &run, false).await;
+    let end = t
+        .until(&path, |v| v["state"] == "halted" || v["state"] == "done")
+        .await;
+    assert_eq!((t.asked(), end["state"].as_str()), (asked, Some("halted")));
+}
