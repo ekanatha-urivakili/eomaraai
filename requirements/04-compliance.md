@@ -23,3 +23,9 @@ The status of each country above does not change: no new kind of personal data, 
 
 - [CR-5] Must: Keep results that are handed on and the record of it on the user's own machine, and send them only to a cloud model that the person chose for this task (source: SECURITY.md, trace: BR-8)
 - [CR-6] Must: Show in the form and in the task that the handed-on text was made by AI, and which answer, task or review it came from (source: CR-2, trace: BR-7)
+
+## Plans (Phases 2-4)
+No new personal data category, external controller, or automated decision about people is introduced. All Plan records, step outputs, and triggers stay in local SQLite on the user's machine.
+
+- [CR-7] Must: Keep all Plan definitions, step outputs, events, and trigger configurations exclusively in local SQLite and send step context to a cloud provider only when the person explicitly chose a cloud model and no source is cloud-locked (source: CR-1, SECURITY.md, trace: BR-9, BR-12)
+- [CR-8] Must: Label model-proposed Plans and model-generated step outputs as AI-generated while presenting engine-verified state, actions, and diffs separately (source: CR-2, docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 9, trace: BR-9, BR-10)

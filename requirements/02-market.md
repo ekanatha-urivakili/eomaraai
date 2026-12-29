@@ -23,3 +23,14 @@ This part is short, because the feature connects parts of this app and competes 
 | Copy and paste | Loses the mark for untrusted text, and the lock for cloud models |
 | Go on with a task | Works between agent tasks in the same folder only |
 | A team of agents | For one coding goal in one repository. It takes no answer of a chat and no review |
+
+# Plans (Phases 2-4): alternatives
+
+This part is short because Plans orchestrate existing local Eomara AI engines without adding a new external product category.
+
+| Alternative today | Why it is not enough |
+|---|---|
+| Single agent run with `workflow` | One role and one check; cannot chain `passages`, multiple specialized roles, and isolated `review` steps with kept-tree retry |
+| Teams (`teams/`) | Requires a git repository, allows only one open team per repo, and only schedules coding cards |
+| Phase 1 hand-off | Requires the person to start every step manually and does not support crash recovery or event triggers |
+| External orchestrator over MCP (`examples/langgraph`) | Read/search/review only; `eomara mcp-serve` cannot start agent runs or manage approvals |

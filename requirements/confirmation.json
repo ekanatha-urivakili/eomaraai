@@ -1,17 +1,17 @@
 {
-  "confirmed_by": "Ekanatha",
-  "date": "2026-12-28",
+  "confirmed_by": "eka",
+  "date": "2026-12-29",
   "files": {
-    "01-discovery.md": "6c22c76b44b0437c9b8dc5a1e3f9792cde3a5d525e52bc04d46b96c0fe4a9186",
-    "02-market.md": "b2166c4e1623855373211df12f9817ff0d0c3f476c4ac4ec4e8510d9bffe6d24",
-    "03-brd.md": "b8bc255da89800c07db6148b72da8cb519d954a9b0d243eddf95fada3c74310a",
-    "04-compliance.md": "807830297ca0c799bfd84f3e124775b9a558d49f7fd9e45a8ffc6d9220aa118f",
-    "04-integrations.md": "e0dbfa4ed62778781540c9533f7b0ee56980a38fc5e5780503c950f6858ab135",
-    "05-logic.md": "bafc01c34fc27cbdade2fb2f87e3866f7417f0b184a86d3bd290143c4a43c9b3",
-    "05-nfr.md": "91bef4a42512042dc36ff272d31f8a6a205ec11a4b16a43d8211776c7beebd5b",
-    "05-risk.md": "34ea63d8846320117a38ed169cfd927c211a5b74feb41d02be82ebd7ad39a16b",
-    "06-prd.md": "fd3fd00fa00334b84f72c81121b5f88cf6e83a247727004072b50598b7dcc0ab",
-    "07-readiness-review.md": "a09f1c78942fdcce2b0423b9d89d4c0c6418e8fd0312949f65eadf6517215e69",
-    "open-questions.md": "a3df1246a3543af0d37fcf41af35b07ef81d60cf0ae05413a37a5899a5e21e09"
+    "01-discovery.md": "5c32a79f786be5beba50c7e7e587296829d5bd3f9dc76de9e9a8ee6ca6f69dd6",
+    "02-market.md": "e326f2e729ee82e5db18ea86700f24dfc3eb85c6cd2df1dfe44ccf20057312d8",
+    "03-brd.md": "d33af2aea8a0dae9b0a798a3b2e8339258a7b4d7b45fe673f6a9190a7fc2b7dd",
+    "04-compliance.md": "8acbd0908f8bf4bf575b2d325e595a2cff01027b7a692391ae64c0244a8bdf63",
+    "04-integrations.md": "4bc7d2f4c939fc1d1eb5266081cf3bb1aba0a058e766d83b688ab7dd9e054b00",
+    "05-logic.md": "cc43f4ccb2f04edab88b3c0155c9a0210cf0027ff77836c1bb5ee60fb60f235f",
+    "05-nfr.md": "7d1218dccfa370ff9b11e0a5c083d64c05c1d099a0cc1c08d3336a9475a5384b",
+    "05-risk.md": "27fe9a484d4269493e2057d674ec074ed69f53a2f61837ffca3ee4a98345fcf7",
+    "06-prd.md": "fda239336af8e3dc29ed921d3abdad1fab193fd86be61ccb561395e4a04838f4",
+    "07-readiness-review.md": "57e717aa80b4708ddddb015bf72e6a9bb40492e3c7e8e8e683ee0e7940fed6c3",
+    "open-questions.md": "122ba1be5c8b99cae38ac9383d3a553252125987433671437673dd93c364ee2e"
   }
 }

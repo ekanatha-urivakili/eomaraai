@@ -53,3 +53,40 @@
 - [US-11] Should: As a person who works in the command line or VS Code, I want to start an agent from an earlier result there too (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 7, trace: BR-7, LR-6)
   AC: Given the id of a finished task or review, when I start an agent with it in the command line, then the agent gets that result under the same rules.
   AC: Given an answer in the panel of VS Code, when I choose "Continue with an agent", then the next task gets that answer under the same rules.
+
+## Plans (Phases 2-4)
+
+- [US-12] Must: As a developer, I want to create, edit, and start a multi-step Plan with `passages`, `agent`, and `review` steps so that Eomara AI runs connected steps in order in one isolated copy (source: Q-14, Q-16, trace: BR-9, CR-7, CR-8, IR-5, LR-12, LR-13, LR-14, LR-17, NF-9, NF-10, RR-7, SR-11, SR-14)
+  AC: Given a valid Plan with a `passages` step feeding an `agent` step and a `review` step, when I create it via `POST /api/missions` and start it with matching `rev`, then steps run in dependency order, `GET /api/missions/{id}?since=MARK` returns `204` when unchanged, and a second user gets `404`.
+  AC: Given a Plan with a dependency cycle, more than 12 steps, an unknown kind, or Turbo mode, when I submit it, then the engine rejects it with a clear validation error before saving.
+  AC: Given a Plan with only local Ollama steps, when it runs, then steps execute one local step at a time and complete without deadlocking the LLM turn or lane.
+
+- [US-13] Must: As a developer, I want review steps in a Plan to inspect changes in the Plan's isolated copy and retry the writing step up to 2 times when findings exist so that defects are caught before I take the changes (source: Q-17, trace: BR-9, LR-15, LR-16, RR-8, RR-9, SR-12, SR-13, SR-16)
+  AC: Given a `review` step after an `agent` step that edited files in the Plan's copy, when the review reports findings, then the Plan restores or feeds the findings marked as untrusted and retries the writing step at most 2 times.
+  AC: Given an `agent` step that received output from a `passages` or earlier step, when it tries to edit a file or run a command, then it asks for explicit per-action approval in `Needs you` regardless of Plan acceptance.
+  AC: Given a step whose upstream source folder or collection is cloud-locked, when a downstream step uses a cloud model, then that step is blocked before anything is sent to the cloud provider.
+
+- [US-14] Must: As a developer, I want to let a model propose a Plan from my goal and review or edit it before starting so that I can build multi-step Plans quickly without giving up control (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md HLD-03 and section 7, trace: BR-9, CR-8, LR-12, LR-18, SR-13, SR-16)
+  AC: Given a goal submitted for model planning, when the model returns a valid acyclic Plan, then the Plan enters `ready` labeled as AI-proposed and waits for me to edit or press Start.
+  AC: Given a model that fails to produce a valid Plan after 2 attempts, when validation fails, then the Plan enters `failed` with a clear reason and lets me retry or write steps manually.
+
+- [US-15] Must: As a developer, I want to pause, stop, and delete Plans from the Code tab in the web app and from the `eomara` CLI so I stay in full control of multi-step work (source: Q-16, trace: BR-9, NF-9, NF-10, SR-11, SR-17)
+  AC: Given a running Plan in the Code tab or CLI, when I press Pause or Stop, then Pause stops launching new steps while Stop immediately terminates active runs and reviews and moves the Plan to `stopped`.
+  AC: Given a finished or stopped Plan, when I delete it, then its database rows and isolated git copy are removed; deleting an open Plan is refused.
+  AC: Given the Code tab on 390x844 mobile and 1280x800 desktop viewports in Light and Dark themes, when I open Plans, then every label uses "Plan" (never "orchestrator" or "worktree") and all controls work by keyboard.
+
+- [US-16] Must: As a developer, I want running Plans to pause safely on a daemon restart and show any interrupted actions so that no action runs twice without my knowledge (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md LLD-04, trace: BR-10, LR-19, LR-20, NF-8, RR-10, SR-15)
+  AC: Given a Plan that was `running` with a step working or waiting for approval when the daemon restarts, when `App::build` runs on the same database, then the Plan becomes `paused` with reason `restart`, completed child runs are adopted as `done`, interrupted steps become `stuck` with reason `restart`, and no step resumes automatically.
+  AC: Given an agent step that was interrupted mid-tool-call, when I inspect the stuck step after restart, then the pre-execution action record shows what action may have been cut off.
+
+- [US-17] Must: As a developer, I want to retry a stuck Plan step from its kept pre-step git tree ("Again") or skip it ("Leave out") so I can finish a Plan cleanly after a crash or failure (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md LLD-04 and section 7, trace: BR-10, LR-19, LR-20, RR-10, SR-15)
+  AC: Given a stuck writing step with a recorded `start_tree` and a dirty worktree after a crash, when I call `POST /api/missions/{id}/nodes/{n}/again`, then the engine resets the isolated copy to `start_tree`, marks the step `todo`, and resumes the Plan.
+  AC: Given a stuck optional step, when I call `POST /api/missions/{id}/nodes/{n}/leave`, then the step is marked left out and downstream unblocked work or completion proceeds.
+
+- [US-18] Must: As a developer, I want to save an accepted Plan as an event trigger on a schedule, new git commit, or new GitHub pull request so repeatable checks start automatically within safe bounds (source: Q-18, Q-19, trace: BR-11, BR-12, IR-6, LR-21, RR-11, SR-11, SR-13, SR-16, SR-18)
+  AC: Given an enabled git-commit trigger on a folder with a saved human-accepted Plan, when a new commit arrives on the watched ref, then the engine records `last_mark` first, starts the Plan tainted by the commit metadata, and ignores the same commit on subsequent ticks or commits created by the engine itself.
+  AC: Given an enabled trigger during engine-side quiet hours, inside its cooldown window, or when its daily token budget is exhausted, when a matching event occurs, then no Plan starts and `last_error` / status records why.
+  AC: Given a triggered Plan whose step wants to edit a file or run a command, when it reaches that action, then it waits in `Needs you` for explicit human approval.
+
+- [US-19] Should: As a developer, I want to list, create, toggle, and delete Plan triggers via `/api/mission-triggers`, the web UI, and the CLI so I can manage automated Plans cleanly (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 6.2, trace: BR-11, NF-10, SR-11)
+  AC: Given a saved trigger, when I disable or delete it via `/api/mission-triggers`, then no further Plans start from that trigger and another account receives `404`.

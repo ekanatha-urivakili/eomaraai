@@ -20,3 +20,9 @@ Checked 28 December 2026. Reference baseline: `policies/company-apis.md` and `do
 No new supplier. Local models through Ollama and optional cloud models are used as they are today.
 
 - [IR-4] Must: Work through the local daemon alone, without a new outside service, download or dependency (source: AGENTS.md, trace: BR-7)
+
+## Plans (Phases 2-4)
+No new third-party service or Rust crate dependency is required. Plans reuse local Ollama, optional user-configured cloud providers, local `git`, and existing GitHub API integration (when already enabled by the user).
+
+- [IR-5] Must: Reuse the existing local daemon HTTP API, SQLite database, `git` worktree helpers, and LLM turn/lane scheduler without adding external services or new Cargo dependencies (source: AGENTS.md and docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 6, trace: BR-9, BR-10)
+- [IR-6] Must: Poll GitHub pull requests for PR triggers only when the user's existing GitHub connection is active and within normal rate limits, without installing git hooks or exposing inbound webhooks (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md LLD-06, trace: BR-11, BR-12)

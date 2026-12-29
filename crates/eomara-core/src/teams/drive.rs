@@ -409,8 +409,8 @@ async fn halted(app: &S, t: &Team, why: &str, code: &str) -> R<bool> {
     Ok(true)
 }
 async fn limits(app: &S, t: &Team, board: &[rules::Card]) -> R<Limits> {
-    // Runs that hold a place now, of all teams and of single tasks.
-    let runs = app.db.rows("SELECT user_id,model,card_id FROM runs WHERE state NOT IN ('done','halted','awaiting_approval') AND agent<>?1", [crate::pilot::ID])?;
+    // Runs that hold a place now, of all teams, Plans and single tasks.
+    let runs = app.db.rows("SELECT user_id,model,card_id,node_id FROM runs WHERE state NOT IN ('done','halted','awaiting_approval') AND agent<>?1", [crate::pilot::ID])?;
     let mut l = Limits {
         local: !runs.iter().any(|r| !is_cloud(&s(&r["model"]))),
         strict: t.options.strict,
@@ -427,7 +427,10 @@ async fn limits(app: &S, t: &Team, board: &[rules::Card]) -> R<Limits> {
             Place::Cloud(p) => {
                 let used = runs
                     .iter()
-                    .filter(|r| r["user_id"] == t.user_id.as_str() && !r["card_id"].is_null())
+                    .filter(|r| {
+                        r["user_id"] == t.user_id.as_str()
+                            && (!r["card_id"].is_null() || !r["node_id"].is_null())
+                    })
                     .filter(|r| place_of(&s(&r["model"])) == c.place)
                     .count();
                 let free = if app.teams.resting(p) {
@@ -660,9 +663,12 @@ async fn launched(app: &S, t: &Team, c: &Card, all: &[Card], f: &tools::Folder) 
     let m = Managed {
         team: t.id.clone(),
         card: c.id.clone(),
-        copy,
+        mission: None,
+        node: None,
+        copy: Some(copy),
         more,
         tainted: c.tainted,
+        origin: Default::default(),
         // With one place, a finished task passes its answer on anyway, and every tool takes room.
         talks: is_cloud(&model) && t.options.at_once > 1,
     };

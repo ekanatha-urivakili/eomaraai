@@ -22,6 +22,8 @@ use std::{
 mod chat_locks;
 #[path = "api/handoff.rs"]
 mod handoff;
+#[path = "api/missions.rs"]
+mod missions;
 #[path = "api/runs.rs"]
 mod runs;
 #[path = "api/steer.rs"]

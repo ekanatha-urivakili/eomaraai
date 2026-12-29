@@ -585,7 +585,7 @@ fn shown(app: &S, u: &User, id: &str) -> J {
 }
 /// Everything that waits for the person: questions of single tasks, and tasks of all teams. The oldest is first.
 pub async fn needs_you(State(app): State<S>, u: User) -> J {
-    let mut l = app.db.rows("SELECT t.id AS team,t.name AS team_name,c.n AS card,c.title,c.why AS says,c.updated_at AS since,r.id AS run,r.pending AS \"asks!j\" FROM cards c JOIN teams t ON t.id=c.team_id LEFT JOIN runs r ON r.id=c.run_id WHERE t.user_id=?1 AND t.state<>'stopped' AND (c.state IN ('review','stuck') OR c.state='working' AND r.state='awaiting_approval') UNION ALL SELECT NULL,NULL,NULL,substr(goal,1,200),NULL,updated_at,id,pending FROM runs WHERE user_id=?1 AND card_id IS NULL AND state='awaiting_approval' AND agent<>?2", (&u.id, crate::pilot::ID))?;
+    let mut l = app.db.rows("SELECT t.id AS team,t.name AS team_name,NULL AS mission,NULL AS mission_name,c.n AS card,c.title,c.why AS says,c.updated_at AS since,r.id AS run,r.pending AS \"asks!j\" FROM cards c JOIN teams t ON t.id=c.team_id LEFT JOIN runs r ON r.id=c.run_id WHERE t.user_id=?1 AND t.state<>'stopped' AND (c.state IN ('review','stuck') OR c.state='working' AND r.state='awaiting_approval') UNION ALL SELECT NULL,NULL,m.id,m.name,n.n,n.title,n.why,n.updated_at,r.id,r.pending FROM mission_nodes n JOIN missions m ON m.id=n.mission_id LEFT JOIN runs r ON r.id=n.run_id WHERE m.user_id=?1 AND m.state<>'stopped' AND (n.state='stuck' OR n.state IN ('working','asking') AND r.state='awaiting_approval') UNION ALL SELECT NULL,NULL,NULL,NULL,NULL,substr(goal,1,200),NULL,updated_at,id,pending FROM runs WHERE user_id=?1 AND card_id IS NULL AND node_id IS NULL AND state='awaiting_approval' AND agent<>?2", (&u.id, crate::pilot::ID))?;
     for x in &mut l {
         if !x["asks"].is_null() {
             let says = crate::agents::says(&s(&x["asks"]["tool"]), &x["asks"]["args"]);
@@ -942,7 +942,7 @@ pub(crate) async fn turn_for(app: &S, m: &agents::Managed, a: &Value) -> R<share
         .split_first()
         .is_some_and(|(p, rest)| *p == program && args.starts_with(rest));
     let tests = same.then_some((
-        m.copy.as_path(),
+        m.copy.as_deref().unwrap_or(std::path::Path::new("")),
         t.options.things.as_slice(),
         t.options.one_test,
     ));

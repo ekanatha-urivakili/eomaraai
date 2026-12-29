@@ -6,6 +6,7 @@ mod knowledge;
 mod listen;
 mod mcp_serve;
 mod pilot;
+mod plan;
 mod serve;
 mod team;
 mod tui;
@@ -137,6 +138,9 @@ enum Cmd {
     },
     /// Several agents work on one goal, each in a copy of the project. You get one result, and your folder stays as it is until you take it
     Team(team::TeamArgs),
+    /// Multi-step Plans across Knowledge, coding agents, and code review
+    #[command(subcommand)]
+    Plan(plan::PlanCmd),
     /// Collections of your documents, and answers from them with sources
     #[command(subcommand)]
     Knowledge(knowledge::KnowledgeCmd),
@@ -692,6 +696,7 @@ async fn run(cmd: Cmd, cfg: Config, email: Option<String>) -> Res<()> {
             ..
         } => review(&api, folder, staged, base, model, effort, format, strict).await?,
         Cmd::Team(a) => team::run(&api, &data, a).await?,
+        Cmd::Plan(cmd) => plan::run(&api, cmd).await?,
         Cmd::Knowledge(cmd) => knowledge::run(&api, cmd).await?,
         Cmd::Pilot(cmd) => pilot::run(&api, cmd).await?,
         Cmd::McpServe { folder, knowledge } => {

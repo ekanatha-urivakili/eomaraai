@@ -95,8 +95,8 @@ export const TABS = ['chats', 'projects', 'code', 'artifacts'] as const;
 export type Tab = (typeof TABS)[number];
 export const tabRoot = (tab: Tab) => (tab === 'chats' ? '/app/' : `/app/${tab}`);
 
-const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code-review', 'models', 'work', 'planned', 'computer', 'github', 'memory', 'knowledge', 'pilot', 'space', 'more', 'create', 'agents'] as const; // pages that are no tab of their own
-export type Route = { tab: Tab; chat?: string; project?: string; page?: 'archive' | (typeof MORE)[number]; section?: string; team?: string; card?: number }; // section: of the settings. chat: an id, 'new' or 'temporary'. team: empty for the page that starts one
+const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code-review', 'models', 'work', 'planned', 'plans', 'computer', 'github', 'memory', 'knowledge', 'pilot', 'space', 'more', 'create', 'agents'] as const; // pages that are no tab of their own
+export type Route = { tab: Tab; chat?: string; project?: string; page?: 'archive' | (typeof MORE)[number]; section?: string; team?: string; card?: number; plan?: string }; // section: of the settings. chat: an id, 'new' or 'temporary'. team: empty for the page that starts one
 const ID = /^[0-9A-Za-z-]{1,64}$/;
 export function routeOf(path: string): Route {
   const [first = '', second = '', third = '', fourth = ''] = path.replace(/^\/app\/?/, '').split('/');
@@ -107,6 +107,7 @@ export function routeOf(path: string): Route {
   if (first === 'code' && !second) return { tab: 'code' };
   if (first === 'agents' && second === 'team') return { tab: 'code', page: 'agents', team: ID.test(third) ? third : '', card: Number(fourth) || 0 };
   if (first === 'agents') return { tab: 'code', page: 'agents' };
+  if (first === 'plans') return { tab: 'code', page: 'plans', plan: ID.test(second) ? second : '' };
   if (first === 'artifacts') return { tab: 'artifacts' };
   if (first === 'create') return { tab: 'artifacts', page: 'create' };
   if (first === 'archive') return { tab: 'chats', page: first };

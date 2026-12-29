@@ -15,3 +15,11 @@
 - [Q-11] non-blocking: Is the first part only the hand-off, without missions of several steps? -> Proposed: yes. Missions, going on after a restart and starts after an event get requirements of their own
 - [Q-12] non-blocking: Which results can be handed on? -> Proposed: a chat answer, a finished agent task and a finished review. Not Pilot, and not a team or one of its tasks
 - [Q-13] non-blocking: How much of a result does the agent get? -> Proposed: a quarter of the context of its model, and never more than 16,000 characters
+
+## Plans (Phases 2, 3, and 4)
+- [Q-14] answered: Should Phases 2, 3, and 4 proceed now despite G1-G4 not being met? -> Yes, draft requirements for Phases 2, 3, and 4 first, confirm, then implement all three phases (user, 2026-12-29)
+- [Q-15] answered: For multi-step plans (Q2 / ASI07), may a step's output that touched untrusted text be passed to the next step? -> Yes, marked as untrusted and the next step asks for every change and command (user, 2026-12-29)
+- [Q-16] answered: What user-facing name should the UI and CLI use for multi-step work (Q5)? -> Plan (user, 2026-12-29)
+- [Q-17] non-blocking: What is the maximum number of steps and review corrections in a Plan? -> Proposed: at most 12 steps per Plan, at most 2 corrections per review step, and at most 3 concurrent cloud steps by default (6 max), matching Teams
+- [Q-18] non-blocking: Which event sources are in scope for Phase 4 triggers? -> Proposed: day/time schedules, new git commits in a watched folder (via ref polling, no repo hooks), and new GitHub pull requests (via polling when GitHub access is active); mail and file-watcher triggers stay out of scope
+- [Q-19] non-blocking: What is the default daily token cap for event-triggered Plans? -> Proposed: configurable per trigger (default 200,000 tokens/day), plus engine-side quiet hours enforcement and a minimum cooldown between triggers

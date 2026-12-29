@@ -37,6 +37,8 @@ export function CodeHub() {
   const openSession = (s: CodeSession) => {
     if (s.kind === 'team') {
       navigate('/app/agents/team/' + s.id);
+    } else if (s.kind === 'plan') {
+      navigate('/app/plans/' + s.id);
     } else {
       app.set({ agentRun: s.id });
       navigate('/app/agents');
@@ -61,6 +63,7 @@ export function CodeHub() {
         <div className="pill-group">
           <button className="pill-icon-btn" type="button" aria-label="Search sessions" aria-pressed={searching} onClick={() => { setSearching(!searching); setQuery(''); }}><Icon name="search" size="sm" /></button>
           <MenuButton label="Code options" items={[
+            { label: 'Plans', icon: 'check', run: () => navigate('/app/plans') },
             { label: 'Agents workspace', icon: 'cpu', run: () => navigate('/app/agents') },
             { label: 'Start an agent team', icon: 'branch', run: () => navigate('/app/agents/team') },
             { label: 'Project changes & terminal', icon: 'code-box', run: () => navigate('/app/work') },
@@ -117,7 +120,10 @@ export function CodeHub() {
           <section className="hub-section" aria-label="Recent sessions">
             <div className="hub-sec-head">
               <h2 className="hub-label">Recent sessions</h2>
-              <button className="link-btn small" type="button" onClick={() => navigate('/app/agents')}>All runs</button>
+              <div className="row">
+                <button className="link-btn small" type="button" onClick={() => navigate('/app/plans')}>Plans</button>
+                <button className="link-btn small" type="button" onClick={() => navigate('/app/agents')}>All runs</button>
+              </div>
             </div>
             {data === null && !error ? (
               <p className="muted" aria-busy="true">Loading…</p>

@@ -72,7 +72,7 @@ pub(crate) async fn remove(app: &S, repo: &Path, tree: &Path, branch: &str) -> R
 /// stays, because this work is in no other place. Returns how many stay.
 pub(crate) async fn remove_all(app: &S, user: &str, folder: Option<&str>) -> R<usize> {
     let l = app.db.rows(
-        "SELECT worktree,MAX(folder) AS folder,MAX(branch) AS branch,MAX(base) AS base,MAX(brought_at) AS brought_at,SUM(state NOT IN ('done','halted')) AS open FROM runs WHERE user_id=?1 AND worktree IS NOT NULL AND card_id IS NULL AND (?2 IS NULL OR folder=?2) GROUP BY worktree",
+        "SELECT worktree,MAX(folder) AS folder,MAX(branch) AS branch,MAX(base) AS base,MAX(brought_at) AS brought_at,SUM(state NOT IN ('done','halted')) AS open FROM runs WHERE user_id=?1 AND worktree IS NOT NULL AND card_id IS NULL AND node_id IS NULL AND (?2 IS NULL OR folder=?2) GROUP BY worktree",
         (user, folder),
     )?;
     let mut kept = 0;

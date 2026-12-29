@@ -1,8 +1,8 @@
 //! The routes, and the checks that every request passes.
 use crate::{
     agents, app::S, auth, buffer, carousel, chat, data, err::ApiError, github, host, import, jobs,
-    knowledge, mail, mcp, mcp_auth, mcp_found, media, memory, models, notes, passkeys, pdf, pilot,
-    prefs, review, schedules, teams, updates, work,
+    knowledge, mail, mcp, mcp_auth, mcp_found, media, memory, missions, models, notes, passkeys,
+    pdf, pilot, prefs, review, schedules, teams, updates, work,
 };
 use axum::{
     Router,
@@ -281,6 +281,26 @@ pub fn router(app: S) -> Router {
         .route("/teams/{id}/cards", post(teams::card_new))
         .route("/teams/{id}/cards/{card}", patch(teams::card_change))
         .route("/teams/{id}/cards/{card}/{what}", post(teams::card_do))
+        .route("/missions", get(missions::list).post(missions::create))
+        .route(
+            "/missions/{id}",
+            get(missions::get)
+                .patch(missions::patch)
+                .delete(missions::remove),
+        )
+        .route("/missions/{id}/start", post(missions::start))
+        .route("/missions/{id}/pause", post(missions::pause))
+        .route("/missions/{id}/stop", post(missions::stop))
+        .route("/missions/{id}/nodes/{n}/again", post(missions::node_again))
+        .route("/missions/{id}/nodes/{n}/leave", post(missions::node_leave))
+        .route(
+            "/mission-triggers",
+            get(missions::triggers::list).post(missions::triggers::create),
+        )
+        .route(
+            "/mission-triggers/{id}",
+            patch(missions::triggers::patch).delete(missions::triggers::delete),
+        )
         .route("/reviews", get(review::list).post(review::start))
         .route("/reviews/{id}", get(review::get).delete(review::delete))
         .route("/reviews/{id}/cancel", post(review::cancel))

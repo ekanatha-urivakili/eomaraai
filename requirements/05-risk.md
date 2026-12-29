@@ -38,3 +38,30 @@ Reference baselines: `policies/owasp.md` (OWASP Web Top 10, API Top 10, LLM Top 
 - [SR-8] Must: Refuse a request with an unknown kind, and never let a request set the marks, the origin or the text of a result (source: policies/owasp.md, trace: RR-4, RR-5)
 - [SR-9] Must: Take known forms of secrets out of a result before it goes to a cloud model (source: SECURITY.md, trace: CR-5)
 - [SR-10] Must: Record each hand-off in the audit log with the kind of result and without its text or title (source: SECURITY.md, trace: BR-8)
+
+## Plans (Phases 2-4)
+
+| Risk | Worst-case impact | Bound / Control |
+|---|---|---|
+| Local model deadlock when a Plan holds the turn/lane and starts a local step | Engine hangs permanently on local inference | RR-7 / LR-13: Plan never acquires turn or lane; only engines do |
+| Locked folder or collection text leaks to a cloud model via step hand-off | Private content leaves the machine | RR-8 / SR-12: live source lock check before every step starts |
+| Prompt injection in step output or event metadata executes unapproved actions | Arbitrary file edit, command, or external action | RR-9 / SR-13 / SR-14: `wrap_untrusted`, taint propagation, every write/command asks, no Turbo mode |
+| Duplicate action execution after daemon crash or restart | Unintended double write, commit, or command | RR-10 / SR-15: never auto-resume on restart; log actions before execution; restore kept tree on "Again" |
+| Runaway trigger loop (self-triggered commits or unbounded automated runs) | Exhausted tokens, CPU, or disk | RR-11 / SR-16: persist `last_mark` before start, ignore engine-made refs, enforce cooldown, daily token cap, and quiet hours |
+| Cross-user access or forged `node_id` / worktree path injection | Account data leak or sandbox escape | RR-12 / SR-11 / SR-17: `user_id` filter with 404 on every query; `node_id` and worktree assigned only by engine |
+
+- [RR-7] Must: Prevent local LLM turn/lane deadlocks and unbounded concurrency by ensuring Plans never hold inference permits and share per-user concurrency limits with Teams (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md D3 and R1, trace: BR-9)
+- [RR-8] Must: Prevent content from any cloud-locked or deleted folder or collection from reaching a cloud model across chained Plan steps by re-checking live locks and permissions before every step starts and before every action (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md D5, R2, and section 9, trace: BR-12)
+- [RR-9] Must: Prevent untrusted step outputs, document passages, or event metadata from executing unapproved writes or commands by tainting downstream steps, disabling Turbo mode for Plans, and requiring explicit per-action approval (source: Q-15, docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md D4, D11, and section 9, trace: BR-12)
+- [RR-10] Must: Prevent silent re-execution of actions after a crash or restart by pausing all running Plans on startup and surfacing any interrupted action to the person before retry (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md D8, R5, R6, and LLD-04, trace: BR-10)
+- [RR-11] Must: Prevent runaway event-triggered Plans by requiring a pre-saved human-accepted Plan, enforcing cooldowns, daily token caps, and quiet hours in Rust, and ignoring changes created by the engine itself (source: Q-18, Q-19, docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md LLD-06, trace: BR-11)
+- [RR-12] Must: Prevent Pilot or Teams from being started automatically by a Plan step and prevent any step from adding steps or starting another Plan (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md D6, R3, and section 9, trace: BR-12)
+
+- [SR-11] Must: Enforce server-side `user_id` authorization returning HTTP 404 for non-owned Plans, steps, events, and triggers on every endpoint per OWASP API Top 10 BOLA controls (source: policies/owasp.md and AGENTS.md, trace: RR-1, RR-12)
+- [SR-12] Must: Re-evaluate folder permissions, collection locks, model cloud locks, and tool rules in Rust before every Plan step starts and before every tool action executes per OWASP Agentic ASI03 (source: policies/owasp.md and docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 9, trace: RR-8)
+- [SR-13] Must: Wrap all inter-step results and trigger event metadata in `guard::wrap_untrusted`, taint receiving runs from the start, reject Turbo mode in Plans, and never treat Plan acceptance as approval for any tool action per OWASP Agentic ASI01, ASI02, and ASI05 (source: policies/owasp.md and Q-15, trace: RR-9)
+- [SR-14] Must: Enforce foreign-key isolation on `mission_needs` over `(mission_id, id)` and assign `node_id` and worktree paths exclusively inside engine Rust code so no HTTP request can attach a run to another Plan or arbitrary folder per OWASP Agentic ASI03 (source: policies/owasp.md and docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 6.1 and 9, trace: RR-12)
+- [SR-15] Must: Persist pre-execution action records for both approved and unprompted tool calls and never auto-resume Plans after a restart per OWASP Agentic ASI10 (source: policies/owasp.md and docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md LLD-04, trace: RR-10)
+- [SR-16] Must: Enforce hard bounds in Rust of at most 12 steps per Plan, at most 2 corrections per review step, per-Plan token and wall-clock limits, and per-trigger cooldown, daily token budget, and quiet hours per OWASP Agentic ASI08 (source: policies/owasp.md and Q-17, Q-19, trace: RR-11, RR-12)
+- [SR-17] Must: Terminate all active runs and reviews belonging to a Plan immediately when the person calls Stop, and refuse to delete an open Plan per OWASP Agentic ASI10 (source: policies/owasp.md and docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 6.2 and 9, trace: RR-10, RR-12)
+- [SR-18] Must: Redact known secret patterns before sending step hand-off text to any cloud model and never store secrets in `mission_events` or `mission_triggers` logs per OWASP Secrets controls (source: policies/owasp.md and SECURITY.md, trace: RR-8, CR-7)

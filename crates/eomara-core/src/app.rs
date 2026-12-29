@@ -224,6 +224,7 @@ pub struct App {
     pub logs: LogRing,
     pub runs: crate::agents::Runs,
     pub teams: crate::teams::Teams,
+    pub missions: crate::missions::Missions,
     pub limits: crate::auth::Limits,
     pub buffer: crate::buffer::Buffer,
     pub sign_ins: crate::mcp_auth::SignIns,
@@ -264,6 +265,7 @@ impl App {
         db.exec("UPDATE runs SET state='halted', halt_reason='The engine was restarted.', pending=NULL WHERE state NOT IN ('done','halted')", [])?;
         crate::teams::after_a_restart(&db)?;
         db.exec("UPDATE reviews SET status='failed', error='The engine was restarted.', finished_at=?1 WHERE status='running'", [now()])?;
+        crate::missions::after_a_restart(&db)?;
         db.exec("DELETE FROM sessions WHERE expires_at < ?1", [now()])?;
         db.exec("DELETE FROM pairing_codes WHERE expires_at < ?1", [now()])?;
         crate::auth::ensure_local_profile(&db)?;
@@ -289,6 +291,7 @@ impl App {
             logs,
             runs: Default::default(),
             teams: Default::default(),
+            missions: Default::default(),
             limits: Default::default(),
             buffer: Default::default(),
             sign_ins: Default::default(),

@@ -53,3 +53,27 @@ The same as above: one person on their own computer, with the web app, the comma
 ## Success measures
 - The example "find the rules in the handbook, add the endpoint, review it, fix what the review found" works without copying text.
 - No test can bring text of a locked folder or collection to a cloud model through a hand-off.
+
+# Discovery: Multi-step Plans, Restart Recovery, and Event Triggers (Phases 2-4)
+
+## Problem
+Phase 1 hand-off lets a person pass one result to an agent, but multi-step work across Knowledge, coding agents, and code review still requires starting each step manually, tracking dependencies by hand, recovering manually after a daemon restart, and manually starting repeatable plans when new commits or pull requests arrive.
+
+## Users
+The same local-first self-hosted adult users on macOS, Windows, and Linux using the web app/PWA, desktop app, or CLI (`eomara`).
+
+## Scope
+1. **Phase 2 (Plans):** Multi-step Plans with dependency graphs (`passages`, `agent`, and `review` steps, up to 12 steps, up to 2 review corrections), sharing the deterministic scheduler rules with Teams, working in one isolated git copy when a repository is configured, with token/time/concurrency limits, start/pause/stop controls, optional model-proposed plans (always reviewed and started by a person), Code tab UI, and CLI (`eomara plan`).
+2. **Phase 3 (Crash-safe restart recovery):** Keeping the git tree state before each writing step, logging both approved and unprompted agent actions before execution so interrupted actions are visible, safe pause on restart (never resuming automatically), and per-step "Again" (restoring the kept tree) or "Leave out" recovery.
+3. **Phase 4 (Event-driven triggers):** Saved human-accepted Plans triggered on day/time schedules, new git commits in a folder (ref polling, no repo hooks), or new GitHub pull requests (polling), with cooldowns, daily token limits, engine-side quiet hours, and tainting from untrusted event metadata.
+
+## Non-goals
+- Pilot or Teams as automated Plan steps (a Plan may offer a link to open them, never start them automatically).
+- Automatic resumption of any Plan or step after a daemon restart.
+- Model-generated plans running unattended from an event trigger.
+- Mail triggers, filesystem watcher dependencies, or an automatic engine router.
+
+## Success measures
+- A multi-step Plan (`passages` -> `agent` -> `review`) runs end-to-end with local and cloud models without deadlocking the local model turn/lane.
+- Stopping the daemon at any point during a Plan leaves it safely paused on restart with no action silently re-executed and full recovery via "Again" or "Leave out".
+- Duplicate events, self-made commits, quiet hours, and exhausted daily token budgets never cause runaway or repeated triggered Plans.
