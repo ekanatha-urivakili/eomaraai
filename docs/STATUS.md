@@ -327,5 +327,6 @@ bash scripts/engines.sh voice  # voice dictation only
 - The terminal on the Project page runs one line at a time. Programs that ask questions, such as `vim`, do not work in it.
 - Commands of agents have no network on a Mac unless you allow it, so an agent cannot install Playwright or its browsers by itself. Install them once, and it can write and run the tests.
 - Planned tasks run only while the engine runs, and not after the time of their folder is over.
+- Multi-step Plans (`eomara plan` and `/app/plans`) chain Knowledge passages, coding agents, and code review in one isolated copy with crash-safe restart recovery and event triggers (schedule, git commits, GitHub PRs). Running Plans pause on restart and wait for explicit retry or skip.
 - The desktop app is signed only for this Mac. To give it to others, it needs a paid Apple Developer account for signing and notarization. Passkeys may not work in its window, because Apple ties them to such an account. The password works.
 - The extension is a file on this Mac. The marketplace needs a publisher account.

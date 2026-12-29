@@ -186,6 +186,8 @@ pub async fn clock(app: S) {
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         crate::access::sweep(&app);
-        tick(&app, chrono::Utc::now()).await;
+        let now = chrono::Utc::now();
+        tick(&app, now).await;
+        crate::missions::triggers::tick(&app, now).await;
     }
 }

@@ -18,3 +18,11 @@ It costs nothing to run and adds no service.
 
 - [BR-7] Must: Let a person give a chat answer, a finished agent task or a finished review to an agent without copying its text (source: user, 2026-12-28, docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 7)
 - [BR-8] Must: Give no agent more rights through a hand-off, and take no lock off the content that is handed on (source: Q-9 and SECURITY.md)
+
+## Plans (Phases 2-4)
+All three phases run 100% locally on the user's machine with $0 hosted infrastructure cost.
+
+- [BR-9] Must: Let a person create, edit, review, start, pause, and stop a multi-step Plan combining Knowledge passage lookup, coding agent runs, and code reviews across one shared isolated copy when using a repository (source: Q-14, Q-16, docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 7)
+- [BR-10] Must: Recover safely from any daemon crash or restart by pausing open Plans, showing any interrupted actions, and letting the person retry a step from its pre-step git tree or leave it out (source: Q-14, docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md LLD-04)
+- [BR-11] Must: Let a person save an accepted Plan to run automatically on a schedule, new git commit, or new GitHub pull request within strict daily token limits, cooldowns, and quiet hours (source: Q-14, Q-18, Q-19, docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md LLD-06)
+- [BR-12] Must: Preserve all existing human-in-the-loop approval gates, taint propagation, and live cloud-lock boundaries across every Plan step and triggered Plan (source: Q-15, SECURITY.md)

@@ -95,6 +95,50 @@ pub fn branch_prefix(app: &S, user: &str) -> String {
 pub fn wants(app: &S, user: &str, what: &str) -> bool {
     app.settings(user)["notifications"][what] != false
 }
+/// Whether `at` falls inside the person's configured wellbeing quiet hours.
+/// `days` uses 1=Monday..7=Sunday for the day quiet hours begin; after midnight belongs to the day before.
+pub fn is_quiet(app: &S, user: &str, at: chrono::DateTime<chrono::Local>) -> bool {
+    is_quiet_value(&app.settings(user)["wellbeing"], at)
+}
+pub(crate) fn is_quiet_value(w: &Value, at: chrono::DateTime<chrono::Local>) -> bool {
+    use chrono::{Datelike, Timelike};
+    if w["quiet"] != true {
+        return false;
+    }
+    let parse = |raw: &str, fallback: u32| -> u32 {
+        let Some((h, m)) = raw.split_once(':') else {
+            return fallback;
+        };
+        match (h.parse::<u32>(), m.parse::<u32>()) {
+            (Ok(h), Ok(m)) if h < 24 && m < 60 => h * 60 + m,
+            _ => fallback,
+        }
+    };
+    let from = parse(w["from"].as_str().unwrap_or("22:00"), 22 * 60);
+    let to = parse(w["to"].as_str().unwrap_or("07:00"), 7 * 60);
+    if from == to {
+        return false;
+    }
+    let days: Vec<u32> = w["days"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_u64().map(|n| n as u32))
+                .filter(|d| (1..=7).contains(d))
+                .collect()
+        })
+        .unwrap_or_else(|| vec![1, 2, 3, 4, 5, 6, 7]);
+    let now_min = at.hour() * 60 + at.minute();
+    let today = at.weekday().number_from_monday();
+    let yesterday = if today == 1 { 7 } else { today - 1 };
+    if from < to {
+        days.contains(&today) && now_min >= from && now_min < to
+    } else if now_min >= from {
+        days.contains(&today)
+    } else {
+        days.contains(&yesterday) && now_min < to
+    }
+}
 
 // ---- websites ----
 /// The name of a website, from a name or a whole address.
@@ -273,5 +317,21 @@ mod tests {
             )
             .is_ok()
         );
+    }
+    #[test]
+    fn quiet_hours_handle_overnight_and_disabled_ranges() {
+        use chrono::{Local, TimeZone};
+        let at = |y, m, d, h, min| Local.with_ymd_and_hms(y, m, d, h, min, 0).single().unwrap();
+        // 2026-12-25 is a Friday (weekday 5).
+        let night = json!({ "quiet": true, "days": [5], "from": "22:00", "to": "07:00" });
+        assert!(is_quiet_value(&night, at(2026, 12, 25, 23, 0)));
+        assert!(is_quiet_value(&night, at(2026, 12, 26, 6, 30)));
+        assert!(!is_quiet_value(&night, at(2026, 12, 26, 7, 0)));
+        assert!(!is_quiet_value(&night, at(2026, 12, 25, 21, 59)));
+        let off = json!({ "quiet": false, "days": [5], "from": "22:00", "to": "07:00" });
+        assert!(!is_quiet_value(&off, at(2026, 12, 25, 23, 0)));
+        let day = json!({ "quiet": true, "days": [5], "from": "13:00", "to": "14:00" });
+        assert!(is_quiet_value(&day, at(2026, 12, 25, 13, 30)));
+        assert!(!is_quiet_value(&day, at(2026, 12, 25, 14, 0)));
     }
 }

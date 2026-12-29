@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | **Phase 1, the hand-off, is built** on the branch `feat/hand-off`, without VS Code. [ARCHITECTURE.md 9.1](../ARCHITECTURE.md) describes it. The other phases are proposed and deferred, and nothing of them is built |
+| **Status** | **Phases 1–4 are built** on the branch `feat/plans` (Phase 1 hand-off in `handoff.rs`; Phases 2–4 Plans, crash-safe restart recovery, and event triggers in `missions/`, `packages/ui/src/features/Plans.tsx`, and `eomara plan`). [ARCHITECTURE.md](../ARCHITECTURE.md) describes what is built |
 | **Reviewed** | 28 December 2026, against version 1.2.0 and the branch `feat/pwa-redesign` (`209e0b8`). The findings are in [section 11](#11-architecture-review) |
 | **Scope** | Work that needs more than one engine: Knowledge, agents, code review, teams and Pilot |
 | **What is built** | [ARCHITECTURE.md](../ARCHITECTURE.md) describes it. When this document and the code differ, the code is right |
@@ -723,10 +723,10 @@ On 28 December 2026 the owner accepted the recommendations. This is no confirmat
 | # | Question | Decision |
 |---|---|---|
 | Q1 | Does phase 1 come before more people use the app, only because the owner needs it? | **Yes, now.** First the answer was to wait for the list in section 13. The owner changed it on the same day |
-| Q2 | May a result with text from outside go to another agent, marked, when that agent then asks for every change? | **Yes, for a hand-off that a person starts.** Missions need a new decision. The rule for teams stays as it is |
+| Q2 | May a result with text from outside go to another agent, marked, when that agent then asks for every change? | **Yes, for hand-offs and multi-step Plans** (decided 29 December 2026; `SECURITY.md` updated). The rule for teams stays as it is |
 | Q3 | Is the router measured at all? | **Later**, after the hand-off is used |
 | Q4 | Is a mission worth its own page, or is a team with better hand-off enough? | **Later**, with the numbers of section 10 |
-| Q5 | What do people call it? The [rules for the design](MULTI_AGENT_ARCHITECTURE.md#101-rules-for-the-design) forbid words such as orchestrator and worktree | **Open.** Phase 1 needs no name |
+| Q5 | What do people call it? The [rules for the design](MULTI_AGENT_ARCHITECTURE.md#101-rules-for-the-design) forbid words such as orchestrator and worktree | **Plan** (decided 29 December 2026) |
 
 ---
 

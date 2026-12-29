@@ -299,7 +299,7 @@ pub async fn list(
 ) -> R<Json<Value>> {
     let pilot = q.get("agent").is_some_and(|a| a == crate::pilot::ID);
     let ids = app.db.rows(
-        "SELECT id FROM runs WHERE user_id=?1 AND (agent=?2)=?3 AND card_id IS NULL ORDER BY created_at DESC LIMIT 50",
+        "SELECT id FROM runs WHERE user_id=?1 AND (agent=?2)=?3 AND card_id IS NULL AND node_id IS NULL ORDER BY created_at DESC LIMIT 50",
         (&u.id, crate::pilot::ID, pilot),
     )?;
     Ok(Json(
@@ -346,25 +346,38 @@ pub(crate) fn before(app: &S, user: &str, parent: &str) -> R<(Vec<Msg>, bool, Va
     turns.reverse();
     Ok((turns, tainted, first))
 }
-/// What a team gives a run of one of its tasks. It has its own argument, so that no request can fill it in.
+/// What a team or a Plan gives a run of one of its steps. It has its own argument, so that no request can fill it in.
 pub(crate) struct Managed {
     pub team: String,
     pub card: String,
-    /// The copy of the project that it works in.
-    pub copy: std::path::PathBuf,
+    /// When set, this run belongs to a Plan step rather than a Team card.
+    pub mission: Option<String>,
+    pub node: Option<String>,
+    /// The copy of the project that it works in, if any.
+    pub copy: Option<std::path::PathBuf>,
     /// What it hears beside its task.
     pub more: String,
     pub tainted: bool,
+    /// Extra provenance carried from earlier Plan steps.
+    pub origin: Origin,
     /// It may write short notes to the agents of other tasks.
     pub talks: bool,
+}
+impl Managed {
+    pub fn is_team(&self) -> bool {
+        !self.team.is_empty() && !self.card.is_empty()
+    }
+    pub fn is_plan(&self) -> bool {
+        self.node.is_some()
+    }
 }
 /// How long a question waits: a team also works while nobody is there.
 const PATIENCE: i64 = 1800;
 const PATIENCE_OF_TEAMS: i64 = 86_400;
-/// Work of a team is changed only through the team.
+/// Work of a team or Plan is changed only through the team or Plan.
 pub(crate) fn not_of_a_team(app: &S, user: &str, run: &str) -> R<()> {
     let n = app.db.int(
-        "SELECT COUNT(*) FROM runs WHERE id=?1 AND user_id=?2 AND card_id IS NOT NULL",
+        "SELECT COUNT(*) FROM runs WHERE id=?1 AND user_id=?2 AND (card_id IS NOT NULL OR node_id IS NOT NULL)",
         (run, user),
     )?;
     if n == 0 {
@@ -372,7 +385,7 @@ pub(crate) fn not_of_a_team(app: &S, user: &str, run: &str) -> R<()> {
     }
     Err(ApiError::new(
         409,
-        "This task belongs to a team. Open the team to change it.",
+        "This task belongs to a team or a Plan. Open it there to change it.",
     )
     .code("of_a_team"))
 }
@@ -395,6 +408,9 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
         m @ ("ask" | "edits" | "plan" | "auto" | "turbo") => m.to_string(),
         _ => return Err(bad("The mode must be ask, edits, plan, auto or turbo.")),
     };
+    if card.as_ref().is_some_and(Managed::is_plan) && mode == "turbo" {
+        return Err(bad("Turbo mode is not available in a Plan."));
+    }
     let id = new_id();
     let place = app.runs.take(&id, user, card.is_some())?;
     let chosen = b.0["model"]
@@ -502,11 +518,17 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
         .as_ref()
         .map_or(String::new(), |f| f.root.display().to_string());
     let (mut branch, mut base) = (last["branch"].as_str().map(str::to_string), None);
+    if let Some(c) = &card {
+        tainted |= c.tainted;
+        origin.merge(&c.origin);
+        origin.check(app, user, &model.name)?;
+    }
     if let Some(f) = &mut f {
         if let Some(c) = &card {
-            tainted |= c.tainted;
-            f.tree = Some(c.copy.clone());
-            *f = tools::again(app, user, f)?;
+            if let Some(copy) = &c.copy {
+                f.tree = Some(copy.clone());
+                *f = tools::again(app, user, f)?;
+            }
         } else if let Some(t) = last["worktree"].as_str() {
             f.tree = Some(t.into());
             *f = tools::again(app, user, f)?;
@@ -528,8 +550,13 @@ pub(crate) async fn launch_for(app: &S, user: &str, b: &Body, card: Option<Manag
     origin
         .collections
         .extend(known.as_ref().map(|k| k.id.clone()));
-    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted,web,effort,workflow,knowledge_id,card_id,token_limit,origin) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
-        rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted, web, model.at(effort).map(Effort::name), workflow, known.as_ref().map(|k| &k.id), card.as_ref().map(|c| &c.card), limit, origin.encoded()])?;
+    let card_id = card
+        .as_ref()
+        .filter(|c| c.is_team())
+        .map(|c| c.card.as_str());
+    let node_id = card.as_ref().and_then(|c| c.node.as_deref());
+    app.db.exec("INSERT INTO runs(id,user_id,agent,model,folder,goal,state,created_at,updated_at,mode,parent_id,worktree,branch,base,tainted,web,effort,workflow,knowledge_id,card_id,node_id,token_limit,origin) VALUES(?1,?2,?3,?4,?5,?6,'thinking',?7,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
+        rusqlite::params![id, user, role.id, model.name, main, goal, now(), mode, Some(&parent).filter(|p| !p.is_empty()), tree, branch, base, tainted, web, model.at(effort).map(Effort::name), workflow, known.as_ref().map(|k| &k.id), card_id, node_id, limit, origin.encoded()])?;
     app.audit(user, "agent.start", Some(&role.id), Some(&mode), None);
     if let Some(h) = &handed {
         app.audit(user, "agent.hand_off", Some(&role.id), None, Some(h.kind));
@@ -660,7 +687,7 @@ impl Task {
     }
     /// Words of the person and notes of a team that came in since the last step.
     fn mail(&self, app: &S, seq: &mut i64) -> R<Vec<Msg>> {
-        let Some(c) = &self.card else {
+        let Some(c) = self.card.as_ref().filter(|c| c.is_team()) else {
             let mut l = vec![];
             for text in app.runs.said(&self.id, false) {
                 *seq += 1;
@@ -826,7 +853,10 @@ async fn drive(app: S, task: Task, cancel: CancellationToken) {
                     role.name.clone(),
                     task.model.clone(),
                     task.asks && task.card.is_none(),
-                    task.card.as_ref().map(|c| c.team.clone()),
+                    task.card
+                        .as_ref()
+                        .filter(|c| c.is_team())
+                        .map(|c| c.team.clone()),
                     task.turn.clone(),
                 );
                 hub = Hub::open(&app, user, Some(ctx)).await;
@@ -888,9 +918,15 @@ async fn drive(app: S, task: Task, cancel: CancellationToken) {
     );
     app.runs.end(id);
     if let Some(c) = &task.card {
-        crate::teams::drive::wake(&app, &c.team);
+        if c.is_team() {
+            crate::teams::drive::wake(&app, &c.team);
+        }
+        if let Some(m) = &c.mission {
+            crate::missions::wake(&app, m);
+        }
     }
     app.teams.ring(); // a place may be free now
+    app.missions.ring();
 }
 
 fn rules_of(f: &Folder) -> String {
@@ -1799,7 +1835,7 @@ async fn act(
             Ok(p) => plan = Some(p),
             Err(e) => return refuse(e.msg),
         }
-        if let (Some(c), Some((p, ..))) = (&task.card, &plan) {
+        if let (Some(c), Some((p, ..))) = (task.card.as_ref().filter(|c| c.is_team()), &plan) {
             let path = tools::show(&f.root, p);
             if let Some(why) = crate::teams::border(app, &c.team, &c.card, &path)? {
                 return refuse(why);
@@ -1897,7 +1933,11 @@ async fn act(
             tool: &call.name,
             body: format!("It wants to use {}. {reason}", call.name),
             shown: p,
-            team: task.card.as_ref().map(|c| c.team.as_str()),
+            team: task
+                .card
+                .as_ref()
+                .filter(|c| c.is_team())
+                .map(|c| c.team.as_str()),
         };
         task.give_turn_back();
         let Some(answer) = ask_person(app, q).await? else {
@@ -1952,6 +1992,10 @@ async fn act(
         None
     };
     let f = live_folder.as_ref();
+    // Persist unprompted actions before execution so crash recovery can show interrupted tool calls (LR-20, SR-15).
+    if !asked {
+        save("auto", None)?;
+    }
     set(app, id, "executing");
     let decision = if asked { "approved" } else { "auto" };
     let span = app.llm.trace.begin(
@@ -2008,7 +2052,7 @@ async fn act(
                     args["timeout_seconds"] = json!(wanted.min(left).max(1));
                 }
                 // Commands of teams take turns where something exists only once. The answer of the person came before.
-                let _turn = match &task.card {
+                let _turn = match task.card.as_ref().filter(|c| c.is_team()) {
                     Some(c) => Some(crate::teams::turn_for(app, c, &args).await?),
                     None => None,
                 };
@@ -2054,7 +2098,7 @@ async fn act(
                 Ok(text)
             }
             "ask_agents" => ask_agents(app, task, f.expect("known"), &call.args).await,
-            TELL => match &task.card {
+            TELL => match task.card.as_ref().filter(|c| c.is_team()) {
                 Some(c) => {
                     crate::teams::tell_other(app, &c.team, &c.card, &call.args, task.tainted || *tainted)
                 }
@@ -2268,7 +2312,7 @@ pub async fn checkpoints(
 ) -> R<Json<Value>> {
     let f = q.get("folder_id").filter(|f| !f.is_empty());
     Ok(Json(
-        json!({ "checkpoints": app.db.rows("SELECT c.id,c.run_id AS \"run_id!o\",c.folder_id,f.name AS folder,c.path,c.note,c.before IS NULL AS \"created!b\",c.undone_at,c.created_at FROM checkpoints c JOIN folders f ON f.id=c.folder_id WHERE c.user_id=?1 AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.id=c.run_id AND r.card_id IS NOT NULL) AND (?2 IS NULL OR c.folder_id=?2) ORDER BY c.created_at DESC LIMIT 100", (&u.id, f))? }),
+        json!({ "checkpoints": app.db.rows("SELECT c.id,c.run_id AS \"run_id!o\",c.folder_id,f.name AS folder,c.path,c.note,c.before IS NULL AS \"created!b\",c.undone_at,c.created_at FROM checkpoints c JOIN folders f ON f.id=c.folder_id WHERE c.user_id=?1 AND NOT EXISTS(SELECT 1 FROM runs r WHERE r.id=c.run_id AND (r.card_id IS NOT NULL OR r.node_id IS NOT NULL)) AND (?2 IS NULL OR c.folder_id=?2) ORDER BY c.created_at DESC LIMIT 100", (&u.id, f))? }),
     ))
 }
 pub async fn undo(State(app): State<S>, u: User, Path(id): Path<String>) -> R<Json<Value>> {

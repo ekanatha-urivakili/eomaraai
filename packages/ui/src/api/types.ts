@@ -155,8 +155,38 @@ export interface Project {
 }
 
 export interface CodeSession {
-  id: string; kind: 'agent' | 'team'; title: string; subtitle: string;
+  id: string; kind: 'agent' | 'team' | 'plan'; title: string; subtitle: string;
   state: string; folder: string; agent?: string; updated_at: string;
+}
+export interface PlanSummary {
+  id: string; name: string; goal: string; state: string; why: string; why_code: string;
+  rev: number; folder: string; tokens_used: number; tokens_most: number;
+  total_steps: number; done_steps: number; created_at: string; updated_at: string;
+}
+export interface PlanNode {
+  id: string; mission_id: string; n: number; kind: 'passages' | 'agent' | 'review';
+  role: string; title: string; detail: string; model: string; effort?: string;
+  state: string; why: string; why_code: string; fixes: number; tainted: boolean;
+  output: string; cut: number; start_tree: string; result_tree: string;
+  run_id?: string; review_id?: string; needs: string[];
+  interrupted_actions?: { id: string; seq: number; tool: string; decision: string; created_at: string }[];
+  asks?: unknown;
+}
+export interface PlanDetail {
+  mission: {
+    id: string; name: string; goal: string; state: string; why: string; why_code: string;
+    rev: number; folder: string; tokens_used: number; tokens_most: number;
+    options: { mode?: string; model?: string; folder_id?: string; knowledge_id?: string; ai_proposed?: boolean };
+    created_at: string; updated_at: string;
+  };
+  nodes: PlanNode[];
+  events: { id: number; node_id?: string; kind: string; text: string; time: string }[];
+  mark: string;
+}
+export interface PlanTrigger {
+  id: string; name: string; source: 'schedule' | 'git_commit' | 'github_pr';
+  pause_seconds: number; tokens_day: number; enabled: boolean;
+  last_mark: string; last_fired_at?: string; last_mission_id?: string; last_error?: string;
 }
 export interface CodeOverview {
   device: { name: string; os: string; online: boolean; version: string };

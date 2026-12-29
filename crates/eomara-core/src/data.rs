@@ -613,16 +613,20 @@ pub async fn code_overview(State(app): State<S>, u: User) -> J {
         "SELECT id,name,path,access,repo AS \"repo!o\",created_at FROM folders WHERE user_id=?1 AND (expires_at IS NULL OR expires_at>?2) ORDER BY created_at DESC LIMIT 50",
         (&u.id, now()),
     )?;
-    // As in the list of agents: what Pilot was asked for is no coding session, and the runs of a team belong to the team.
+    // As in the list of agents: what Pilot was asked for is no coding session, and the runs of a team or Plan belong to them.
     let runs = app.db.rows(
-        "SELECT id,agent,model,folder,goal,state,branch AS \"branch!o\",created_at,updated_at FROM runs WHERE user_id=?1 AND agent<>?2 AND card_id IS NULL ORDER BY updated_at DESC LIMIT 20",
+        "SELECT id,agent,model,folder,goal,state,branch AS \"branch!o\",created_at,updated_at FROM runs WHERE user_id=?1 AND agent<>?2 AND card_id IS NULL AND node_id IS NULL ORDER BY updated_at DESC LIMIT 20",
         (&u.id, crate::pilot::ID),
     )?;
     let teams = app.db.rows(
         "SELECT id,name,goal,folder,kind,state,created_at,updated_at FROM teams WHERE user_id=?1 ORDER BY updated_at DESC LIMIT 10",
         [&u.id],
     )?;
-    let mut sessions: Vec<Value> = Vec::with_capacity(runs.len() + teams.len());
+    let plans = app.db.rows(
+        "SELECT id,name,goal,folder,state,created_at,updated_at FROM missions WHERE user_id=?1 ORDER BY updated_at DESC LIMIT 10",
+        [&u.id],
+    )?;
+    let mut sessions: Vec<Value> = Vec::with_capacity(runs.len() + teams.len() + plans.len());
     for r in runs {
         let folder = s(&r["folder"]);
         let state = s(&r["state"]);
@@ -666,6 +670,29 @@ pub async fn code_overview(State(app): State<S>, u: User) -> J {
             "state": state,
             "folder": folder,
             "updated_at": t["updated_at"],
+        }));
+    }
+    for p in plans {
+        let folder = s(&p["folder"]);
+        let state = s(&p["state"]);
+        let title = if !s(&p["name"]).is_empty() {
+            p["name"].clone()
+        } else {
+            p["goal"].clone()
+        };
+        let subtitle = if !folder.is_empty() {
+            format!("Plan · {folder} · {state}")
+        } else {
+            format!("Plan · {state}")
+        };
+        sessions.push(json!({
+            "id": p["id"],
+            "kind": "plan",
+            "title": title,
+            "subtitle": subtitle,
+            "state": state,
+            "folder": folder,
+            "updated_at": p["updated_at"],
         }));
     }
     sessions.sort_by(|a, b| s(&b["updated_at"]).cmp(&s(&a["updated_at"])));
@@ -1038,6 +1065,19 @@ pub async fn export(State(app): State<S>, u: User) -> R<Response> {
             "SELECT r.* FROM team_rounds r JOIN teams t ON t.id=r.team_id WHERE t.user_id=?1",
         ),
         ("reviews", "SELECT * FROM reviews WHERE user_id=?1"),
+        ("missions", "SELECT * FROM missions WHERE user_id=?1"),
+        (
+            "mission_nodes",
+            "SELECT n.*,(SELECT json_group_array(needs_id) FROM mission_needs d WHERE d.node_id=n.id) AS \"needs!j\" FROM mission_nodes n JOIN missions m ON m.id=n.mission_id WHERE m.user_id=?1 ORDER BY n.mission_id,n.n",
+        ),
+        (
+            "mission_events",
+            "SELECT e.* FROM mission_events e JOIN missions m ON m.id=e.mission_id WHERE m.user_id=?1",
+        ),
+        (
+            "mission_triggers",
+            "SELECT * FROM mission_triggers WHERE user_id=?1",
+        ),
         (
             "notifications",
             "SELECT * FROM notifications WHERE user_id=?1",
@@ -1064,6 +1104,7 @@ pub async fn account_delete(State(app): State<S>, u: User) -> J {
     u.recent(&app)?;
     // First what is on the disk, because afterwards nothing knows whose it was.
     crate::teams::remove_all(&app, &u.id).await?;
+    crate::missions::remove_all(&app, &u.id).await?;
     app.runs.stop_all_of(&u.id).await;
     crate::work::remove_all(&app, &u.id, None).await?;
     app.db.exec("DELETE FROM users WHERE id=?1", [&u.id])?;

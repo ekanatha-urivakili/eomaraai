@@ -40,6 +40,7 @@ const Logs = later(() => import('../features/Logs').then((m) => m.Logs));
 const Plugins = later(() => import('../features/Plugins').then((m) => m.Plugins));
 const TeamStart = later(() => import('../features/team/Start').then((m) => m.Start));
 const TeamPage = later<{ id: string; card: number }>(() => import('../features/team/TeamPage').then((m) => m.TeamPage));
+const Plans = later<{ id: string }>(() => import('../features/Plans').then((m) => m.Plans));
 const Security = later(() => import('../features/Security').then((m) => m.Security));
 const Settings = later(() => import('../features/Settings').then((m) => m.Settings));
 const Shared = later<{ token: string }>(() => import('../features/Shared').then((m) => m.Shared));
@@ -90,6 +91,7 @@ function Shell() {
         <PilotBar />
         <Reminder />
         {route.page === 'agents' ? (route.team === undefined ? <Agents /> : route.team ? <TeamPage key={route.team} id={route.team} card={route.card ?? 0} /> : <TeamStart />)
+          : route.page === 'plans' ? <Plans id={route.plan ?? ''} />
           : Page ? <Page />
           : route.tab === 'chats' ? <div className="chat-slot"><ChatView id={route.chat === 'new' || route.chat === 'temporary' ? '' : route.chat ?? ''} project={route.project} temporary={route.chat === 'temporary'} /></div>
           : route.tab === 'projects' ? (route.project ? <ProjectPage key={route.project} id={route.project} /> : <ProjectsHub />)

@@ -16,10 +16,10 @@ use std::collections::BTreeSet;
 /// The step of a run that shows what was handed to it.
 pub(crate) const TOOL: &str = "hand_off";
 /// The most bytes of a result that an agent gets. A model with a small context gets less.
-const MOST: usize = 16_000;
+pub(crate) const MOST: usize = 16_000;
 
 /// The folders and collections that a text came from. Their locks for cloud models hold for the text too.
-#[derive(Default, Debug, PartialEq)]
+#[derive(Clone, Default, Debug, PartialEq)]
 pub(crate) struct Origin {
     pub folders: BTreeSet<String>,
     pub collections: BTreeSet<String>,
@@ -37,11 +37,11 @@ impl Origin {
         value["complete"] = json!(true);
         value.to_string()
     }
-    fn value(&self) -> Value {
+    pub fn value(&self) -> Value {
         json!({ "folders": self.folders, "collections": self.collections, "gone": self.gone })
     }
     /// Adds what was kept as JSON, by `keep` or with the sources of an answer.
-    fn add(&mut self, v: &Value) {
+    pub fn add(&mut self, v: &Value) {
         let ids = |v: &Value| -> Vec<String> {
             let l = v.as_array().into_iter().flatten();
             l.filter_map(|x| x.as_str().map(str::to_string)).collect()
@@ -313,24 +313,26 @@ fn findings(r: &Value) -> String {
     }
     out
 }
+/// Fits arbitrary text for a model context (at most 1/4 context and 16,000 bytes), redacting secrets for cloud models.
+pub(crate) fn fit_text(raw: &str, context: usize, cloud: bool) -> (String, usize) {
+    let text = if cloud {
+        redact(raw).0
+    } else {
+        raw.to_string()
+    };
+    let most = MOST.min(context / 4 * 3);
+    if text.len() <= most {
+        return (text, 0);
+    }
+    let end = text.floor_char_boundary(most.saturating_sub(60));
+    let left = text[end..].chars().count();
+    let kept = format!("{}\n[… {left} more characters were left out]", &text[..end]);
+    (kept, left)
+}
 impl Handed {
     /// The part that fits, for a model with this context, and how many characters were left out.
     pub fn fit(&self, context: usize, cloud: bool) -> (String, usize) {
-        let text = if cloud {
-            redact(&self.text).0
-        } else {
-            self.text.clone()
-        };
-        // The engine counts three bytes for a token, as `prompt::tokens` does.
-        let most = MOST.min(context / 4 * 3);
-        if text.len() <= most {
-            return (text, 0);
-        }
-        // The words about the cut have to fit too.
-        let end = text.floor_char_boundary(most.saturating_sub(60));
-        let left = text[end..].chars().count();
-        let kept = format!("{}\n[… {left} more characters were left out]", &text[..end]);
-        (kept, left)
+        fit_text(&self.text, context, cloud)
     }
     /// What the agent reads below its goal.
     pub fn told(&self, text: &str) -> String {

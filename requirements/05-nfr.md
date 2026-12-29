@@ -12,3 +12,8 @@ Reference baseline: ISO/IEC 25010 quality characteristics (`policies/standards.m
 ## Hand-off
 - [NF-6] Must: Add less than 100 ms to the start of a task for a chat with 1,000 messages, with the time for the model left out (source: NF-3, trace: BR-7)
 - [NF-7] Must: Make every new control usable with the keyboard and a screen reader, at 390x844 and 1280x800, in light and dark (source: CR-3 and NF-2, trace: BR-7)
+
+## Plans (Phases 2-4)
+- [NF-8] Must: Keep daemon startup recovery for Plans free of git subprocesses and model calls so startup stays fast, and never hold the SQLite connection lock across `.await` in any Plan or trigger handler (source: AGENTS.md and docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md LLD-04, trace: BR-9, BR-10)
+- [NF-9] Must: Register Plan worktrees in `db::copies_in_use`, account export, and account deletion, and exclude Plan runs from standard agent/team listings so `eomara doctor` and cleanup tools never treat active Plan copies as orphaned (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 6.1, trace: BR-9, BR-10)
+- [NF-10] Must: Use the user-facing label "Plan" (never "orchestrator" or "worktree") across the web UI and CLI, meeting WCAG 2.1 AA contrast, keyboard navigation, and 390x844 / 1280x800 responsiveness in both Light and Dark themes (source: Q-16, CR-3, NF-2, trace: BR-9, BR-11)

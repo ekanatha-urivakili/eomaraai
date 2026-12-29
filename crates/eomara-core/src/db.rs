@@ -37,6 +37,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../data/schema_19.sql"),
     include_str!("../data/schema_20.sql"),
     include_str!("../data/schema_21.sql"),
+    include_str!("../data/schema_22.sql"),
 ];
 
 /// Whether the pages of a database file fit together. The file is only read.
@@ -50,7 +51,7 @@ pub fn healthy(file: &std::path::Path) -> bool {
 pub fn copies_in_use(file: &std::path::Path) -> R<Vec<String>> {
     let c = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let mut out = vec![];
-    for t in ["runs", "teams", "cards"] {
+    for t in ["runs", "teams", "cards", "missions"] {
         let there: i64 = c.query_row(
             "SELECT COUNT(*) FROM pragma_table_info(?1) WHERE name='worktree'",
             [t],

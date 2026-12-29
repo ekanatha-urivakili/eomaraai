@@ -274,6 +274,120 @@ pub async fn start(State(app): State<S>, u: User, b: Body) -> R<Response> {
     });
     Ok((StatusCode::ACCEPTED, Json(view(&app, &u.id, &id)?)).into_response())
 }
+/// Reviews the diff between two git trees in `root` for a Plan step. Returns `(review_id, open_findings, formatted_report)`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn review_trees(
+    app: &S,
+    user: &str,
+    folder: &tools::Folder,
+    root: &std::path::Path,
+    from_tree: &str,
+    to_tree: &str,
+    chosen_model: Option<&str>,
+    effort: Option<crate::effort::Effort>,
+    node_id: &str,
+) -> R<(String, usize, String)> {
+    let chosen = chosen_model
+        .filter(|m| !m.is_empty())
+        .map(str::to_string)
+        .or_else(|| crate::models::for_work(app, user, "review"));
+    let model = app.llm.pick(chosen.as_deref()).await?;
+    check_cloud(Some(folder), &model.name)?;
+    let diff = if from_tree.is_empty() || to_tree.is_empty() || from_tree == to_tree {
+        String::new()
+    } else {
+        tools::git(
+            root,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "-U5",
+                from_tree,
+                to_tree,
+                "--",
+                ".",
+            ],
+        )
+        .await?
+    };
+    let files = parse(&diff);
+    let id = new_id();
+    let base = format!("plan:{node_id}");
+    app.db.exec(
+        "INSERT INTO reviews(id,user_id,folder_id,mode,base,model,status,files,created_at,effort,node_id) VALUES(?1,?2,?3,'working',?4,?5,'running',?6,?7,?8,?9)",
+        (
+            &id,
+            user,
+            &folder.id,
+            &base,
+            &model.name,
+            files.len() as i64,
+            now(),
+            at_level(&model, effort).map(|e| e.name()),
+            node_id,
+        ),
+    )?;
+    if files.is_empty() {
+        let summary = "No code changes to review.".to_string();
+        app.db.exec(
+            "UPDATE reviews SET status='done', summary=?2, finished_at=?3 WHERE id=?1",
+            (&id, &summary, now()),
+        )?;
+        return Ok((id, 0, summary));
+    }
+    let cancel = app.runs.begin(&id, user);
+    let r = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(bad("Stopped.")),
+        r = work(app, &id, &model, effort, Some(root), files) => r,
+    };
+    app.runs.end(&id);
+    match r {
+        Ok(summary) => {
+            app.db.exec(
+                "UPDATE reviews SET status='done', summary=?2, finished_at=?3 WHERE id=?1",
+                (&id, &summary, now()),
+            )?;
+            let v = view(app, user, &id)?;
+            let open: Vec<&Value> = v["findings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|f| f["state"] == "open")
+                .collect();
+            let mut report = summary;
+            for f in &open {
+                let (from, to) = (&f["line"], &f["end_line"]);
+                let lines = if from == to {
+                    from.to_string()
+                } else {
+                    format!("{from}-{to}")
+                };
+                report.push_str(&format!(
+                    "\n\n[{}] {}:{lines} {}\n{}",
+                    s(&f["severity"]),
+                    s(&f["path"]),
+                    s(&f["title"]),
+                    s(&f["body"])
+                ));
+                if let Some(new) = f["replacement"].as_str() {
+                    report.push_str(&format!("\nSuggested instead:\n{new}"));
+                }
+            }
+            Ok((id, open.len(), report))
+        }
+        Err(e) => {
+            let _ = app.db.exec(
+                "UPDATE reviews SET status='failed', error=?2, finished_at=?3 WHERE id=?1",
+                (&id, &e.msg, now()),
+            );
+            Err(e)
+        }
+    }
+}
+
 /// A local model gets no level here: its thoughts would use up the short room of a finding, and it would find nothing.
 fn at_level(
     model: &crate::llm::Installed,

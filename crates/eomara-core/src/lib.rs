@@ -44,6 +44,7 @@ pub mod mcp_found;
 pub mod meaning;
 pub mod media;
 pub mod memory;
+pub mod missions;
 pub mod models;
 pub mod notes;
 pub mod pages;

@@ -30,4 +30,19 @@ Date: 2026-12-28. The part above is about the redesign, which was merged with pu
 - More questions than usual are the price of RR-5. Whether people accept that is not known.
 - RR-4 also closes a gap of today: a task that goes on with no collection chosen is not checked against the collection of the task before.
 
+# Readiness review: Plans (Phases 2, 3, and 4)
+
+Date: 2026-12-29.
+
+## Checks performed
+1. **Structure & traceability (`python3 scripts/check_requirements.py`)**: All new IDs (`BR-9`–`BR-12`, `CR-7`–`CR-8`, `IR-5`–`IR-6`, `LR-12`–`LR-21`, `NF-8`–`NF-10`, `RR-7`–`RR-12`, `SR-11`–`SR-18`, `US-12`–`US-19`) have valid priority, source, trace, and testable `AC:` criteria.
+2. **Open questions**: `Q-14` through `Q-16` were answered by the user on 2026-12-29 (proceed with Phases 2–4, allow marked untrusted hand-off with per-action approvals, user-facing name "Plan"). `Q-17` through `Q-19` are non-blocking proposals accepted upon confirmation. Zero blocking questions remain.
+3. **Consistency & conflicts**: No conflicts with existing redesign or hand-off requirements. ASI07 taint propagation (`Q-15`, `RR-9`, `SR-13`) extends the Phase 1 rule cleanly to multi-step Plans while keeping Teams unchanged; `SECURITY.md` will be updated in the same PR.
+4. **Security & risk bounds**: Every High/Medium risk from `docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md` sections 8, 9, and 11 (turn/lane deadlock, cloud lock bypass, prompt injection, crash duplicate execution, runaway triggers, BOLA/forged `node_id`) is bounded in `RR-7`–`RR-12` and `SR-11`–`SR-18` and covered by `US-12`–`US-19`.
+5. **External facts**: Zero `UNVERIFIED` facts in any `Must` requirement or `AC:` line. No new external service or Cargo dependency required.
+6. **Human confirmation**: Ready for human confirmation via `python3 scripts/confirm_requirements.py`.
+
+## Findings
+- None blocking.
+
 GATE: PASS
