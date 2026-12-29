@@ -185,6 +185,9 @@ enum TeamCmd {
         /// Review the result of this team instead
         #[arg(long, conflicts_with = "base")]
         id: Option<String>,
+        /// Review the changes of a completed agent run instead
+        #[arg(long, conflicts_with = "id")]
+        run: Option<String>,
         #[arg(long, default_value = ".")]
         folder: PathBuf,
         #[arg(long, value_parser = ["quick", "recommended", "all"], default_value = "recommended")]
@@ -552,6 +555,7 @@ pub async fn run(api: &Api, data: &Path, a: TeamArgs) -> Res<()> {
         TeamCmd::Review {
             base,
             id,
+            run,
             folder,
             preset,
             pass,
@@ -562,8 +566,8 @@ pub async fn run(api: &Api, data: &Path, a: TeamArgs) -> Res<()> {
             } else {
                 "custom".into()
             };
-            let (team, batch) = match id {
-                Some(id) => {
+            let (team, batch) = match (id, run) {
+                (Some(id), _) => {
                     let id = find(api, Some(&id)).await?;
                     let r = api
                         .post(
@@ -573,7 +577,14 @@ pub async fn run(api: &Api, data: &Path, a: TeamArgs) -> Res<()> {
                         .await?;
                     (id, t(&r["id"]).to_string())
                 }
-                None => {
+                (None, Some(run_id)) => {
+                    let v = api.post("/api/teams", json!({ "kind": "review", "run_id": run_id, "base": base, "preset": preset, "passes": pass, "options": { "model": model } })).await?;
+                    (
+                        t(&v["id"]).to_string(),
+                        t(&v["reviews"][0]["id"]).to_string(),
+                    )
+                }
+                (None, None) => {
                     let f = api.folder(&folder).await?;
                     let v = api.post("/api/teams", json!({ "kind": "review", "folder": f["id"], "base": base, "preset": preset, "passes": pass, "options": { "model": model } })).await?;
                     (
@@ -954,13 +965,19 @@ fn report(r: &Value) -> String {
         .filter(|f| f["same_as"].is_null())
         .collect();
     for (i, f) in l.iter().enumerate() {
+        let side = if f["side"] == "old" {
+            " (removed line)"
+        } else {
+            ""
+        };
         o.push_str(&format!(
-            "\n{}. {}: {}\n   {}:{}   {}\n   {}\n",
+            "\n{}. {}: {}\n   {}:{}{}   {}\n   {}\n",
             i + 1,
             t(&f["severity"]),
             t(&f["title"]),
             t(&f["path"]),
             f["line"],
+            side,
             t(&f["quote"]),
             t(&f["claim"])
         ));
@@ -1330,6 +1347,9 @@ mod tests {
         );
         assert!(
             matches!(read(&["review", "main", "--pass", "code,tests"]).unwrap().cmd, Some(TeamCmd::Review { base: Some(_), pass, .. }) if pass.len() == 2)
+        );
+        assert!(
+            matches!(read(&["review", "--run", "run-123"]).unwrap().cmd, Some(TeamCmd::Review { run: Some(r), .. }) if r == "run-123")
         );
         assert!(
             read(&["review", "--preset", "none"]).is_none()

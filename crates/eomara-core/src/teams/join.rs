@@ -186,6 +186,10 @@ pub async fn reset(copy: &Path, tree: &str) -> R<()> {
 pub async fn capture(app: &S, copy: &Path, start: &str) -> R<String> {
     state_of(app, copy, start).await
 }
+/// Current fingerprint of the destination folder relative to `from`, for stale Take detection.
+pub async fn folder_digest(app: &S, folder: &Path, from: &str) -> R<String> {
+    state_of(app, folder, from).await
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Changed {

@@ -657,9 +657,13 @@ pub async fn changes(
         ));
     }
     let text = join::diff(&root, &from, &to, path.map(String::as_str)).await?;
-    Ok(Json(
-        json!({ "files": files, "diff": clip(&text, 400_000), "cut": text.len() > 400_000, "digest": digest }),
-    ))
+    let mut out = json!({ "files": files, "diff": clip(&text, 400_000), "cut": text.len() > 400_000, "digest": digest });
+    if q.get("card").is_none_or(String::is_empty)
+        && let Ok(fp) = join::folder_digest(&app, &root, &from).await
+    {
+        out["folder_digest"] = json!(fp);
+    }
+    Ok(Json(out))
 }
 
 // ---- routes: make and change ----
@@ -1103,7 +1107,7 @@ fn changed_err() -> ApiError {
     .code("changed")
 }
 /// The board that the person saw is still the one that is there.
-fn same_rev(t: &Team, b: &Value) -> R<()> {
+pub(super) fn same_rev(t: &Team, b: &Value) -> R<()> {
     match b["rev"].as_i64() {
         Some(r) if r != t.rev => Err(changed_err()),
         _ => Ok(()),
@@ -1339,6 +1343,7 @@ pub async fn take(State(app): State<S>, u: User, Part(id): Part<String>, b: Body
     let live = app.teams.of(&id);
     let _one = live.join.lock().await;
     let t = team_of(&app, &u.id, &id)?;
+    same_rev(&t, &b.0)?;
     if t.open() && b.0["early"] != true {
         return Err(ApiError::new(
             409,
@@ -1365,6 +1370,17 @@ pub async fn take(State(app): State<S>, u: User, Part(id): Part<String>, b: Body
         return Err(
             bad("This folder is read only. Allow changes on the Folders page.").code("read_only"),
         );
+    }
+    let expected_folder = b.str("folder_digest");
+    if !expected_folder.is_empty() {
+        let current = join::folder_digest(&app, &f.root, from).await?;
+        if current != expected_folder {
+            return Err(ApiError::new(
+                409,
+                "Your folder changed since you looked at the result. Look at the changes again before taking them.",
+            )
+            .code("folder_changed"));
+        }
     }
     let done = join::take(&app, &f.root, from, to).await?;
     app.db.exec("UPDATE teams SET taken_tree=?2, taken_at=?3, state=CASE WHEN state IN ('running','paused') THEN state ELSE 'taken' END WHERE id=?1", (&id, to, now()))?;

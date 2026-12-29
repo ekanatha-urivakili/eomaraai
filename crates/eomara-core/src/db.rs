@@ -39,6 +39,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../data/schema_21.sql"),
     include_str!("../data/schema_22.sql"),
     include_str!("../data/schema_23.sql"),
+    include_str!("../data/schema_24.sql"),
 ];
 
 /// Whether the pages of a database file fit together. The file is only read.
@@ -228,5 +229,24 @@ mod tests {
             db.int("PRAGMA user_version", ()).unwrap(),
             MIGRATIONS.len() as i64
         );
+    }
+    #[test]
+    fn findings_from_before_side_default_to_new() {
+        let conn = Connection::open_in_memory().unwrap();
+        for sql in &MIGRATIONS[..23] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 23).unwrap();
+        conn.execute_batch("INSERT INTO users(id,email,password_hash,is_admin,created_at) VALUES('u','a@example.test','x',1,'2026');
+            INSERT INTO teams(id,user_id,folder,repo,kind,name,goal,state,created_at,updated_at) VALUES('t','u','/p','/p/.git','review','R','G','finished','2026','2026');
+            INSERT INTO review_batches(id,team_id,source,base_tree,target_tree,preset,model,state,created_at) VALUES('b','t','HEAD','a','b','quick','m','finished','2026');
+            INSERT INTO review_passes(id,batch_id,pass,n,state,created_at) VALUES('p','b','code',1,'findings','2026');
+            INSERT INTO review_findings(id,batch_id,pass_id,severity,title,claim,path,line,quote,created_at) VALUES('f','b','p','high','T','C','a.rs',3,'x','2026');").unwrap();
+        let db = Db::prepare(conn).unwrap();
+        let r = db
+            .row("SELECT id,side FROM review_findings WHERE id='f'", ())
+            .unwrap()
+            .unwrap();
+        assert_eq!(r, serde_json::json!({ "id": "f", "side": "new" }));
     }
 }
