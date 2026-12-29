@@ -37,7 +37,16 @@ pub struct Page {
     pub team: Value,
     pub n: u64,
     pub text: String,
+    /// What the agent of the task writes this second. It changes while the board stays the same.
+    pub live: String,
     pub can: Can,
+}
+/// What the engine said to a question about the board.
+#[derive(Debug)]
+pub enum News {
+    Page(Page),
+    /// The board is the same, and this is what the agent of the task writes now.
+    Live(String),
 }
 #[derive(Debug, PartialEq)]
 pub enum Act {
@@ -105,6 +114,12 @@ impl Board {
             self.page = page;
         } else {
             self.page.team = page.team;
+        }
+    }
+    /// The board stayed the same, and the agent of a task went on writing.
+    pub fn hear(&mut self, id: &str, n: u64, live: String) {
+        if id == self.id && n == self.page.n {
+            self.page.live = live;
         }
     }
     pub fn key(&mut self, k: KeyEvent) -> Act {
@@ -277,7 +292,7 @@ impl Board {
             return;
         }
         let mut lines: Vec<Line> = vec![];
-        for l in self.page.text.lines() {
+        for l in self.page.text.lines().chain(self.page.live.lines()) {
             let style = match l.chars().next() {
                 Some('+') => Style::new().fg(Color::Green),
                 Some('-') => Style::new().fg(Color::Red),
@@ -365,8 +380,19 @@ impl Board {
     }
 }
 
-/// Fetches the board when its mark changed since `since`, returning `Ok(None)` when unchanged.
-pub async fn fetch_since(api: &Api, id: &str, n: u64, since: Option<&str>) -> Res<Option<Page>> {
+/// The end of what the agent of a task writes right now. Nothing when it does not write.
+fn live_of(team: &Value, n: u64) -> String {
+    let live = &team["live"][n.to_string()];
+    if live.is_null() {
+        return String::new();
+    }
+    let text = t(&live["text"]);
+    // The end of what it writes is the news.
+    let from = text.char_indices().rev().nth(1500).map_or(0, |x| x.0);
+    safe(&format!("{} …\n{}", t(&live["what"]), &text[from..]))
+}
+/// Fetches the board and everything about the chosen task. When the board still has the mark `since`, only the live words come.
+pub async fn fetch_since(api: &Api, id: &str, n: u64, since: Option<&str>) -> Res<News> {
     let path = format!("/api/teams/{id}");
     let url = match since {
         Some(m) if !m.is_empty() => format!("{path}?live={n}&since={m}"),
@@ -374,7 +400,7 @@ pub async fn fetch_since(api: &Api, id: &str, n: u64, since: Option<&str>) -> Re
     };
     let team = api.get(&url).await?;
     if team["same"] == true {
-        return Ok(None);
+        return Ok(News::Live(live_of(&team, n)));
     }
     let (mut o, mut can) = (String::new(), Can::Nothing);
     let mut add = |s: String| {
@@ -409,10 +435,11 @@ pub async fn fetch_since(api: &Api, id: &str, n: u64, since: Option<&str>) -> Re
             add(format!("\n{}", t(&d["diff"])));
             can = Can::Take(t(&d["digest"]).into());
         }
-        return Ok(Some(Page {
+        return Ok(News::Page(Page {
             team,
             n: 0,
             text: safe(&o),
+            live: String::new(),
             can,
         }));
     };
@@ -456,13 +483,11 @@ pub async fn fetch_since(api: &Api, id: &str, n: u64, since: Option<&str>) -> Re
         let what = s["says"].as_str().unwrap_or(t(&s["tool"]));
         add(format!("· {what}"));
     }
-    let live = &team["live"][n.to_string()];
-    if c["column"] == "working" && !live.is_null() {
-        let text = t(&live["text"]);
-        // The end of what it writes is the news.
-        let from = text.char_indices().rev().nth(1500).map_or(0, |x| x.0);
-        add(format!("{} …\n{}", t(&live["what"]), &text[from..]));
-    }
+    let live = if c["column"] == "working" {
+        live_of(&team, n)
+    } else {
+        String::new()
+    };
     if matches!(t(&c["state"]), "review" | "stuck" | "done") && !run.is_null() {
         let d = api.get(&format!("{path}/changes?card={n}")).await?;
         add(format!("\n{}", t(&d["diff"])));
@@ -474,10 +499,11 @@ pub async fn fetch_since(api: &Api, id: &str, n: u64, since: Option<&str>) -> Re
     } else if c["state"] == "stuck" {
         can = Can::Retry;
     }
-    Ok(Some(Page {
+    Ok(News::Page(Page {
         team,
         n,
         text: safe(&o),
+        live,
         can,
     }))
 }
@@ -511,7 +537,21 @@ mod tests {
             n: 2,
             text: "+new line".into(),
             can,
+            ..Default::default()
         });
+    }
+    #[test]
+    fn live_words_go_on_while_the_board_stays_the_same() {
+        let mut b = board();
+        b.hear("t1", 0, "Writes …\nfirst words".into());
+        assert!(screen(&mut b, 120).contains("first words"));
+        b.hear("t1", 0, "Writes …\nnext words".into());
+        let s = screen(&mut b, 120);
+        assert!(s.contains("What happened") && s.contains("next words") && !s.contains("first"));
+        // Words of another task or another team are not for this page.
+        b.hear("t1", 2, "other task".into());
+        b.hear("t2", 0, "other team".into());
+        assert!(!screen(&mut b, 120).contains("other"));
     }
     #[test]
     fn what_needs_the_person_is_first() {

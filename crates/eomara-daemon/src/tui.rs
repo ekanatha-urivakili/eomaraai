@@ -1,7 +1,7 @@
 //! `eomara chat`: a chat and the agents in the terminal. It is a client of the engine, as the web app is.
 use crate::{
     Api, Res,
-    board::{Act, Board, Page, fetch_since},
+    board::{Act, Board, News, Page, fetch_since},
     safe, t,
 };
 use futures::StreamExt;
@@ -63,6 +63,8 @@ enum Ev {
     /// Opens the board of a team.
     Open(String),
     Board(Page),
+    /// The team, the task and what its agent writes now. The board itself is the same.
+    Live(String, u64, String),
     Done,
 }
 #[derive(Default)]
@@ -730,15 +732,18 @@ async fn keep_up(
             }
             let since = (!last_mark.is_empty()).then_some(last_mark.as_str());
             match fetch_since(&api, &id, n, since).await {
-                Ok(Some(p)) => {
+                Ok(News::Page(p)) => {
                     said.clear();
                     last_mark = t(&p.team["mark"]).to_string();
                     if to.send(Ev::Board(p)).is_err() {
                         return;
                     }
                 }
-                Ok(None) => {
+                Ok(News::Live(live)) => {
                     said.clear();
+                    if to.send(Ev::Live(id, n, live)).is_err() {
+                        return;
+                    }
                 }
                 // The same trouble is said once, not every second.
                 Err(e) if e != said => {
@@ -1335,6 +1340,11 @@ pub async fn run(
                     b.show(page);
                 }
             }
+            Ev::Live(id, n, live) => {
+                if let Some(b) = &mut v.team {
+                    b.hear(&id, n, live);
+                }
+            }
             Ev::Chat(id) => here = Some(id),
             Ev::Step(s) => v.step = safe(&s),
             Ev::Done => {
@@ -1650,6 +1660,42 @@ mod tests {
             (&sent["action_digest"], &sent["approved"], &sent["text"]),
             (&json!("d1"), &json!(true), &json!("Two"))
         );
+    }
+    #[tokio::test]
+    async fn an_open_task_shows_new_words_of_its_agent_on_an_unchanged_board() {
+        use axum::{Json, Router, extract::RawQuery, routing::get};
+        let app = Router::new()
+            .route(
+                "/api/teams/t1",
+                get(|RawQuery(q): RawQuery| async move {
+                    let live = |text: &str| json!({ "1": { "what": "Writes", "text": text } });
+                    Json(if q.unwrap_or_default().contains("since=m1") {
+                        json!({ "same": true, "mark": "m1", "live": live("next words") })
+                    } else {
+                        json!({ "id": "t1", "mark": "m1", "live": live("first words"), "cards": [{ "n": 1, "title": "One", "column": "working", "state": "working" }] })
+                    })
+                }),
+            );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = Api {
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            base: format!("http://{}", l.local_addr().unwrap()),
+            token: "x".into(),
+            email: None,
+        };
+        tokio::spawn(async move { axum::serve(l, app).await });
+        let (to, mut from) = unbounded_channel();
+        let (look, seen) = tokio::sync::watch::channel(("t1".to_string(), 1u64, true));
+        tokio::spawn(keep_up(Arc::new(api), seen, to));
+        let Some(Ev::Board(p)) = from.recv().await else {
+            panic!("the board")
+        };
+        assert!(p.live.contains("first words"), "{p:?}");
+        look.send_modify(|_| {});
+        let Some(Ev::Live(id, 1, live)) = from.recv().await else {
+            panic!("the live words")
+        };
+        assert!(id == "t1" && live.contains("next words"), "{live}");
     }
     #[tokio::test]
     async fn a_task_that_is_stopped_has_a_record_too() {
