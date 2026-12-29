@@ -4,12 +4,20 @@ All notable changes to Eomara AI are documented in this file.
 
 ## [Unreleased]
 
+## [1.3.0]
+
 ### Added
+- **Chat context and media (PR #49)**: video and web context in chats, carousel templates that save themselves, and video generation from a reference.
+- **MCP elicitation and sampling (PR #53)**: forms that an MCP server asks you to fill in, and model sampling that needs your approval.
+- **Wider screens (PR #55)**: Agents, Space, More and Settings use the width, as Pilot does.
 - **Projects First Agent Skills**: Integrated the [Projects First Agent Skills](https://github.com/ekanatha-urivakili/projects-first-agent-skills) workflow into `.agents/skills/` (synced to `.claude/skills/`), `policies/`, `domains/`, `requirements/`, and CI (`scripts/check_requirements.py`), and added the reference link to `README.md`.
 - **Hand On a Result (PR #60, #61)**: “Continue with an agent” below an answer, a finished task or a review, `--from-task` and `--from-review` of `eomara ask`, and cloud locks that follow text from a folder or collection into later chats and tasks.
 - **Editorial Light & Dark PWA Redesign (PR #59)**: 4-tab mobile/responsive navigation (`Chat`, `Projects`, `Code`, `Artifacts`), slide-over navigation drawer, grouped Settings sheet, and supporting backend overview/artifact endpoints.
 
 ### Fixed
+- Videos are as long as asked (PR #49 to #52).
+- Messages about missing media and voice engines fit the operating system, say how to add them, and the default engine path on Windows is right (PR #47).
+- Thin scrollbars in the web app, PWA, desktop app and VS Code panel, and evenly sized radio buttons and toggles (PR #54, #55).
 - **Teams engine concurrency, security, and recovery**:
   - Blocked direct cancellation of team-managed runs via `POST /api/agent/runs/{id}/cancel` (`409 of_a_team`).
   - Revalidated folder grants and cloud consent before every LLM turn and retry in `agents.rs`, `teams/check.rs`, and `teams/report.rs`.
@@ -27,4 +35,4 @@ All notable changes to Eomara AI are documented in this file.
 
 ## Earlier Releases
 
-See [GitHub Releases](https://github.com/ekanatha-urivakili/eomaraai/releases) for full release notes and installers for [1.2.0](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.2.0), [1.1.0](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.1.0), [1.0.2](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.0.2), [1.0.1](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.0.1), and [1.0.0](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.0.0).
+See [GitHub Releases](https://github.com/ekanatha-urivakili/eomaraai/releases) for full release notes and installers for [1.3.0](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.3.0), [1.2.0](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.2.0), [1.1.0](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.1.0), [1.0.2](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.0.2), [1.0.1](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.0.1), and [1.0.0](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.0.0).
