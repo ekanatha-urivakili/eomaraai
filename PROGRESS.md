@@ -21,6 +21,7 @@ Read this first when work resumes. Update it after each step.
 - [x] 7 Pictures and voice through the engines already on this Mac
 - [x] 8 Job search, documents (PDF, Word), CLI
 - [x] 9 Tests, browser check, report
+- [x] Plans follow-up from PR #66: atomic edits and revision checks at Start, visible git copy setup failures, and review findings preserved for correction steps.
 
 ## Logo and icons
 

@@ -113,15 +113,28 @@ pub(crate) fn load_nodes(app: &S, mission_id: &str) -> R<Vec<Value>> {
 }
 
 pub(crate) fn replace_steps(app: &S, mission_id: &str, steps: &[plan::StepSpec]) -> R<()> {
+    app.db.tx(|tx| write_steps(tx, mission_id, steps))
+}
+
+fn write_steps(
+    tx: &rusqlite::Transaction<'_>,
+    mission_id: &str,
+    steps: &[plan::StepSpec],
+) -> R<()> {
     let ts = now();
-    app.db.tx(|tx| {
-        tx.execute("DELETE FROM mission_needs WHERE mission_id=?1", [mission_id])?;
-        tx.execute("DELETE FROM mission_nodes WHERE mission_id=?1", [mission_id])?;
-        let mut id_by_n: HashMap<usize, String> = HashMap::with_capacity(steps.len());
-        for st in steps {
-            let nid = new_id();
-            id_by_n.insert(st.n, nid.clone());
-            tx.execute(
+    tx.execute(
+        "DELETE FROM mission_needs WHERE mission_id=?1",
+        [mission_id],
+    )?;
+    tx.execute(
+        "DELETE FROM mission_nodes WHERE mission_id=?1",
+        [mission_id],
+    )?;
+    let mut id_by_n: HashMap<usize, String> = HashMap::with_capacity(steps.len());
+    for st in steps {
+        let nid = new_id();
+        id_by_n.insert(st.n, nid.clone());
+        tx.execute(
                 "INSERT INTO mission_nodes(id,mission_id,n,kind,role,title,detail,model,effort,state,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'todo',?10,?10)",
                 rusqlite::params![
                     &nid,
@@ -136,20 +149,19 @@ pub(crate) fn replace_steps(app: &S, mission_id: &str, steps: &[plan::StepSpec])
                     &ts
                 ],
             )?;
-        }
-        for st in steps {
-            let nid = &id_by_n[&st.n];
-            for &need_n in &st.needs {
-                if let Some(dep_id) = id_by_n.get(&need_n) {
-                    tx.execute(
-                        "INSERT INTO mission_needs(mission_id,node_id,needs_id) VALUES(?1,?2,?3)",
-                        (mission_id, nid, dep_id),
-                    )?;
-                }
+    }
+    for st in steps {
+        let nid = &id_by_n[&st.n];
+        for &need_n in &st.needs {
+            if let Some(dep_id) = id_by_n.get(&need_n) {
+                tx.execute(
+                    "INSERT INTO mission_needs(mission_id,node_id,needs_id) VALUES(?1,?2,?3)",
+                    (mission_id, nid, dep_id),
+                )?;
             }
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 /// Phase 3: Crash-safe restart reconciliation called in `App::build` (no git, no model calls, NF-8, LR-19, SR-15).
@@ -451,11 +463,7 @@ pub async fn patch(
         .as_i64()
         .ok_or_else(|| bad("Include the current rev to edit a Plan."))?;
     if m["rev"].as_i64() != Some(expected_rev) {
-        return Err(ApiError::new(
-            409,
-            "This Plan was changed elsewhere. Reload it and try again.",
-        )
-        .code("stale_rev"));
+        return Err(stale_revision());
     }
     if !matches!(s(&m["state"]).as_str(), "ready" | "failed" | "paused") {
         return Err(bad("Only a ready, paused or failed Plan can be edited."));
@@ -464,11 +472,12 @@ pub async fn patch(
         .as_str()
         .or_else(|| m["options"]["mode"].as_str())
         .unwrap_or("ask");
-    if b.has("steps") {
+    let steps = if b.has("steps") {
         let parsed = plan::parse_steps(&b.0["steps"])?;
-        let valid = plan::validate(&parsed, mode)?;
-        replace_steps(&app, &id, &valid)?;
-    }
+        Some(plan::validate(&parsed, mode)?)
+    } else {
+        None
+    };
     let mut opts = m["options"].clone();
     if b.has("mode") {
         if mode == "turbo" {
@@ -493,10 +502,19 @@ pub async fn patch(
     } else {
         s(&m["state"])
     };
-    app.db.exec(
-        "UPDATE missions SET name=COALESCE(?3,name), goal=COALESCE(?4,goal), options=?5, state=?6, rev=rev+1, updated_at=?7 WHERE id=?1 AND user_id=?2",
-        (&id, &u.id, name, goal, opts.to_string(), &new_state, now()),
-    )?;
+    app.db.tx(|tx| {
+        let updated = tx.execute(
+            "UPDATE missions SET name=COALESCE(?3,name), goal=COALESCE(?4,goal), options=?5, state=?6, rev=rev+1, updated_at=?7 WHERE id=?1 AND user_id=?2 AND rev=?8 AND state=?9",
+            (&id, &u.id, name, goal, opts.to_string(), &new_state, now(), expected_rev, s(&m["state"])),
+        )?;
+        if updated == 0 {
+            return Err(stale_revision());
+        }
+        if let Some(steps) = &steps {
+            write_steps(tx, &id, steps)?;
+        }
+        Ok(())
+    })?;
     Ok(Json(mission_view(&app, &u.id, &id)?))
 }
 
@@ -517,11 +535,7 @@ pub async fn start(
         .as_i64()
         .ok_or_else(|| bad("Include the rev you reviewed to start this Plan."))?;
     if m["rev"].as_i64() != Some(expected_rev) {
-        return Err(ApiError::new(
-            409,
-            "This Plan changed since you looked at it. Reload and review it before starting.",
-        )
-        .code("stale_rev"));
+        return Err(stale_revision());
     }
     if !matches!(s(&m["state"]).as_str(), "ready" | "paused") {
         return Err(bad("Only a ready or paused Plan can be started."));
@@ -533,14 +547,25 @@ pub async fn start(
     if count == 0 {
         return Err(bad("Add at least one step before starting."));
     }
-    app.db.exec(
-        "UPDATE missions SET state='running', why='', why_code='', rev=rev+1, updated_at=?3 WHERE id=?1 AND user_id=?2",
-        (&id, &u.id, now()),
+    let updated = app.db.exec(
+        "UPDATE missions SET state='running', why='', why_code='', rev=rev+1, updated_at=?3 WHERE id=?1 AND user_id=?2 AND rev=?4 AND state IN ('ready','paused')",
+        (&id, &u.id, now(), expected_rev),
     )?;
+    if updated == 0 {
+        return Err(stale_revision());
+    }
     event(&app, &id, None, "started", "Plan started.");
     app.audit(&u.id, "mission.start", None, None, None);
     drive::wake(&app, &id);
     Ok(Json(mission_view(&app, &u.id, &id)?))
+}
+
+fn stale_revision() -> ApiError {
+    ApiError::new(
+        409,
+        "This Plan changed. Reload and review it before continuing.",
+    )
+    .code("stale_rev")
 }
 
 pub async fn pause(State(app): State<S>, u: User, Part(id): Part<String>) -> R<Json<Value>> {

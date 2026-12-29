@@ -92,13 +92,29 @@ async fn run_loop(app: &S, mission_id: &str) -> R<()> {
                     // Ensure isolated copy exists if mission has a git folder and this step needs it.
                     let m_now = super::load_mission_row(app, mission_id)?
                         .ok_or_else(|| bad("Plan not found."))?;
-                    let copy = ensure_copy(app, &m_now, &kind).await?;
-                    // Mark node working before spawning so next loop doesn't double-start it.
+                    let copy = ensure_copy(app, &m_now, &kind).await;
+                    // Keep any queued review feedback until the correction step reads it.
                     let node_id = s(&node["id"]);
-                    app.db.exec(
-                        "UPDATE mission_nodes SET state='working', why='', why_code='', updated_at=?2 WHERE id=?1",
+                    let claimed = app.db.exec(
+                        "UPDATE mission_nodes SET state='working', updated_at=?2 WHERE id=?1 AND state='todo' AND EXISTS (SELECT 1 FROM missions WHERE id=mission_nodes.mission_id AND state='running')",
                         (&node_id, now()),
                     )?;
+                    if claimed == 0 {
+                        continue;
+                    }
+                    let copy = match copy {
+                        Ok(copy) => copy,
+                        Err(err) => {
+                            mark_stuck(
+                                app,
+                                mission_id,
+                                &node_id,
+                                &err.msg,
+                                err.code.unwrap_or("error"),
+                            )?;
+                            continue;
+                        }
+                    };
                     super::event(
                         app,
                         mission_id,
