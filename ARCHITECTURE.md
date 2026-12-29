@@ -404,7 +404,7 @@ This is a map, not a full list. All routes are in one place, `router` in `server
 | Memory and Knowledge | `/api/memories`, `/api/knowledge` |
 | Agents | `/api/agents`, `/api/agent/runs` (with `from` it begins with a result), `/api/agent/runs/{id}/approvals/{step}`, `/api/agent/runs/{id}/say`, `/api/checkpoints`, `/api/schedules` |
 | Folders and changes | `/api/workspace`, `/api/workspace/folders`, `/api/workspace/folders/{id}/notes`, `/api/workspace/notes/{id}`, `/api/changes`, `/api/github` |
-| Teams | `/api/teams`, `/api/teams/{id}/cards`, `/api/teams/{id}/take`, `/api/teams/{id}/branch`, `/api/teams/{id}/reviews`, `/api/needs-you` |
+| Teams | `/api/teams`, `/api/teams/{id}/cards`, `/api/teams/{id}/take`, `/api/teams/{id}/branch`, `/api/teams/{id}/reviews`, `/api/teams/{id}/reviews/{batch}/diff`, `/api/needs-you` |
 | Reviews | `/api/reviews`, `/api/reviews/{id}/sarif`, `/api/reviews/{id}/findings/{fid}/apply` |
 | Tool servers | `/api/plugins`, `/api/plugins/{id}/tools`, `/api/plugins/{id}/sign-in`, `/api/connectors/catalog` |
 | Pilot | `/api/pilot`, `/api/pilot/tasks` |
@@ -1053,7 +1053,7 @@ erDiagram
 | Files | `files`, `uploads`, `vectors` |
 | Knowledge | `knowledge`, `knowledge_sources`, `knowledge_folders`, `knowledge_pieces`, `knowledge_fts` |
 | Agents | `folders`, `folder_notes`, `runs`, `run_steps`, `checkpoints`, `schedules`, `reviews`, `findings`, `github` |
-| Teams | `teams`, `cards`, `card_needs`, `card_notes`, `team_events`, `team_rounds`, `review_batches`, `review_passes`, `review_findings` |
+| Teams | `teams`, `cards`, `card_needs`, `card_notes`, `team_events`, `team_rounds`, `review_batches`, `review_passes`, `review_findings` (`side` in `schema_23.sql`) |
 | Tool servers | `plugins`, `plugin_tools` |
 | Create, jobs and mail | `studio_carousels`, `studio_brand_kits`, `studio_templates`, `job_state`, `job_listings`, `job_runs`, `mails` |
 | Engine | `providers`, `local_models`, `notifications`, `audit` |

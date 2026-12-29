@@ -21,6 +21,7 @@ Read this first when work resumes. Update it after each step.
 - [x] 7 Pictures and voice through the engines already on this Mac
 - [x] 8 Job search, documents (PDF, Word), CLI
 - [x] 9 Tests, browser check, report
+- [x] Teams Section 15 hardening: direct completed-run review (Web + CLI + API), pinned snapshot diff endpoint, deleted-file/old-side evidence (`schema_23.sql`) and binary coverage, revision-bound review mutations, and destination folder fingerprint guard on Take.
 
 ## Logo and icons
 
