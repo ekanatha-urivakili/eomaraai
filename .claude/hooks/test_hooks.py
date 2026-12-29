@@ -85,6 +85,20 @@ class Commands(unittest.TestCase):
             self.assertIsNone(decision(command), command)
 
 
+class Prompt(unittest.TestCase):
+    def test_every_prompt_refers_to_projects_first(self):
+        settings = json.loads((ROOT / ".claude/settings.json").read_text())
+        [group] = settings["hooks"]["UserPromptSubmit"]
+        self.assertNotIn("matcher", group)
+        self.assertTrue(group["hooks"][0]["args"][0].endswith("/projects_first.py"))
+        done = run("projects_first.py")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        out = json.loads(done.stdout)["hookSpecificOutput"]
+        self.assertEqual(out["hookEventName"], "UserPromptSubmit")
+        self.assertIn("github.com/ekanatha-urivakili/projects-first-agent-skills", out["additionalContext"])
+        self.assertTrue((ROOT / ".agents/skills/projects-first/SKILL.md").is_file())
+
+
 class Format(unittest.TestCase):
     def test_other_files_stay(self):
         with tempfile.TemporaryDirectory() as folder:

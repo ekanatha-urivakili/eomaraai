@@ -365,6 +365,10 @@ Branch `review/dec-26-second-pass`. The owner asked for a review of all pull req
 
 - 28 Dec 2026, follow-up to PR 58: the requirements checker and human confirmation use the same file snapshot. Fenced examples are ignored, additions and removals invalidate confirmation, and changes during the prompt cancel it. Skill validation checks boolean field types. The contributor guide links to walkthrough captions and the policy references cite primary sources for the updated entries.
 
+- 29 Dec 2026: every request starts from the new skill `projects-first`, which picks the procedure and refers to the upstream repository. `AGENTS.md`, the Cursor and Copilot rules, and a `UserPromptSubmit` hook (`projects_first.py`) point to it. The hook downloads nothing.
+- 29 Dec 2026: added `agent-self-review` and `dev-e2e-playwright` from upstream. The second is rewritten for the browser tests in `packages/ui/e2e`, without the starter files and the GIF script.
+- [ ] Upstream also has nine `design-*` skills, a design gate and requirement profiles that are not here. The owner has not decided whether to take them over.
+
 ## Editorial redesign, pull request 59
 
 - 28 Dec 2026, review and repairs on `feat/pwa-redesign`: the browser tests still looked for the old tabs, so every one that signs in stopped there. They use the new navigation now, and `tabs.spec.ts` covers the menu, the tabs and Artifacts. Engine: a refused change of a project changes nothing, the code overview leaves out Pilot and closed folders, and Artifacts has diagrams and media and searches everything. Web: the options of chats and projects, the switch of Pilot and the notice about a cloud model are back, the shortcuts work, reviews open again, and Midnight and Sepia have their own colours.

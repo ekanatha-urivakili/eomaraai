@@ -22,3 +22,4 @@ Use this skill for every code, script, or configuration change (for a new featur
    - Fast and isolated: clean up temporary files and state after each test.
 5. **Before handing off**:
    - Run repository gates (`python3 scripts/sync_skills.py --check`, `python3 scripts/check_requirements.py`, and `--gate` for a new feature) alongside the test suite.
+   - For a page or a flow, follow `dev-e2e-playwright`. Finish with `agent-self-review`.
