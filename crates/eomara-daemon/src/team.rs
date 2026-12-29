@@ -922,6 +922,20 @@ async fn follow_review(api: &Api, team: &str, batch: &str) -> Res<()> {
         tokio::time::sleep(Duration::from_millis(700)).await;
     }
 }
+/// The beginning of an answer of a reviewer that was not in the right form. It is shown, but nothing is made of it.
+pub fn unreadable(pass: &Value) -> Option<String> {
+    let raw = t(&pass["coverage"]["raw"]).trim();
+    (!raw.is_empty()).then(|| {
+        format!(
+            "{}: this answer was not in the right form:\n{}",
+            t(&pass["name"]),
+            raw.lines()
+                .map(|l| format!("  | {l}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        )
+    })
+}
 /// A report: first the goal, then what needs attention, then what was not looked at.
 fn report(r: &Value) -> String {
     let mut o = format!("{}\n", t(&r["name"]));
@@ -976,6 +990,9 @@ fn report(r: &Value) -> String {
         for x in list(&p["facts"]) {
             o.push_str(&format!("                 {}\n", t(x)));
         }
+    }
+    for x in list(&r["passes"]).filter_map(unreadable) {
+        o.push_str(&format!("\n{x}\n"));
     }
     o
 }
@@ -1324,6 +1341,19 @@ mod tests {
         assert!(
             read(&["approve", "--yes"]).is_none() && read(&["clean", "--left", "--yes"]).is_none()
         );
+    }
+    #[test]
+    fn a_report_shows_an_answer_that_was_not_in_the_right_form() {
+        let pass = |raw: Value| json!({ "name": "Security", "state": "partial", "why": "Not read: a.txt", "coverage": { "read": [], "raw": raw } });
+        let shown = report(
+            &json!({ "name": "Shop", "found": [], "passes": [pass(json!("I think\nline 2 is wrong"))] }),
+        );
+        assert!(
+            shown.contains("Security: this answer was not in the right form:\n  | I think\n  | line 2 is wrong\n"),
+            "{shown}"
+        );
+        let shown = report(&json!({ "name": "Shop", "found": [], "passes": [pass(Value::Null)] }));
+        assert!(!shown.contains("right form"), "{shown}");
     }
     #[test]
     fn a_plan_and_a_board_are_shown() {

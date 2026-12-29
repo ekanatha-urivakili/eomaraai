@@ -15,7 +15,7 @@ All notable changes to Eomara AI are documented in this file.
   - Revalidated folder grants and cloud consent before every LLM turn and retry in `agents.rs`, `teams/check.rs`, and `teams/report.rs`.
   - Rolled back `refs/eomara/{team}/team` and removed `joined-{n}` when `put_together` fails to commit on concurrent card drop.
   - Checked and raised `rev` in one SQL statement on `teams::change` and `teams::begin`, so only one of two changes at the same moment counts, acquired `live.join` before checking `digest` in `teams/ending.rs::make`, and bound `review_findings.card_n` directly to the created card number in `teams/report.rs::task`.
-  - Preserved bounded raw output (`coverage.raw`) when a reviewer pass returns malformed JSON.
+  - Preserved bounded raw output (`coverage.raw`) when a reviewer pass returns malformed JSON, and showed it as plain text in the report of the web app, in `eomara team report` and on the terminal board.
 - **Teams cross-client parity & regressions**:
   - **CLI**: Sanitized team names in the `eomara team delete` confirmation prompt.
   - **TUI**: Polled boards with `?since={mark}` to skip unchanged state, while the live words of an open task go on, and counted paused teams with `why_code` in `Board::needs()`.

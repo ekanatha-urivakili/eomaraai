@@ -1981,6 +1981,50 @@ async fn malformed_reviewer_output_is_preserved_bounded_in_coverage() {
 }
 
 #[tokio::test]
+async fn a_finding_keeps_the_number_of_its_own_task_when_another_is_added_meanwhile() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    std::fs::write(d.0.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+    let f = t.folder(&d).await;
+    *t.f.script.lock().unwrap() = Some(Box::new(|b| {
+        reviews(
+            b,
+            &json!([{ "path": "a.txt", "line": 2, "quote": "TWO", "severity": "high", "title": "Loud", "claim": "It shouts", "remedy": "Write two" }]),
+        )
+    }));
+    let v = t
+        .ok(
+            "POST",
+            "/api/teams",
+            json!({ "kind": "review", "folder": f, "preset": "custom", "passes": ["security"] }),
+        )
+        .await;
+    let p = team_path(&v);
+    let v = t.ends(&p, "finished").await;
+    let at = format!("{p}/reviews/{}", v["reviews"][0]["id"].as_str().unwrap());
+    let r = t.ok("GET", &at, Value::Null).await;
+    let finding = r["found"][0]["id"].as_str().unwrap();
+    // Another window adds a task right after the one of the finding, before the board is read again.
+    t.app
+        .db
+        .exec(
+            "CREATE TRIGGER another_window AFTER INSERT ON cards WHEN NEW.title='Loud' BEGIN
+               INSERT INTO cards(id,team_id,n,position,title,role,state,created_at,updated_at)
+               VALUES('another',NEW.team_id,NEW.n+1,NEW.position+1,'Another','engineer','later',NEW.created_at,NEW.updated_at);
+             END",
+            [],
+        )
+        .unwrap();
+    let v = t
+        .ok("POST", &format!("{at}/findings/{finding}/task"), json!({}))
+        .await;
+    assert_eq!(card(&v, 1)["title"], "Loud");
+    assert_eq!(card(&v, 2)["title"], "Another");
+    let r = t.ok("GET", &at, Value::Null).await;
+    assert_eq!(r["found"][0]["card_n"], 1, "{r:#}");
+}
+
+#[tokio::test]
 async fn stale_rev_is_rejected_on_team_change_and_start() {
     let (t, _at) = apart().await;
     let d = repo();

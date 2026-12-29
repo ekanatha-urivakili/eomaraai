@@ -424,6 +424,9 @@ pub async fn fetch_since(api: &Api, id: &str, n: u64, since: Option<&str>) -> Re
                     for p in list(&r["passes"]).flat_map(|p| list(&p["points"])) {
                         add(format!("{}: {}", t(&p["state"]), t(&p["text"])));
                     }
+                    for x in list(&r["passes"]).filter_map(crate::team::unreadable) {
+                        add(x);
+                    }
                 }
                 for e in list(&team["events"]) {
                     add(crate::team::event(e));

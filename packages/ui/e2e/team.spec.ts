@@ -166,6 +166,14 @@ test('a folder without git gets it with one button, and a change is reviewed', a
   const report = page.getByRole('region', { name: 'Report', exact: true });
   await expect(report).toContainText('Wrong word', { timeout: 20_000 });
   await expect(report).toContainText('notes.txt:2');
+  // A part whose answer had the wrong form says so, and shows what the model wrote as plain text.
+  const part = report.getByRole('group', { name: 'Parts of the report' }).getByRole('button', { name: /test/i });
+  await part.click();
+  await expect(report).toContainText('Not all was read');
+  await report.getByText('An answer that could not be read').click();
+  await expect(report.getByText('No test covers <b>line 2</b>.')).toBeVisible();
+  expect(await fits(page)).toBe(true);
+  await part.click();
   await report.getByRole('button', { name: 'Make a task of it' }).click();
   await expect(page.getByRole('region', { name: 'Tasks from this review' })).toContainText('Wrong word');
   expect(await fits(page)).toBe(true);
