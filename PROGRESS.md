@@ -21,7 +21,9 @@ Read this first when work resumes. Update it after each step.
 - [x] 7 Pictures and voice through the engines already on this Mac
 - [x] 8 Job search, documents (PDF, Word), CLI
 - [x] 9 Tests, browser check, report
-- [x] Teams Section 15 hardening: direct completed-run review (Web + CLI + API), pinned snapshot diff endpoint, deleted-file/old-side evidence (`schema_23.sql`) and binary coverage, revision-bound review mutations, and destination folder fingerprint guard on Take.
+- [x] Plans follow-up from PR #66: atomic edits and revision checks at Start, visible git copy setup failures, and review findings preserved for correction steps.
+- [x] Plans acceptance follow-up: web proposal editing, shared token reservations, inherited review locks, and additional restart and trigger coverage.
+- [x] Teams Section 15 hardening: direct completed-run review (Web + CLI + API), pinned snapshot diff endpoint, deleted-file/old-side evidence (`schema_24.sql`) and binary coverage, revision-bound review mutations, and destination folder fingerprint guard on Take.
 
 ## Logo and icons
 

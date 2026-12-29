@@ -32,7 +32,7 @@
 
 ### 1.1 Should this be built now?
 
-**Only phase 1.** The review advised to wait for proof that the hand-off is needed. The owner decided to build it now (Q1). The rest stays deferred. The reasons for that:
+**Original recommendation, 28 December 2026: build phase 1.** The review advised waiting for evidence of demand before building the later phases. The owner approved phase 1 (Q1), then approved phases 2–4 on 29 December ([Q-14](../requirements/open-questions.md#plans-phases-2-3-and-4)). The reasons for the original recommendation were:
 
 1. **Most of the parts exist.** Agents, teams, Knowledge, code review, tool servers, Pilot and planned tasks work today. `teams/` already has a deterministic scheduler, a plan with dependencies, limits, checks, corrections and a safe pause after a restart.
 2. **One agent run already covers much of the example that started this design.** A run can search a collection, use tool servers, work in its own copy, and be planned and checked. Section 1.3 shows it.
@@ -556,6 +556,8 @@ There is no `policy.rs` (D4), no second scheduler, and no adapter for Pilot or t
 
 ## 7. Phases
 
+Phases 2–4 shipped through PR #66 under the confirmed Plans requirements (US-12–US-19). The owner approved implementation before the adoption signals in section 1.2 were met. The comparison in section 10 still applies when evaluating the feature in use.
+
 Sizes are S, M and L, as in the team design. They compare the phases with each other and are no promise of days.
 
 ### Phase 0: product first (S)
@@ -665,6 +667,8 @@ A link that opens Pilot carries only words that the person wrote.
 | 2 | In the browser, on a phone and a desktop: plan, start, question, no with a reason, take the changes |
 | 3 | The engine ends at each point of LLD-04 and starts on the same database. No action happens twice |
 | 4 | The same event twice, a change made by the engine itself, a clock that jumps, no tokens left for the day |
+
+The local suite covers GitHub pull request polling against a fake GitHub server, backwards clock jumps for schedules, and recovery from persisted states before and after child launch. Killing a real daemon at every interruption point in LLD-04 remains a separate verification task.
 
 API tests use fake model servers, and a prompt is also tried with a real Ollama model. Requirement ids are added here when G0 is met.
 

@@ -3,6 +3,392 @@
 use super::*;
 
 #[tokio::test]
+async fn restart_adopts_completed_children_and_keeps_unstarted_steps_pending() {
+    let t = T::new().await;
+    let d = repo();
+    let folder = t.folder(&d).await;
+    let plan = t
+        .ok(
+            "POST",
+            "/api/missions",
+            json!({
+                "goal": "Check restart checkpoints",
+                "folder_id": folder,
+                "steps": [
+                    { "n": 1, "kind": "agent", "title": "Step before child launch" },
+                    { "n": 2, "kind": "agent", "title": "Step linked by child" },
+                    { "n": 3, "kind": "review", "title": "Review linked by child" },
+                    { "n": 4, "kind": "agent", "title": "Pending step", "needs": [1, 2, 3] }
+                ]
+            }),
+        )
+        .await;
+    let path = format!("/api/missions/{}", plan["mission"]["id"].as_str().unwrap());
+    let id = plan["mission"]["id"].as_str().unwrap();
+    let uid = plan["mission"]["user_id"].as_str().unwrap();
+    let node = |i: usize| plan["nodes"][i]["id"].as_str().unwrap();
+    let db = &t.app.db;
+    let at = eomara_core::db::now();
+    db.exec("UPDATE missions SET state='running' WHERE id=?1", [id])
+        .unwrap();
+    db.exec(
+        "UPDATE mission_nodes SET state='working' WHERE mission_id=?1 AND n IN (1,2,3)",
+        [id],
+    )
+    .unwrap();
+    db.exec(
+        "INSERT INTO runs(id,user_id,agent,model,goal,state,created_at,updated_at,node_id,final_answer,origin)
+         VALUES('old-run',?1,'engineer','test:1b','Review','done',?2,?2,?3,'Recovered answer',?4)",
+        (uid, &at, node(1), json!({"collections": ["upstream"]}).to_string()),
+    ).unwrap();
+    db.exec(
+        "INSERT INTO reviews(id,user_id,folder_id,mode,model,status,created_at,node_id,summary)
+         VALUES('old-review',?1,?2,'working','test:1b','done',?3,?4,'Recovered review')",
+        (uid, folder.as_str().unwrap(), &at, node(2)),
+    )
+    .unwrap();
+
+    eomara_core::missions::after_a_restart(db).unwrap();
+    eomara_core::missions::after_a_restart(db).unwrap();
+    let recovered = t.ok("GET", &path, Value::Null).await;
+    assert_eq!(recovered["mission"]["why_code"], "restart");
+    assert_eq!(recovered["nodes"][0]["state"], "stuck");
+    assert_eq!(recovered["nodes"][1]["state"], "done");
+    assert_eq!(
+        recovered["nodes"][1]["sources"]["collections"],
+        json!(["upstream"])
+    );
+    assert_eq!(recovered["nodes"][2]["state"], "done");
+    assert_eq!(recovered["nodes"][2]["tainted"], true);
+    assert_eq!(recovered["nodes"][3]["state"], "todo");
+    assert!(t.f.asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn github_trigger_starts_once_for_the_same_pull_request() {
+    let (t, _hub, folder, _repos) = with_shop("read").await;
+    let trigger = t.ok(
+        "POST",
+        "/api/mission-triggers",
+        json!({
+            "name": "Review new pull requests",
+            "source": "github_pr",
+            "options": { "folder_id": folder["id"] },
+            "pause_seconds": 0,
+            "plan": {
+                "goal": "Summarize the event",
+                "folder_id": folder["id"],
+                "mode": "plan",
+                "steps": [{ "n": 1, "kind": "agent", "role": "explorer", "title": "Inspect the event" }]
+            }
+        }),
+    ).await;
+    let at = chrono::Utc::now();
+    eomara_core::missions::triggers::tick(&t.app, at).await;
+    let list = t.ok("GET", "/api/mission-triggers", Value::Null).await;
+    let fired = &list["triggers"][0];
+    assert_eq!(fired["id"], trigger["id"]);
+    assert_eq!(fired["last_mark"], "7");
+    let path = format!(
+        "/api/missions/{}",
+        fired["last_mission_id"].as_str().unwrap()
+    );
+    let plan = t
+        .until(&path, |v| v["mission"]["state"] == "finished")
+        .await;
+    assert_eq!(plan["nodes"][0]["tainted"], true);
+    eomara_core::missions::triggers::tick(&t.app, at + chrono::Duration::minutes(1)).await;
+    assert_eq!(
+        t.app.db.int("SELECT COUNT(*) FROM missions", []).unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn parallel_plan_steps_share_the_remaining_token_budget() {
+    let t = T::new().await;
+    t.ok(
+        "PUT",
+        "/api/providers/openai",
+        json!({ "key": "test-key-openai-0002", "base_url": format!("{}/v1", t.model_url) }),
+    )
+    .await;
+    let d = repo();
+    let folder = t.folder(&d).await;
+    t.ok(
+        "PATCH",
+        &format!("/api/workspace/folders/{}", folder.as_str().unwrap()),
+        json!({ "cloud_allowed": true }),
+    )
+    .await;
+    let created = t
+        .ok(
+            "POST",
+            "/api/missions",
+            json!({
+                "goal": "Evaluate two independent questions",
+                "folder_id": folder,
+                "model": "openai/gpt-test",
+                "tokens_most": 12000,
+                "steps": [
+                    { "n": 1, "kind": "agent", "title": "Inspect plan" },
+                    { "n": 2, "kind": "agent", "title": "Summarize project" }
+                ]
+            }),
+        )
+        .await;
+    let id = created["mission"]["id"].as_str().unwrap();
+    let path = format!("/api/missions/{id}");
+    t.ok(
+        "POST",
+        &format!("{path}/start"),
+        json!({ "rev": created["mission"]["rev"] }),
+    )
+    .await;
+    let result = t
+        .until(&path, |v| {
+            matches!(v["mission"]["state"].as_str(), Some("paused" | "finished"))
+        })
+        .await;
+    assert_eq!(result["mission"]["state"], "finished", "{result}");
+    let limits = t.app.db.rows(
+        "SELECT r.token_limit FROM runs r JOIN mission_nodes n ON n.id=r.node_id WHERE n.mission_id=?1 ORDER BY n.n",
+        [id],
+    ).unwrap();
+    assert_eq!(limits, vec![json!({"token_limit": 6000}); 2]);
+    let requests = t.f.asked.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    for request in requests.iter() {
+        let cap = request["max_completion_tokens"]
+            .as_i64()
+            .or(request["max_tokens"].as_i64());
+        assert!(
+            cap.is_some_and(|cap| (1..6000).contains(&cap)),
+            "missing per-request output cap"
+        );
+        assert!(
+            !request["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["function"]["name"] == "ask_agents")
+        );
+    }
+}
+
+#[tokio::test]
+async fn plan_cloud_review_keeps_the_collection_lock() {
+    let t = T::new().await;
+    t.ok(
+        "PUT",
+        "/api/providers/openai",
+        json!({ "key": "test-key-openai-0002", "base_url": format!("{}/v1", t.model_url) }),
+    )
+    .await;
+    let d = repo();
+    let folder = t.folder(&d).await;
+    t.ok(
+        "PATCH",
+        &format!("/api/workspace/folders/{}", folder.as_str().unwrap()),
+        json!({ "cloud_allowed": true }),
+    )
+    .await;
+    let collection = t
+        .ok(
+            "POST",
+            "/api/knowledge",
+            json!({ "name": "Local notes", "cloud_allowed": false }),
+        )
+        .await["knowledge"]["id"]
+        .clone();
+    assert!(collection.is_string());
+    let created = t
+        .ok(
+            "POST",
+            "/api/missions",
+            json!({
+                "goal": "Review with local context",
+                "folder_id": folder,
+                "knowledge_id": collection,
+                "steps": [
+                    { "n": 1, "kind": "passages", "title": "Find local notes" },
+                    { "n": 2, "kind": "review", "title": "Review", "model": "openai/gpt-test", "needs": [1] }
+                ]
+            }),
+        )
+        .await;
+    let path = format!(
+        "/api/missions/{}",
+        created["mission"]["id"].as_str().unwrap()
+    );
+    t.ok(
+        "POST",
+        &format!("{path}/start"),
+        json!({ "rev": created["mission"]["rev"] }),
+    )
+    .await;
+    let result = t
+        .until(&path, |v| {
+            matches!(v["mission"]["state"].as_str(), Some("paused" | "finished"))
+        })
+        .await;
+    assert_eq!(result["nodes"][0]["state"], "done", "{result}");
+    assert_eq!(result["nodes"][1]["why_code"], "cloud_locked", "{result}");
+    assert!(result["nodes"][1]["review_id"].is_null());
+    assert!(t.f.asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn rejected_plan_edit_preserves_steps_and_revision() {
+    let t = T::new().await;
+    let (status, created) = t
+        .call(
+            "POST",
+            "/api/missions",
+            json!({
+                "goal": "Original goal",
+                "steps": [{ "n": 1, "kind": "agent", "title": "Original step" }]
+            }),
+        )
+        .await;
+    assert_eq!(status, 201, "{created}");
+    let path = format!(
+        "/api/missions/{}",
+        created["mission"]["id"].as_str().unwrap()
+    );
+    let rev = &created["mission"]["rev"];
+    let steps = json!([{ "n": 1, "kind": "agent", "title": "Replacement step" }]);
+
+    let (status, _) = t
+        .call(
+            "PATCH",
+            &path,
+            json!({ "rev": rev, "goal": " ", "steps": steps }),
+        )
+        .await;
+    assert_eq!(status, 400);
+    let (status, current) = t.call("GET", &path, Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(current["mark"], created["mark"]);
+    assert_eq!(current["nodes"], created["nodes"]);
+
+    let (status, edited) = t
+        .call(
+            "PATCH",
+            &path,
+            json!({ "rev": rev, "goal": "New goal", "steps": steps }),
+        )
+        .await;
+    assert_eq!(status, 200, "{edited}");
+    assert_eq!(edited["mission"]["rev"], 2);
+    assert_eq!(edited["nodes"][0]["title"], "Replacement step");
+    let (status, stale) = t
+        .call("POST", &format!("{path}/start"), json!({ "rev": rev }))
+        .await;
+    assert_eq!(status, 409);
+    assert_eq!(stale["code"], "stale_rev");
+}
+
+#[tokio::test]
+async fn plan_pauses_when_its_folder_was_removed_before_start() {
+    let t = T::new().await;
+    let repo = repo();
+    let folder = t.folder(&repo).await;
+    let created = t
+        .ok(
+            "POST",
+            "/api/missions",
+            json!({
+                "goal": "Check the project",
+                "folder_id": folder,
+                "steps": [{ "n": 1, "kind": "agent", "title": "Check the project" }]
+            }),
+        )
+        .await;
+    t.ok(
+        "DELETE",
+        &format!("/api/workspace/folders/{}", folder.as_str().unwrap()),
+        Value::Null,
+    )
+    .await;
+
+    let path = format!(
+        "/api/missions/{}",
+        created["mission"]["id"].as_str().unwrap()
+    );
+    t.ok(
+        "POST",
+        &format!("{path}/start"),
+        json!({ "rev": created["mission"]["rev"] }),
+    )
+    .await;
+    let paused = t.until(&path, |v| v["mission"]["state"] == "paused").await;
+    assert_eq!(paused["nodes"][0]["state"], "stuck");
+    assert!(!paused["nodes"][0]["why"].as_str().unwrap().is_empty());
+    assert!(paused["nodes"][0]["run_id"].is_null());
+}
+
+#[tokio::test]
+async fn plan_retry_receives_review_findings_as_untrusted_text() {
+    let t = T::new().await;
+    let repo = repo();
+    let folder = t.folder(&repo).await;
+    let created = t
+        .ok(
+            "POST",
+            "/api/missions",
+            json!({
+                "goal": "Apply the correction",
+                "folder_id": folder,
+                "steps": [{ "n": 1, "kind": "agent", "title": "Correct the result" }]
+            }),
+        )
+        .await;
+    // The reviewing step schedules a correction by persisting this state.
+    let finding = "Validate the missing closing delimiter.";
+    t.app
+        .db
+        .exec(
+            "UPDATE mission_nodes SET why=?2, why_code='review_fix' WHERE id=?1",
+            (created["nodes"][0]["id"].as_str().unwrap(), finding),
+        )
+        .unwrap();
+    let path = format!(
+        "/api/missions/{}",
+        created["mission"]["id"].as_str().unwrap()
+    );
+    t.ok(
+        "POST",
+        &format!("{path}/start"),
+        json!({ "rev": created["mission"]["rev"] }),
+    )
+    .await;
+
+    let done = t
+        .until(&path, |v| {
+            matches!(v["mission"]["state"].as_str(), Some("finished" | "paused"))
+        })
+        .await;
+    assert_eq!(done["mission"]["state"], "finished", "{done}");
+    let requests = t.f.asked.lock().unwrap();
+    assert!(requests.iter().any(|request| {
+        request["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|message| {
+                message["content"].as_str().is_some_and(|text| {
+                    text.contains(&eomara_core::guard::wrap_untrusted(
+                        "review_findings",
+                        finding,
+                    ))
+                })
+            })
+    }));
+    assert_eq!(done["nodes"][0]["tainted"], true);
+}
+
+#[tokio::test]
 async fn plan_validation_rev_polling_and_bola_404() {
     let t = T::new().await;
 

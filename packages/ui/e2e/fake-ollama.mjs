@@ -78,6 +78,7 @@ createServer(async (req, res) => {
     line({}, { done: true, done_reason: 'stop' }); return res.end();
   }
   const say = (v) => { line({ content: JSON.stringify(v) }); line({}, { done: true, done_reason: 'stop', eval_count: 5 }); return res.end(); };
+  if (body.format?.properties?.steps) return say({ steps: [{ n: 1, kind: 'agent', title: 'Draft inspection', role: 'explorer', needs: [] }] });
   if (body.format?.properties?.tasks) return say({ goal_points: ['Both files are there'], tasks: ['one', 'two'].map((n, i) => ({ title: `write ${n}.txt: ${n}`, detail: `write ${n}.txt: ${n}`, role: 'engineer', needs: i ? [1] : [], paths: [`${n}.txt`], points: [`${n}.txt is there`], trouble: '' })) }); // the plan of a team
   if (body.format?.properties?.cases) return say({ points: Array.from({ length: body.format.properties.points.minItems }, (_, i) => ({ number: i + 1, state: /not good/.test(raw) ? 'unclear' : 'met', place: 'one.txt:1', why: 'It is there.', repair: '' })), cases: [] }); // the second look
   if (body.format?.properties?.findings?.items?.properties?.quote && /missing or weak tests/.test(raw) && /teh end/.test(raw)) { line({ content: 'No test covers <b>line 2</b>.' }); line({}, { done: true, done_reason: 'stop' }); return res.end(); } // a pass that answers in the wrong form

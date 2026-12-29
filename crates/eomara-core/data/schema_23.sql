@@ -1,2 +1,2 @@
--- Record whether a review finding cites a line on the old (deleted) or new side of the diff.
-ALTER TABLE review_findings ADD COLUMN side TEXT NOT NULL DEFAULT 'new' CHECK(side IN ('old','new'));
+-- Model usage from reviews contributes to the Plan budget, including correction attempts.
+ALTER TABLE reviews ADD COLUMN tokens_used INTEGER NOT NULL DEFAULT 0;
