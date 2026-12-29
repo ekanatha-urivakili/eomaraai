@@ -1108,7 +1108,9 @@ async fn put_together(app: &S, t: &Team, c: &Card, live: &Live) -> R<()> {
         Ok(true)
     })?;
     if !committed {
-        // It was left out at the last moment. The copy goes back to what counts.
+        // It was left out at the last moment. The copy and refs go back to what counts.
+        let _ = join::keep(&root, &t.id, "team", head).await;
+        let _ = join::drop_ref(&root, &t.id, &format!("joined-{}", c.n)).await;
         if let Some(w) = &t.worktree {
             join::reset(Path::new(w), head).await?;
         }

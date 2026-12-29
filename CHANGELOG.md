@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to Eomara AI are documented in this file.
+
+## [Unreleased]
+
+### Added
+- **Projects First Agent Skills**: Integrated the [Projects First Agent Skills](https://github.com/ekanatha-urivakili/projects-first-agent-skills) workflow into `.agents/skills/` (synced to `.claude/skills/`), `policies/`, `domains/`, `requirements/`, and CI (`scripts/check_requirements.py`), and added the reference link to `README.md`.
+- **Hand On a Result (PR #60, #61)**: “Continue with an agent” below an answer, a finished task or a review, `--from-task` and `--from-review` of `eomara ask`, and cloud locks that follow text from a folder or collection into later chats and tasks.
+- **Editorial Light & Dark PWA Redesign (PR #59)**: 4-tab mobile/responsive navigation (`Chat`, `Projects`, `Code`, `Artifacts`), slide-over navigation drawer, grouped Settings sheet, and supporting backend overview/artifact endpoints.
+
+### Fixed
+- **Teams engine concurrency, security, and recovery**:
+  - Blocked direct cancellation of team-managed runs via `POST /api/agent/runs/{id}/cancel` (`409 of_a_team`).
+  - Revalidated folder grants and cloud consent before every LLM turn and retry in `agents.rs`, `teams/check.rs`, and `teams/report.rs`.
+  - Rolled back `refs/eomara/{team}/team` and removed `joined-{n}` when `put_together` fails to commit on concurrent card drop.
+  - Checked and raised `rev` in one SQL statement on `teams::change` and `teams::begin`, so only one of two changes at the same moment counts, acquired `live.join` before checking `digest` in `teams/ending.rs::make`, and bound `review_findings.card_n` directly to the created card number in `teams/report.rs::task`.
+  - Preserved bounded raw output (`coverage.raw`) when a reviewer pass returns malformed JSON, and showed it as plain text in the report of the web app, in `eomara team report` and on the terminal board.
+- **Teams cross-client parity & regressions**:
+  - **CLI**: Sanitized team names in the `eomara team delete` confirmation prompt.
+  - **TUI**: Polled boards with `?since={mark}` to skip unchanged state, while the live words of an open task go on, and counted paused teams with `why_code` in `Board::needs()`.
+  - **Web / PWA**: Restored `<NeedsYou />` on `CodeHub`, enforced a 500 ms cooldown and `[contenteditable]`/`[role="menu"]` guards on single-key `y`/`n` approvals in `CardPanel`, and removed `role="status"` from the 1.2 s streaming tick.
+  - **VS Code**: Prompted for unsaved files (`Save and Take` / `Use On-Disk Files` / cancel) right before the result is taken, also when a file was changed while the preview was open, and supported subfolder matching for workspace teams.
+
+### Removed
+- Removed superseded root draft documents (`GEMINI_MULTI_AGENT_ARCHITECTURE.md` and `Local AI Agent Architecture.md`) now consolidated into `docs/MULTI_AGENT_ARCHITECTURE.md` and `ARCHITECTURE.md`.
+
+## Earlier Releases
+
+See [GitHub Releases](https://github.com/ekanatha-urivakili/eomaraai/releases) for full release notes and installers for [1.2.0](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.2.0), [1.1.0](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.1.0), [1.0.2](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.0.2), [1.0.1](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.0.1), and [1.0.0](https://github.com/ekanatha-urivakili/eomaraai/releases/tag/1.0.0).

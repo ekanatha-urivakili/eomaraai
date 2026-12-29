@@ -1,7 +1,8 @@
 //! Reviews a finished state of the project. Each pass asks one question, begins with a fresh context, and only reads. What it
 //! says must be proven by a line of the change: without the exact words of that line, a finding is dropped and counted.
 use super::{
-    J, Team, card_new, check, join, options, repo_of, shown, team, team_of, tell, touched,
+    J, Team, card_new_returning_n, check, join, options, repo_of, shown, team, team_of, tell,
+    touched,
 };
 use crate::{
     agents::{check_cloud, spent},
@@ -272,6 +273,7 @@ async fn one(app: &S, b: &Batch, t: &Team, id: &str, p: &Pass) -> R<()> {
     };
     let all = parts(&files, room);
     let (mut found, mut dropped, mut unread): (usize, usize, Vec<String>) = (0, 0, vec![]);
+    let mut raw: Option<String> = None;
     for (i, part) in all.iter().enumerate() {
         let names = || part.iter().map(|f| f.path.clone());
         if i >= PARTS {
@@ -295,7 +297,10 @@ async fn one(app: &S, b: &Batch, t: &Team, id: &str, p: &Pass) -> R<()> {
             ..Default::default()
         };
         let mut answer = None;
+        let mut last_text = String::new();
         for _ in 0..2 {
+            let live_folder = tools::folder(app, &t.user_id, &t.folder)?;
+            check_cloud(Some(&live_folder), &info.name)?;
             let a = {
                 let _lane = if local {
                     Some(app.llm.take_lane().await)
@@ -309,8 +314,14 @@ async fn one(app: &S, b: &Batch, t: &Team, id: &str, p: &Pass) -> R<()> {
             if answer.is_some() {
                 break;
             }
+            if !a.text.trim().is_empty() {
+                last_text = a.text;
+            }
         }
         let Some(v) = answer else {
+            if raw.is_none() && !last_text.trim().is_empty() {
+                raw = Some(clip(last_text.trim(), 500));
+            }
             unread.extend(names());
             continue;
         };
@@ -345,13 +356,11 @@ async fn one(app: &S, b: &Batch, t: &Team, id: &str, p: &Pass) -> R<()> {
         .into_iter()
         .filter(|p| !unread.iter().any(|u| u == p))
         .collect();
-    ended(
-        app,
-        id,
-        state,
-        why.as_deref(),
-        &json!({ "read": read, "left": left, "unread": unread, "dropped": dropped }),
-    )
+    let mut cov = json!({ "read": read, "left": left, "unread": unread, "dropped": dropped });
+    if let Some(raw) = raw {
+        cov["raw"] = json!(raw);
+    }
+    ended(app, id, state, why.as_deref(), &cov)
 }
 /// How the team worked, from its history. No model is asked.
 fn activity(app: &S, t: &Team) -> R<Vec<String>> {
@@ -765,13 +774,7 @@ pub async fn task(
     let body = Body(
         json!({ "title": title, "detail": detail, "role": "engineer", "paths": [x["path"]], "later": true }),
     );
-    let board = card_new(State(app.clone()), u, Part(id.clone()), body).await?;
-    let n = board.0["cards"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|c| c["n"].as_i64())
-        .max();
+    let (n, board) = card_new_returning_n(&app, &u, &id, body).await?;
     app.db.exec(
         "UPDATE review_findings SET card_n=?2 WHERE id=?1",
         (&finding, n),

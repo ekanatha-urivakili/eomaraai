@@ -1095,14 +1095,17 @@ pub async fn create(State(app): State<S>, u: User, b: Body) -> R<Response> {
     }
     Ok((StatusCode::CREATED, shown(&app, &u, &id)?).into_response())
 }
+fn changed_err() -> ApiError {
+    ApiError::new(
+        409,
+        "The team was changed in another window. Look at it again.",
+    )
+    .code("changed")
+}
 /// The board that the person saw is still the one that is there.
 fn same_rev(t: &Team, b: &Value) -> R<()> {
     match b["rev"].as_i64() {
-        Some(r) if r != t.rev => Err(ApiError::new(
-            409,
-            "The team was changed in another window. Look at it again.",
-        )
-        .code("changed")),
+        Some(r) if r != t.rev => Err(changed_err()),
         _ => Ok(()),
     }
 }
@@ -1130,11 +1133,14 @@ pub async fn change(State(app): State<S>, u: User, Part(id): Part<String>, b: Bo
         v if *v == 0 => None,
         _ => number(&b.0["options"], "tokens", 1_000_000_000)?,
     };
-    app.db.exec(
-        "UPDATE teams SET name=?2,goal=?3,options=?4,tokens_most=?5 WHERE id=?1",
-        (&id, name, goal, serde_json::to_string(&o)?, most),
+    // The same statement looks at `rev` and raises it, so of two changes of one board only the first counts.
+    let n = app.db.exec(
+        "UPDATE teams SET name=?2,goal=?3,options=?4,tokens_most=?5,rev=rev+1,updated_at=?7 WHERE id=?1 AND rev=?6",
+        (&id, name, goal, serde_json::to_string(&o)?, most, t.rev, now()),
     )?;
-    touched(&app, &id)?;
+    if n == 0 {
+        return Err(changed_err());
+    }
     drive::wake(&app, &id);
     shown(&app, &u, &id)
 }
@@ -1179,12 +1185,16 @@ async fn begin(app: &S, u: &User, id: &str, b: &Value) -> R<()> {
     let n = app
         .db
         .exec(
-            "UPDATE teams SET state='running', why=NULL, why_code=NULL, ends_at=?2 WHERE id=?1 AND state IN ('ready','paused','stopped')",
-            (id, t.options.minutes.map(|m| after(m * 60))),
+            "UPDATE teams SET state='running', why=NULL, why_code=NULL, ends_at=?2, rev=rev+1 WHERE id=?1 AND state IN ('ready','paused','stopped') AND rev=?3",
+            (id, t.options.minutes.map(|m| after(m * 60)), t.rev),
         )
         .map_err(|e| if app.db.int("SELECT COUNT(*) FROM teams WHERE repo=?1 AND id<>?2 AND state IN ('running','paused')", (&t.repo, id)).unwrap_or(0) > 0 { one_there() } else { e })?;
     if n == 0 {
-        return Ok(());
+        let now_t = team_of(app, &u.id, id)?;
+        if now_t.state == "running" {
+            return Ok(());
+        }
+        return Err(changed_err());
     }
     first_limit(app, &team_of(app, &u.id, id)?)?;
     app.db.exec(
@@ -1486,16 +1496,24 @@ fn needs_put(app: &S, team: &str, card: &str, all: &[Card], needs: &[usize]) -> 
     })
 }
 pub async fn card_new(State(app): State<S>, u: User, Part(id): Part<String>, b: Body) -> J {
-    let t = team_of(&app, &u.id, &id)?;
+    Ok(card_new_returning_n(&app, &u, &id, b).await?.1)
+}
+pub(crate) async fn card_new_returning_n(
+    app: &S,
+    u: &User,
+    id: &str,
+    b: Body,
+) -> R<(i64, Json<Value>)> {
+    let t = team_of(app, &u.id, id)?;
     same_rev(&t, &b.0)?;
     if t.state == "planning" {
         return Err(ApiError::new(409, "Wait until the plan is ready.").code("planning"));
     }
-    let all = cards(&app, &id)?;
+    let all = cards(app, id)?;
     if all.iter().filter(|c| !At::read(&c.state).closed()).count() >= plan::MOST {
         return Err(bad(format!("A team has at most {} open tasks.", plan::MOST)).code("too_many"));
     }
-    let root = tools::folder(&app, &u.id, &t.folder)?.root;
+    let root = tools::folder(app, &u.id, &t.folder)?.root;
     let needs = places(&all, &b.0["needs"])?;
     let mut v = b.0.clone();
     if let Some(o) = v.as_object_mut() {
@@ -1513,25 +1531,25 @@ pub async fn card_new(State(app): State<S>, u: User, Part(id): Part<String>, b: 
         // The person writes the tasks, so no plan is needed any more.
         app.db.exec(
             "UPDATE teams SET state='ready', why=NULL, why_code=NULL WHERE id=?1",
-            [&id],
+            [id],
         )?;
     }
     let state = if before { "proposed" } else { "todo" };
     let last: i64 = app.db.int(
         "SELECT COALESCE(MAX(position),0) FROM cards WHERE team_id=?1",
-        [&id],
+        [id],
     )?;
     let card = app
         .db
-        .tx(|x| insert_card(x, &id, Some(t.round), n, last as usize + 1, state, &d))?;
-    needs_put(&app, &id, &card, &all, &d.needs)?;
-    touched(&app, &id)?;
-    tell(&app, &id, Some(&card), "new", "You added this task");
+        .tx(|x| insert_card(x, id, Some(t.round), n, last as usize + 1, state, &d))?;
+    needs_put(app, id, &card, &all, &d.needs)?;
+    touched(app, id)?;
+    tell(app, id, Some(&card), "new", "You added this task");
     for x in said {
-        tell(&app, &id, Some(&card), "plan", &x);
+        tell(app, id, Some(&card), "plan", &x);
     }
-    drive::wake(&app, &id);
-    shown(&app, &u, &id)
+    drive::wake(app, id);
+    Ok((n as i64, shown(app, u, id)?))
 }
 pub async fn card_change(
     State(app): State<S>,

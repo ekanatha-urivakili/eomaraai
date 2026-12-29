@@ -22,7 +22,7 @@ export interface TeamOptions {
   tests: string[]; tests_at_start: string | null; second: boolean; one_test: boolean; things: string[]; bring: string[]; points: string[]; no_limit: boolean;
 }
 export type PassState = 'queued' | 'running' | 'clear' | 'findings' | 'partial' | 'failed' | 'skipped' | 'canceled';
-export interface Pass { id: string; pass: string; name: string; n: number; chosen: string | null; state: PassState; why: string | null; coverage: { read?: string[]; left?: string[]; unread?: string[]; dropped?: number }; points: Point[]; facts: string[]; findings: number }
+export interface Pass { id: string; pass: string; name: string; n: number; chosen: string | null; state: PassState; why: string | null; coverage: { read?: string[]; left?: string[]; unread?: string[]; dropped?: number; raw?: string }; points: Point[]; facts: string[]; findings: number }
 export interface Review { id: string; source: string; preset: string; model: string; state: 'running' | 'finished' | 'canceled'; created_at: string; stale: boolean; findings: number; passes: Pass[]; found?: Finding[] }
 export interface Finding { id: string; pass: string; severity: string; title: string; claim: string; remedy: string; path: string; line: number; quote: string; same_as: string | null; card_n: number | null }
 export type TeamState = 'planning' | 'failed' | 'ready' | 'running' | 'paused' | 'stopped' | 'finished' | 'taken';

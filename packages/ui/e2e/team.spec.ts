@@ -111,10 +111,20 @@ test('a question of an agent is answered on the board, also with one key', async
   // The number on the tab says it too.
   await expect(page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).getByLabel(/needs? you/)).toBeVisible({ timeout: 15_000 });
   const needs = page.getByRole('region', { name: 'Needs you', exact: true });
+  await expect(needs).toBeVisible();
+  const board = page.url();
+  // The Code tab shows it too, so nobody has to know where teams are.
+  await page.goto('/app/code');
+  await expect(needs.getByRole('button', { name: /^1 write asked\.txt/ })).toBeVisible();
+  await page.goto(board);
   await needs.getByRole('button', { name: /^1 write asked\.txt/ }).click();
   const panel = page.getByRole('dialog', { name: 'Task 1' });
   await expect(panel.locator('.diff .add').filter({ hasText: '+yes' })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Allow once (Y)' })).toBeVisible();
+  // Immediate single-key press within the 500 ms cooldown is ignored so unseen actions cannot be approved.
+  await page.keyboard.press('y');
+  await expect(panel.getByRole('button', { name: 'Allow once (Y)' })).toBeVisible();
+  await page.waitForTimeout(550);
   await page.keyboard.press('y');
   await expect(panel.getByRole('button', { name: 'Allow once (Y)' })).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -156,6 +166,14 @@ test('a folder without git gets it with one button, and a change is reviewed', a
   const report = page.getByRole('region', { name: 'Report', exact: true });
   await expect(report).toContainText('Wrong word', { timeout: 20_000 });
   await expect(report).toContainText('notes.txt:2');
+  // A part whose answer had the wrong form says so, and shows what the model wrote as plain text.
+  const part = report.getByRole('group', { name: 'Parts of the report' }).getByRole('button', { name: /test/i });
+  await part.click();
+  await expect(report).toContainText('Not all was read');
+  await report.getByText('An answer that could not be read').click();
+  await expect(report.getByText('No test covers <b>line 2</b>.')).toBeVisible();
+  expect(await fits(page)).toBe(true);
+  await part.click();
   await report.getByRole('button', { name: 'Make a task of it' }).click();
   await expect(page.getByRole('region', { name: 'Tasks from this review' })).toContainText('Wrong word');
   expect(await fits(page)).toBe(true);

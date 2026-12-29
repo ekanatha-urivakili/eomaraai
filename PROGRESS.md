@@ -382,3 +382,10 @@ Branch `review/dec-26-second-pass`. The owner asked for a review of all pull req
 - [x] Follow-up to PR 60: local answers now keep the origins of recalled excerpts and earlier messages. Agent runs keep the original folder and collection IDs and recheck their cloud locks before each model request. The web form keeps a newly selected result when an earlier submission finishes, and the hand-off controls fit on a narrow screen.
 - [ ] The example of section 1.3 as a whole, and the number of questions in ten real tasks (section 10), were not tried.
 - [ ] The list in section 13 goes on until 10 Jan 2027, and counts for phase 2.
+
+## Teams audit hardening
+
+- 28 Dec 2026: added reference link to `projects-first-agent-skills` in `README.md`, hardened Teams engine concurrency/security/recovery (`agents::cancel` team guard, per-turn folder/cloud revalidation, `refs/eomara/{team}/team` rollback on concurrent card drop, SQL `rev` checked and raised in one statement on team change/start, lock-guarded branch digest check, exact `card_n` binding in `report::task`, bounded raw malformed reviewer output in coverage), and fixed cross-client regressions across CLI (sanitized delete prompt), TUI (`?since=` polling and paused-team needs count), Web/PWA (`<NeedsYou />` on `CodeHub`, 500 ms `y`/`n` approval cooldown, calmer streaming status line), and VS Code (dirty-buffer 3-way prompt right before Take, subfolder team matching).
+- 29 Dec 2026, review of PR 62: `main` was merged. Repaired: two changes of a team at the same moment could both count, the terminal board did not show live words of an open task, and VS Code did not notice a file that was changed while the preview of Take was open. Each engine fix has a test that fails without it.
+- 29 Dec 2026, rest of that review: a test holds the exact task number of a finding (`card_n`) while another task is added. An answer of a reviewer in the wrong form (`coverage.raw`) is shown in the report of the web app, in `eomara team report` and on the board of the terminal app.
+- [ ] VS Code shows no reports of teams, so it does not show `coverage.raw` either.

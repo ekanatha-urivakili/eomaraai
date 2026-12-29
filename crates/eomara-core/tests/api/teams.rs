@@ -1914,3 +1914,323 @@ async fn dropping_proposed_dependency_and_moving_needed_card_to_later_never_dead
     assert_eq!(card(&v, 2)["state"], "stuck");
     assert_eq!(card(&v, 2)["why_code"], "needs");
 }
+
+#[tokio::test]
+async fn managed_team_run_cannot_be_cancelled_through_agent_route() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    plays(&t, vec![does("Task A", &[("a1.txt", "a\n")], "Done")]);
+    let (p, _) = t
+        .team(
+            &f,
+            json!(["Task A"]),
+            json!({ "second": false, "mode": "ask" }),
+        )
+        .await;
+    let v = t.until(&p, |v| !v["cards"][0]["asks"].is_null()).await;
+    let run = v["cards"][0]["run_id"].as_str().unwrap();
+    let (s, b) = t
+        .call("POST", &format!("/api/agent/runs/{run}/cancel"), json!({}))
+        .await;
+    assert_eq!((s, b["code"].as_str()), (409, Some("of_a_team")), "{b}");
+    t.ok("POST", &format!("{p}/stop"), json!({})).await;
+}
+
+#[tokio::test]
+async fn malformed_reviewer_output_is_preserved_bounded_in_coverage() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    std::fs::write(d.0.join("a.txt"), "changed line\n").unwrap();
+    let f = t.folder(&d).await;
+    *t.f.script.lock().unwrap() = Some(Box::new(|_| {
+        Some(json!({ "content": "not valid json at all: raw finding note" }))
+    }));
+    let v = t
+        .ok(
+            "POST",
+            "/api/teams",
+            json!({
+                "folder": f,
+                "kind": "review",
+                "preset": "custom",
+                "passes": ["security"]
+            }),
+        )
+        .await;
+    let p = team_path(&v);
+    let v = t.ends(&p, "finished").await;
+    let batch = v["reviews"][0]["id"].as_str().unwrap();
+    let r = t
+        .ok("GET", &format!("{p}/reviews/{batch}"), Value::Null)
+        .await;
+    let pass = r["passes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["pass"] == "security")
+        .unwrap();
+    assert_eq!(pass["state"], "partial");
+    assert!(
+        pass["coverage"]["raw"]
+            .as_str()
+            .unwrap_or("")
+            .contains("raw finding note"),
+        "expected bounded raw output in coverage: {pass}"
+    );
+}
+
+#[tokio::test]
+async fn a_finding_keeps_the_number_of_its_own_task_when_another_is_added_meanwhile() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    std::fs::write(d.0.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+    let f = t.folder(&d).await;
+    *t.f.script.lock().unwrap() = Some(Box::new(|b| {
+        reviews(
+            b,
+            &json!([{ "path": "a.txt", "line": 2, "quote": "TWO", "severity": "high", "title": "Loud", "claim": "It shouts", "remedy": "Write two" }]),
+        )
+    }));
+    let v = t
+        .ok(
+            "POST",
+            "/api/teams",
+            json!({ "kind": "review", "folder": f, "preset": "custom", "passes": ["security"] }),
+        )
+        .await;
+    let p = team_path(&v);
+    let v = t.ends(&p, "finished").await;
+    let at = format!("{p}/reviews/{}", v["reviews"][0]["id"].as_str().unwrap());
+    let r = t.ok("GET", &at, Value::Null).await;
+    let finding = r["found"][0]["id"].as_str().unwrap();
+    // Another window adds a task right after the one of the finding, before the board is read again.
+    t.app
+        .db
+        .exec(
+            "CREATE TRIGGER another_window AFTER INSERT ON cards WHEN NEW.title='Loud' BEGIN
+               INSERT INTO cards(id,team_id,n,position,title,role,state,created_at,updated_at)
+               VALUES('another',NEW.team_id,NEW.n+1,NEW.position+1,'Another','engineer','later',NEW.created_at,NEW.updated_at);
+             END",
+            [],
+        )
+        .unwrap();
+    let v = t
+        .ok("POST", &format!("{at}/findings/{finding}/task"), json!({}))
+        .await;
+    assert_eq!(card(&v, 1)["title"], "Loud");
+    assert_eq!(card(&v, 2)["title"], "Another");
+    let r = t.ok("GET", &at, Value::Null).await;
+    assert_eq!(r["found"][0]["card_n"], 1, "{r:#}");
+}
+
+#[tokio::test]
+async fn stale_rev_is_rejected_on_team_change_and_start() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let v = t
+        .ok(
+            "POST",
+            "/api/teams",
+            json!({
+                "folder": f,
+                "goal": "g",
+                "kind": "own",
+                "tasks": [{ "title": "Task A" }],
+                "options": { "mode": "edits" }
+            }),
+        )
+        .await;
+    let p = team_path(&v);
+    let old_rev = v["rev"].as_i64().unwrap();
+    // Valid update bumps rev.
+    let v2 = t
+        .ok("PATCH", &p, json!({ "rev": old_rev, "name": "Renamed" }))
+        .await;
+    assert!(v2["rev"].as_i64().unwrap() > old_rev);
+    // Stale rev on PATCH and POST /start must return 409 changed.
+    let (s1, b1) = t
+        .call("PATCH", &p, json!({ "rev": old_rev, "name": "Stale" }))
+        .await;
+    assert_eq!((s1, b1["code"].as_str()), (409, Some("changed")), "{b1}");
+    let (s2, b2) = t
+        .call("POST", &format!("{p}/start"), json!({ "rev": old_rev }))
+        .await;
+    assert_eq!((s2, b2["code"].as_str()), (409, Some("changed")), "{b2}");
+}
+
+/// A cloud model whose first answer to `asks` has no form. At that moment the person closes the folder for cloud models.
+fn closes_after_a_bad_answer(t: &T, asks: fn(&Value) -> bool) {
+    let app = t.app.clone();
+    *t.f.script.lock().unwrap() = Some(Box::new(move |b| {
+        Some(if asks(b) {
+            app.db
+                .exec("UPDATE folders SET cloud_allowed=0", ())
+                .unwrap();
+            json!({ "content": "Hm." })
+        } else if b["messages"].to_string().contains("\"role\":\"tool\"") {
+            json!({ "content": "Done" })
+        } else {
+            call("write_file", json!({ "path": "a1.txt", "content": "a\n" }))
+        })
+    }));
+}
+fn times_asked(t: &T, asks: fn(&Value) -> bool) -> usize {
+    t.f.asked.lock().unwrap().iter().filter(|b| asks(b)).count()
+}
+#[tokio::test]
+async fn a_check_is_not_asked_again_after_the_folder_was_closed_for_clouds() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    t.allow_cloud(&f).await;
+    closes_after_a_bad_answer(&t, checks);
+    let (p, _) = t
+        .team(&f, json!(["Task A"]), json!({ "model": "openai/gpt-test" }))
+        .await;
+    let v = t
+        .until(&p, |v| {
+            !["todo", "working", "checking"].contains(&card(v, 1)["state"].as_str().unwrap())
+        })
+        .await;
+    assert_eq!(times_asked(&t, checks), 1, "{v:#}");
+}
+#[tokio::test]
+async fn a_review_is_not_asked_again_after_the_folder_was_closed_for_clouds() {
+    fn asks(b: &Value) -> bool {
+        b.to_string().contains("with one question only")
+    }
+    let (t, _at) = apart().await;
+    let d = repo();
+    std::fs::write(d.0.join("a.txt"), "changed line\n").unwrap();
+    let f = t.folder(&d).await;
+    t.allow_cloud(&f).await;
+    closes_after_a_bad_answer(&t, asks);
+    let v = t
+        .ok(
+            "POST",
+            "/api/teams",
+            json!({ "folder": f, "kind": "review", "passes": ["security"], "options": { "model": "openai/gpt-test" } }),
+        )
+        .await;
+    let v = t.ends(&team_path(&v), "finished").await;
+    assert_eq!(times_asked(&t, asks), 1, "{v:#}");
+}
+/// The person leaves a task out just when its state gets its names. What git keeps must be the result without it.
+#[tokio::test]
+async fn a_task_left_out_at_the_last_moment_leaves_no_state_behind() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    plays(
+        &t,
+        vec![
+            does("Task A", &[("a1.txt", "a\n")], "Done"),
+            does("Task B", &[("b1.txt", "b\n")], "Done"),
+        ],
+    );
+    t.app
+        .db
+        .exec(
+            "CREATE TRIGGER left_out BEFORE UPDATE OF joined_tree ON cards WHEN OLD.n=2 BEGIN UPDATE cards SET state='dropped' WHERE id=OLD.id; SELECT RAISE(IGNORE); END",
+            (),
+        )
+        .unwrap();
+    let (p, _) = t
+        .team(
+            &f,
+            json!([{ "title": "Task A" }, { "title": "Task B", "needs": [1] }]),
+            json!({ "second": false }),
+        )
+        .await;
+    let v = t.ends(&p, "finished").await;
+    assert_eq!(states(&v), ["done", "dropped"]);
+    let at = format!("refs/eomara/{}", v["id"].as_str().unwrap());
+    let tree = |name: &str| git_in(&d.0, &["rev-parse", &format!("{at}/{name}")]);
+    assert_eq!(tree("team"), tree("joined-1"));
+    assert_eq!(tree("team").trim(), v["digest"].as_str().unwrap());
+    assert_eq!(
+        git_in(&d.0, &["for-each-ref", &format!("{at}/joined-2")]),
+        ""
+    );
+}
+/// The branch waits for a task that is put together, and then the result is not the one that the person saw.
+#[tokio::test]
+async fn a_branch_is_not_made_of_a_result_that_changed_while_it_waited() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    git_in(&d.0, &["config", "user.name", "Pat"]);
+    git_in(&d.0, &["config", "user.email", "pat@example.com"]);
+    let f = t.folder(&d).await;
+    plays(&t, vec![does("Task A", &[("a1.txt", "a\n")], "Done")]);
+    let (p, _) = t
+        .team(&f, json!(["Task A"]), json!({ "second": false }))
+        .await;
+    let v = t.ends(&p, "finished").await;
+    let live = t.app.teams.of(v["id"].as_str().unwrap());
+    let joins = live.join.lock().await;
+    let path = format!("{p}/branch");
+    let makes = t.call(
+        "POST",
+        &path,
+        json!({ "name": "shop", "digest": v["digest"] }),
+    );
+    let newer = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        t.app
+            .db
+            .exec("UPDATE teams SET team_tree=start_tree", ())
+            .unwrap();
+        drop(joins);
+    };
+    let ((s, b), ()) = tokio::join!(makes, newer);
+    assert_eq!((s, b["code"].as_str()), (409, Some("stale_change")), "{b}");
+    assert!(!git_in(&d.0, &["branch"]).contains("shop"));
+}
+/// Two windows show the same board. Only one of two changes at the same moment counts, and the other window is told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn of_changes_at_the_same_moment_only_one_counts() {
+    let (t, _at) = apart().await;
+    let d = repo();
+    let f = t.folder(&d).await;
+    let new = json!({ "folder": f, "goal": "g", "kind": "own", "tasks": [{ "title": "Task A" }], "options": { "mode": "edits" } });
+    let v = t.ok("POST", "/api/teams", new.clone()).await;
+    let p = team_path(&v);
+    let mut rev = v["rev"].clone();
+    for round in 0..40 {
+        let l = futures::future::join_all((0..4).map(|i| {
+            t.call(
+                "PATCH",
+                &p,
+                json!({ "rev": rev, "name": format!("Name {i}") }),
+            )
+        }))
+        .await;
+        let good: Vec<_> = l.iter().filter(|x| x.0 == 200).collect();
+        assert_eq!(good.len(), 1, "round {round}: {l:?}");
+        assert!(
+            l.iter()
+                .all(|x| x.0 == 200 || x.1["code"] == "changed" && x.0 == 409)
+        );
+        rev = good[0].1["rev"].clone();
+    }
+    // A start looks at the models first. A change that comes meanwhile is not started unseen.
+    for round in 0..10 {
+        let v = t.ok("POST", "/api/teams", new.clone()).await;
+        let (p, rev) = (team_path(&v), v["rev"].clone());
+        let go = format!("{p}/start");
+        let (a, b) = tokio::join!(
+            t.call("POST", &go, json!({ "rev": rev })),
+            t.call("PATCH", &p, json!({ "rev": rev, "name": "Other" })),
+        );
+        assert_eq!(
+            [a.0, b.0].iter().filter(|s| **s == 200).count(),
+            1,
+            "round {round}: {a:?} {b:?}"
+        );
+        if a.0 == 200 {
+            t.ok("POST", &format!("{p}/stop"), json!({})).await;
+        }
+    }
+}

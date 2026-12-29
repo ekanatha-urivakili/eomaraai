@@ -74,6 +74,7 @@ function Report({ team, r, act, set }: { team: Team; r: Review; act: Do; set(t: 
       ))}</div>
       {only && r.passes.filter((p) => p.pass === only).map((p) => (
         <div key={p.id} className="stack-sm"><p className="small"><span className={'pill ' + STATE[p.state][1]}>{STATE[p.state][0]}</span> {p.chosen && `${p.chosen}. `}{p.coverage.read ? `${plural(p.coverage.read.length, 'file')} read. ` : ''}{p.coverage.left?.length ? `Not looked at: ${p.coverage.left.join(', ')}. ` : ''}{p.coverage.dropped ? `${plural(p.coverage.dropped, 'finding')} without a real place left out. ` : ''}{p.why}</p>
+          {p.coverage.raw && <details className="options"><summary>An answer that could not be read</summary><p className="small muted">The model did not answer in the right form, so no findings were made of this. It is the beginning of what it wrote.</p><pre className="code-mini"><code>{p.coverage.raw}</code></pre></details>}
           {!['queued', 'running'].includes(p.state) && r.state !== 'running' && <div><button className="btn sm" type="button" disabled={busy} onClick={() => void run(`/passes/${p.pass}/retry`)}><Icon name="refresh" size="sm" />Look again</button></div>}</div>
       ))}
       {error && <Failure text={error} />}

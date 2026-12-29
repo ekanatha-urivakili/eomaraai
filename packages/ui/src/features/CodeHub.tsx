@@ -7,6 +7,7 @@ import { Icon } from '../shell/Icon';
 import { app, navigate, openDrawer, toast } from '../state/app';
 import { useStore } from '../state/store';
 import { Failure } from './parts';
+import { NeedsYou } from './team/bits';
 
 export function CodeHub() {
   const [data, setData] = useState<CodeOverview | null>(null);
@@ -79,6 +80,7 @@ export function CodeHub() {
             </label>
           )}
           {error && <Failure text={error} retry={() => void load()} />}
+          <NeedsYou />
 
           <section className="hub-section" aria-label="Devices">
             <h2 className="hub-label">Devices</h2>
