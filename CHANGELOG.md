@@ -4,6 +4,15 @@ All notable changes to Eomara AI are documented in this file.
 
 ## [Unreleased]
 
+## [1.4.0]
+
+### Added
+- **Multi-step Plans, Crash-Safe Restart Recovery, and Event Triggers (PR #66)**:
+  - Multi-step **Plans** (`missions/`, `schema_22.sql`, `/app/plans`, `eomara plan`) chaining Knowledge `passages`, `agent`, and `review` steps (up to 12 steps, up to 2 automatic review correction retries) in one isolated copy with shared `teams/rules.rs` scheduling, live cloud-lock re-checks, secret redaction, truncation notices, and per-action approvals on tainted steps.
+  - Crash-safe restart recovery (`missions::after_a_restart`, pre-execution `run_steps` logging for approved and unprompted tool calls, kept `start_tree` snapshots, **Again** / **Leave out**).
+  - Event-driven Plan triggers (`/api/mission-triggers`, `schedule`, `git_commit` ref polling ignoring Eomara-made commits, and `github_pr` polling) with engine-side quiet hours (`prefs::is_quiet`), cooldowns, and daily token caps.
+- **Local macOS release & manual Windows installer workflow (PR #65)**: `scripts/release-mac.sh` builds, verifies, tags, and publishes macOS `.dmg` and VS Code `.vsix` locally, with on-demand Windows builds via `gh workflow run installers.yml --ref <version>`.
+
 ## [1.3.0]
 
 ### Added

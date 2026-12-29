@@ -74,7 +74,7 @@ sh scripts/release-mac.sh
 2. Optionally, trigger the Windows-only release on demand for the same tag (use `--draft` in step 1 if you want to wait for Windows before publishing):
 
 ```bash
-gh workflow run installers.yml --ref 1.3.0
+gh workflow run installers.yml --ref 1.4.0
 ```
 
 Both `scripts/release-mac.sh` and `installers.yml` refuse a tag that does not name the version of the app or is not on `main`, never replace an already-published installer file, and merge checksums into `SHA256SUMS.txt`.
