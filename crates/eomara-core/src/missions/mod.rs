@@ -179,7 +179,7 @@ pub fn after_a_restart(db: &Db) -> R<()> {
     )?;
     // 3. Reconcile any step that was working or waiting for approval.
     let open_nodes = db.rows(
-        "SELECT id,mission_id,n,kind,run_id AS \"run_id!o\",review_id AS \"review_id!o\" FROM mission_nodes WHERE state IN ('working','asking')",
+        "SELECT id,mission_id,n,kind,sources AS \"sources!j\",run_id AS \"run_id!o\",review_id AS \"review_id!o\" FROM mission_nodes WHERE state IN ('working','asking')",
         [],
     )?;
     for n in open_nodes {
@@ -189,15 +189,18 @@ pub fn after_a_restart(db: &Db) -> R<()> {
         // Also find a run or review linked via node_id in case crash happened before run_id was written on the node.
         if kind == "agent" {
             let run = db.row(
-                "SELECT id,state,COALESCE(final_answer,'') AS answer,tainted AS \"tainted!b\" FROM runs WHERE id=COALESCE(?1,'') OR node_id=?2 ORDER BY created_at DESC LIMIT 1",
+                "SELECT id,state,COALESCE(final_answer,'') AS answer,tainted AS \"tainted!b\",origin AS \"origin!j\" FROM runs WHERE id=COALESCE(?1,'') OR node_id=?2 ORDER BY created_at DESC LIMIT 1",
                 (n["run_id"].as_str(), &nid),
             )?;
             if let Some(r) = run {
                 let rid = s(&r["id"]);
                 if s(&r["state"]) == "done" {
+                    let mut origin = crate::handoff::Origin::default();
+                    origin.add(&n["sources"]);
+                    origin.add(&r["origin"]);
                     db.exec(
-                        "UPDATE mission_nodes SET state='done', run_id=?2, output=?3, tainted=MAX(tainted,?4), updated_at=?5 WHERE id=?1",
-                        (&nid, &rid, s(&r["answer"]), r["tainted"] == true, &ts),
+                        "UPDATE mission_nodes SET state='done', run_id=?2, output=?3, tainted=MAX(tainted,?4), updated_at=?5, sources=?6 WHERE id=?1",
+                        (&nid, &rid, s(&r["answer"]), r["tainted"] == true, &ts, origin.encoded()),
                     )?;
                     continue;
                 }
@@ -220,7 +223,7 @@ pub fn after_a_restart(db: &Db) -> R<()> {
                 let rid = s(&r["id"]);
                 if s(&r["status"]) == "done" {
                     db.exec(
-                        "UPDATE mission_nodes SET state='done', review_id=?2, output=?3, updated_at=?4 WHERE id=?1",
+                        "UPDATE mission_nodes SET state='done', review_id=?2, output=?3, tainted=1, updated_at=?4 WHERE id=?1",
                         (&nid, &rid, s(&r["summary"]), &ts),
                     )?;
                     continue;
@@ -467,6 +470,11 @@ pub async fn patch(
     }
     if !matches!(s(&m["state"]).as_str(), "ready" | "failed" | "paused") {
         return Err(bad("Only a ready, paused or failed Plan can be edited."));
+    }
+    if m["state"] == "paused" && b.has("steps") {
+        return Err(bad(
+            "Start a new Plan to change the steps of a paused Plan.",
+        ));
     }
     let mode = b.0["mode"]
         .as_str()

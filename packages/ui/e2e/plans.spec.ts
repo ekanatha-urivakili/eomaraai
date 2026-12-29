@@ -13,6 +13,30 @@ async function owner(page: Page, info: TestInfo) {
 }
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
+test('edit a proposed Plan before starting it', { tag: '@US-14' }, async ({ page }, info) => {
+  await owner(page, info);
+  await page.goto('/app/plans');
+  await page.getByLabel('Goal').fill('Inspect the project');
+  await page.getByLabel('Let AI propose the steps').check();
+  await page.getByRole('button', { name: 'Create Plan' }).click();
+  await expect(page.getByText('Draft inspection', { exact: true })).toBeVisible();
+  await expect(page.getByText('AI-proposed', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit Plan', exact: true }).click();
+  const editor = page.getByRole('form', { name: 'Edit Plan' });
+  await editor.getByLabel('Title', { exact: true }).fill('Inspect project notes');
+  await editor.getByLabel('Waits for steps').fill('1');
+  await editor.getByRole('button', { name: 'Save Plan' }).click();
+  await expect(editor.getByRole('alert')).toBeVisible();
+  await expect(editor.getByLabel('Title', { exact: true })).toHaveValue('Inspect project notes');
+  await editor.getByLabel('Waits for steps').clear();
+  await editor.getByRole('button', { name: 'Save Plan' }).click();
+  await expect(page.getByText('Inspect project notes', { exact: true })).toBeVisible();
+  await expect(page.getByText('ready', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeEnabled();
+  await page.reload();
+  await expect(page.getByText('Inspect project notes', { exact: true })).toBeVisible();
+});
+
 test('create, start, inspect, trigger, and delete a Plan from Code tab', async ({ page }, info) => {
   await owner(page, info);
   const folder = `demo-${info.project.name}`;

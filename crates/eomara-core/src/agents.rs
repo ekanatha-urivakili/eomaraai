@@ -994,7 +994,7 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
     let f = task.f.as_ref();
     let info = app.llm.info(model).await?;
     let mut defs = task.tools();
-    if f.is_some() {
+    if f.is_some() && !task.card.as_ref().is_some_and(Managed::is_plan) {
         defs.push(helpers());
     }
     defs.extend(hub.tools.iter().map(|t| t.def.clone()));
@@ -1109,7 +1109,8 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
         task.take_turn(app).await; // it was given back while the person decided
         set(app, id, "thinking");
         messages.extend(task.mail(app, &mut seq)?);
-        let left = steer::left(task.limit, steer::used(app, id)?, cost);
+        let used = steer::used(app, id)?;
+        let left = steer::left(task.limit, used, cost);
         if left == steer::Left::Nothing {
             return Err(Halt(
                 format!(
@@ -1135,7 +1136,9 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
             let fixed = tokens(&system)
                 + defs
                     .iter()
-                    .map(|d| tokens(&d.schema.to_string()) + tokens(&d.description))
+                    .map(|d| {
+                        tokens(&d.schema.to_string()) + tokens(&d.description) + tokens(&d.name)
+                    })
                     .sum::<usize>();
             shrink(
                 &mut messages,
@@ -1143,13 +1146,31 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
                     .saturating_sub(fixed + (context / 4).min(8000))
                     .max(600),
             );
-            let req = Req {
+            let mut req = Req {
                 model: model.into(),
                 system: system.clone(),
                 messages: messages.clone(),
                 tools: defs.clone(),
                 effort: task.effort,
                 ..Default::default()
+            };
+            let plan_input = if task.card.as_ref().is_some_and(Managed::is_plan) {
+                let input = (fixed
+                    + messages
+                        .iter()
+                        .map(|message| tokens(&message.content) + call_tokens(&message.calls))
+                        .sum::<usize>()) as i64;
+                let output = task.limit.unwrap_or_default() - used - input;
+                if output <= 0 {
+                    return Err(Halt(
+                        "The next request needs more tokens than this Plan step has left.".into(),
+                        Some("tokens"),
+                    ));
+                }
+                req.max_tokens = Some(output as u32);
+                Some(input)
+            } else {
+                None
             };
             if task.card.is_some() {
                 app.teams.pulses.reads(id);
@@ -1160,9 +1181,19 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
                 check_cloud(Some(&live), &info.name)?;
             }
             // Only the board of a team listens.
-            app.llm
+            let mut reply = app
+                .llm
                 .run(&req, &mut |d| app.teams.pulses.hears(id, &d))
-                .await?
+                .await?;
+            if let Some(input) = plan_input {
+                if reply.input_tokens == 0 {
+                    reply.input_tokens = input;
+                }
+                if reply.output_tokens == 0 {
+                    reply.output_tokens = (tokens(&reply.text) + call_tokens(&reply.calls)) as i64;
+                }
+            }
+            reply
         };
         spent(app, id, &reply);
         cost = reply.input_tokens + reply.output_tokens;
@@ -1319,6 +1350,13 @@ async fn steps(app: &S, task: &Task, hub: &Hub) -> Result<String, Halt> {
         format!("The agent used all of its {} steps.", role.step_budget),
         Some("steps"),
     ))
+}
+
+fn call_tokens(calls: &[ToolCall]) -> usize {
+    calls
+        .iter()
+        .map(|call| tokens(&call.name) + tokens(&call.args.to_string()))
+        .sum()
 }
 
 /// The last command that ran, when it failed: `npm test` ended with exit code 1.
@@ -1695,7 +1733,9 @@ async fn act(
     };
     let remote = hub.find(&call.name);
     let known = remote.is_some()
-        || (call.name == "ask_agents" && f.is_some())
+        || (call.name == "ask_agents"
+            && f.is_some()
+            && !task.card.as_ref().is_some_and(Managed::is_plan))
         || task.tools().iter().any(|t| t.name == call.name);
     let change = matches!(call.name.as_str(), "edit_file" | "write_file");
     let refuse = |why: String| {
