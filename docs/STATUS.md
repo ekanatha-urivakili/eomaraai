@@ -61,17 +61,27 @@ EOMARA_MAIL_FROM=Eomara AI <you@example.com>
 open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"
 ```
 
-**Installers for Mac and Windows:** the [newest release](https://github.com/ekanatha-urivakili/eomaraai/releases/latest) has both, with checksums, and the README says how to install them. The same script makes them, with the engine, the web app and the VS Code extension inside. On a Mac the result is a `.dmg` for Macs with Apple silicon, in `apps/desktop/src-tauri/target/release/bundle/dmg`. On Windows, run it in Git Bash and take the setup `.exe` from `bundle/nsis`. GitHub builds and tries both on each push that changes the app, and keeps them with the run for 14 days. Ollama is not inside. Install it from <https://ollama.com>, then download a model in the app under All tools, Models and keys.
+**Installers for Mac and Windows:** the [newest release](https://github.com/ekanatha-urivakili/eomaraai/releases/latest) has the installers, with checksums, and the README says how to install them. The same script (`apps/desktop/build.sh`) makes them, with the engine, the web app and the VS Code extension inside. On a Mac the result is a `.dmg` for Macs with Apple silicon, in `apps/desktop/src-tauri/target/release/bundle/dmg`. On Windows, run it in Git Bash and take the setup `.exe` from `bundle/nsis`. macOS builds and uploads happen locally via `sh scripts/release-mac.sh`; the Windows workflow (`.github/workflows/installers.yml`) is triggered manually on demand and keeps its installer artifact for 14 days. Ollama is not inside. Install it from <https://ollama.com>, then download a model in the app under All tools, Models and keys.
 
-**A new release:** raise the version in `Cargo.toml` (also in the `eomara-core` line of `crates/eomara-daemon/Cargo.toml`), in `apps/desktop` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, and in `apps/vscode/package.json` (the extension has the version of the app, so that an update of the app renews it). When that is on `main`, push a tag with the same number. The workflow `installers.yml` builds and tries both installers again and publishes them. It refuses a tag that does not name the version of the app or is not on `main`, and never replaces a file of a published release.
+**A new release:** raise the version in `Cargo.toml` (also in the `eomara-core` line of `crates/eomara-daemon/Cargo.toml`), in `apps/desktop` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`, and in `apps/vscode/package.json` (the extension has the version of the app, so that an update of the app renews it). When that is on `main`:
+
+1. Build, verify, tag, and publish the macOS installer and VS Code extension locally:
 
 ```bash
-git fetch origin && git tag -m "Eomara AI 1.3.0" 1.3.0 origin/main && git push origin 1.3.0
+sh scripts/release-mac.sh
 ```
 
-Every desktop app since 1.1.0 finds the new release by itself within six hours. It needs both files under the names that the workflow gives them. The release also has `EomaraAI-VSCode.vsix`, for editors on a computer without the app. When it starts after an update, the app puts its extension into each editor with an older one, and the command `eomara` points into the app, so both are renewed with it.
+2. Optionally, trigger the Windows-only release on demand for the same tag (use `--draft` in step 1 if you want to wait for Windows before publishing):
 
-A release is published only when both installers were built and tried. 1.1.0 was not: its Windows trial hung after the install until the run was cancelled, and the trial has a limit of 15 minutes since. When a tag run fails for a reason outside the code, such as a Mac runner that was not found, run it again with `gh run rerun <id> --failed` or `gh workflow run installers.yml --ref <tag>`.
+```bash
+gh workflow run installers.yml --ref 1.3.0
+```
+
+Both `scripts/release-mac.sh` and `installers.yml` refuse a tag that does not name the version of the app or is not on `main`, never replace an already-published installer file, and merge checksums into `SHA256SUMS.txt`.
+
+Every desktop app since 1.1.0 finds the new release by itself within six hours when its platform's installer is attached under the expected name (`EomaraAI-macOS-arm64.dmg` or `EomaraAI-Windows-x64-setup.exe`). The release also has `EomaraAI-VSCode.vsix`, for editors on a computer without the app. When it starts after an update, the app puts its extension into each editor with an older one, and the command `eomara` points into the app, so both are renewed with it.
+
+When a Windows workflow run fails for a reason outside the code, run it again with `gh run rerun <id> --failed` or `gh workflow run installers.yml --ref <tag>`.
 
 Neither installer is signed by a known publisher, because that needs paid accounts. So macOS and Windows warn before the first start. On a Mac, open System Settings, Privacy & Security, and press Open Anyway. On Windows, press More info, then Run anyway. Do this only with a file of a release of this repository or one that you built.
 

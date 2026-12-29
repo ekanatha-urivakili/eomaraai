@@ -1186,7 +1186,7 @@ The engine reads these from the environment or from `keys.env`. The environment 
 | Web app | `packages/ui/src/**/*.test.ts(x)` | `npm test` and `npm run build` in `packages/ui` |
 | Whole app in Chrome | `packages/ui/e2e`, with its own data and a fake model | `npm run e2e` in `packages/ui` |
 | VS Code | `apps/vscode/test`, in a real VS Code with its own profile | `npm test` in `apps/vscode` |
-| Installers | GitHub builds, installs and starts them on macOS and Windows | `.github/workflows/installers.yml` |
+| Installers | Local Mac build (`scripts/release-mac.sh`); GitHub manual workflow builds, installs and starts Windows | `scripts/release-mac.sh`, `.github/workflows/installers.yml` |
 
 No test calls a real cloud or needs a key. A changed prompt is also tried with a real model of Ollama, because a fake one cannot show a wrong answer.
 
@@ -1222,7 +1222,7 @@ sequenceDiagram
 
 After an update the engine starts again from the new app, and `host::renew_extensions` puts the extension inside it into each editor (VS Code, Insiders, Cursor, VSCodium) whose installed extension is older. Only an engine that the installed desktop app started does this, and an editor without the extension is left alone. The extension has the version of the app, and a test in `host.rs` and the tag check of the workflow hold them together. When a window still runs an older extension, the extension itself compares its version with `/api/health` and offers to update and reload. The command `eomara` is a link (on Windows a small `.cmd`) to the program inside the app, so it is renewed with it, and it is not installed from a disk image. No marketplace is involved.
 
-The [installer workflow](.github/workflows/installers.yml) builds and exercises installer packages, and publishes `EomaraAI-VSCode.vsix` beside them. Manual downloads have a separate `SHA256SUMS.txt` asset. The in-app updater verifies the specific asset using the digest in GitHub release metadata. The installers are unsigned by a known publisher. See [release instructions](docs/STATUS.md).
+`scripts/release-mac.sh` builds, tests, tags, and publishes the macOS installer (`EomaraAI-macOS-arm64.dmg`) and `EomaraAI-VSCode.vsix` locally. The manually triggered [installer workflow](.github/workflows/installers.yml) builds, exercises, and publishes the Windows installer (`EomaraAI-Windows-x64-setup.exe`) on demand. Both merge checksums into `SHA256SUMS.txt` for manual downloads. The in-app updater verifies the specific asset using the digest in GitHub release metadata. The installers are unsigned by a known publisher. See [release instructions](docs/STATUS.md).
 
 ## 14. Decisions and differences from the design
 

@@ -393,3 +393,8 @@ Branch `review/dec-26-second-pass`. The owner asked for a review of all pull req
 - 29 Dec 2026, review of PR 62: `main` was merged. Repaired: two changes of a team at the same moment could both count, the terminal board did not show live words of an open task, and VS Code did not notice a file that was changed while the preview of Take was open. Each engine fix has a test that fails without it.
 - 29 Dec 2026, rest of that review: a test holds the exact task number of a finding (`card_n`) while another task is added. An answer of a reviewer in the wrong form (`coverage.raw`) is shown in the report of the web app, in `eomara team report` and on the board of the terminal app.
 - [ ] VS Code shows no reports of teams, so it does not show `coverage.raw` either.
+
+## Local macOS releases and manual Windows workflow
+
+- 29 Dec 2026: switched `.github/workflows/installers.yml` to a manual (`workflow_dispatch`) Windows-only workflow and added `scripts/release-mac.sh` to build, verify, tag, and publish the macOS installer (`EomaraAI-macOS-arm64.dmg`) and VS Code extension (`EomaraAI-VSCode.vsix`) locally. Both merge checksums into `SHA256SUMS.txt`. Updated `docs/STATUS.md`, `ARCHITECTURE.md`, and the `release` skill.
+- [ ] Not yet exercised end-to-end against a new version tag on GitHub (Windows manual trigger will be run from the GitHub UI after merge).
