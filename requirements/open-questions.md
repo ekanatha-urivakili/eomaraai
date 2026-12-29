@@ -23,3 +23,9 @@
 - [Q-17] non-blocking: What is the maximum number of steps and review corrections in a Plan? -> Proposed: at most 12 steps per Plan, at most 2 corrections per review step, and at most 3 concurrent cloud steps by default (6 max), matching Teams
 - [Q-18] non-blocking: Which event sources are in scope for Phase 4 triggers? -> Proposed: day/time schedules, new git commits in a watched folder (via ref polling, no repo hooks), and new GitHub pull requests (via polling when GitHub access is active); mail and file-watcher triggers stay out of scope
 - [Q-19] non-blocking: What is the default daily token cap for event-triggered Plans? -> Proposed: configurable per trigger (default 200,000 tokens/day), plus engine-side quiet hours enforcement and a minimum cooldown between triggers
+
+## Pilot Particle Live Screen
+- [Q-20] answered: Where should the new particle screen open when Pilot is turned on? -> Full-screen view in the web app (`/app/pilot/live`) plus upgrade the Tauri desktop floating Pilot window (`/app/pilot/small`) (user, 2026-12-29)
+- [Q-21] answered: Which Pilot states should the particle screen visualize? -> All live Pilot and voice states: `idle`, `listening`, `transcribing`, `thinking`, `working`, `speaking` (voice), `awaiting_approval`, `paused`, and `halted` (user, 2026-12-29)
+- [Q-22] answered: How much control UI should sit on the particle screen? -> Minimal ambient HUD: particle canvas, state label, mic/stop pill, and slide-in card only for approvals and text input (user, 2026-12-29)
+- [Q-23] non-blocking: Should the particle renderer use zero-dependency HTML5 Canvas 2D so bundle size stays minimal and works offline without WebGL driver issues? -> Proposed: yes, a pure Canvas 2D 3D-projected particle engine with `AudioContext` `AnalyserNode` reactivity and full `prefers-reduced-motion` fallback

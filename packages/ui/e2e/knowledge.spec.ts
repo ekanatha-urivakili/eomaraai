@@ -63,15 +63,59 @@ test('a collection is chosen beside the message box, and can be deleted', async 
   await expect(page.getByText('How it works')).toBeVisible();
 });
 
+test.describe.serial('Pilot', () => {
+test('Pilot Particle Live screen shows states, slide-in approvals, reduced motion, and compact layout', async ({ page }, info) => {
+  if (narrow(page)) return;
+  await owner(page, info);
+  await page.goto('/app/pilot');
+  await page.getByRole('button', { name: 'Practise first' }).click();
+  await expect(page).toHaveURL(/\/app\/pilot\/live$/);
+  await expect(page.locator('.particle-canvas')).toBeVisible();
+  await expect(page.locator('.pilot-live')).toHaveAttribute('data-pilot-mode', 'idle');
+
+  // Slide-in text input drawer submits a task and triggers the slide-in approval card.
+  await page.getByRole('button', { name: 'Type a request' }).click();
+  await page.getByLabel('What to do').fill('Send a mail to Ann');
+  await page.getByRole('button', { name: 'Do it' }).click();
+  await expect(page.getByRole('alert')).toContainText('Opens Mail?');
+  await expect(page.locator('.pilot-live')).toHaveAttribute('data-pilot-mode', 'awaiting_approval');
+  await page.getByRole('alert').getByRole('button', { name: 'No' }).click();
+  await expect(page.locator('.pilot-live')).toHaveAttribute('data-pilot-mode', 'idle');
+
+  // Reduced motion swaps canvas for calm static orb (NF-11, CR-10).
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(page.locator('.particle-static-orb')).toBeVisible();
+  await expect(page.locator('.particle-canvas')).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+  // Compact desktop window fits cleanly at 320x420 with zero horizontal overflow (US-23, NF-12).
+  await page.setViewportSize({ width: 320, height: 420 });
+  await page.goto('/app/pilot/small');
+  await expect(page.locator('.pilot-live.compact')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+
+  // Clean up: switch Pilot off.
+  await page.getByRole('button', { name: 'Switch off' }).click();
+  await expect(page.locator('.pilot-live-status')).toHaveText('Pilot is off');
+});
+
 test('Pilot works on the practice computer, asks before it sends, and stops', async ({ page }, info) => {
   test.setTimeout(90_000); // one long talk, because Pilot takes one request at a time
   await owner(page, info);
   await page.goto('/app/pilot');
   await expect(page.getByText('It takes no pictures of your screen, unless you switch that on.')).toBeVisible();
   await page.getByRole('button', { name: 'Practise first' }).click();
+  // Turning Pilot on opens the full-screen particle live screen (/app/pilot/live).
+  await expect(page).toHaveURL(/\/app\/pilot\/live$/);
   await expect(page.getByText('Practice computer: nothing real happens')).toBeVisible();
+  await expect(page.locator('.pilot-live')).toHaveAttribute('data-pilot-mode', 'idle');
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   if (narrow(page)) { await page.getByRole('button', { name: 'Switch off' }).click(); await expect(page.getByRole('button', { name: 'Practise first' })).toBeVisible(); return; } // one request at a time, so only one browser goes on
+  // Switch to classic Pilot controls page to exercise full settings and voice workflow.
+  await page.getByRole('button', { name: 'Controls' }).click();
+  await expect(page).toHaveURL(/\/app\/pilot$/);
+  const startFresh = page.getByRole('button', { name: 'Start fresh' });
+  if (await startFresh.isVisible()) await startFresh.click();
 
   const goal = page.getByLabel('What to do');
   // An app that was named opens at once. The question comes when there is something to do in it.
@@ -108,7 +152,7 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   await expect(page.getByRole('alert')).toContainText('Presses “Send” in Mail?');
   await expect(page.getByRole('alert')).toContainText('A spoken yes does not count for this step.');
   await page.getByRole('alert').getByRole('button', { name: 'No' }).click();
-  await expect(page.getByText('The mail is not sent, because you said no.')).toBeVisible();
+  await expect(page.getByRole('group', { name: 'Request' }).getByText('The mail is not sent, because you said no.')).toBeVisible();
 
   // By voice. The microphone hears a tone, and the words come from here in place of Whisper.
   let words = '';
@@ -189,10 +233,12 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   await page.getByLabel('Pace').selectOption({ label: 'Fast' });
   await expect(page.getByLabel('Pace')).toHaveValue('fast');
 
-  // The small window of the desktop app has only what one needs to speak or write to it.
+  // The small window of the desktop app renders the compact particle HUD with voice, type drawer, and stop.
   await page.goto('/app/pilot/small');
   await expect(page.getByRole('button', { name: 'Talk to Pilot' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Create' })).toHaveCount(0);
+  await expect(page.locator('.pilot-live.compact')).toBeVisible();
+  await page.getByRole('button', { name: 'Type a request' }).click();
   await goal.fill('Open Notes');
   await page.getByRole('button', { name: 'Do it' }).click();
   await expect(page.getByRole('group', { name: 'Request' })).toContainText(/Open Notes\s*Done/);
@@ -215,7 +261,9 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   const bar = page.getByRole('status').filter({ hasText: 'Pilot needs your answer: Open Mail' });
   await expect(bar).toBeVisible();
   await bar.getByRole('button', { name: 'Answer' }).click();
+  await expect(page).toHaveURL(/\/app\/pilot\/live$/);
   await expect(page.getByRole('alert')).toContainText('Opens Mail?');
+  await page.getByRole('button', { name: 'Controls' }).click();
   await tab(page, 'Create');
   await bar.getByRole('button', { name: 'Stop Pilot' }).click();
   await expect(bar).toBeHidden();
@@ -230,7 +278,9 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   await expect(side).toBeChecked();
   await side.click();
   await expect(set).not.toBeChecked();
-  await set.click(); // it was on the practice computer, so no real app is at stake
+  await set.click(); // it was on the practice computer, so no real app is at stake; opens live screen
+  await expect(page).toHaveURL(/\/app\/pilot\/live$/);
+  await page.goto('/app/settings/pilot');
   await expect(side).toBeChecked();
   await page.getByRole('switch', { name: 'Practice computer' }).click();
   await expect(page.getByRole('dialog')).toContainText('Let Pilot use this computer?');
@@ -239,6 +289,7 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   await page.getByRole('link', { name: 'Pilot', exact: true }).first().click();
   await page.getByRole('button', { name: 'Switch off' }).click();
   await expect(page.getByRole('button', { name: 'Practise first' })).toBeVisible();
+});
 });
 
 test('the page of Pilot says how to use it by voice', async ({ page }, info) => {

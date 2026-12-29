@@ -11,6 +11,14 @@ import { createStore } from './store';
 interface VoiceState { open: boolean; mic: 'idle' | 'waiting' | 'recording' | 'busy'; seconds: number; speaking: string } // open: it hears all the time, // speaking: the id of a message
 export const voice = createStore<VoiceState>({ open: false, mic: 'idle', seconds: 0, speaking: '' });
 
+// Smoothed live microphone RMS amplitude (0..1) for audio-reactive UI without store churn.
+let liveLevel = 0;
+const recordLevel = (rms: number) => {
+  const scaled = Math.min(1, Math.max(0, rms * 6));
+  liveLevel = liveLevel * 0.55 + scaled * 0.45;
+};
+export const audioLevel = () => liveLevel;
+
 // ---- Reading aloud ----
 
 let speechTurn = 0;
@@ -117,6 +125,7 @@ export async function dictate(take: (words: string) => void, hands: { pause?: bo
     stream.getTracks().forEach((track) => track.stop());
     void ears?.close();
     ears = null;
+    liveLevel = 0;
   };
   if (mine !== turn) { release(); return; }
   try {
@@ -137,7 +146,9 @@ export async function dictate(take: (words: string) => void, hands: { pause?: bo
       quiet = new Quiet();
     }
     listen = quiet ? setInterval(() => {
-      const what = quiet!.hear(level(), Date.now() - since);
+      const rms = level();
+      recordLevel(rms);
+      const what = quiet!.hear(rms, Date.now() - since);
       if (what === 'ended') stop(false);
       if (what === 'nobody') { stop(true); if (mine === turn) { turn++; voice.set({ mic: 'idle', seconds: 0 }); hands.none?.(); } }
     }, 60) : null;
@@ -185,6 +196,7 @@ export async function attend(take: (words: string, clear: boolean, over: string)
     drop();
     stream?.getTracks().forEach((t) => t.stop());
     void ears?.close();
+    liveLevel = 0;
     voice.set({ open: false });
     ended(why);
   };
@@ -233,7 +245,9 @@ export async function attend(take: (words: string, clear: boolean, over: string)
       timer = setInterval(() => {
         const ms = Date.now() - since;
         const before = quiet.begun;
-        const what = quiet.hear(level(), ms);
+        const rms = level();
+        recordLevel(rms);
+        const what = quiet.hear(rms, ms);
         if (!before && quiet.begun) over = saying();
         if (quiet.begun) last = Date.now();
         else if (Date.now() - last > ALONE_MS) { end('Nobody said anything for five minutes, so it stopped listening.'); return; }

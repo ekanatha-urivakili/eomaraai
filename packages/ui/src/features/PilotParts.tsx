@@ -44,7 +44,7 @@ export function PilotBar() {
   const asks = task.state === 'awaiting_approval';
   return (
     <div className="banner pilot-bar" role="status"><Icon name="mic" size="sm" /><span className="what">{asks ? 'Pilot needs your answer: ' : task.paused ? 'Pilot waits while you use the mouse or the keyboard: ' : 'Pilot is working: '}{task.goal}</span>
-      <button className="btn sm" type="button" onClick={() => navigate('/app/pilot')}>{asks ? 'Answer' : 'Show'}</button>
+      <button className="btn sm" type="button" onClick={() => navigate('/app/pilot/live')}>{asks ? 'Answer' : 'Show'}</button>
       <button className="btn sm danger" type="button" onClick={() => void stopPilot()}><Icon name="stop" size="sm" />Stop Pilot</button></div>
   );
 }

@@ -45,4 +45,19 @@ Date: 2026-12-29.
 ## Findings
 - None blocking.
 
+# Readiness review: Pilot Particle Live Screen
+
+Date: 2026-12-29.
+
+## Checks performed
+1. **Structure & traceability (`python3 scripts/check_requirements.py`)**: All new IDs (`BR-13`–`BR-15`, `CR-9`–`CR-10`, `IR-7`, `LR-22`–`LR-25`, `NF-11`–`NF-12`, `RR-13`–`RR-14`, `SR-19`–`SR-20`, `US-20`–`US-23`) have valid priority, source, trace, and testable `AC:` criteria.
+2. **Open questions**: `Q-20` through `Q-22` were answered by the user on 2026-12-29 (full-screen `/app/pilot/live` + upgraded `/app/pilot/small`, all live Pilot/voice states, minimal ambient HUD with slide-in approval & text input). `Q-23` is a non-blocking proposal accepted upon confirmation. Zero blocking questions remain.
+3. **Consistency & conflicts**: No conflicts with existing PWA redesign, hand-off, or Plans requirements. All existing Pilot safety boundaries (`atThisComputer`, `needs_press`, `wrap_untrusted`, local-only audio) stay intact.
+4. **Security & risk bounds**: Approval visibility, remote-viewer restrictions, XSS escaping, and mic/`AudioContext`/`requestAnimationFrame` cleanup are bounded in `RR-13`–`RR-14` and `SR-19`–`SR-20` and covered by `US-20`–`US-23`.
+5. **External facts**: Zero `UNVERIFIED` facts in any `Must` requirement or `AC:` line. No new external service or runtime dependency required.
+6. **Human confirmation**: Ready for human confirmation via `python3 scripts/confirm_requirements.py`.
+
+## Findings
+- None blocking.
+
 GATE: PASS

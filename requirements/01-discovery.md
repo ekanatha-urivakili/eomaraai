@@ -77,3 +77,27 @@ The same local-first self-hosted adult users on macOS, Windows, and Linux using 
 - A multi-step Plan (`passages` -> `agent` -> `review`) runs end-to-end with local and cloud models without deadlocking the local model turn/lane.
 - Stopping the daemon at any point during a Plan leaves it safely paused on restart with no action silently re-executed and full recovery via "Again" or "Leave out".
 - Duplicate events, self-made commits, quiet hours, and exhausted daily token budgets never cause runaway or repeated triggered Plans.
+
+# Discovery: Pilot Particle Live Screen
+
+## Problem
+When Pilot is turned on today, it stays inside a form-heavy settings card (`/app/pilot`) or a plain compact box (`/app/pilot/small`) that does not give immediate, glanceable ambient feedback about whether Pilot is idle, listening to voice, transcribing, thinking, working on steps, speaking aloud, paused, or waiting for an approval.
+
+## Users
+The same local-first self-hosted adult users operating Pilot on their own computer via the web app/PWA or the Tauri desktop floating Pilot window.
+
+## Scope
+1. **Dedicated Full-Screen Live View (`/app/pilot/live`)**: Automatically opens when Pilot is switched on at this computer, with a one-click toggle back to the classic Pilot controls/settings page (`/app/pilot`) and a direct Switch off action.
+2. **Upgraded Desktop Floating Window (`/app/pilot/small`)**: Uses the same particle visualizer and minimal ambient HUD scaled for the compact always-on-top Tauri Pilot window.
+3. **State-Driven Particle Visualizer**: Distinct, smooth particle-field animations for `idle`, `listening` (with live microphone amplitude reactivity), `transcribing`, `thinking`, `working`, `speaking` (voice), `awaiting_approval`, `paused`, and `halted`, with full Light/Dark theme adaptation and `prefers-reduced-motion` support.
+4. **Minimal Ambient HUD & Slide-In Cards**: Clean top bar (practice indicator, settings link, switch off), centered particle canvas and state label, bottom voice/keep-listening/text/stop pill, and slide-in cards for text input and required Pilot approval prompts (preserving risky-step button enforcement and window screenshot previews).
+
+## Non-goals
+- Changing Pilot's backend safety rules, allowed/blocked app policies, or voice transcription pipeline.
+- Adding third-party WebGL/3D libraries, cloud telemetry, or external font/asset CDNs.
+- Allowing remote devices (non-localhost) to switch Pilot on or start new tasks.
+
+## Success measures
+- Turning Pilot on opens `/app/pilot/live` immediately and renders the particle visualizer smoothly in both Light and Dark themes.
+- Every Pilot and voice state produces a visually distinct, deterministic particle animation and accessible status label.
+- Approval prompts (including risky-step button-only approvals) slide in cleanly without obstructing or weakening any existing Pilot safety check, and all unit, build, and Playwright browser tests pass.

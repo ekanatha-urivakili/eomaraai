@@ -29,3 +29,9 @@ No new personal data category, external controller, or automated decision about 
 
 - [CR-7] Must: Keep all Plan definitions, step outputs, events, and trigger configurations exclusively in local SQLite and send step context to a cloud provider only when the person explicitly chose a cloud model and no source is cloud-locked (source: CR-1, SECURITY.md, trace: BR-9, BR-12)
 - [CR-8] Must: Label model-proposed Plans and model-generated step outputs as AI-generated while presenting engine-verified state, actions, and diffs separately (source: CR-2, docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 9, trace: BR-9, BR-10)
+
+## Pilot Particle Live Screen
+No new personal data is collected or transmitted. Microphone audio remains local to the browser `AudioContext` and the user's local daemon transcription endpoint.
+
+- [CR-9] Must: Keep all microphone audio analysis, particle rendering, and Pilot state handling strictly local in the browser and local daemon with zero third-party scripts, fonts, or telemetry (source: CR-1, SECURITY.md, trace: BR-13, BR-15)
+- [CR-10] Must: Meet WCAG 2.1 AA contrast, keyboard navigation, screen-reader live-region announcements, and `prefers-reduced-motion` support across both Light and Dark themes on the live particle screen (source: CR-3, policies/standards.md WCAG pointer, trace: BR-13, BR-14)

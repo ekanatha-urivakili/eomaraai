@@ -80,7 +80,9 @@ function Shell() {
   const inChat = route.tab === 'chats' && !route.page;
   const hideTabBar = route.page === 'settings' || route.page === 'pilot';
   useEffect(() => { document.getElementById('main')?.focus({ preventScroll: true }); }, [route.tab, route.page, route.project, route.team, route.chat]);
-  if (route.page === 'pilot' && route.section === 'small') return <main id="main" className="pilot-small" tabIndex={-1}><Pilot /></main>;
+  if (route.page === 'pilot' && (route.section === 'small' || route.section === 'live')) {
+    return <main id="main" className={route.section === 'small' ? 'pilot-small' : 'pilot-live-shell'} tabIndex={-1}><Pilot /></main>;
+  }
   return (
     <div className={'app' + (inChat && route.chat && route.chat !== 'new' && route.chat !== 'temporary' ? ' in-chat' : '')}>
       <Sidebar />

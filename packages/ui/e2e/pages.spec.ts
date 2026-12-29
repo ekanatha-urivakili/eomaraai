@@ -30,9 +30,9 @@ test('settings are kept in the account, and reach the model', async ({ page }) =
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await kept;
   await section(page, 'Appearance');
-  const saved = page.waitForResponse((r) => r.url().endsWith('/api/settings') && r.request().method() === 'PUT' && r.request().postData()!.includes('sepia'));
-  await page.getByLabel('Theme', { exact: true }).selectOption('sepia');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia');
+  const saved = page.waitForResponse((r) => r.url().endsWith('/api/settings') && r.request().method() === 'PUT' && r.request().postData()!.includes('midnight'));
+  await page.getByLabel('Theme', { exact: true }).selectOption('midnight');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'midnight');
   await saved;
 
   await section(page, 'Account');
@@ -41,7 +41,7 @@ test('settings are kept in the account, and reach the model', async ({ page }) =
   await section(page, 'Your Eomara');
   await expect(page.getByRole('switch', { name: 'Use these instructions' })).toBeChecked();
   await section(page, 'Appearance');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'midnight');
   await choose(page, 'Dark');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
@@ -58,9 +58,9 @@ test.describe('settings that arrive late', () => {
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
     await section(page, 'Appearance');
-    const sepia = page.waitForResponse((r) => r.request().method() === 'PUT' && r.request().postData()!.includes('sepia'));
-    await page.getByLabel('Theme', { exact: true }).selectOption('sepia');
-    await sepia;
+    const midnight = page.waitForResponse((r) => r.request().method() === 'PUT' && r.request().postData()!.includes('midnight'));
+    await page.getByLabel('Theme', { exact: true }).selectOption('midnight');
+    await midnight;
     await section(page, 'Account');
 
     let release = () => {};
@@ -85,7 +85,7 @@ test.describe('settings that arrive late', () => {
     await tab(page, 'All tools');
     const saved = page.waitForRequest((r) => r.url().endsWith('/api/settings') && r.method() === 'PUT');
     await page.getByRole('switch', { name: 'Show thinking' }).click();
-    expect((await saved).postDataJSON()).toMatchObject({ preferences: { theme: 'sepia', expand_thinking: true } });
+    expect((await saved).postDataJSON()).toMatchObject({ preferences: { theme: 'midnight', expand_thinking: true } });
     await open(page, 'Settings');
     await section(page, 'Account');
     await expect(page.getByLabel('Display name')).toHaveValue('Robin');
