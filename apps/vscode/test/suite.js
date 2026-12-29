@@ -265,7 +265,25 @@ async function all() {
   assert.equal(teams.team.state, 'finished', JSON.stringify(teams.team.cards.map((c) => [c.state, c.why])) + said.at(-1));
   assert.ok(vscode.workspace.textDocuments.some((d) => d.uri.scheme === 'eomara-team' && d.languageId === 'diff' && /\+by a team/.test(d.getText())), 'the question was shown as a difference');
   assert.equal(existsSync(teamFile), false, 'the folder stays as it is');
+  // The person writes in a file of the folder while the change is open. Nothing is taken before they said what happens to it.
+  const mine_ = vscode.Uri.file(made.replace('made', 'mine'));
+  writeFileSync(mine_.fsPath, 'mine\n');
+  const open_ = await vscode.workspace.openTextDocument(mine_);
+  vscode.window.showInformationMessage = async (text, ...rest) => {
+    if (/^Take the result/.test(text) && !open_.isDirty) {
+      const edit = new vscode.WorkspaceEdit();
+      edit.insert(mine_, new vscode.Position(0, 0), 'not saved, ');
+      await vscode.workspace.applyEdit(edit);
+    }
+    return answer_(text, ...rest);
+  };
   await vscode.commands.executeCommand('eomara.teamTake');
+  assert.match(shown.at(-1), /^Some files are not saved\. .*mine\.txt/);
+  assert.equal(existsSync(teamFile), false, 'nothing is taken without an answer');
+  assert.equal(open_.isDirty, true);
+  press.push('Save and Take');
+  await vscode.commands.executeCommand('eomara.teamTake');
+  assert.equal(readFileSync(mine_.fsPath, 'utf8'), 'not saved, mine\n');
   assert.match(readFileSync(teamFile, 'utf8'), /by a team/, said.at(-1));
   assert.equal(teams.team.state, 'taken');
   Object.assign(vscode.window, { showInformationMessage: own.info, showWarningMessage: own.warn, showInputBox: own.input, showQuickPick: own.pick });

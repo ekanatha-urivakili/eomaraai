@@ -243,10 +243,15 @@ export class Teams implements vscode.Disposable, vscode.TreeDataProvider<Node> {
     if (!this.team) await this.refresh();
     if (!this.team || !this.result) { void vscode.window.showInformationMessage('There is no result to take yet.'); return; }
     const t = this.team;
+    const digest = await this.differences(t.name);
+    if (!digest) return;
+    const pick = await vscode.window.showInformationMessage(`Take the result of ${t.done} ${t.done === 1 ? 'task' : 'tasks'} into your folder? Nothing is committed.`, 'Take It');
+    if (pick !== 'Take It') return;
     const inside = (file: string) => {
       const rel = relative(t.folder.path, file);
       return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
     };
+    // Asked last, because the person can go on writing while the change is open. The result does not depend on these files.
     const dirty = vscode.workspace.textDocuments.filter((d) => d.isDirty && d.uri.scheme === 'file' && inside(d.uri.fsPath));
     if (dirty.length) {
       const choice = await vscode.window.showWarningMessage(
@@ -261,10 +266,6 @@ export class Teams implements vscode.Disposable, vscode.TreeDataProvider<Node> {
         return;
       }
     }
-    const digest = await this.differences(t.name);
-    if (!digest) return;
-    const pick = await vscode.window.showInformationMessage(`Take the result of ${t.done} ${t.done === 1 ? 'task' : 'tasks'} into your folder? Nothing is committed.`, 'Take It');
-    if (pick !== 'Take It') return;
     await this.send('/take', { digest });
     void vscode.window.showInformationMessage('The result is in your folder. You find it in Source Control.');
   }
