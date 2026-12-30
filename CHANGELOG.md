@@ -4,6 +4,8 @@ All notable changes to Eomara AI are documented in this file.
 
 ## [Unreleased]
 
+## [1.5.0]
+
 ### Added
 - **Live screen for Pilot** (`/app/pilot/live`): particles that show whether it listens, thinks, works, speaks or waits for you, with the microphone, Type and Stop. The small window of the desktop app looks the same.
 - `README.md` has a new order, with pictures and videos in place of the GIFs. `scripts/record-media.mjs` makes them.
