@@ -347,8 +347,10 @@ impl Desk for Practice {
     fn key(&self, k: &Combo) -> Did<()> {
         let mut s = self.state.lock().unwrap();
         s.log.push(format!(
-            "key {}{}{}",
+            "key {}{}{}{}{}",
             if k.cmd { "cmd+" } else { "" },
+            if k.ctrl { "ctrl+" } else { "" },
+            if k.alt { "alt+" } else { "" },
             if k.shift { "shift+" } else { "" },
             k.key
         ));

@@ -164,8 +164,9 @@ It is switched on only at the computer itself. Switching it off and stopping it 
 | Opens without asking, or asks first, as you choose | Apps and websites that you name, such as “open Word” |
 | Asks once for each task or app | Before it uses an app that you have not allowed |
 | Always asks, and needs a press of the button | Every step that a model guesses from a picture. Send, delete, buy, pay, accept, install, sign in, OK and similar buttons, answers to questions of an app, the Enter key, paste, and replacing a text |
-| Only opens, when you ask for just that | Terminals, code editors, password managers and system settings |
-| Never | Working in those apps, this app itself, password fields, addresses of your own network, and texts that look like a password, a key or a card number |
+| Only opens, when you ask for just that | Password managers. Also terminals, code editors and system settings, unless you switch on **Full Control mode** |
+| With **Full Control mode** | Works in terminals, code editors and system settings, and needs a press for each step that changes something there |
+| Never | Working in password managers, this app itself, password fields, addresses of your own network, and texts that look like a password, a key or a card number |
 
 **Opening apps and websites** is **Without asking** at first. With **Ask first**, a spoken “yes” is enough. Opening is not using: nothing in the app is looked at until you ask for something in it, and then Pilot asks whether it may use the app.
 

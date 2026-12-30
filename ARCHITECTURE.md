@@ -942,7 +942,7 @@ sequenceDiagram
 ```
 
 - It is off until the owner switches it on at this computer, and takes requests only there. Any signed-in device of the owner can stop it.
-- Terminals, code editors, password managers and system settings are never looked at or used.
+- Password managers and Eomara AI itself are never looked at or used. Terminals, code editors and system settings are closed too, unless the owner switches on **Full Control** at this computer. Then each step that changes something there needs a press (`rules::with_care`).
 - Sending, deleting, buying and similar steps always need a press. A spoken yes does not count there.
 - A practice computer (`practice.rs`) has pretend apps. Tests and first tries use it.
 

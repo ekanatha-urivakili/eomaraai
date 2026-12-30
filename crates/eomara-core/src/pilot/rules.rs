@@ -156,6 +156,12 @@ pub fn closed_for(app: &str, window: &str, full_control: bool) -> Option<String>
             "{app} stays closed for Pilot in every mode because it holds passwords or secrets."
         ));
     }
+    // `eomara chat` answers questions with one key, so a terminal that shows it is a window of this app too.
+    static OURS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(^|[^\w-])eomara($|[^\w-])").expect("pattern"));
+    if sensitive(app) && OURS.is_match(&w) {
+        return Some("Eomara AI runs in this window. Pilot never uses it, so that it cannot answer its own questions.".into());
+    }
     if !full_control && sensitive(app) {
         return Some(format!(
             "{app} stays closed for Pilot by default: it could change the computer. Turn on Full Control in Pilot settings to work inside it."
@@ -468,9 +474,9 @@ pub fn combo_for(text: &str, full_control: bool) -> Result<Combo, String> {
 
     if full_control {
         // Hard-refuse OS lock, force-quit, and quit-app combos even in Full Control (LR-28, SR-21).
-        let forbidden = (c.cmd && c.key == "q")
-            || (c.ctrl && c.alt && c.key == "delete")
-            || (c.cmd && c.alt && c.key == "escape")
+        let held = c.cmd || c.ctrl; // outside macOS both are the control key
+        let forbidden = (held && c.key == "q")
+            || (held && c.alt && matches!(c.key.as_str(), "delete" | "escape"))
             || (c.alt && c.key == "f4");
         if forbidden {
             return Err(format!(
@@ -511,26 +517,108 @@ pub fn combo_for(text: &str, full_control: bool) -> Result<Combo, String> {
         )
     })
 }
-pub fn key(c: &Combo) -> Verdict {
-    match (c.cmd, c.ctrl, c.alt, c.key.as_str()) {
-        (false, false, false, "enter") => ask("Enter sends or confirms in many apps."),
-        (true, _, _, "enter") | (_, true, _, "enter") => {
-            ask("This shortcut submits or sends in many apps.")
+/// Shortcuts that only find, move, mark, copy or save. What is not here asks, because the same keys send a mail in one app and run
+/// a command in another.
+fn harmless(c: &Combo) -> bool {
+    let k = c.key.as_str();
+    let arrow = matches!(k, "left" | "right");
+    match (c.cmd || c.ctrl, c.alt) {
+        (false, false) => {
+            KEYS.contains(&k) || (k.len() > 1 && k.starts_with('f')) // enter and delete have asked before
         }
-        (_, _, _, "delete" | "backspace") => {
+        (true, false) if c.shift => matches!(k, "z" | "p" | "t" | "tab"),
+        (true, false) => {
+            arrow
+                || (c.ctrl && k == "tab")
+                || (k.len() == 1 && ("abcfinsz".contains(k) || "ltg[],=0123456789".contains(k)))
+        }
+        (false, true) => arrow && !c.shift,
+        (true, true) => false,
+    }
+}
+/// `focus` is what has the cursor, as the engine saw it.
+fn key(c: &Combo, focus: Option<&Node>) -> Verdict {
+    // Outside macOS both are the control key, so a rule for one is a rule for the other.
+    let held = c.cmd || c.ctrl;
+    match c.key.as_str() {
+        "enter" if held => ask("This shortcut submits or sends in many apps."),
+        "enter" => ask("Enter sends or confirms in many apps."),
+        "delete" | "backspace" => {
             ask("It deletes what is selected, and in some apps that is a file or a mail.")
         }
-        (true, _, _, "v") => {
+        "space" if !held && !c.alt => match focus {
+            Some(n) if n.password => Verdict::No("Pilot does not touch password fields.".into()),
+            Some(n) if n.writes() => Verdict::Go,
+            Some(n) => match press(n) {
+                Verdict::Go => Verdict::Go,
+                Verdict::Ask(why) => Verdict::Ask(why),
+                _ => ask("Space presses what has the cursor, and nobody knows what that is."),
+            },
+            None => {
+                ask("Space presses what has the cursor, and this app does not say what that is.")
+            }
+        },
+        "v" if held => {
             ask("It pastes what you copied last, and nobody has looked at what that is.")
         }
-        (true, _, _, "x") => ask("It takes out what is selected."),
-        (true, _, _, "p") if !c.shift => ask("It prints."),
-        (true, _, _, "w") => ask("It closes the current tab or window."),
-        (_, true, _, "c" | "d" | "z") => {
-            ask("It interrupts, ends, or suspends the running process.")
-        }
-        _ => Verdict::Go,
+        "x" if held => ask("It takes out what is selected."),
+        "p" if held && !c.shift => ask("It prints."),
+        "w" if held => ask("It closes the current tab or window."),
+        "c" | "d" | "z" if c.ctrl => ask("It interrupts, ends, or suspends the running process."),
+        _ if harmless(c) => Verdict::Go,
+        _ => ask("Pilot does not know what this shortcut does here."),
     }
+}
+/// A key in an app, by what has the cursor there.
+pub fn key_in(c: &Combo, app: &str, focus: Option<&Node>) -> Verdict {
+    let turns = focus.is_some_and(|n| {
+        matches!(
+            n.role.as_str(),
+            "slider" | "spin button" | "radio button" | "combo box"
+        )
+    });
+    let moves = !(c.cmd || c.ctrl || c.alt)
+        && match c.key.as_str() {
+            "escape" | "tab" => true,
+            "up" | "down" | "left" | "right" | "home" | "end" | "page up" | "page down" => !turns,
+            _ => false,
+        };
+    with_care(app, moves, key(c, focus))
+}
+/// A terminal, an editor or the system settings can change the whole computer, and their elements do not say so: a switch is only
+/// called “Firewall”, and one letter can answer a program. So each step there needs a press, unless it only looks or moves (SR-22).
+pub fn with_care(app: &str, moves: bool, v: Verdict) -> Verdict {
+    match v {
+        Verdict::Go | Verdict::Say(_) if !moves && sensitive(app) => Verdict::Ask(format!(
+            "{app} can change the whole computer, so each step there that changes something needs your press."
+        )),
+        v => v,
+    }
+}
+/// Whether a click only chooses what is shown, or opens a menu whose entries ask again.
+pub fn moves_only(n: &Node, how: Click) -> bool {
+    how == Click::Right
+        || n.writes()
+        || (how == Click::One
+            && matches!(
+                n.role.as_str(),
+                "tab" | "list item" | "tree item" | "row" | "cell"
+            ))
+}
+/// Why a text with several lines cannot go there: in a terminal, each new line is Enter, and one yes would run them all.
+pub fn one_line(app: &str, n: &Node, text: &str) -> Option<String> {
+    static SHELL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)terminal|console|shell|\b(zsh|bash|fish|pwsh|cmd|tty)\b").expect("pattern")
+    });
+    const EDITS: &[&str] = &[
+        "code", "studio", "cursor", "xcode", "zed", "sublime", "windsurf",
+    ];
+    let a = plain(app);
+    let edits = EDITS.iter().any(|e| a.contains(e));
+    (text.contains(['\n', '\r', '\t'])
+        && sensitive(app)
+        && (!edits || SHELL.is_match(&n.name) || SHELL.is_match(&n.hint)))
+    .then(|| "Here a new line would be the Enter key, and run what stands before it. Write one line at a time.".into())
 }
 
 #[cfg(test)]
@@ -739,9 +827,9 @@ mod tests {
         );
         assert_eq!(combo("Return").unwrap().key, "enter");
         assert_eq!(combo("arrow down").unwrap().key, "down");
-        assert!(is_risky(key(&combo("enter").unwrap())));
-        assert!(is_risky(key(&combo("cmd+v").unwrap())));
-        assert_eq!(key(&combo("cmd+s").unwrap()), Verdict::Go);
+        assert!(is_risky(key_in(&combo("enter").unwrap(), "Notes", None)));
+        assert!(is_risky(key_in(&combo("cmd+v").unwrap(), "Notes", None)));
+        assert_eq!(key_in(&combo("cmd+s").unwrap(), "Notes", None), Verdict::Go);
     }
     #[test]
     fn hyphenated_editors_variants_and_encoded_secrets_are_blocked() {
@@ -820,11 +908,20 @@ mod tests {
                 "default blocks {allowed}"
             );
             let c = combo_for(allowed, true).unwrap_or_else(|e| panic!("{allowed}: {e}"));
-            assert_eq!(key(&c), Verdict::Go, "{allowed} should be Go");
+            // Space presses what has the cursor, so here it is a field for text.
+            let field = spot("text area", "Note");
+            assert_eq!(
+                key_in(&c, "Notes", Some(&field)),
+                Verdict::Go,
+                "{allowed} should be Go"
+            );
         }
         for risky_combo in ["cmd+w", "cmd+enter", "ctrl+c", "ctrl+d", "ctrl+z"] {
             let c = combo_for(risky_combo, true).unwrap_or_else(|e| panic!("{risky_combo}: {e}"));
-            assert!(is_risky(key(&c)), "{risky_combo} must ask");
+            assert!(
+                is_risky(key_in(&c, "Notes", None)),
+                "{risky_combo} must ask"
+            );
         }
         for always_bad in [
             "cmd+q",
@@ -837,6 +934,133 @@ mod tests {
                 combo_for(always_bad, true).is_err(),
                 "full control must still refuse {always_bad}"
             );
+        }
+    }
+    fn spot(role: &str, name: &str) -> Node {
+        Node {
+            role: role.into(),
+            name: name.into(),
+            enabled: true,
+            focused: true,
+            ..Default::default()
+        }
+    }
+    fn full(keys: &str, app: &str, focus: Option<&Node>) -> Verdict {
+        key_in(
+            &combo_for(keys, true).unwrap_or_else(|e| panic!("{keys}: {e}")),
+            app,
+            focus,
+        )
+    }
+    #[test]
+    fn a_shortcut_that_nobody_knows_to_be_harmless_asks() {
+        // These are Enter, paste or “run” in a terminal, or send a mail, under another name.
+        for k in [
+            "ctrl+j",
+            "ctrl+m",
+            "ctrl+o",
+            "ctrl+v",
+            "ctrl+x",
+            "ctrl+w",
+            "ctrl+y",
+            "ctrl+h",
+            "alt+enter",
+            "shift+enter",
+            "cmd+shift+d",
+            "cmd+shift+enter",
+            "cmd+space",
+            "cmd+tab",
+            "cmd+o",
+            "cmd+down",
+            "alt+d",
+        ] {
+            assert!(is_risky(full(k, "Notes", None)), "{k}");
+        }
+        for k in [
+            "cmd+l",
+            "cmd+t",
+            "f5",
+            "cmd+shift+p",
+            "alt+left",
+            "cmd+1",
+            "cmd+shift+z",
+            "ctrl+tab",
+            "tab",
+            "page down",
+        ] {
+            assert_eq!(full(k, "Notes", None), Verdict::Go, "{k}");
+        }
+        // Outside macOS, cmd is the control key, so both names are refused.
+        for k in ["ctrl+q", "cmd+alt+delete", "ctrl+alt+escape"] {
+            assert!(combo_for(k, true).is_err(), "{k}");
+        }
+    }
+    #[test]
+    fn space_has_the_rules_of_a_press_on_what_has_the_cursor() {
+        let at = |n: &Node| full("space", "Notes", Some(n));
+        assert!(is_risky(at(&spot("button", "Delete note"))));
+        assert!(is_risky(at(&spot("button", ""))));
+        assert_eq!(at(&spot("text area", "Note")), Verdict::Go);
+        assert_eq!(at(&spot("button", "Reload")), Verdict::Go);
+        assert!(
+            is_risky(full("space", "Notes", None)),
+            "nobody knows what it would press"
+        );
+        let secret = Node {
+            password: true,
+            ..spot("text field", "Password")
+        };
+        assert!(is_no(at(&secret)));
+    }
+    #[test]
+    fn in_a_sensitive_app_everything_but_looking_and_moving_needs_a_press() {
+        for k in ["cmd+s", "cmd+t", "f5", "space", "ctrl+a", "enter"] {
+            assert!(is_risky(full(k, "Terminal", None)), "{k}");
+        }
+        for k in ["up", "tab", "escape", "page down"] {
+            assert_eq!(full(k, "Terminal", None), Verdict::Go, "{k}");
+        }
+        assert!(
+            is_risky(full(
+                "right",
+                "System Settings",
+                Some(&spot("slider", "Volume"))
+            )),
+            "an arrow moves a slider"
+        );
+        let text = spot("text area", "shell");
+        let write_in = |app: &str, t: &str| with_care(app, false, write(&text, t, false));
+        assert!(is_risky(write_in("Terminal", "y")));
+        assert!(is_risky(write_in("Visual Studio Code", "let x = 1;")));
+        assert_eq!(write_in("Notes", "y"), Verdict::Go);
+        // A new line would be Enter, and one yes would run many commands.
+        assert!(one_line("Terminal", &text, "ls\nrm x").is_some());
+        assert!(
+            one_line(
+                "Visual Studio Code",
+                &spot("text field", "Terminal 1, zsh"),
+                "a\nb"
+            )
+            .is_some()
+        );
+        assert!(one_line("Notes", &text, "a\nb").is_none());
+        // A switch says only what it is about, such as “Firewall”.
+        let flip = |n: &Node| with_care("System Settings", moves_only(n, Click::One), press(n));
+        assert!(is_risky(flip(&spot("switch", "Firewall"))));
+        assert!(is_risky(flip(&spot("button", "Details"))));
+        assert_eq!(flip(&spot("list item", "Network")), Verdict::Go);
+    }
+    #[test]
+    fn a_terminal_that_shows_eomara_stays_closed_in_every_mode() {
+        for w in [
+            "eomaraai \u{2014} eomara chat \u{2014} 80x24",
+            "eomara",
+            "zsh: eomara tui",
+        ] {
+            assert!(closed_for("Terminal", w, true).is_some(), "{w}");
+        }
+        for w in ["eomaraai \u{2014} -zsh", "lib.rs \u{2014} eomara-core"] {
+            assert!(closed_for("Terminal", w, true).is_none(), "{w}");
         }
     }
 }

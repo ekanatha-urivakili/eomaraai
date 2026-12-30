@@ -287,6 +287,11 @@ pub async fn settings(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Va
         l.sort_by_key(|a| plain(a));
         l.dedup_by_key(|a| plain(a));
     }
+    // Without Full Control these apps are closed, and with it they ask again, so none stays on the list.
+    if !want_full && apps.is_none() && was.apps.iter().any(|a| rules::sensitive(a)) {
+        let open = was.apps.iter().filter(|a| !rules::sensitive(a));
+        apps = Some(open.cloned().collect());
+    }
     keep(&app, &u.id, |p| {
         for k in ["on", "practice", "cloud", "pause", "show", "full_control"] {
             if let Some(x) = b.0[k].as_bool() {
@@ -1184,6 +1189,10 @@ impl Session<'_> {
         if !self.on(move |d| Ok(d.in_front(pid))).await.unwrap_or(false) {
             self.hands_off().await?;
         }
+        // The banner lies on the screen, so it would be in the picture.
+        if self.app.pilot.now.clear_action() {
+            self.moment(400).await;
+        }
         let pause = self.pause();
         let got = self
             .on(move |d| {
@@ -1382,7 +1391,12 @@ impl Session<'_> {
                 if how != Click::One {
                     args["how"] = a["how"].clone();
                 }
-                (Act::Press(i, how), rules::click(&n, how, &seen.app), args)
+                let v = rules::with_care(
+                    &seen.app,
+                    rules::moves_only(&n, how),
+                    rules::click(&n, how, &seen.app),
+                );
+                (Act::Press(i, how), v, args)
             }
             "drag" => {
                 let (i, n) = self.element(a)?;
@@ -1391,7 +1405,7 @@ impl Session<'_> {
                 target["to"] = json!(to.name);
                 (
                     Act::Drag(i, j),
-                    rules::drag(&n, &to, &seen.app),
+                    rules::with_care(&seen.app, false, rules::drag(&n, &to, &seen.app)),
                     json!({ "element": i + 1, "to": j + 1 }),
                 )
             }
@@ -1417,7 +1431,11 @@ impl Session<'_> {
                     })?;
                     let enabled = all.iter().any(|e| e.path == path && e.enabled);
                     target["name"] = json!(path);
-                    let v = rules::menu_for(&path, enabled, self.full_control);
+                    let v = rules::with_care(
+                        &seen.app,
+                        false,
+                        rules::menu_for(&path, enabled, self.full_control),
+                    );
                     (Act::Menu(path.clone()), v, json!({ "entry": path }))
                 }
             }
@@ -1471,6 +1489,9 @@ impl Session<'_> {
             }
             "type_here" => {
                 let text = s(&a["text"]);
+                if let Some(why) = rules::one_line(&seen.app, &Node::default(), &text) {
+                    return Err(No::Told(why));
+                }
                 (
                     Act::Here(text.clone()),
                     rules::here(&text),
@@ -1500,9 +1521,12 @@ impl Session<'_> {
                         )
                     }));
                 }
+                if let Some(why) = rules::one_line(&seen.app, &n, &text) {
+                    return Err(No::Told(why));
+                }
                 (
                     Act::Write(i, text.clone(), replace),
-                    rules::write(&n, &text, replace),
+                    rules::with_care(&seen.app, false, rules::write(&n, &text, replace)),
                     // What was meant for a password field is a password, so it is not even kept.
                     json!({ "element": i + 1, "text": if n.password { "(not kept)" } else { &text }, "replace": replace }),
                 )
@@ -1517,7 +1541,7 @@ impl Session<'_> {
                     if k.shift { "shift+" } else { "" },
                     k.key
                 );
-                let v = rules::key(&k);
+                let v = rules::key_in(&k, &seen.app, seen.nodes.iter().find(|n| n.focused));
                 (Act::Key(k), v, json!({ "keys": name }))
             }
             "scroll" => {
@@ -1646,7 +1670,7 @@ impl Session<'_> {
         };
         let make_live = |status: &str, place: Option<Place>| LiveAction {
             kind: action_kind.into(),
-            text: words.clone(),
+            text: guard::redact(&words).0, // other people can see this screen
             app: name.clone(),
             seq: seq.max(0) as usize,
             status: status.into(),
@@ -1805,7 +1829,8 @@ impl Session<'_> {
             save(&args, &digest, decision, Some(&safe))?;
             return Ok(if self.cloud { safe } else { did });
         }
-        if c.show && !self.practice {
+        // Before a click at a place in a picture, the window is compared with that picture.
+        if c.show && !self.practice && !matches!(act, Act::At(..)) {
             app.pilot.now.set_action(
                 make_live("running", mark.as_ref().map(|m| m.place)),
                 Duration::from_secs(8),
@@ -2080,6 +2105,13 @@ impl Session<'_> {
                             return Err(No::Told(
                                 "The cursor is in a password field. Pilot does not send keys there."
                                     .into(),
+                            ));
+                        }
+                        // The cursor can be somewhere else by now, and Space would press that.
+                        let v = rules::key_in(&k, &now.app, now.nodes.iter().find(|n| n.focused));
+                        if !asked && v != Verdict::Go {
+                            return Err(No::Told(
+                                "The cursor is not where it was. Look again.".into(),
                             ));
                         }
                         self.on(move |d| {

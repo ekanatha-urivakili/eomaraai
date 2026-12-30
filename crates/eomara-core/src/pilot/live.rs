@@ -100,8 +100,15 @@ impl Now {
         if l.as_ref().is_some_and(|l| l.id == id) {
             *l = None;
             *self.picture.lock().unwrap() = None;
-            *self.mark.lock().unwrap() = None;
             *self.action.lock().unwrap() = None;
+            // “Show me where” stays for its few seconds. The frame of a question that nobody can answer any more goes.
+            let mut mark = self.mark.lock().unwrap();
+            if mark
+                .as_ref()
+                .is_some_and(|(_, until)| *until > Instant::now() + Duration::from_secs(10))
+            {
+                *mark = None;
+            }
         }
     }
 
@@ -114,8 +121,9 @@ impl Now {
     pub fn set_action(&self, a: LiveAction, stays: Duration) {
         *self.action.lock().unwrap() = Some((a, Instant::now() + stays));
     }
-    pub fn clear_action(&self) {
-        *self.action.lock().unwrap() = None;
+    /// Says whether there was one that can still be on the screen.
+    pub fn clear_action(&self) -> bool {
+        self.action.lock().unwrap().take().is_some() && self.is_watched()
     }
     pub fn current_action(&self) -> Value {
         *self.watched.lock().unwrap() = Some(Instant::now());
@@ -285,5 +293,29 @@ mod tests {
         assert!(a["place"].is_null());
         n.end("task-1");
         assert_eq!(n.current_action(), Value::Null);
+    }
+    #[test]
+    fn show_me_where_outlives_the_task_and_the_frame_of_a_question_does_not() {
+        let m = Mark {
+            place: Place {
+                x: 1,
+                y: 1,
+                w: 9,
+                h: 9,
+            },
+            text: "Save".into(),
+        };
+        let n = Now::default();
+        assert!(n.begin("a"));
+        n.mark(m.clone(), Duration::from_secs(6));
+        n.end("a");
+        assert!(!n.marked().is_null(), "the person still looks at it");
+        assert!(n.begin("b"));
+        n.mark(m, Duration::from_secs(1800));
+        n.end("b");
+        assert!(
+            n.marked().is_null(),
+            "nobody waits for this answer any more"
+        );
     }
 }

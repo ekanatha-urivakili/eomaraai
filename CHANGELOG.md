@@ -7,6 +7,8 @@ All notable changes to Eomara AI are documented in this file.
 ### Added
 - **Live screen for Pilot** (`/app/pilot/live`): particles that show whether it listens, thinks, works, speaks or waits for you, with the microphone, Type and Stop. The small window of the desktop app looks the same.
 - `README.md` has a new order, with pictures and videos in place of the GIFs. `scripts/record-media.mjs` makes them.
+- **Full Control mode for Pilot**, off at first and only switched on at the computer itself: Pilot can work in terminals, code editors and system settings. Each step that changes something there needs a press of the button. Password managers, password fields and Eomara AI itself stay closed.
+- The desktop app shows each step of Pilot in a banner, and the live screen lists the last steps.
 
 ### Changed
 - The light theme is pure white, and the dark theme is neutral. Whoever used Sepia now gets the default theme.

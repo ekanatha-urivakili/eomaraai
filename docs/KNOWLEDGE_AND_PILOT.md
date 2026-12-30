@@ -216,7 +216,7 @@ The last two exist only when the person allowed pictures and the model can read 
 - **New words** wait in `live.rs` and are read before the next step. A step that the model asked for before it read them is not done. They count as words of the person, so an address in them opens without a question, but they never answer an open question.
 - **The person has priority.** On a Mac the engine asks the system how long ago the mouse or keyboard was used, and leaves out what Pilot did itself. It waits, looks again, and goes on. Esc twice within 0.6 seconds stops the task. Both use safe functions of `objc2-core-graphics`, because `unsafe` is not allowed here.
 - **A step that changed nothing** is refused once when the model asks for it again. Small models otherwise press “New note” until they are stopped.
-- **The frame** is drawn by the desktop app, which asks `/api/pilot?brief=1&marks=1`. When nobody asks, the engine does not wait for it.
+- **The frame** is drawn by the desktop app, which asks `/api/pilot?brief=1&marks=1`. When nobody asks, the engine does not wait for it. The same answer has the words for the banner with the step, without secrets. The banner is taken away before a picture of a window.
 
 ### Pictures
 
@@ -227,7 +227,9 @@ A window that names no elements can be photographed when the person allowed that
 | Rule | Result |
 | --- | --- |
 | Pilot is off, the person is not the owner, or the request comes from another device | Refused. Another device of the owner can answer questions and stop |
-| Terminal, code editor, password manager or system settings, by the name of the app | Never looked at or used. Started only when the whole request of the person is “open this app”. A model is refused |
+| Password manager, by the name of the app | Never looked at or used. Started only when the whole request of the person is “open this app”. A model is refused |
+| Terminal, code editor or system settings, by the name of the app | The same, unless the owner switched on Full Control at this computer. Then the first use asks, and so does each step that changes something there. A spoken yes does not count. A text with several lines is refused in a terminal |
+| A terminal whose title names `eomara` | Refused, always, because `eomara chat` can answer the questions of Pilot |
 | This app itself, by its name and the title of its window | Refused, always |
 | An address of this computer or its network, with a port or a password | Refused, always |
 | A password field, or a text that looks like a secret or a card number | Refused, always |
@@ -235,7 +237,7 @@ A window that names no elements can be photographed when the person allowed that
 | The view is older than 120 seconds, or the element or window changed | Refused. The model has to look again |
 | A website | Goes on when the person said this address. Asks when they said only its name, and a spoken yes counts. Every other address needs a press, because it could carry away what Pilot has read |
 | An app that was not allowed before | Asks |
-| A word such as send, delete, buy, pay, publish, accept or install in the name of the element or in what the app says about it; an answer to a question of the app; Enter, delete, paste and cut; replacing a text; an element without a name | Asks, always, and a spoken yes does not count |
+| A word such as send, delete, buy, pay, publish, accept or install in the name of the element or in what the app says about it; an answer to a question of the app; Enter, delete, paste and cut; a shortcut that is not on the list of harmless ones; Space on such an element; replacing a text; an element without a name | Asks, always, and a spoken yes does not count |
 | The screen holds text that reads like orders to an agent | Asks for everything until the task ends |
 | A place in a picture, and writing after it | Asks, always, and a spoken yes does not count |
 | An entry of a menu, a double click, a right click, dragging | The same rules as a press, with the words of the entry or of both elements |

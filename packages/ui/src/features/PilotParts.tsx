@@ -82,7 +82,7 @@ export function PilotChoices({ pilot }: { pilot: PilotState }) {
       <div className="card stack-sm">
         {pilot.apps.length ? <div className="chips">{pilot.apps.map((a) => <span key={a} className="chip app-chip">{a}<button type="button" aria-label={'Ask again for ' + a} onClick={() => void savePilot({ apps: pilot.apps.filter((x) => x !== a) })}><Icon name="x" size="xs" /></button></span>)}</div> : <p className="small muted">None yet. It asks when it has something to do in one.</p>}
         <form className="row" onSubmit={add}><input className="input grow" aria-label="Name of an app" placeholder="Name of an app" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} /><button className="btn" type="submit" disabled={!name.trim()}>Add</button></form>
-        <p className="small muted">{pilot.full_control ? 'Risky steps in these apps still ask. Eomara AI and password managers can never be added.' : 'Risky steps in these apps still ask. Enable Full Control above to add terminals, editors, or settings. Password managers can never be added.'}</p>
+        <p className="small muted">{pilot.full_control ? 'Risky steps in these apps still ask. In terminals, editors and settings, every step that changes something asks. Eomara AI and password managers can never be added.' : 'Risky steps in these apps still ask. Enable Full Control above to add terminals, editors, or settings. Password managers can never be added.'}</p>
       </div>
     </section>
   );
