@@ -26,3 +26,8 @@ No new third-party service or Rust crate dependency is required. Plans reuse loc
 
 - [IR-5] Must: Reuse the existing local daemon HTTP API, SQLite database, `git` worktree helpers, and LLM turn/lane scheduler without adding external services or new Cargo dependencies (source: AGENTS.md and docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 6, trace: BR-9, BR-10)
 - [IR-6] Must: Poll GitHub pull requests for PR triggers only when the user's existing GitHub connection is active and within normal rate limits, without installing git hooks or exposing inbound webhooks (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md LLD-06, trace: BR-11, BR-12)
+
+## Pilot Particle Live Screen
+No new supplier, backend endpoint, or runtime package dependency is required.
+
+- [IR-7] Must: Drive the live particle screen and desktop floating Pilot window exclusively from existing local daemon endpoints (`/api/pilot`, `/api/pilot/tasks`, `/api/agent/runs`, `/api/voice/transcriptions`) and standard browser Canvas 2D and Web Audio APIs without adding external services or new runtime dependencies (source: AGENTS.md and IR-1, trace: BR-13, BR-14)

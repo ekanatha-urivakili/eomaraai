@@ -147,8 +147,9 @@ fn small(app: &AppHandle) {
         WebviewUrl::External(at.parse().expect("address")),
     )
     .title("Pilot – Eomara AI")
-    .inner_size(400.0, 340.0)
-    .min_inner_size(320.0, 200.0)
+    // Room for a question of Pilot with its buttons, and for Stop below it.
+    .inner_size(400.0, 520.0)
+    .min_inner_size(320.0, 420.0)
     .always_on_top(true)
     .on_navigation(|u| {
         let inside = ours(u) || matches!(u.scheme(), "about" | "blob");

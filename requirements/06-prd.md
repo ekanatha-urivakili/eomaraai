@@ -90,3 +90,22 @@
 
 - [US-19] Should: As a developer, I want to list, create, toggle, and delete Plan triggers via `/api/mission-triggers`, the web UI, and the CLI so I can manage automated Plans cleanly (source: docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 6.2, trace: BR-11, NF-10, SR-11)
   AC: Given a saved trigger, when I disable or delete it via `/api/mission-triggers`, then no further Plans start from that trigger and another account receives `404`.
+
+## Pilot Particle Live Screen
+- [US-20] Must: As a user, I want turning Pilot on to open a dedicated full-screen particle live view (`/app/pilot/live`) with easy navigation to classic Pilot settings and Switch off so I immediately see Pilot is active (source: Q-20, trace: BR-13, LR-23, NF-12, RR-14, SR-19)
+  AC: Given Pilot is off on this computer, when I switch Pilot on from the sidebar, Settings, or `/app/pilot` (Practice or Real), then the app navigates to `/app/pilot/live` showing the full-viewport particle screen.
+  AC: Given I am on `/app/pilot/live`, when I press Settings/Controls, then the app opens `/app/pilot`; when I press Switch off, then Pilot turns off and releases any active microphone or animation loop.
+  AC: Given I open `/app/pilot/live` from a remote (non-localhost) device, then task creation and local window pictures remain blocked while status, non-picture approvals, and Stop remain available.
+
+- [US-21] Must: As a user, I want the particle visualizer to visibly change shape, motion, and palette across Pilot's states (`idle`, `listening`, `transcribing`, `thinking`, `working`, `speaking`, `awaiting_approval`, `paused`, `halted`) and react to my voice so I can tell what Pilot is doing at a glance (source: Q-21, trace: BR-14, CR-9, CR-10, IR-7, LR-22, LR-24, NF-11)
+  AC: Given each Pilot and voice state (`idle`, `listening`, `transcribing`, `thinking`, `working`, `speaking`, `awaiting_approval`, `paused`, `halted`), when the state changes, then the deterministic mode resolver selects the matching mode, updates the `role="status"` label, and smoothly transitions the particle field.
+  AC: Given the microphone is listening, when audio level changes in the Web Audio `AnalyserNode`, then the particle amplitude responds in real time without sending audio to any third party.
+  AC: Given `prefers-reduced-motion: reduce` or Eomara's reduced-motion preference is enabled, when `/app/pilot/live` renders, then continuous particle motion stops and a calm static/minimal-pulse state indicator is shown instead.
+
+- [US-22] Must: As a user, I want a minimal ambient HUD on `/app/pilot/live` with voice controls, a slide-in text input, a prominent Stop control, and a slide-in approval card so I can interact hands-free or by keyboard without clutter or safety regressions (source: Q-22, trace: BR-14, BR-15, CR-10, LR-25, NF-12, RR-13, SR-19, SR-20)
+  AC: Given `/app/pilot/live` is idle, when I view the screen, then only the top bar, centered particle canvas with state label, and bottom control pill (Mic, Keep listening, Type, Stop when active) are shown.
+  AC: Given Pilot needs approval for a step, when `pending_approval` arrives, then an accessible approval card (`role="alert"`) slides in with the action summary, reason, local-only picture preview if present, risky-step notice when applicable, and Yes / No buttons.
+  AC: Given I press the Type button on the bottom pill, when the text input drawer opens, then I can submit a Pilot goal or follow-up words by keyboard and close the drawer cleanly.
+
+- [US-23] Must: As a desktop app user, I want the compact always-on-top floating Pilot window (`/app/pilot/small`) to render the same particle visualizer and minimal ambient HUD so the desktop overlay feels cohesive at small sizes (source: Q-20, trace: BR-13, LR-23, NF-12, SR-19)
+  AC: Given `/app/pilot/small` is opened at 320x420 or similar compact dimensions, when Pilot is on, then the particle canvas, state label, bottom mic/type/stop controls, and slide-in approval card fit with zero horizontal overflow in both Light and Dark themes.

@@ -11,7 +11,7 @@ let args = CommandLine.arguments
 guard args.count == 3 else { fail("Usage: swift frames-to-mp4.swift <film.json> <output.mp4>") }
 let film = try JSONDecoder().decode(Film.self, from: Data(contentsOf: URL(fileURLWithPath: args[1])))
 let out = URL(fileURLWithPath: args[2])
-let silent = out.deletingLastPathComponent().appendingPathComponent(".silent-\(UUID().uuidString).mp4")
+let silent = FileManager.default.temporaryDirectory.appendingPathComponent("silent-\(UUID().uuidString).mp4")
 defer { try? FileManager.default.removeItem(at: silent) }
 let time = { (s: Double) in CMTime(seconds: s, preferredTimescale: 600) }
 
@@ -26,7 +26,7 @@ let size = { let i = picture(first.file); return (i.width / 2 * 2, i.height / 2 
 let writer = try AVAssetWriter(outputURL: silent, fileType: .mp4)
 let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
     AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: size.0, AVVideoHeightKey: size.1,
-    AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 700_000, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel],
+    AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: max(700_000, size.0 * size.1 * 6 / 10), AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel],
 ])
 let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
     kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB, kCVPixelBufferWidthKey as String: size.0, kCVPixelBufferHeightKey as String: size.1,
@@ -34,7 +34,11 @@ let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sour
 writer.add(input)
 guard writer.startWriting() else { fail("The film could not be started: \(String(describing: writer.error))") }
 writer.startSession(atSourceTime: .zero)
+var last = CMTime.invalid
 for f in film.frames {
+    let now = time(f.at)
+    if last.isValid && now <= last { continue } // two pictures of the same moment: the writer refuses the second
+    last = now
     while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.005) }
     var made: CVPixelBuffer?
     CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &made)
@@ -44,7 +48,7 @@ for f in film.frames {
                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue)!
     c.draw(picture(f.file), in: CGRect(x: 0, y: 0, width: size.0, height: size.1))
     CVPixelBufferUnlockBaseAddress(buffer, [])
-    if !adaptor.append(buffer, withPresentationTime: time(f.at)) { fail("A frame was refused: \(String(describing: writer.error))") }
+    if !adaptor.append(buffer, withPresentationTime: now) { fail("A frame was refused: \(String(describing: writer.error))") }
 }
 writer.endSession(atSourceTime: time(film.seconds))
 input.markAsFinished()

@@ -34,3 +34,13 @@ This part is short because Plans orchestrate existing local Eomara AI engines wi
 | Teams (`teams/`) | Requires a git repository, allows only one open team per repo, and only schedules coding cards |
 | Phase 1 hand-off | Requires the person to start every step manually and does not support crash recovery or event triggers |
 | External orchestrator over MCP (`examples/langgraph`) | Read/search/review only; `eomara mcp-serve` cannot start agent runs or manage approvals |
+
+# Pilot Particle Live Screen: alternatives
+
+This part is short because the feature upgrades Eomara AI's existing local Pilot interface rather than introducing a new external product category.
+
+| Alternative today | Why it is not enough |
+|---|---|
+| Classic Pilot form page (`/app/pilot`) | Dense card layout with settings, FAQ table, and step lists; hard to glance at across the desk while speaking hands-free |
+| Plain compact Pilot box (`/app/pilot/small`) | Text-only status line with no ambient visual distinction between listening, thinking, working, speaking, and waiting for approval |
+| Cloud voice-orb assistants (e.g. ChatGPT Voice, Gemini Live) | Cloud-only, cannot operate local desktop apps with deterministic Rust approval rules, and require sending audio off-device |

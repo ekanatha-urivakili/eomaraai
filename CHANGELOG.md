@@ -4,6 +4,22 @@ All notable changes to Eomara AI are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Live screen for Pilot** (`/app/pilot/live`): particles that show whether it listens, thinks, works, speaks or waits for you, with the microphone, Type and Stop. The small window of the desktop app looks the same.
+- `README.md` has a new order, with pictures and videos in place of the GIFs. `scripts/record-media.mjs` makes them.
+
+### Changed
+- The light theme is pure white, and the dark theme is neutral. Whoever used Sepia now gets the default theme.
+
+### Fixed
+- Pilot, live screen and small window: Yes, No, Stop and the microphone stay in view during a question, also at 320×420. The buttons are at least 40 pixels high.
+- The live screen and small window release the microphone when hidden. Switching Pilot off stops the task through the engine and replaces the particles with a still picture.
+- When a task stops while **Keep listening** is on, the words say that the microphone is still open.
+- Screen readers hear results and errors there, and **Start fresh** and the note about a cloud model are back.
+
+### Removed
+- The theme Sepia.
+
 ## [1.4.0]
 
 ### Added

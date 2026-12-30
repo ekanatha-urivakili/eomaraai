@@ -11,6 +11,14 @@ import { createStore } from './store';
 interface VoiceState { open: boolean; mic: 'idle' | 'waiting' | 'recording' | 'busy'; seconds: number; speaking: string } // open: it hears all the time, // speaking: the id of a message
 export const voice = createStore<VoiceState>({ open: false, mic: 'idle', seconds: 0, speaking: '' });
 
+// Smoothed live microphone RMS amplitude (0..1) for audio-reactive UI without store churn.
+let liveLevel = 0;
+const recordLevel = (rms: number) => {
+  const scaled = Math.min(1, Math.max(0, rms * 6));
+  liveLevel = liveLevel * 0.55 + scaled * 0.45;
+};
+export const audioLevel = () => liveLevel;
+
 // ---- Reading aloud ----
 
 let speechTurn = 0;
@@ -99,6 +107,7 @@ export async function dictate(take: (words: string) => void, hands: { pause?: bo
   voice.set({ mic: 'waiting', seconds: 0 });
   const quit = (text: string) => { if (mine !== turn) return; voice.set({ mic: 'idle' }); toast(text); };
   if (!app.get().models?.voice) await refreshModels(); // it may have been set up since the page opened
+  if (mine !== turn) return;
   if (!app.get().models?.voice) { quit('Voice input is not set up yet. The guide says what it needs.'); return; }
   if (!navigator.mediaDevices) { quit('The microphone needs the https address of this app.'); return; }
   let stream: MediaStream;
@@ -111,19 +120,29 @@ export async function dictate(take: (words: string) => void, hands: { pause?: bo
   let ears: AudioContext | null = null;
   let listen: ReturnType<typeof setInterval> | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
+  let released = false;
   const release = () => {
+    if (released) return;
+    released = true;
     if (timer) { clearInterval(timer); timer = null; }
     if (listen) { clearInterval(listen); listen = null; }
     stream.getTracks().forEach((track) => track.stop());
     void ears?.close();
     ears = null;
+    liveLevel = 0;
   };
   if (mine !== turn) { release(); return; }
   try {
     const recorder = new MediaRecorder(stream);
     const chunks: Blob[] = [];
     const since = Date.now();
-    const stop = (cancel: boolean) => { if (cancel) chunks.length = 0; if (recorder.state !== 'inactive') recorder.stop(); };
+    const stop = (cancel: boolean) => {
+      if (recorder.state !== 'inactive') recorder.stop();
+      if (cancel) {
+        chunks.length = 0;
+        release();
+      }
+    };
     let level = () => 0;
     let quiet: Quiet | null = null;
     if (hands.pause) {
@@ -137,7 +156,9 @@ export async function dictate(take: (words: string) => void, hands: { pause?: bo
       quiet = new Quiet();
     }
     listen = quiet ? setInterval(() => {
-      const what = quiet!.hear(level(), Date.now() - since);
+      const rms = level();
+      recordLevel(rms);
+      const what = quiet!.hear(rms, Date.now() - since);
       if (what === 'ended') stop(false);
       if (what === 'nobody') { stop(true); if (mine === turn) { turn++; voice.set({ mic: 'idle', seconds: 0 }); hands.none?.(); } }
     }, 60) : null;
@@ -185,6 +206,7 @@ export async function attend(take: (words: string, clear: boolean, over: string)
     drop();
     stream?.getTracks().forEach((t) => t.stop());
     void ears?.close();
+    liveLevel = 0;
     voice.set({ open: false });
     ended(why);
   };
@@ -233,7 +255,9 @@ export async function attend(take: (words: string, clear: boolean, over: string)
       timer = setInterval(() => {
         const ms = Date.now() - since;
         const before = quiet.begun;
-        const what = quiet.hear(level(), ms);
+        const rms = level();
+        recordLevel(rms);
+        const what = quiet.hear(rms, ms);
         if (!before && quiet.begun) over = saying();
         if (quiet.begun) last = Date.now();
         else if (Date.now() - last > ALONE_MS) { end('Nobody said anything for five minutes, so it stopped listening.'); return; }
@@ -257,6 +281,7 @@ async function transcribe(blob: Blob, mine: number, take: (words: string) => voi
   let problem = '';
   try {
     const { wav, silent } = await toWav(blob);
+    if (mine !== turn) return;
     if (silent) problem = 'No sound was recorded. Check the microphone.';
     else {
       words = (await readReply<{ text: string }>(fetch('/api/voice/transcriptions' + (hands.pause ? '?for=pilot' : ''), { method: 'POST', credentials: 'same-origin', headers: { ...asMe(), 'Content-Type': 'audio/wav' }, body: wav }))).text.trim();

@@ -65,3 +65,16 @@ Reference baselines: `policies/owasp.md` (OWASP Web Top 10, API Top 10, LLM Top 
 - [SR-16] Must: Enforce hard bounds in Rust of at most 12 steps per Plan, at most 2 corrections per review step, per-Plan token and wall-clock limits, and per-trigger cooldown, daily token budget, and quiet hours per OWASP Agentic ASI08 (source: policies/owasp.md and Q-17, Q-19, trace: RR-11, RR-12)
 - [SR-17] Must: Terminate all active runs and reviews belonging to a Plan immediately when the person calls Stop, and refuse to delete an open Plan per OWASP Agentic ASI10 (source: policies/owasp.md and docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md section 6.2 and 9, trace: RR-10, RR-12)
 - [SR-18] Must: Redact known secret patterns before sending step hand-off text to any cloud model and never store secrets in `mission_events` or `mission_triggers` logs per OWASP Secrets controls (source: policies/owasp.md and SECURITY.md, trace: RR-8, CR-7)
+
+## Pilot Particle Live Screen
+
+| Risk | Worst-case impact | Bound / Control |
+|---|---|---|
+| Minimal ambient HUD hides an approval prompt or Stop button | User cannot review or halt a Pilot action in time | RR-13 / LR-25: approval card slides in automatically with `role="alert"` and Stop button is always visible while active |
+| Remote browser accesses `/app/pilot/live` to start tasks or view local window screenshots | Unauthorized remote control or screen disclosure | RR-14 / SR-19: `atThisComputer()` gates task start and picture display; engine enforces the same checks server-side |
+| Microphone or animation loop stays open after leaving the live screen | Background audio capture or battery drain | SR-20 / NF-11: unmount and `document.hidden` clean up `requestAnimationFrame`, mic tracks, and `AudioContext` |
+
+- [RR-13] Must: Prevent the minimal ambient HUD from obscuring or bypassing required Pilot approval prompts, risky-step physical button checks, or the one-tap Stop and Switch off controls (source: Q-22, SECURITY.md, trace: BR-15)
+- [RR-14] Must: Prevent remote (non-localhost) viewers from starting Pilot tasks, switching Pilot on, or viewing local window approval pictures through `/app/pilot/live` or `/app/pilot/small` (source: packages/ui/src/lib/pilot.ts, SECURITY.md, trace: BR-15)
+- [SR-19] Must: Enforce all existing Pilot authorization, `atThisComputer` host gating, `needs_press` risky-action button enforcement, and untrusted-text escaping on `/app/pilot/live` and `/app/pilot/small` per OWASP XSS and Agentic ASI02/ASI05 controls (source: policies/owasp.md and SECURITY.md, trace: RR-13, RR-14)
+- [SR-20] Must: Release microphone streams, `AudioContext` instances, and `requestAnimationFrame` loops immediately when leaving `/app/pilot/live`, switching Pilot off, or pausing when the document is hidden so audio capture never leaks in the background (source: packages/ui/src/state/voice.ts and SECURITY.md, trace: RR-13, CR-9)

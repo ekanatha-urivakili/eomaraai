@@ -2,16 +2,16 @@
   "confirmed_by": "eka",
   "date": "2026-12-29",
   "files": {
-    "01-discovery.md": "5c32a79f786be5beba50c7e7e587296829d5bd3f9dc76de9e9a8ee6ca6f69dd6",
-    "02-market.md": "e326f2e729ee82e5db18ea86700f24dfc3eb85c6cd2df1dfe44ccf20057312d8",
-    "03-brd.md": "d33af2aea8a0dae9b0a798a3b2e8339258a7b4d7b45fe673f6a9190a7fc2b7dd",
-    "04-compliance.md": "8acbd0908f8bf4bf575b2d325e595a2cff01027b7a692391ae64c0244a8bdf63",
-    "04-integrations.md": "4bc7d2f4c939fc1d1eb5266081cf3bb1aba0a058e766d83b688ab7dd9e054b00",
-    "05-logic.md": "cc43f4ccb2f04edab88b3c0155c9a0210cf0027ff77836c1bb5ee60fb60f235f",
-    "05-nfr.md": "7d1218dccfa370ff9b11e0a5c083d64c05c1d099a0cc1c08d3336a9475a5384b",
-    "05-risk.md": "27fe9a484d4269493e2057d674ec074ed69f53a2f61837ffca3ee4a98345fcf7",
-    "06-prd.md": "fda239336af8e3dc29ed921d3abdad1fab193fd86be61ccb561395e4a04838f4",
-    "07-readiness-review.md": "57e717aa80b4708ddddb015bf72e6a9bb40492e3c7e8e8e683ee0e7940fed6c3",
-    "open-questions.md": "122ba1be5c8b99cae38ac9383d3a553252125987433671437673dd93c364ee2e"
+    "01-discovery.md": "f199fe688a1c927cc6f13dbf7d2245f480b7cda10fd0ffec3e17cc24d9a1b4a6",
+    "02-market.md": "622da04e5c0fce9ad87f5b5fbb45811f2f1463d01b28be3797446d2646347de4",
+    "03-brd.md": "1c57656ed8121c467a64b1f11333014be863eef30422cf76e55feab46a606acd",
+    "04-compliance.md": "c2eebb3abf428b1ab1307bd93308184bdc94185dd70e3c6c7d7c71019dc8b96e",
+    "04-integrations.md": "86d6c382cf9d6568a8d945a52620c0e2e62690e78f1777bca841d21e324f1b60",
+    "05-logic.md": "6a3c5b47aa1260ebdad8bbf85805989f28e0dd0ec436b8a7c767cd0dd5597c80",
+    "05-nfr.md": "d402e9cc6d1634011414966073338c3ceb857aa1c6665552b8d95be53b4d04c4",
+    "05-risk.md": "1de790d24dec100c64b08005a5701fca9bc04b4707e305537f8fb5ad6af81d8a",
+    "06-prd.md": "827d7842739cf669d54b476a9d9697bb6246c3aa77f15175ca4c189d13c7fb5d",
+    "07-readiness-review.md": "96f974fb2704c64243e570d94e3d19c6143734b2ec6b78f857ac0f4dbe882d21",
+    "open-questions.md": "b84d78c32f015ae4dfbd8428790e7d8581bc51c57db56fce7f83174ca34cd376"
   }
 }

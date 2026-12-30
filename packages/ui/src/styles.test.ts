@@ -67,7 +67,7 @@ test('each theme has its own emblem, which can be seen on the page and on what i
   const css = readFileSync('src/styles.css', 'utf8');
   const light = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i]!, 0);
   const contrast = (a: string, b: string) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x! + .05) / (y! + .05); };
-  for (const theme of ['light', 'dark', 'midnight', 'sepia']) {
+  for (const theme of ['light', 'dark', 'midnight']) {
     const block = css.match(new RegExp(`html\\[data-theme="${theme}"\\] \\{([^}]*)\\}`))![1]!;
     const color = (name: string) => block.match(new RegExp(`--${name}: (#[0-9a-f]{6})`))![1]!;
     for (const back of ['bg', 'active', 'surface']) expect(contrast(color('emblem'), color(back)), `${theme}: emblem on ${back}`).toBeGreaterThanOrEqual(3);

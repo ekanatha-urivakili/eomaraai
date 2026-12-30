@@ -253,7 +253,7 @@ function Appearance() {
       <div className="segments" role="radiogroup" aria-label="Color mode">
         {MODES.map(([mode, label]) => <label key={mode}><input type="radio" name="mode" checked={prefs.color_mode === mode} onChange={() => chooseMode(mode)} /><span>{label}</span></label>)}
       </div>
-      <Pick label="Theme" hint="In place of light and dark" value={prefs.theme} options={[['default', 'Eomara AI'], ['midnight', 'Midnight'], ['sepia', 'Sepia']]} change={(theme) => setPrefs({ theme, bg_color: '', fg_color: '' })} />
+      <Pick label="Theme" hint="In place of light and dark" value={prefs.theme === 'sepia' ? 'default' : prefs.theme} options={[['default', 'Eomara AI'], ['midnight', 'Midnight']]} change={(theme) => setPrefs({ theme, bg_color: '', fg_color: '' })} />
       <Pick label="Accent" hint="For links, buttons and what is selected" value={prefs.accent} options={[['default', 'Default'], ['blue', 'Blue'], ['violet', 'Violet'], ['emerald', 'Emerald'], ['rose', 'Rose'], ['amber', 'Amber']]} change={(accent) => setPrefs({ accent })} />
       <Color label="Background" value={prefs.bg_color} variable="--bg" change={(bg_color) => setPrefs({ bg_color })} />
       <Color label="Text color" value={prefs.fg_color} variable="--text" change={(fg_color) => setPrefs({ fg_color })} />

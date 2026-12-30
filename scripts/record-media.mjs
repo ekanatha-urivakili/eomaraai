@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Records the GIFs of README.md into docs/assets, in light and dark: node scripts/record-gifs.mjs [name...]
+// Records the films (.mp4) and their still pictures (.jpg) of README.md into docs/assets: node scripts/record-media.mjs [name...]
+// Several can run at once, each with a RECORD_PORT of its own. With RECORD_KEEP=<folder> the stills stay there, for the films that are made of several: social, hero.
 // It uses the real app, the real command line, the real page of the VS Code extension, and stand-ins for Ollama and Claude with prepared answers.
-// web-voice also makes docs/assets/voice-control.mp4, with sound: a voice of the system speaks into the page, and the real Whisper hears it.
+// voice-control has sound: a voice of the system speaks into the page, and the real Whisper hears it.
 // The engine is a separate one with its own data and ports. Build first: cargo build --release, and npm run build in packages/ui.
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { hostname, homedir, tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -13,9 +14,9 @@ import { dirname, join, resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 const { chromium } = createRequire(join(root, 'packages/ui/package.json'))('@playwright/test');
 const only = process.argv.slice(2);
-const work = realpathSync(mkdtempSync('/tmp/eomara-gifs-'));
+const work = realpathSync(mkdtempSync('/tmp/eomara-media-'));
 const outDir = join(root, 'docs/assets');
-const PORT = 5455, MODEL_PORT = 5456, MODEL = 'qwen3.5:9b';
+const PORT = Number(process.env.RECORD_PORT ?? 5455), MODEL_PORT = PORT + 1, MODEL = 'qwen3.5:9b';
 const base = `http://localhost:${PORT}`;
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -137,22 +138,66 @@ const engine = spawn(join(root, 'target/release/eomarad'), {
 
 // ---- Helpers ----
 
-const captured = new Map();
+const keep = process.env.RECORD_KEEP ? resolve(process.env.RECORD_KEEP) : join(work, 'stills');
+/** The stills of a film, also of one that another run recorded. */
+const stillsOf = (name) => (existsSync(join(keep, name)) ? readdirSync(join(keep, name)).filter((f) => f.endsWith('.png')).sort().map((f) => join(keep, name, f)) : []);
 
-/** Takes pictures with snap() while it runs, and makes the GIF of them. */
-async function gif(name, seconds, scenes) {
-  if (only.length && !only.includes(name)) return;
-  const dir = join(work, 'frames', name), frames = [];
-  mkdirSync(dir, { recursive: true });
-  await scenes(async (page) => {
-    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))));
-    const file = join(dir, `f${String(frames.length).padStart(3, '0')}.png`);
-    await page.screenshot({ path: file });
-    frames.push(file);
+/** Films a page as Chrome paints it, so that what moves is seen to move. */
+async function camera(page, dir, frames, at) {
+  const { width, height } = page.viewportSize(), scale = await page.evaluate(() => devicePixelRatio);
+  const cdp = await page.context().newCDPSession(page);
+  cdp.on('Page.screencastFrame', ({ data, sessionId }) => {
+    const file = join(dir, `f${String(frames.length).padStart(5, '0')}.jpg`);
+    writeFileSync(file, Buffer.from(data, 'base64'));
+    frames.push({ file, at: at() });
+    cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
   });
-  captured.set(name, frames);
-  execFileSync('swift', [join(root, 'scripts/pngs-to-gif.swift'), join(outDir, `${name}.gif`), String(seconds), ...frames], { stdio: 'inherit' });
-  console.log(`${name}.gif: ${frames.length} pictures`);
+  await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 88, maxWidth: width * scale, maxHeight: height * scale, everyNthFrame: 2 });
+  return { page, stop: async () => { await cdp.send('Page.stopScreencast').catch(() => {}); await cdp.detach().catch(() => {}); } };
+}
+
+/** The still picture that README.md shows, with a mark that says it is a film. */
+async function poster(browser, still, out, seconds) {
+  const bytes = readFileSync(still), width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
+  const p = await browser.newPage({ viewport: { width, height } }), u = Math.max(width / 1180, .9);
+  await p.setContent(`<body style="margin:0"><img style="display:block;width:100vw" src="data:image/png;base64,${bytes.toString('base64')}">
+    ${seconds ? `<div style="position:fixed;right:${18 * u}px;bottom:${18 * u}px;padding:${8 * u}px ${15 * u}px;border-radius:99px;background:rgba(15,17,21,.86);color:#fff;font:600 ${15 * u}px -apple-system,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.3)">▶&nbsp; ${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}</div>` : ''}`);
+  await p.locator('img').evaluate((el) => el.decode());
+  await p.screenshot({ path: out, type: 'jpeg', quality: 86 });
+  await p.close();
+}
+
+let studio; // the browser, for the pictures that are put together
+/** Films from the first snap() to the last, and stays on each for a moment. cover: which still stands for the film. */
+async function film(name, seconds, scenes, cover = -1) {
+  if (only.length && !only.includes(name)) return;
+  const dir = join(work, 'frames', name), to = join(keep, name), frames = [], stills = [];
+  mkdirSync(dir, { recursive: true }); rmSync(to, { recursive: true, force: true }); mkdirSync(to, { recursive: true });
+  const since = Date.now(), at = () => (Date.now() - since) / 1000;
+  let cam = null, from = 0, page = null;
+  try {
+    await scenes(async (shown) => {
+      page = shown;
+      await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))));
+      const file = join(to, `${String(stills.length).padStart(3, '0')}.png`);
+      await page.screenshot({ path: file });
+      stills.push(file); frames.push({ file, at: at() }); // a page that stands still, or lies behind another, sends no picture of its own
+      if (cam?.page !== page) { await cam?.stop(); if (!cam) from = at(); cam = await camera(page, dir, frames, at); }
+      await pause(seconds * 1000);
+    });
+  } catch (err) {
+    if (page && !page.isClosed()) await page.screenshot({ path: join(tmpdir(), `record-${name}.png`) }).catch(() => {});
+    throw err;
+  }
+  const end = at();
+  await cam.stop();
+  for (const f of frames) f.at = Math.max(0, f.at - from);
+  frames.sort((a, b) => a.at - b.at); frames[0].at = 0;
+  const spec = join(dir, 'film.json');
+  writeFileSync(spec, JSON.stringify({ seconds: end - from, frames, sounds: [] }));
+  execFileSync('swift', ['-suppress-warnings', join(root, 'scripts/frames-to-mp4.swift'), spec, join(outDir, `${name}.mp4`)], { stdio: 'inherit' });
+  await poster(studio, stills.at(cover), join(outDir, `${name}.jpg`), end - from);
+  console.log(`${name}: ${(end - from).toFixed(1)} s, ${frames.length} pictures, ${stills.length} stills`);
 }
 
 const logoDark = readFileSync(join(root, 'packages/ui/public/icons/logo-dark.svg'), 'utf8');
@@ -187,7 +232,7 @@ async function renderCard(browser, file, { width, height, deviceScaleFactor = 1,
 
 /** Builds a social-media-ready H.264 MP4 video from captured app frames with branded intro/outro cards. */
 async function socialVideo(browser, outName, { width, height, deviceScaleFactor = 1, badge, title, subtitle, sources, secondsPerFrame = 1.6 }) {
-  const clipFrames = sources.flatMap((name) => captured.get(name) ?? []);
+  const clipFrames = sources.flatMap(stillsOf);
   if (!clipFrames.length) return;
   const dir = join(work, 'social', outName);
   mkdirSync(dir, { recursive: true });
@@ -206,19 +251,24 @@ async function socialVideo(browser, outName, { width, height, deviceScaleFactor 
   console.log(`${outName}.mp4: ${t.toFixed(1)}s, ${timeline.length} scenes`);
 }
 const theme = async (page, name) => { await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, name); await pause(350); }; // a diagram is drawn again
-const go = async (page, path, heading) => { await page.goto(base + path); await page.getByRole('heading', { name: heading }).filter({ visible: true }).first().waitFor(); await pause(400); };
+/** Goes there inside the app, as a person does, so that no white page flashes up in between. */
+const visit = async (page, at, path) => {
+  if (page.url().startsWith(`${at}/app/`) && !page.url().includes('/carousel/')) await page.evaluate((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); }, path);
+  else await page.goto(at + path);
+};
+const go = async (page, path, heading) => { await visit(page, base, path); await page.getByRole('heading', { name: heading }).filter({ visible: true }).first().waitFor(); await pause(400); };
 const send = async (page, text) => {
   await page.locator('.composer textarea').fill(text);
   await page.getByRole('button', { name: 'Send' }).click();
 };
 const answered = async (page, count) => { await page.getByRole('article', { name: 'Eomara AI', exact: true }).nth(count - 1).waitFor(); await pause(700); };
-/** The words on the page show the folder of the recording, which nobody needs to see. */
-const tidy = (page) => page.addInitScript((from) => {
+/** The words on the page show the folder of the recording and the name of this computer, which nobody needs to see. */
+const tidy = (page) => page.addInitScript((names) => {
   new MutationObserver(() => {
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    while (walk.nextNode()) if (walk.currentNode.data.includes(from)) walk.currentNode.data = walk.currentNode.data.replaceAll(from, '~/code');
+    while (walk.nextNode()) for (const [from, to] of names) if (walk.currentNode.data.includes(from)) walk.currentNode.data = walk.currentNode.data.replaceAll(from, to);
   }).observe(document, { childList: true, subtree: true, characterData: true });
-}, work);
+}, [[work, '~/code'], [hostname(), 'my-mac.local'], [hostname().split('.')[0], 'my-mac']]);
 
 // ---- Voice: a film with sound ----
 
@@ -231,9 +281,9 @@ function speech(voice, text) {
   return { file, seconds: (readFileSync(file).length - 44) / 48_000 };
 }
 /** A page whose microphone hears what tell() says, and whose own voice goes into the film and not to the speakers. */
-async function voiceFilm(context, name, scenes) {
-  const page = await context.newPage(), dir = join(work, 'film'), frames = [], sounds = [];
-  mkdirSync(dir, { recursive: true });
+async function voiceFilm(context, name, scenes, cover) {
+  const page = await context.newPage(), dir = join(work, 'film'), to = join(keep, name), frames = [], sounds = [], stills = [];
+  mkdirSync(dir, { recursive: true }); rmSync(to, { recursive: true, force: true }); mkdirSync(to, { recursive: true });
   const since = Date.now(), at = () => (Date.now() - since) / 1000;
   const caption = (who, text) => page.evaluate(([who, text]) => window.demoCaption(who, text), [who, text]);
   await page.exposeFunction('demoSpeaks', async (text) => { const clip = speech(APP, text); sounds.push({ file: clip.file, at: at() }); await caption('Eomara AI', text); await pause(clip.seconds * 1000); await caption('', ''); });
@@ -243,7 +293,7 @@ async function voiceFilm(context, name, scenes) {
     window.demoHear = async (base64) => { const s = out.createBufferSource(); s.buffer = await out.decodeAudioData(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)).buffer); s.connect(mic); s.start(); };
     window.demoCaption = (who, text) => {
       const el = document.getElementById('demo-caption') ?? document.body.appendChild(Object.assign(document.createElement('div'), { id: 'demo-caption' }));
-      el.style.cssText = `position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:9999;max-width:80%;padding:12px 22px;border-radius:14px;font:600 20px/1.35 -apple-system,sans-serif;color:#fff;background:${who === 'You' ? '#1d4ed8' : '#111827'};box-shadow:0 8px 30px rgba(0,0,0,.35);display:${text ? 'block' : 'none'}`;
+      el.style.cssText = `position:fixed;left:50%;top:72px;transform:translateX(-50%);z-index:9999;max-width:80%;padding:12px 22px;border-radius:14px;font:600 20px/1.35 -apple-system,sans-serif;color:#fff;background:${who === 'You' ? '#1d4ed8' : '#111827'};box-shadow:0 8px 30px rgba(0,0,0,.35);display:${text ? 'block' : 'none'}`;
       el.textContent = who ? `${who}: “${text}”` : '';
     };
     const voice = { name: 'Demo', lang: 'en-US', localService: true, default: true, voiceURI: 'demo' };
@@ -252,28 +302,29 @@ async function voiceFilm(context, name, scenes) {
     Object.defineProperty(window, 'speechSynthesis', { value: { speaking: false, pending: false, getVoices: () => [voice], addEventListener() {}, removeEventListener() {}, cancel() { turn++; this.speaking = false; },
       speak(u) { const mine = turn; this.speaking = true; line = line.then(async () => { if (mine !== turn) return; await window.demoSpeaks(u.text); if (mine === turn) { this.speaking = false; u.onend?.(); } }); } } });
   });
-  let filming = true;
-  const camera = (async () => { while (filming) { const file = join(dir, `f${String(frames.length).padStart(5, '0')}.jpg`), when = at(); await page.screenshot({ path: file, type: 'jpeg', quality: 92 }).then(() => frames.push({ file, at: when }), () => {}); await pause(60); } })();
+  const snap = async () => { const file = join(to, `${String(stills.length).padStart(3, '0')}.png`); await page.screenshot({ path: file }); stills.push(file); };
   /** Waits until the app listens, and says something. */
   const tell = async (text, snap) => {
-    await page.getByText('Listening…').waitFor({ timeout: 20_000 });
-    await pause(500);
+    // It hears an answer to its question too, but not while it talks itself.
+    await page.locator('.pilot-live-status').filter({ hasText: /^(Listening…|Waiting for your answer)$/ }).waitFor({ timeout: 20_000 });
+    await pause(500); await page.waitForFunction(() => !window.speechSynthesis.speaking); await pause(400);
     const clip = speech(PERSON, text);
     sounds.push({ file: clip.file, at: at() });
     await caption('You', text);
     await page.evaluate((b) => window.demoHear(b), readFileSync(clip.file).toString('base64'));
-    if (snap) await snap(page);
+    if (snap) await snap();
     await pause(clip.seconds * 1000 + 300);
     await caption('', '');
   };
-  let from = 0;
-  try { await scenes(page, tell, () => { from = at(); }); await pause(1200); } finally { filming = false; await camera; }
+  let from = 0, cam = null;
+  try { await scenes(page, tell, async () => { from = at(); cam = await camera(page, dir, frames, at); }, snap); await pause(1200); } catch (err) { await page.screenshot({ path: join(tmpdir(), `record-${name}.png`) }); throw err; } finally { await cam?.stop(); }
   const cut = (l) => l.filter((x) => x.at >= from).map((x) => ({ ...x, at: x.at - from }));
   const film = { seconds: at() - from, frames: cut(frames), sounds: cut(sounds) };
   film.frames[0].at = 0;
   writeFileSync(join(work, 'film.json'), JSON.stringify(film));
   execFileSync('swift', ['-suppress-warnings', join(root, 'scripts/frames-to-mp4.swift'), join(work, 'film.json'), join(outDir, `${name}.mp4`)], { stdio: 'inherit' });
   console.log(`${name}.mp4: ${film.seconds.toFixed(1)} seconds, ${film.frames.length} pictures`);
+  await poster(studio, stills[cover], join(outDir, `${name}.jpg`), film.seconds);
   await page.close();
 }
 
@@ -370,7 +421,7 @@ async function vscode(browser, snap) {
   const { page: sidebarPage } = createRequire(join(root, 'apps/vscode/package.json'))('./out/page.js');
   const sidebar = sidebarPage('demo').replace('<style', `<style id="vars" nonce="demo">${varsOf('dark')}</style><style`)
     .replace('<script', '<script nonce="demo">window.acquireVsCodeApi = () => ({ postMessage() {} });</script><script');
-  const page = await browser.newPage({ viewport: { width: 1080, height: 700 } });
+  const page = await browser.newPage({ viewport: { width: 1080, height: 700 }, deviceScaleFactor: 1.5 });
   await page.setContent(vscodeWindow(sidebar));
   const side = page.frames()[1];
   await side.waitForSelector('#text');
@@ -407,9 +458,10 @@ async function vscode(browser, snap) {
 
 async function run() {
   for (let i = 0; !await fetch(`${base}/readyz`).then((r) => r.ok, () => false); i++) { if (i > 60) throw new Error('The engine did not start.'); await pause(150); }
-  const browser = await chromium.launch({ channel: 'chrome' });
+  const browser = await chromium.launch({ args: ['--force-device-scale-factor=2'], channel: 'chrome' });
+  studio = browser;
   try {
-    const web = await browser.newContext({ viewport: { width: 1180, height: 740 } });
+    const web = await browser.newContext({ viewport: { width: 1180, height: 740 }, deviceScaleFactor: 1.5 });
     web.setDefaultTimeout(8000);
     const page = await web.newPage();
     await tidy(page);
@@ -418,7 +470,7 @@ async function run() {
     const token = readFileSync(join(work, 'data/cli.token'), 'utf8').trim();
     const added = await fetch(`${base}/api/workspace/folders`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ path: repo, access: 'write', cloud_allowed: false }) });
     if (!added.ok) throw new Error(`The folder was not added: ${await added.text()}`);
-    await go(page, '/app/', 'Chats');
+    await go(page, '/app/', /^Good/);
 
     // This chat is also in the pictures of the desktop app and of the phone.
     let recorded = false;
@@ -436,27 +488,28 @@ async function run() {
       await second.getByRole('button', { name: 'Delete message' }).click(); await page.getByRole('dialog').waitFor(); await snap(page);
       await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click(); await page.getByRole('dialog').waitFor({ state: 'detached' }); await pause(500); await snap(page);
     };
-    await gif('web-chat', 1.6, chatScenes);
+    await film('web-chat', 1.6, chatScenes);
     if (!recorded) await chatScenes(async () => {});
     const chat = new URL(page.url()).pathname;
 
     const effort = (p) => p.getByRole('button', { name: /^Model / });
-    const level = async (p, name) => { await effort(p).click(); await p.getByRole('menuitem', { name: /^Effort/ }).click(); if (name) await p.getByRole('menuitemradio', { name }).click(); await pause(350); };
-    await gif('web-effort', 1.8, async (snap) => {
+    /** Shows the model below the message box. */
+    const tools = async (p) => { if (await effort(p).isVisible()) return; await p.getByRole('button', { name: 'Add attachments or tools' }).click(); await p.getByRole('menuitemcheckbox', { name: 'Model and tools' }).click(); await effort(p).waitFor(); };
+    const level = async (p, name) => { await tools(p); await effort(p).click(); await p.getByRole('menuitem', { name: /^Effort/ }).click(); if (name) await p.getByRole('menuitemradio', { name }).click(); await pause(350); };
+    await film('web-effort', 1.8, async (snap) => {
       await go(page, '/app/new', /./); await theme(page, 'light');
       await page.locator('.composer textarea').fill('Which rate limit suits an API with many tenants?');
-      await effort(page).click(); await pause(300); await snap(page);
+      await tools(page); await effort(page).click(); await pause(300); await snap(page);
       await page.getByRole('menuitem', { name: /^Effort/ }).click(); await pause(300); await snap(page);
       await page.getByRole('menuitemradio', { name: /^High/ }).click(); await pause(300); await snap(page);
       await page.getByRole('button', { name: 'Send' }).click(); await answered(page, 1); await page.locator('details.thinking summary, .thinking summary').first().click(); await pause(350); await snap(page);
-      await theme(page, 'sepia'); await snap(page);
       await theme(page, 'dark');
       await effort(page).click(); await page.getByRole('menuitemradio', { name: /claude-opus-5-6/ }).click(); await level(page); await theme(page, 'dark'); await snap(page);
       await page.getByRole('menuitemradio', { name: /^Low/ }).press('Escape');
       await effort(page).click(); await page.getByRole('menuitemradio', { name: new RegExp(MODEL) }).click(); await level(page, /^Medium/);
     });
 
-    await gif('web-workflow', 1.8, async (snap) => {
+    await film('web-workflow', 1.8, async (snap) => {
       await go(page, '/app/agents', 'Agents'); await theme(page, 'light');
       await page.getByLabel('Agent role').selectOption('engineer');
       await page.getByLabel('Goal').fill('Add a discount in percent to the invoice.');
@@ -473,7 +526,7 @@ async function run() {
       await active.getByText('That is corrected').first().waitFor({ timeout: 20_000 }); await see();
     });
 
-    await gif('web-team', 2, async (snap) => {
+    await film('web-team', 2, async (snap) => {
       await go(page, '/app/agents/team', 'Agents'); await theme(page, 'light');
       await page.getByLabel('Is the folder ready').getByText('Ready').first().waitFor();
       await page.getByLabel('What should be done?').fill(TEAM.goal);
@@ -491,14 +544,14 @@ async function run() {
       await result.getByRole('button', { name: 'Take into my folder' }).click(); await result.getByText('The result is in').waitFor(); await pause(400); await snap(page);
     });
 
-    await gif('web-settings', 1.6, async (snap) => {
-      const views = [['appearance', 'light'], ['models', 'sepia'], ['usage', 'light'], ['notifications', 'dark'], ['privacy', 'midnight'], ['wellbeing', 'dark'], ['code', 'midnight']];
-      await go(page, '/app/', 'Chats'); await theme(page, 'light');
-      await page.getByRole('button', { name: 'Account', exact: true }).click(); await pause(300); await snap(page);
+    await film('web-settings', 1.6, async (snap) => {
+      const views = [['appearance', 'light'], ['models', 'light'], ['usage', 'light'], ['notifications', 'dark'], ['privacy', 'midnight'], ['wellbeing', 'dark'], ['code', 'midnight']];
+      await go(page, '/app/', /^Good/); await theme(page, 'light');
+      await page.getByRole('button', { name: 'Settings', exact: true }).filter({ visible: true }).first().hover(); await snap(page);
       for (const [part, look] of views) { await go(page, `/app/settings/${part}`, 'Settings'); await theme(page, look); await snap(page); }
     });
 
-    await gif('web-knowledge', 1.8, async (snap) => {
+    await film('web-knowledge', 1.8, async (snap) => {
       await go(page, '/app/knowledge', 'Knowledge'); await theme(page, 'light');
       await page.getByLabel('Name of a new collection').fill('Handbook');
       await page.getByRole('button', { name: 'Create', exact: true }).click();
@@ -513,91 +566,79 @@ async function run() {
       await page.getByRole('button', { name: /^Source 1: Refund policy/ }).first().click();
       await page.getByRole('dialog', { name: 'Source 1' }).waitFor(); await pause(350); await snap(page);
       await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
-      await theme(page, 'sepia'); await pause(250); await snap(page);
       await theme(page, 'dark'); await pause(250);
       await send(page, 'Which volcanoes erupted yesterday?');
       await page.getByText(/Nothing in “Handbook” fits this question/).waitFor(); await pause(350); await snap(page);
     });
 
-    await gif('web-pilot', 1.8, async (snap) => {
+    await film('web-pilot', 1.8, async (snap) => {
+      await page.evaluate(() => fetch('/api/pilot', { method: 'DELETE' }));
       await go(page, '/app/pilot', 'Pilot'); await theme(page, 'light'); await snap(page);
       await page.getByRole('button', { name: 'Practise first' }).click();
       await page.getByText('Practice computer: nothing real happens').waitFor(); await pause(300); await snap(page);
-      const goal = page.getByLabel('What to do');
-      await goal.fill('Open Notes');
-      await page.getByRole('button', { name: 'Do it' }).click();
-      const alert = page.getByRole('alert');
-      const done = page.getByText(/Notes is open\.|Done\./).first();
-      await alert.or(done).first().waitFor();
-      if (await alert.isVisible()) {
-        await pause(300); await snap(page);
-        await page.getByRole('button', { name: /Yes, and always allow Notes|Yes, do it/ }).first().click();
-        await done.waitFor();
-      } else {
-        await pause(300); await snap(page);
-      }
-      await pause(300);
-      await page.evaluate(() => fetch('/api/pilot', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'auto' }) })); await pause(250);
-      await goal.fill('Write Buy milk into my note and save it');
-      await page.getByRole('button', { name: 'Do it' }).click();
-      const saved = page.getByText('The note is written and saved.');
-      await alert.or(saved).first().waitFor();
-      if (await alert.isVisible()) {
-        await pause(300); await snap(page);
-        await page.getByRole('button', { name: /Yes, and always allow Notes|Yes, do it/ }).first().click();
-      }
-      await saved.waitFor(); await pause(300); await snap(page);
-      await theme(page, 'dark');
-      await page.getByRole('button', { name: 'Start fresh' }).click();
-      await goal.fill('Send a mail to Ann');
-      await page.getByRole('button', { name: 'Do it' }).click();
-      const risky = page.getByText('A spoken yes does not count for this step.');
-      for (let i = 0; i < 3; i++) {
-        await alert.or(risky).first().waitFor();
-        if (await risky.isVisible()) break;
-        await page.getByRole('button', { name: /Yes, do it|Yes, and always allow/ }).first().click();
-        await pause(250);
-      }
-      await risky.waitFor(); await pause(350); await snap(page);
-      await page.getByRole('alert').getByRole('button', { name: 'No' }).click();
-      await theme(page, 'midnight');
-      await page.getByText('The mail is not sent, because you said no.').waitFor(); await pause(350); await snap(page);
-    });
+      await page.evaluate(() => fetch('/api/pilot', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'auto' }) }));
+      await page.getByRole('button', { name: 'Type a request' }).click();
+      const goal = page.getByLabel('What to do'), asks = page.getByRole('alert');
+      const ask = async (words) => { await goal.pressSequentially(words, { delay: 35 }); await page.getByRole('button', { name: 'Do it' }).click(); };
+      /** Says yes until this is there. */
+      const until = async (end) => { for (let i = 0; i < 5; i++) { await asks.or(end).first().waitFor(); if (await end.first().isVisible()) return; await snap(page); await page.getByRole('button', { name: 'Yes, do it' }).click(); await pause(400); } };
+      await ask('Open Notes, write Buy milk and save it');
+      const saved = page.getByText('The note is written and saved.'); await until(saved); await saved.first().waitFor(); await pause(400); await snap(page);
+      await theme(page, 'dark'); await page.getByRole('button', { name: 'Start fresh' }).click(); await pause(600);
+      await ask('Send a mail to Ann');
+      const risky = page.getByText('A spoken yes does not count for this step.'); await until(risky); await pause(1200); await snap(page);
+      await asks.getByRole('button', { name: 'No' }).click();
+      await page.getByText('The mail is not sent, because you said no.').first().waitFor(); await pause(400); await snap(page);
+      await page.getByRole('button', { name: 'Controls' }).click(); await page.getByRole('heading', { name: 'Pilot', level: 1 }).waitFor(); await snap(page);
+      await page.evaluate(() => fetch('/api/pilot', { method: 'DELETE' }));
+    }, -3);
+
+    // The small window that the desktop app keeps on top. It is the same page, at the same size.
+    await film('pilot-small', 1.6, async (snap) => {
+      const small = await browser.newContext({ viewport: { width: 400, height: 520 }, deviceScaleFactor: 2 });
+      await small.addCookies(await web.cookies());
+      const p = await small.newPage();
+      const engine = (method, path, body) => page.evaluate(([method, path, body]) => fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then((r) => r.json()), [method, path, body]);
+      await engine('PUT', '/api/pilot', { on: true, practice: true, mode: 'auto', apps: ['Notes', 'Mail'] });
+      await p.goto(`${base}/app/pilot/small`); await p.getByRole('button', { name: 'Talk to Pilot' }).waitFor(); await theme(p, 'light'); await pause(900); await snap(p);
+      await engine('POST', '/api/pilot/tasks', { goal: 'Send a mail to Ann' });
+      await p.getByRole('alert').filter({ hasText: 'Presses “Send” in Mail?' }).waitFor(); await pause(1500); await snap(p);
+      await theme(p, 'dark'); await pause(700); await snap(p);
+      await p.getByRole('alert').getByRole('button', { name: 'No' }).click(); await p.getByText('The mail is not sent, because you said no.').first().waitFor(); await pause(700); await snap(p);
+      await engine('DELETE', '/api/pilot'); await small.close();
+    }, 1);
 
     // Everything is said, and nothing is typed. Only the plan of the model is prepared.
-    if (hears || only.includes('web-voice')) await gif('web-voice', 2, async (snap) => {
+    if (!only.length || only.includes('voice-control')) {
       if (!hears) throw new Error('This recording needs voice input: bash scripts/engines.sh voice');
       await page.evaluate(() => fetch('/api/pilot', { method: 'DELETE' }));
-      await voiceFilm(web, 'voice-control', async (p, tell, action) => {
-        await go(p, '/app/pilot', 'Pilot'); await theme(p, 'light'); action(); await pause(1200); await snap(p);
+      await voiceFilm(web, 'voice-control', async (p, tell, action, snap) => {
+        await go(p, '/app/pilot', 'Pilot'); await theme(p, 'light');
         await p.getByRole('button', { name: 'Practise first' }).click();
-        await p.getByText('Practice computer: nothing real happens').waitFor();
+        await p.getByText('Practice computer: nothing real happens').waitFor(); await action(); await pause(1500);
         await p.evaluate(() => fetch('/api/pilot', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'auto' }) })); await pause(400);
-        await p.getByRole('switch', { name: 'Keep listening' }).check();
+        await p.getByRole('switch', { name: 'Keep listening' }).click();
         const asks = p.getByRole('alert'), wait = { timeout: 20_000 };
         await tell('Open Notes.', snap);
-        const opened = p.getByText(/Notes is open\.|Done\./).first();
-        await asks.or(opened).first().waitFor(wait); await snap(p);
-        if (await asks.isVisible()) await tell('Yes.', snap);
-        await opened.waitFor(wait);
-        await tell('Write milk and bread into my note and save it.', snap);
+        await p.getByText(/Notes is open\.|Done\./).first().waitFor(wait);
+        await tell('Write milk and bread into my note and save it.');
         const written = p.getByText('The note is written and saved.');
         await asks.or(written).first().waitFor(wait);
-        if (await asks.isVisible()) await tell('Yes.');
-        await written.waitFor(wait); await snap(p);
+        if (await asks.isVisible()) await tell('Yes.', snap);
+        await written.first().waitFor(wait);
         await theme(p, 'dark');
-        await tell('Send a mail to Ann.', snap);
-        await asks.filter({ hasText: 'Opens Mail?' }).waitFor(wait);
-        await tell('Yes.');
-        await asks.filter({ hasText: 'Presses “Send” in Mail?' }).waitFor(wait); await snap(p);
+        await tell('Send a mail to Ann.');
+        await asks.filter({ hasText: 'Opens Mail?' }).or(asks.filter({ hasText: 'in Mail?' })).first().waitFor(wait);
+        if (!await asks.filter({ hasText: 'Presses “Send” in Mail?' }).isVisible()) await tell('Yes.');
+        await asks.filter({ hasText: 'Presses “Send” in Mail?' }).waitFor(wait); await snap();
         await tell('No.', snap);
-        await p.getByText('The mail is not sent, because you said no.').waitFor(wait); await snap(p);
-        await tell('Stop.');
+        await p.getByText('The mail is not sent, because you said no.').first().waitFor(wait);
+        await tell('Stop listening.');
         await p.getByText('Press and say what to do').waitFor(wait);
-      });
-    });
+      }, 0);
+    }
 
-    await gif('web-agents', 1.7, async (snap) => {
+    await film('web-agents', 1.7, async (snap) => {
       await go(page, '/app/agents', 'Agents'); await theme(page, 'light');
       await page.getByLabel('Agent role').selectOption('engineer');
       const active = page.getByRole('region', { name: 'Active agent run' });
@@ -612,54 +653,53 @@ async function run() {
       await active.getByText('one line for each module').first().waitFor(); await see();
     });
 
-    await gif('web-code-review', 1.8, async (snap) => {
-      await go(page, '/app/code', 'Code review'); await theme(page, 'light'); await snap(page);
+    await film('web-code-review', 1.8, async (snap) => {
+      await go(page, '/app/code-review', 'Code review'); await theme(page, 'light'); await snap(page);
       await page.getByRole('button', { name: 'Review', exact: true }).click();
       const finding = page.locator('.finding');
       await finding.waitFor();
       const see = async () => { await finding.evaluate((el) => el.scrollIntoView({ block: 'center' })); await pause(250); await snap(page); };
-      await see(); await theme(page, 'sepia'); await see(); await theme(page, 'dark'); await see();
+      await see(); await theme(page, 'dark'); await see();
       await finding.getByRole('button', { name: 'Apply' }).click(); await finding.getByText('applied', { exact: true }).waitFor(); await see();
     });
 
-    await gif('web-create', 1.8, async (snap) => {
-      for (const name of ['light', 'sepia', 'dark', 'midnight']) { await go(page, '/app/create', 'Create'); await theme(page, name); await snap(page); }
+    await film('web-create', 1.8, async (snap) => {
+      for (const name of ['light', 'dark', 'midnight']) { await go(page, '/app/create', 'Create'); await theme(page, name); await snap(page); }
       await page.goto(`${base}/app/carousel/index.html`); await pause(900); await snap(page);
     });
 
-    await gif('web-space-mcp', 1.5, async (snap) => {
+    await film('web-space-mcp', 1.5, async (snap) => {
       await go(page, '/app/space', 'Space'); await theme(page, 'light'); await snap(page);
-      await theme(page, 'sepia'); await snap(page);
-      await page.locator('.sidebar nav a', { hasText: 'More' }).click(); await pause(450); await snap(page);
+      await go(page, '/app/more', 'All tools'); await snap(page);
       await go(page, '/app/plugins', /Tool|Plugins|Connect/); await theme(page, 'dark'); await snap(page);
       await go(page, '/app/models', /Models/); await theme(page, 'midnight'); await snap(page);
     });
 
-    await gif('desktop-app', 1.8, async (snap) => {
-      const inside = await web.newPage(), outside = await browser.newPage({ viewport: { width: 1120, height: 740 } });
+    await film('desktop-app', 1.8, async (snap) => {
+      const inside = await web.newPage(), outside = await browser.newPage({ viewport: { width: 1120, height: 740 }, deviceScaleFactor: 1.5 });
       await tidy(inside); await inside.setViewportSize({ width: 1072, height: 656 });
-      for (const [name, path, heading] of [['light', chat, /./], ['sepia', '/app/agents', 'Agents'], ['light', '/app/settings/desktop', 'Settings'], ['dark', chat, /./], ['midnight', '/app/code', 'Code review']]) {
+      for (const [name, path, heading] of [['light', chat, /./], ['light', '/app/agents', 'Agents'], ['light', '/app/settings/desktop', 'Settings'], ['dark', chat, /./], ['midnight', '/app/code-review', 'Code review']]) {
         await go(inside, path, heading); await theme(inside, name); await pause(500);
         const dark = name === 'dark' || name === 'midnight'; // the app refuses to be shown in a frame of another page, so the window has a picture of it
-        const bg = name === 'midnight' ? '#070b14' : name === 'dark' ? '#0f1117' : name === 'sepia' ? '#e7decb' : '#dfe3ea';
-        const bar = name === 'midnight' ? '#131b2e' : name === 'dark' ? '#26272b' : name === 'sepia' ? '#efe7d6' : '#eceef1';
+        const bg = name === 'midnight' ? '#070b14' : name === 'dark' ? '#0f1115' : '#dfe3ea';
+        const bar = name === 'midnight' ? '#131b2e' : name === 'dark' ? '#26272b' : '#eceef1';
         await outside.setContent(`<body style="margin:0;height:100vh;display:grid;place-items:center;background:${bg}"><div style="border-radius:12px;overflow:hidden;box-shadow:0 0 0 1px ${dark ? '#3a3d45' : '#c3c8d1'},0 22px 50px rgba(0,0,0,.35)">
           <div style="height:32px;display:flex;align-items:center;gap:8px;padding:0 13px;background:${bar};font:600 13px -apple-system,sans-serif;color:${dark ? '#d5d7db' : '#3c4048'}">${['#ff5f57', '#febc2e', '#28c840'].map((c) => `<span style="width:12px;height:12px;border-radius:50%;background:${c}"></span>`).join('')}<span style="flex:1;text-align:center;margin-right:52px">Eomara AI</span></div>
-          <img style="display:block" src="data:image/png;base64,${(await inside.screenshot()).toString('base64')}"></div>`);
+          <img style="display:block;width:1072px" src="data:image/png;base64,${(await inside.screenshot()).toString('base64')}"></div>`);
         await outside.locator('img').evaluate((el) => el.decode()); await snap(outside);
       }
       await inside.close(); await outside.close();
     });
 
     // The phone, with the edges of an iPhone: Chrome has none, so they are set here, and the clock and the line at the bottom are drawn.
-    await gif('pwa-ios-nav', 1.5, async (snap) => {
-      const phone = await browser.newContext({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1.5 });
+    await film('pwa-phone', 1.5, async (snap) => {
+      const phone = await browser.newContext({ viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
       // Another name for this computer, as a real phone has one, so the app knows that it is not at the computer itself.
       const away = base.replace('localhost', 'mac.localhost');
       const p = await phone.newPage();
       await p.goto(`${away}/app/`);
       await p.evaluate(() => fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'demo@example.com', password: 'made-up-for-the-recording' }) }));
-      const go = async (page, path, heading) => { await page.goto(away + path); await page.getByRole('heading', { name: heading }).filter({ visible: true }).first().waitFor(); await pause(400); };
+      const go = async (page, path, heading) => { await visit(page, away, path); await page.getByRole('heading', { name: heading }).filter({ visible: true }).first().waitFor(); await pause(400); };
       await tidy(p);
       await p.addInitScript(() => addEventListener('DOMContentLoaded', () => {
         document.documentElement.style.setProperty('--safe-t', '59px'); document.documentElement.style.setProperty('--safe-b', '34px');
@@ -669,30 +709,31 @@ async function run() {
         document.body.append(edges);
       }));
       const tab = async (name) => { await p.locator('.tabbar a', { hasText: name }).click(); await pause(450); await snap(p); };
-      await go(p, '/app/', 'Chats'); await theme(p, 'light'); await snap(p);
-      await go(p, chat, /./); await theme(p, 'light'); await pause(500); await snap(p);
+      await p.goto(`${away}/app/`); // signed in now, and with the edges of a phone
+      await go(p, '/app/', /^Good/); await theme(p, 'light'); await snap(p);
+      await visit(p, away, chat); await answered(p, 1); await theme(p, 'light'); await pause(500); await snap(p);
       await level(p); await snap(p); await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
-      await tab('Create'); await theme(p, 'sepia'); await snap(p); await theme(p, 'dark'); await tab('Agents'); await theme(p, 'midnight'); await tab('Space'); await tab('More');
+      await tab('Projects'); await tab('Code'); await theme(p, 'dark'); await tab('Artifacts'); await tab('Chat');
+      await p.getByRole('button', { name: 'Open menu' }).filter({ visible: true }).click(); await pause(500); await snap(p);
+      await go(p, '/app/more', 'All tools'); await snap(p);
       // Pilot works at the Mac, and the phone answers its question.
-      await page.goto(`${base}/app/pilot`);
       const mac = (method, path, body) => page.evaluate(([method, path, body]) => fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }).then((r) => r.json()), [method, path, body]);
       await mac('PUT', '/api/pilot', { on: true, practice: true, mode: 'auto', apps: ['Notes', 'Mail'] });
       await mac('POST', '/api/pilot/tasks', { goal: 'Send a mail to Ann' });
-      await go(p, '/app/pilot', 'Pilot'); await theme(p, 'dark');
+      await visit(p, away, '/app/pilot/live');
       const asks = p.getByRole('alert').filter({ hasText: 'Presses “Send” in Mail?' });
-      await asks.waitFor(); await pause(400); await snap(p);
+      await asks.waitFor({ timeout: 15_000 }); await theme(p, 'dark'); await pause(1200); await snap(p);
       await asks.getByRole('button', { name: 'No' }).click();
-      await p.getByRole('group', { name: 'Request' }).getByText('The mail is not sent, because you said no.').waitFor(); await pause(400); await snap(p);
+      await p.getByText('The mail is not sent, because you said no.').first().waitFor(); await pause(700); await snap(p);
       await mac('DELETE', '/api/pilot');
-      await go(p, '/app/github', 'GitHub'); await theme(p, 'light'); await snap(p);
       await go(p, '/app/settings', 'Settings'); await theme(p, 'light'); await snap(p);
       await phone.close();
-    });
+    }, 1);
 
-    await gif('vscode-extension', 1.7, (snap) => vscode(browser, snap));
+    await film('vscode-extension', 1.7, (snap) => vscode(browser, snap));
 
-    await gif('cli-tui', 1.8, async (snap) => {
-      const tp = await browser.newPage({ viewport: { width: 980, height: 660 } });
+    await film('cli-tui', 1.8, async (snap) => {
+      const tp = await browser.newPage({ viewport: { width: 980, height: 660 }, deviceScaleFactor: 1.5 });
       const termHtml = (theme, title, lines) => {
         const dark = theme === 'dark';
         return `<!doctype html><html><head><style>
@@ -732,7 +773,7 @@ async function run() {
     if (!only.length || only.includes('social')) {
       await socialVideo(browser, 'social-web-app', {
         width: 1180, height: 740,
-        badge: 'Web App · Light, Sepia, Dark & Midnight',
+        badge: 'Web App · Light, Dark & Midnight',
         title: 'Local-First AI Chat, Agents & Studio',
         subtitle: 'Streaming chat with Mermaid diagrams, Effort controls, autonomous coding agents, Teams, Knowledge RAG, Code Review & Create Studio.',
         sources: ['web-chat', 'web-effort', 'web-agents', 'web-team', 'web-knowledge', 'web-code-review', 'web-create'],
@@ -742,7 +783,7 @@ async function run() {
         width: 1120, height: 740,
         badge: 'Desktop App · macOS & Windows',
         title: 'Native Tauri Desktop App',
-        subtitle: 'Single Rust daemon with menu bar controls, global shortcut, auto-updates, and Light, Sepia, Dark & Midnight themes.',
+        subtitle: 'Single Rust daemon with menu bar controls, global shortcut, auto-updates, and Light, Dark & Midnight themes.',
         sources: ['desktop-app'],
         secondsPerFrame: 2.0,
       });
@@ -751,7 +792,7 @@ async function run() {
         badge: 'Mobile PWA · iOS & Android',
         title: 'Floating Liquid Glass Nav & Remote Safety Switch',
         subtitle: 'Installable mobile PWA with effort controls, multi-theme support, and live Pilot approvals from your phone.',
-        sources: ['pwa-ios-nav'],
+        sources: ['pwa-phone'],
         secondsPerFrame: 1.4,
       });
       await socialVideo(browser, 'social-vscode-extension', {
@@ -770,6 +811,23 @@ async function run() {
         sources: ['cli-tui'],
         secondsPerFrame: 2.0,
       });
+    }
+
+    // The pictures at the top of README.md and of its part about the phone, put together from the stills.
+    if (!only.length || only.includes('hero')) {
+      const still = (name, n) => { const file = stillsOf(name)[n]; if (!file) throw new Error(`Record ${name} first, with the same RECORD_KEEP`); return `data:image/png;base64,${readFileSync(file).toString('base64')}`; };
+      const picture = async (name, width, height, body) => {
+        const p = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1.5 });
+        await p.setContent(`<style>*{box-sizing:border-box}body{margin:0;height:100vh;position:relative;overflow:hidden;background:radial-gradient(circle at 18% 12%,#dbe7ff,transparent 48%),radial-gradient(circle at 88% 88%,#e6dcff,transparent 50%),#f3f6fc}
+          .win,.phone{position:absolute;overflow:hidden;box-shadow:0 0 0 1px rgba(15,17,21,.16),0 26px 60px rgba(20,30,60,.28)}.win{border-radius:14px}.phone{border-radius:40px;border:7px solid #15171c;background:#15171c}.phone img{border-radius:33px}img{display:block;width:100%}</style>${body}`);
+        await p.evaluate(() => Promise.all([...document.images].map((i) => i.decode())));
+        await p.screenshot({ path: join(outDir, `${name}.jpg`), type: 'jpeg', quality: 86 });
+        await p.close(); console.log(`${name}.jpg`);
+      };
+      await picture('hero', 1280, 720, `<div class="win" style="left:44px;top:44px;width:800px"><img src="${still('web-chat', 2)}"></div>
+        <div class="win" style="left:420px;top:236px;width:700px"><img src="${still('web-pilot', 5)}"></div>
+        <div class="phone" style="right:44px;top:92px;width:262px"><img src="${still('pwa-phone', 1)}"></div>`);
+      await picture('phones', 1280, 640, [1, 4, 5, 9].map((n, i) => `<div class="phone" style="left:${52 + i * 301}px;top:32px;width:273px"><img src="${still('pwa-phone', n)}"></div>`).join(''));
     }
 
     await web.close();

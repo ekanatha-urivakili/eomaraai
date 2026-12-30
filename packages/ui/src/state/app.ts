@@ -113,7 +113,7 @@ export function routeOf(path: string): Route {
   if (first === 'archive') return { tab: 'chats', page: first };
   if (first === 'connect') return { tab: 'chats', page: 'plugins' }; // Buffer sends the browser back here
   const page = MORE.find((name) => name === first);
-  if (page === 'pilot' && second === 'small') return { tab: 'chats', page, section: second }; // the small window of the desktop app
+  if (page === 'pilot' && (second === 'small' || second === 'live')) return { tab: 'chats', page, section: second }; // the compact desktop window or full-screen live particle screen
   if (page === 'settings' && ID.test(second)) return { tab: 'chats', page, section: second };
   if (page) return { tab: 'chats', page };
   return { tab: (TABS as readonly string[]).includes(first) ? first as Tab : 'chats' };
@@ -157,7 +157,7 @@ export function applyPrefs(): void {
   const p = app.get().prefs;
   const root = document.documentElement;
   const mode = oneOf(p.color_mode, ['light', 'dark'], dark.matches ? 'dark' : 'light');
-  root.dataset.theme = oneOf(p.theme, ['midnight', 'sepia'], mode);
+  root.dataset.theme = oneOf(p.theme, ['midnight'], mode);
   root.dataset.contrast = oneOf(p.high_contrast, ['on', 'off'], contrast.matches ? 'on' : 'off');
   root.dataset.accent = p.accent;
   root.dataset.font = p.font_size;

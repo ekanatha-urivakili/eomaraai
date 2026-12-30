@@ -152,7 +152,7 @@ test('every theme fits, and the large sizes reach the message box', async ({ pag
   await page.evaluate(() => { document.documentElement.dataset.font = 'huge'; document.documentElement.dataset.width = 'full'; });
   expect(await size()).toBeGreaterThanOrEqual(20);
   if (!narrow(page)) expect(await width()).toBeGreaterThan(before);
-  for (const theme of ['light', 'dark', 'midnight', 'sepia']) {
+  for (const theme of ['light', 'dark', 'midnight']) {
     await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
     const [text, back] = await page.locator('.plus-menu .pop-btn .ic').evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el.parentElement!).backgroundColor]);
     expect(text, theme).not.toBe(back);

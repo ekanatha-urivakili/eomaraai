@@ -110,12 +110,13 @@ test('a question of an agent is answered on the board, also with one key', async
 
   // The number on the tab says it too.
   await expect(page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).getByLabel(/needs? you/)).toBeVisible({ timeout: 15_000 });
-  const needs = page.getByRole('region', { name: 'Needs you', exact: true });
+  // The column of the board. Above it there can be a list with the same name, for what other tasks of this person ask.
+  const needs = page.getByRole('region', { name: 'Needs you', exact: true }).and(page.locator('.column'));
   await expect(needs).toBeVisible();
   const board = page.url();
   // The Code tab shows it too, so nobody has to know where teams are.
   await page.goto('/app/code');
-  await expect(needs.getByRole('button', { name: /^1 write asked\.txt/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Needs you', exact: true }).getByRole('button', { name: /^1 write asked\.txt/ })).toBeVisible();
   await page.goto(board);
   await needs.getByRole('button', { name: /^1 write asked\.txt/ }).click();
   const panel = page.getByRole('dialog', { name: 'Task 1' });

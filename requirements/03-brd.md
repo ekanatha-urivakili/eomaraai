@@ -26,3 +26,10 @@ All three phases run 100% locally on the user's machine with $0 hosted infrastru
 - [BR-10] Must: Recover safely from any daemon crash or restart by pausing open Plans, showing any interrupted actions, and letting the person retry a step from its pre-step git tree or leave it out (source: Q-14, docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md LLD-04)
 - [BR-11] Must: Let a person save an accepted Plan to run automatically on a schedule, new git commit, or new GitHub pull request within strict daily token limits, cooldowns, and quiet hours (source: Q-14, Q-18, Q-19, docs/AGENTIC_ORCHESTRATOR_ARCHITECTURE.md LLD-06)
 - [BR-12] Must: Preserve all existing human-in-the-loop approval gates, taint propagation, and live cloud-lock boundaries across every Plan step and triggered Plan (source: Q-15, SECURITY.md)
+
+## Pilot Particle Live Screen
+Runs 100% locally in the browser and Tauri desktop window with $0 hosted infrastructure cost and zero new external dependencies.
+
+- [BR-13] Must: Open a dedicated full-screen particle-agent live screen (`/app/pilot/live`) when Pilot is switched on and upgrade the desktop floating Pilot window (`/app/pilot/small`) with the same ambient visualizer (source: Q-20, 2026-12-29)
+- [BR-14] Must: Visualize Pilot's real-time operational and voice states (`idle`, `listening`, `transcribing`, `thinking`, `working`, `speaking`, `awaiting_approval`, `paused`, `halted`) through distinct particle-field animations with a minimal ambient HUD (source: Q-21, Q-22, 2026-12-29)
+- [BR-15] Must: Preserve all existing Pilot safety boundaries, local-only control restrictions, and explicit human approval requirements on the live particle screen (source: Q-22 and SECURITY.md, 2026-12-29)

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { answerOf, atThisComputer, echo, enough, goesOn, joined } from './pilot';
+import { answerOf, atThisComputer, echo, enough, goesOn, joined, looksAgain } from './pilot';
 import { Quiet, withoutMarks } from './speech';
 
 it('takes only a clear yes as a yes', () => {
@@ -53,4 +53,11 @@ it('knows the loudness of the room from the phrase before', () => {
   for (let ms = 0; ms < 2400; ms += 60) heard.push(q.hear(ms < 900 ? 0.1 : 0.001, ms)); // somebody speaks at once
   expect(q.begun).toBe(true);
   expect(heard.indexOf('ended') * 60).toBeLessThan(1800);
+});
+it('notices that Pilot was switched off elsewhere while it listens behind another window', () => {
+  const at = { hidden: false, on: true, hears: false, round: 1 };
+  expect(looksAgain(at)).toBe(true);
+  expect(looksAgain({ ...at, hidden: true })).toBe(false);
+  expect(looksAgain({ ...at, hidden: true, hears: true })).toBe(true);
+  expect([1, 2, 3, 4, 5].filter((round) => looksAgain({ ...at, on: false, round }))).toEqual([5]); // seldom while it is off
 });
