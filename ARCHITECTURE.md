@@ -318,7 +318,7 @@ Interrupted agent runs are halted. Running teams pause and return working cards 
 | Terminal app (`eomara chat`) | The same | Chat, agents, the board of a team |
 | MCP server (`eomara mcp-serve`) | JSON-RPC on standard input and output, then HTTP to the engine | Offers one folder (search, reading, review) or one collection to another app. Nothing in it changes a file |
 
-The web app is split by task: `api/` talks to the engine, `state/` holds the stores, `features/` has the pages (`ChatView`, `Projects`, `CodeHub`, `ArtifactsHub`, `Settings`, and secondary tools), `shell/` the 4-tab bottom bar (`Chat`, `Projects`, `Code`, `Artifacts`), slide-over navigation drawer, and desktop sidebar, `markdown/` the text of answers and diagrams, `lib/` the rules without a page.
+The web app is split by task: `api/` talks to the engine, `state/` holds the stores, `features/` has the pages (`ChatView`, `Projects`, `CodeHub`, `ArtifactsHub`, `Settings`, and secondary tools), `shell/` the 4-tab bottom bar (`Chat`, `Projects`, `Code`, `Artifacts`), slide-over navigation drawer, and desktop sidebar with the logo, **More** (History, Scheduled, Plugins, Knowledge, Pilot, All tools), projects and chats without dates, `markdown/` the text of answers and diagrams, `lib/` the rules without a page.
 
 [![Phone, the same app in one column](docs/assets/phones.jpg)](docs/assets/pwa-phone.mp4)
 
@@ -627,7 +627,11 @@ sequenceDiagram
 
 Dictation runs with whisper on this computer. For Pilot the speech model stays loaded for five minutes after the last words (`ears.rs`). Answers are read aloud with the voices of the device.
 
-Carousel Studio (`carousel.rs`, `features/studio`) stores text, saved editable templates (`studio_templates`, auto-saved and AI-refinable from Chat or Studio), and settings of slides, and the page draws them. Studio debounces edits per template and saves them in order. AI refinement checks for edits made while the model was working. A new template never replaces one with the same name: it gets a number, such as “Sunset (2)”. One person can keep 100. Chat saves templates only in regular conversations, and only when the message asks to keep the look of a picture, video or link. It changes one when the first line of the message names it, asks for a name when several could be meant, and leaves templates of other kinds, such as for an email, to the model. Only a person can post to Buffer. No model and no agent reaches it.
+Carousel Studio (`carousel.rs`, `features/studio`) writes 2 to 15 slides with a model from a topic or notes, or fits pasted text into slides. It stores text, saved editable templates (`studio_templates`, auto-saved and AI-refinable from Chat or Studio), and settings of slides, and the page draws them. Studio debounces edits per template and saves them in order. AI refinement checks for edits made while the model was working. A new template never replaces one with the same name: it gets a number, such as “Sunset (2)”. One person can keep 100. Chat saves templates only in regular conversations, and only when the message asks to keep the look of a picture, video or link. It changes one when the first line of the message names it, asks for a name when several could be meant, and leaves templates of other kinds, such as for an email, to the model. `CarouselStudio.tsx` holds the state, and the panels Write, Design, Brand and Drafts, the slide editor and the small previews (`Thumb.tsx`) are files of their own. Slides that a person changed are replaced only after a question, and a failed or stopped run changes nothing. Deleting a saved template is final. Built-in themes are only hidden, through the preference `hidden_themes`, and one always stays. Downloads are made in the page: a ZIP with a PNG per slide and `post.txt`, a PDF, one PNG, or the text. Drafts do not keep photos.
+
+History (`features/History.tsx`, `lib/history.ts`, `/app/history`) lists the active and archived chats of the signed-in person from `/api/conversations`, by day, and filters them in the page by title, state, project and time. `/app/archive` opens it with the archived ones.
+
+Only a person can post to Buffer. No model and no agent reaches it.
 
 ## 9. Agents
 

@@ -1,17 +1,17 @@
 {
-  "confirmed_by": "ekanatha",
+  "confirmed_by": "Eka",
   "date": "2026-12-30",
   "files": {
-    "01-discovery.md": "ca0809195ffa052065e3c34a056d080bf13f44dac5fe0a3198f1884271c157c6",
+    "01-discovery.md": "95f225a1fc541e3516c2ff2b843f2b33e1cd143596f69945d7cabbd41b023121",
     "02-market.md": "fe66423c84fe093e23e208c15b8cae2567fd82f7931a535e9a74da5e9d1dabbe",
-    "03-brd.md": "7a90c285b1a9543407f07fb7d6111cf7d8edb9bc67a04f7da14fc0b1090412b7",
+    "03-brd.md": "7c357822273c6b81455ccfa782d04289b3fbb6ed49ffd766df3e0eb5dba3facc",
     "04-compliance.md": "07449972fc2333550ec271ca82ab56eeb3bea2ae4d43ee466d4d849b5e1bf2d8",
     "04-integrations.md": "403cc353796edbe85fd0244e6bee4fd2c901caa7b41dbaac2eeb0947d6254acf",
-    "05-logic.md": "1c79cd87c6f4306a6dae93f8890d71a807cf9ee37eeaed0372dbaeba5a31a0e9",
-    "05-nfr.md": "86ff2a9f5a2fe87b5cd15a6d1bda7f68b3708befd86e147920351506cc008332",
-    "05-risk.md": "28b1cd26658316d390643431a1b5fca499e8229784b07112355b57e7d17d7e8b",
-    "06-prd.md": "793dd23c8bb0fa0d0676e6329af7cafd97b77fe10d96105c0fb835bf70ab74ca",
-    "07-readiness-review.md": "3b958b0adb0b3be26cb81107cc34f6fe9b47f01cc5f48af8b564be1ff2160c84",
-    "open-questions.md": "146ac2879b6d7d6cfcb65cd53449d5148073a40bd982b29bb5053a487b17cb19"
+    "05-logic.md": "7443a755dafdf94fd7dd35ef1b54d9902685aefac3d0e38dcc8ada2abf7b8c0c",
+    "05-nfr.md": "cb840c568e500654d3a7582218f0d557fa214cbd3b22b8f61936fdea02581b67",
+    "05-risk.md": "b714da124f06bcb005054133c34a511c9dc14c22fccc48bc222d30e4af986b5e",
+    "06-prd.md": "9bd229eb166bab00a8f8d12d151e86bb58b5614f48231195bab0ccad2b7e7bed",
+    "07-readiness-review.md": "cbfe5f23d0935a2bd8b52ea7c24c19adda6bf6a71551667eb94f303d687c7601",
+    "open-questions.md": "53cd8bfa403dfdc94470b990224b3840003ff872f9f53e5b49a454efa8124437"
   }
 }

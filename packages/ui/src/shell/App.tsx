@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { Agents } from '../features/Agents';
-import { Archive } from '../features/Archive';
 import { ArtifactsHub } from '../features/ArtifactsHub';
 import { Auth } from '../features/Auth';
 import { ChatView } from '../features/ChatView';
@@ -8,6 +7,7 @@ import { CodeHub } from '../features/CodeHub';
 import { Create } from '../features/Create';
 import { Dot } from '../features/Dot';
 import { Guide } from '../features/Guide';
+import { History } from '../features/History';
 import { More } from '../features/More';
 import { PilotBar } from '../features/PilotParts';
 import { ProjectPage, ProjectsHub } from '../features/Projects';
@@ -48,7 +48,7 @@ const Shared = later<{ token: string }>(() => import('../features/Shared').then(
 const PAGES: Partial<Record<NonNullable<Route['page']>, ComponentType>> = {
   guide: Guide, 'code-review': Code, models: Models, dot: Dot, plugins: Plugins, logs: Logs, settings: Settings,
   security: Security, data: Data, inbox: Inbox, jobs: Jobs, work: Work, planned: Planned, computer: Computer,
-  github: GitHub, memory: Memory, knowledge: Knowledge, pilot: Pilot, space: Space, more: More, create: Create, archive: Archive,
+  github: GitHub, memory: Memory, knowledge: Knowledge, pilot: Pilot, space: Space, more: More, create: Create, history: History,
 };
 
 export function App() {

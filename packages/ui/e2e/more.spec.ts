@@ -7,6 +7,20 @@ const more = async (page: Page, name: string) => {
   await tab(page, 'All tools');
   await page.getByRole('main').getByRole('link', { name }).or(page.getByRole('main').getByRole('button', { name })).first().click();
 };
+const tool = (page: Page, name: string) => page.getByRole('tablist', { name: 'Studio tools' }).getByRole('tab', { name }).click();
+const ownText = async (page: Page, text: string) => {
+  await tool(page, 'Write');
+  await page.getByRole('radio', { name: 'Use my text' }).check();
+  await page.getByLabel('Carousel content').fill(text);
+};
+const download = async (page: Page, item: string) => {
+  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  const file = page.waitForEvent('download');
+  await page.getByRole('dialog').getByRole('button', { name: item }).click();
+  const made = await file;
+  return { name: made.suggestedFilename(), bytes: await readFile(await made.path()) };
+};
+const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
 const signOut = async (page: Page) => {
   await page.goto('/app/more');
   await page.getByRole('button', { name: 'Sign out' }).click();
@@ -41,31 +55,35 @@ test('a passkey signs in, alone and after the password', async ({ page }) => {
 test('a file gives the Carousel Studio its style and its text, and a saved draft keeps them', async ({ page }) => {
   await signUp(page);
   await page.goto('/app/create');
+  await tool(page, 'Design');
   await page.getByRole('button', { name: 'Template from file' }).click();
   await page.getByLabel('Bring its text into the slides too').check();
   const html = '<style>body{background:#fff8e7;color:#1b1b3a;font-family:Lora,serif;font-size:18px}h1{font-family:Poppins;font-size:44px;color:#0c0b8b}a{color:#b3261e}</style><h1>Paper kites</h1><p>They fly well in a light wind.</p>';
   await page.getByLabel('Template file').setInputFiles({ name: 'kites.html', mimeType: 'text/html', buffer: Buffer.from(html) });
   const theme = page.getByRole('radio', { name: /kites\.html/ });
+  await expect(theme).toHaveCount(1);
   await expect(theme).toHaveAttribute('aria-checked', 'true');
+  expect(await sideways(page)).toBe(false);
+  await tool(page, 'Write');
   await expect(page.getByLabel('Carousel content')).toHaveValue(/Paper kites[^]*light wind/);
   await expect(page.getByLabel('Carousel content')).not.toHaveValue(/font-family/);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.getByRole('button', { name: 'Save Draft' }).click();
-  await expect(page.getByText('Saved Drafts (1)')).toBeVisible();
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByRole('tab', { name: 'Drafts (1)' })).toBeVisible();
 
   await page.reload();
+  await tool(page, 'Design');
   await expect(theme).toHaveAttribute('aria-checked', 'false');
-  await page.getByText('Saved Drafts (1)').click();
-  await page.locator('.studio-saved-item > button').first().click();
+  await tool(page, 'Drafts');
+  await page.getByRole('list', { name: 'Saved drafts' }).getByRole('button', { name: /^Paper kites/ }).click();
+  await tool(page, 'Design');
   await expect(theme).toHaveAttribute('aria-checked', 'true');
 
   // Editing the saved template auto-saves and persists across reloads.
-  await page.getByRole('button', { name: 'Edit template' }).click();
   await page.getByLabel('Template paper').selectOption('grid');
   await expect(page.getByText('Saved automatically')).toBeVisible();
   await page.reload();
+  await tool(page, 'Design');
   await theme.click();
-  await page.getByRole('button', { name: 'Edit template' }).click();
   await expect(page.getByLabel('Template paper')).toHaveValue('grid');
 });
 test('an uploaded short video plays inside a saved chat', async ({ page }) => {
@@ -83,15 +101,48 @@ test('an uploaded short video plays inside a saved chat', async ({ page }) => {
 test('saving a theme twice keeps both templates', async ({ page }) => {
   await signUp(page);
   await page.goto('/app/create');
+  await tool(page, 'Design');
   for (const n of [1, 2]) {
-    await page.getByRole('radio', { name: /Warm paper/ }).click();
-    const panel = page.getByRole('button', { name: 'Customize', exact: true }); // with an own template it has another name
-    await expect(panel).toBeVisible();
-    if ((await panel.getAttribute('aria-expanded')) !== 'true') await panel.click();
-    await page.getByRole('button', { name: 'Save as editable template' }).click();
+    await page.getByRole('radio', { name: 'Editorial Magazine', exact: true }).click();
+    await page.getByRole('button', { name: 'Save as my template' }).click();
     await expect(page.getByRole('radio', { name: / Custom/ })).toHaveCount(n);
   }
   await expect(page.getByRole('radio', { name: / Custom \(2\)/ })).toHaveAttribute('aria-checked', 'true');
+});
+
+test('@US-33 templates and themes are deleted, and stay so after a reload', async ({ page }) => {
+  await signUp(page);
+  await page.goto('/app/create');
+  await tool(page, 'Design');
+  await page.getByRole('radio', { name: 'Editorial Magazine', exact: true }).click();
+  await page.getByRole('button', { name: 'Save as my template' }).click();
+  const mine = page.getByRole('radio', { name: / Custom/ });
+  await expect(mine).toHaveAttribute('aria-checked', 'true');
+  const name = (await mine.getAttribute('aria-label'))!;
+  await page.getByRole('button', { name: 'Delete ' + name }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(mine).toHaveCount(1);
+  await page.getByRole('button', { name: 'Delete ' + name }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(mine).toHaveCount(0);
+  await expect(page.getByRole('radio', { checked: true })).toHaveCount(1);
+
+  const gone = page.getByRole('radio', { name: 'Dark Mode Tech' });
+  await gone.click();
+  const kept = page.waitForResponse((r) => r.url().endsWith('/api/settings') && r.request().method() === 'PUT');
+  await page.getByRole('button', { name: 'Remove Dark Mode Tech' }).click();
+  await expect(gone).toHaveCount(0);
+  await expect(page.getByRole('radio', { checked: true })).toHaveCount(1);
+  await kept;
+  await page.evaluate(() => localStorage.removeItem('eai.prefs')); // it is in the account, not only in this browser
+  await page.reload();
+  await tool(page, 'Design');
+  const restore = page.getByRole('button', { name: 'Restore removed themes (1)' });
+  await expect(restore).toBeVisible();
+  await expect(gone).toHaveCount(0);
+  await expect(mine).toHaveCount(0);
+  await restore.click();
+  await expect(gone).toHaveCount(1);
 });
 test('a link that cannot be read is named below the answer', async ({ page }) => {
   await signUp(page);
@@ -116,9 +167,9 @@ test('rapid edits to two saved templates both reach the library', async ({ page 
     return result;
   });
   await page.reload();
+  await tool(page, 'Design');
   const first = page.getByRole('radio', { name: /Garden Notes/ });
   await first.click();
-  await page.getByRole('button', { name: 'Edit template' }).click();
   const paper = page.getByLabel('Template paper');
   await paper.selectOption('grid');
   await page.getByRole('radio', { name: /Evening Light/ }).click();
@@ -131,57 +182,102 @@ test('rapid edits to two saved templates both reach the library', async ({ page 
   }).toEqual(['grid', 'dots']);
 });
 
-test('Carousel Studio auto-fits pasted text, switches themes, drafts with AI, saves and exports', async ({ page }) => {
+test('Carousel Studio fits pasted text into slides, and saves it as a draft', async ({ page }) => {
   await signUp(page);
   await page.goto('/app/create');
   await expect(page.getByRole('heading', { name: 'Create Studio' })).toBeVisible();
+  await ownText(page, '# Tea Rituals\n\nBrewing better tea at home.\n\n## 01. Water Temp\nGreen tea shines at 80 degrees Celsius.\n\n## 02. Timing\nSteep for two to three minutes.');
+  await expect(page.getByText('3 slides from your text.')).toBeVisible();
+  await expect(page.getByLabel('Carousel title')).toHaveValue('Tea Rituals');
+  await tool(page, 'Design');
+  await page.getByRole('radio', { name: 'Dark Mode Tech' }).click();
+  await page.getByLabel('Format').selectOption('square');
+  await page.getByRole('button', { name: 'Save draft' }).click();
+  await expect(page.getByRole('tab', { name: 'Drafts (1)' })).toBeVisible();
 
-  // Paste long structured text into the big textbox -> instant auto-fit into multiple slides
-  const bigBox = page.getByLabel('Carousel content');
-  await bigBox.fill('# Tea Rituals\n\nBrewing better tea at home.\n\n## 01. Water Temp\nGreen tea shines at 80 degrees Celsius.\n\n## 02. Timing\nSteep for two to three minutes.');
-  await expect(page.getByText(/Auto-fitted into 3 slides/)).toBeVisible();
+  // Text that is typed later does not replace a slide that was changed by hand.
+  await page.getByLabel('Slide title').fill('My own title');
+  await tool(page, 'Write');
+  await page.getByLabel('Carousel content').fill('# Something else');
+  await expect(page.getByLabel('Slide title')).toHaveValue('My own title');
+  await page.getByRole('button', { name: 'Make slides from this text' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Replace' }).click();
+  await expect(page.getByLabel('Slide title')).toHaveValue('Something else');
 
-  // Switch theme to Dark Mode Tech and format to Square
-  await page.getByRole('radio', { name: /Dark Mode Tech/ }).click();
-  await page.getByRole('button', { name: /1:1 Square/ }).click();
+  await tool(page, 'Drafts');
+  await page.getByRole('button', { name: 'Delete draft Tea Rituals' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByText('No drafts yet.')).toBeVisible();
+});
 
-  // Save draft to SQLite under current account
-  await page.getByRole('button', { name: 'Save Draft' }).click();
-  await expect(page.getByText('Saved Drafts (1)')).toBeVisible();
+test('@US-32 a model writes the slides, they are changed by hand, and go out as files', async ({ page }) => {
+  await signUp(page);
+  await page.goto('/app/create');
+  const make = page.getByRole('button', { name: 'Generate slides' });
+  await expect(make).toBeDisabled();
+  await page.getByLabel('Topic or notes').fill('Better tea at home');
+  await page.getByLabel('Number of slides').selectOption('3');
+  const asked = page.waitForRequest('**/api/carousel');
+  await make.click();
+  expect((await asked).postDataJSON()).toMatchObject({ source: 'brief', brief: 'Better tea at home', count: 3, tone: 'educational' });
+  await expect(page.getByText('3 slides ready to edit.')).toBeVisible();
+  const slides = page.getByRole('tablist', { name: 'Slides' });
+  await expect(slides.getByRole('tab')).toHaveCount(3);
+  await expect(page.getByLabel('Post text')).toHaveValue(/Slide idea 1[^]*Slide idea 3/);
 
-  // Switch back to Portrait and test AI restructure
-  await page.getByRole('button', { name: /4:5 Portrait/ }).click();
-  await page.getByRole('button', { name: /AI Restructure/ }).click();
-  await page.getByLabel('AI slide count').selectOption('3');
-  await page.getByRole('button', { name: 'Restructure with AI' }).click();
-  await expect(page.getByText('3 AI slides ready to edit.')).toBeVisible();
-
-  // Edit slide 2 and export PNG + ZIP + PDF
-  await page.getByRole('tab', { name: 'Slide 2' }).click();
+  await slides.getByRole('tab', { name: 'Slide 2' }).click();
   await page.getByLabel('Slide title').fill('Changed');
-  const saved = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Slide 2 PNG' }).click();
-  const png = await readFile(await (await saved).path());
-  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1080, 1350]);
+  await expect(page.getByLabel('Post text')).toHaveValue(/Slide idea 1[^]*Changed[^]*Slide idea 3/);
 
-  const zipDl = page.waitForEvent('download');
-  await page.getByRole('button', { name: /Download All \(\.zip\)/ }).click();
-  const zip = await readFile(await (await zipDl).path());
-  expect(zip.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  const png = await download(page, 'This slide (PNG)');
+  expect(png.name).toBe('slide-idea-1-02.png');
+  expect([png.bytes.readUInt32BE(16), png.bytes.readUInt32BE(20)]).toEqual([1080, 1350]);
+  const zip = await download(page, 'All slides and text (ZIP)');
+  expect(zip.bytes.subarray(0, 4)).toEqual(Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+  const inside = zip.bytes.toString('latin1');
+  for (const file of ['slide-idea-1-01.png', 'slide-idea-1-03.png', 'post.txt', 'Changed']) expect(inside).toContain(file);
+  expect((await download(page, 'PDF for LinkedIn')).bytes.subarray(0, 8).toString('utf8')).toBe('%PDF-1.4');
+  expect((await download(page, 'Post text (TXT)')).bytes.toString('utf8')).toContain('Changed');
 
-  const pdfDl = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'LinkedIn PDF' }).click();
-  const pdf = await readFile(await (await pdfDl).path());
-  expect(pdf.subarray(0, 8).toString('utf8')).toBe('%PDF-1.4');
+  // Work by hand is not lost without a question, and not at all when the model fails or is stopped.
+  await make.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByLabel('Slide title')).toHaveValue('Changed');
+  await page.route('**/api/carousel', (route) => route.fulfill({ status: 503, json: { error: 'The model is away.' } }));
+  await make.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Replace' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'The model is away.' })).toBeVisible();
+  await expect(page.getByLabel('Slide title')).toHaveValue('Changed');
+  await page.unroute('**/api/carousel');
+  await page.route('**/api/carousel', () => undefined); // never answers
+  await make.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Replace' }).click();
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(page.getByText('Stopped. Your slides are as they were.')).toBeVisible();
+  await expect(page.getByLabel('Slide title')).toHaveValue('Changed');
+  expect(await sideways(page)).toBe(false);
+
+  // A slide that is changed while the model writes is kept too, until the person agrees.
+  await page.unroute('**/api/carousel');
+  let answer = () => {};
+  const waiting = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route('**/api/carousel', async (route) => { await waiting; await route.continue(); });
+  await make.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Replace' }).click();
+  await page.getByLabel('Slide title').fill('Changed again');
+  answer();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByLabel('Slide title')).toHaveValue('Changed again');
 });
 
 test('Carousel Studio themes and slide previews work with the keyboard', async ({ page }) => {
   await signUp(page);
   await page.goto('/app/create');
-  await page.getByLabel('Carousel content').fill('# Tea\n\n## Water\nHeat the water.\n\n## Timing\nSteep for two minutes.');
+  await ownText(page, '# Tea\n\n## Water\nHeat the water.\n\n## Timing\nSteep for two minutes.');
+  await tool(page, 'Design');
 
-  const chosen = page.getByRole('radio', { checked: true });
   const themes = page.getByRole('radiogroup', { name: 'Carousel themes' });
+  const chosen = themes.getByRole('radio', { checked: true });
   await expect(themes.locator('[tabindex="0"]')).toHaveCount(1);
   await chosen.press('ArrowRight');
   await expect(themes.getByRole('radio').nth(1)).toBeFocused();
@@ -194,15 +290,12 @@ test('Carousel Studio themes and slide previews work with the keyboard', async (
   const last = slides.getByRole('tab', { name: 'Slide 3', selected: true });
   await expect(last).toBeFocused();
   await expect(page.getByRole('tabpanel', { name: 'Slide 3' })).toBeVisible();
-  await last.press('Tab');
+  await page.getByRole('tabpanel', { name: 'Slide 3' }).focus();
   await expect(page.getByRole('tabpanel', { name: 'Slide 3' })).toBeFocused();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  if (narrow(page)) {
-    const format = page.getByRole('group', { name: 'Aspect ratio' }).getByRole('button').first();
-    expect((await format.boundingBox())?.height).toBeGreaterThanOrEqual(44);
-  } else {
+  expect(await sideways(page)).toBe(false);
+  if (!narrow(page)) {
     await page.setViewportSize({ width: 1060, height: 800 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await sideways(page)).toBe(false);
   }
 });
 

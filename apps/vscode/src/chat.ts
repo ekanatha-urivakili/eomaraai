@@ -1,11 +1,17 @@
 // The side bar: chat and agent tasks, with files, a choice of the model and dictation. Nothing of it is stored.
 import { randomBytes } from 'node:crypto';
-import { basename, extname } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { basename, extname, join } from 'node:path';
 import * as vscode from 'vscode';
 import { Agent, type Mode } from './agent';
 import { api, apiRaw, effort, events, LEVELS, model, pdf } from './engine';
 import { page } from './page';
 import type { Reviews } from './review';
+
+/** The mark at the top of the panel. As data, because the panel may load no file. */
+function logo(): string {
+  try { return 'data:image/png;base64,' + readFileSync(join(__dirname, '../media/icon.png')).toString('base64'); } catch { return ''; }
+}
 
 export interface Attachment {
   id: string;
@@ -110,7 +116,7 @@ export class Chat implements vscode.WebviewViewProvider {
   resolveWebviewView(view: vscode.WebviewView) {
     this.view = view;
     view.webview.options = { enableScripts: true, localResourceRoots: [] };
-    view.webview.html = page(randomBytes(16).toString('base64url'));
+    view.webview.html = page(randomBytes(16).toString('base64url'), logo());
     const opened = () => this.post({ type: 'open', name: this.openFile() });
     const watching = [
       vscode.window.onDidChangeActiveTextEditor(opened),

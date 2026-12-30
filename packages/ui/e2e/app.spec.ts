@@ -633,8 +633,9 @@ test('archives a chat, finds it, and brings it back', async ({ page }) => {
   await page.getByRole('button', { name: 'Archive', exact: true }).click();
   const left = await menu(page);
   await expect(left.getByText('No chats yet.')).toBeVisible();
-  await left.getByRole('link', { name: 'Archived' }).click();
-  await expect(page).toHaveURL('/app/archive');
+  await left.getByRole('link', { name: 'History' }).click();
+  await expect(page).toHaveURL('/app/history');
+  await page.getByRole('radio', { name: 'Archived' }).check();
   await page.locator('#main').getByRole('link', { name: 'old times' }).click();
   await expect(reply(page)).toContainText('Reply from');
   // Its title is not in the list, and still changes at the top.
@@ -644,9 +645,73 @@ test('archives a chat, finds it, and brings it back', async ({ page }) => {
   await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'good times' })).toBeVisible();
   await page.goBack();
-  await page.getByRole('button', { name: 'Restore good times' }).click();
-  await expect(page.getByText('No archived chats.')).toBeVisible();
+  await page.getByRole('button', { name: 'Options for good times' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Restore' }).click();
+  await expect(page.getByText('No matching chats.')).toBeVisible();
   await expect((await menu(page)).getByRole('link', { name: /good times/ })).toBeVisible();
+});
+
+test('@US-30 history lists every chat, and finds one by its title and by filters', async ({ page }) => {
+  await signUp(page);
+  const row = (name: string) => page.locator('#main').getByRole('link', { name: new RegExp(name) });
+  for (const words of ['walrus facts', 'garden plan']) {
+    await page.goto('/app/new');
+    await ask(page, words);
+    await expect(reply(page)).toContainText('Reply from');
+  }
+  await page.getByRole('button', { name: 'Chat options' }).click();
+  await page.getByRole('button', { name: 'Archive', exact: true }).click();
+  await (await menu(page)).getByRole('link', { name: 'History' }).click();
+  await expect(page.getByText('2 chats', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Today' })).toBeVisible();
+  const search = (await page.getByRole('search', { name: 'Filter chats' }).boundingBox())!;
+  if (narrow(page)) expect([search.x >= 16, search.x + search.width <= 390 - 16]).toEqual([true, true]); // room at both sides
+  await expect(row('garden plan')).toContainText('Archived');
+  await expect(row('walrus facts')).not.toContainText('Archived');
+  await page.getByLabel('Search chat titles').fill('WALRUS');
+  await expect(page.getByText('1 chat', { exact: true })).toBeVisible();
+  await expect(row('garden plan')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await page.getByRole('radio', { name: 'Active' }).press('ArrowRight'); // Pinned
+  await expect(page.getByText('No matching chats.')).toBeVisible();
+  await page.getByRole('radio', { name: 'Pinned' }).press('ArrowRight');
+  await expect(row('garden plan')).toBeVisible();
+  await expect(row('walrus facts')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await page.getByLabel('Time').selectOption('older');
+  await expect(page.getByText('No matching chats.')).toBeVisible();
+  await page.getByLabel('Time').selectOption('today');
+  await expect(page.getByText('2 chats', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('@US-28 @US-29 the sidebar has the logo, More above the chats, and no dates', async ({ page }) => {
+  await signUp(page);
+  await ask(page, 'walrus facts');
+  await expect(reply(page)).toContainText('Reply from');
+  const left = await menu(page);
+  await expect(left.locator('.brand').getByRole('img', { name: 'Eomara AI Agent' }).filter({ visible: true })).toHaveCount(1);
+  const chat = left.getByRole('link', { name: 'walrus facts' });
+  await expect(chat).toBeVisible();
+  expect((await chat.innerText()).trim()).toBe('walrus facts');
+  const tools = left.getByRole('button', { name: 'More', exact: true });
+  expect((await tools.boundingBox())!.y).toBeLessThan((await chat.boundingBox())!.y);
+  await tools.click();
+  await expect(left.getByRole('link', { name: 'History' })).toHaveCount(0);
+  await tools.click();
+  await expect(left.getByRole('link', { name: 'History' })).toBeVisible();
+});
+
+test('@US-31 each label of the Settings list stands on one line, in one column', async ({ page }) => {
+  test.skip(narrow(page), 'a phone shows the list as a page of its own');
+  await signUp(page);
+  await page.goto('/app/settings');
+  const labels = page.locator('.settings-groups a > .grow').filter({ visible: true });
+  await expect(labels.first()).toBeVisible();
+  const boxes = await labels.evaluateAll((all) => all.map((el) => { const range = document.createRange(); range.selectNodeContents(el); return { x: Math.round(el.getBoundingClientRect().x), lines: new Set([...range.getClientRects()].map((r) => Math.round(r.y))).size }; }));
+  expect(boxes.length).toBeGreaterThan(5);
+  expect(new Set(boxes.map((b) => b.x)).size).toBe(1);
+  expect(boxes.every((b) => b.lines === 1)).toBe(true);
 });
 
 test('a temporary chat remembers while it is open, and leaves nothing behind', async ({ page }) => {

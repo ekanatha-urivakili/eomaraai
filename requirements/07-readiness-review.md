@@ -75,4 +75,18 @@ Date: 2026-12-30.
 ## Findings
 - None blocking.
 
+# Readiness review: Sidebar, History and Carousel Studio
+
+Date: 2026-12-30.
+
+## Checks performed
+1. `python3 scripts/check_requirements.py` finds no error in form, source or trace.
+2. **Questions:** Q-28 to Q-30 are proposals, and the confirmation accepts them. None blocks.
+3. **Conflicts:** US-3 named the wordmark and put More below the chats. Its criterion was changed to the new order. Archived chats moved from the sidebar to History and stay one click away (RR-3).
+4. **Security:** no new route and no new table. History reads the list of chats that is already limited to the person. The slide writer stays as it is.
+5. **Facts from outside:** no new one in a Must.
+
+## Findings
+- None blocking.
+
 GATE: PASS

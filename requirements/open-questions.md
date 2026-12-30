@@ -35,3 +35,8 @@
 - [Q-25] answered: How do you want to see Pilot's actions on screen while it works? -> Both: upgrade the Tauri desktop always-on-top live HUD/overlay (highlight box + action banner for every step) and add a live action feed to `/app/pilot/live` and `/app/pilot/small` (user, 2026-12-30)
 - [Q-26] non-blocking: Should Full Control mode default to off and be toggleable only by the owner at this computer (localhost)? -> Proposed: yes, off by default, localhost-only, with a visible badge whenever Full Control is active
 - [Q-27] answered: What visual form should the Pilot particle agent render? -> Procedural 3D Humanoid Bust Point-Cloud in Canvas 2D (~1,500–2,500 particles with Fresnel rim lighting: head, jaw, neck, shoulders, fading chest) animated across all Pilot states (user, 2026-12-30)
+
+## Sidebar, History and Carousel Studio
+- [Q-28] non-blocking: What does "delete" mean for a theme that is part of the app? -> Proposed: it leaves the list of that account and can be brought back with "Restore removed themes". A template that the person saved is deleted for good, after a question
+- [Q-29] non-blocking: Which model writes the slides? -> Proposed: the model chosen in the studio, with the local default first. A cloud model is used only when it is chosen by name, as everywhere in the app
+- [Q-30] non-blocking: Should the studio post to a network by itself? -> Proposed: no. It makes files and text for the person to post

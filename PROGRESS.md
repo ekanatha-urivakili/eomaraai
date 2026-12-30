@@ -27,6 +27,7 @@ Read this first when work resumes. Update it after each step.
 - [x] Pilot Particle Live screen (`/app/pilot/live`), upgraded compact desktop Pilot window (`/app/pilot/small`), and pure white Light / neutral Dark themes (removed Sepia).
 - [x] Review and repairs of the live screen (29 Dec 2026): questions fit into the small window, a switch-off elsewhere is noticed, and results are said aloud. New README, with films and pictures by `scripts/record-media.mjs`.
 - [x] Pilot Full Control mode (`full_control`, localhost-only, core safety rails preserved), live on-screen action visibility (Tauri desktop always-on-top HUD pill + pulsing highlight frame, web live action feed on `/app/pilot/live` & `/app/pilot/small`), and procedural Fresnel-rim-lit 3D humanoid bust particle agent (30 Dec 2026).
+- [x] Logo in every app, calm sidebar with More on top, History page, roomier Settings list, and the redesigned Carousel Studio with deletable templates (30 Dec 2026, US-28 to US-33, branch `feat/studio-history-sidebar`).
 
 ## Logo and icons
 

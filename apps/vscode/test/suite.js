@@ -222,6 +222,7 @@ async function all() {
 
   // The page: its script is valid, and nothing in it needs more than the policy allows.
   const html = page('n');
+  assert.match(page('n', 'data:image/png;base64,AA=='), /<img src="data:image\/png;base64,AA==" alt=""><span>Eomara AI<\/span>/);
   new Script(html.match(/<script nonce="n">([^]*?)<\/script>/)[1]);
   assert.doesNotMatch(html, / on[a-z]+=| style="|https?:\/\/(?!www\.w3\.org)/);
   assert.doesNotMatch(html, /\$\('ic\w+'\)\.hidden/, 'an SVG has no property “hidden”, so the stop button kept its arrow');

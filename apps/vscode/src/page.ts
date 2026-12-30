@@ -1,5 +1,5 @@
 // The page of the side bar. It only shows what `chat.ts` sends and says what the person chose. No import, so that it can also be opened without VS Code.
-export function page(nonce: string): string {
+export function page(nonce: string, logo = ''): string {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; img-src data:;"><title>Eomara AI</title>
 <style nonce="${nonce}">
 *{box-sizing:border-box}
@@ -7,8 +7,8 @@ export function page(nonce: string): string {
 @supports not selector(::-webkit-scrollbar){*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--vscode-foreground,#888) 22%,transparent) transparent}}
 body{display:flex;flex-direction:column;height:100vh;margin:0;padding:0;color:var(--vscode-foreground);background:var(--vscode-sideBar-background);font:var(--vscode-font-size)/1.5 var(--vscode-font-family)}
 .topbar{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--vscode-panel-border,var(--vscode-widget-border,rgba(128,128,128,.2)));flex:none}
+.topbar-title img{width:20px;height:20px;flex:none}
 .topbar-title{font-weight:600;font-size:12px;letter-spacing:.02em;display:flex;align-items:center;gap:6px;flex:1;min-width:0}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--vscode-testing-iconPassed,#22c55e);flex:none}
 .icon-btn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--vscode-foreground);cursor:pointer;opacity:.82}
 .icon-btn:hover{background:var(--vscode-toolbar-hoverBackground,rgba(128,128,128,.16));opacity:1}
 .icon-btn[aria-expanded="true"]{background:var(--vscode-toolbar-hoverBackground,rgba(128,128,128,.16));opacity:1}
@@ -112,7 +112,7 @@ textarea::placeholder{color:var(--vscode-input-placeholderForeground,var(--vscod
 textarea:focus-visible{outline:0} /* the frame around it shows the focus */
 </style></head><body>
 <div class="topbar">
-  <div class="topbar-title"><span class="dot" aria-hidden="true"></span><span>Eomara AI</span></div>
+  <div class="topbar-title">${logo ? `<img src="${logo}" alt="">` : ''}<span>Eomara AI</span></div>
   <button id="more" type="button" class="icon-btn" title="More" aria-label="More" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 16 16"><path d="M3.5 8h.01M8 8h.01M12.5 8h.01" stroke-width="2"/></svg></button>
   <button id="new" type="button" class="icon-btn" title="New chat" aria-label="New chat"><svg viewBox="0 0 16 16"><path d="M7.5 3H4a1.5 1.5 0 0 0-1.5 1.5V12A1.5 1.5 0 0 0 4 13.5h7.5A1.5 1.5 0 0 0 13 12V8.5"/><path d="M12.2 2.3a1.1 1.1 0 0 1 1.5 1.5L8.5 9l-2 .5.5-2z"/></svg></button>
 </div>

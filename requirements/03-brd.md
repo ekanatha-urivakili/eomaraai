@@ -40,3 +40,10 @@ Runs 100% locally in the Rust daemon, Tauri desktop app, and web UI with $0 host
 - [BR-16] Must: Provide an opt-in, localhost-only Full Control mode for Pilot that unlocks terminals, code editors/IDEs, system settings, and expanded keyboard shortcuts while keeping Eomara AI, password managers, password fields, and click-to-approve on risky actions enforced in Rust (source: Q-24, Q-26, 2026-12-30)
 - [BR-17] Must: Display every Pilot action live on screen via an upgraded always-on-top Tauri desktop HUD/highlight overlay and a live step feed on `/app/pilot/live` and `/app/pilot/small` (source: Q-25, 2026-12-30)
 - [BR-18] Must: Keep Full Control mode off by default and visibly badged whenever enabled so the owner always knows elevated app access is active (source: Q-24, Q-26, SECURITY.md, 2026-12-30)
+
+## Sidebar, History and Carousel Studio
+It costs nothing to run and adds no service.
+
+- [BR-19] Must: Show the Eomara AI logo in every app: web, PWA, desktop and VS Code (source: user request 2026-12-30)
+- [BR-20] Must: Make navigation comfortable: an evenly aligned Settings list, chat titles without dates, More above the chats, and one page for all chats (source: user request 2026-12-30)
+- [BR-21] Must: Let a person write, style, edit and download a carousel on one page, and remove templates that they do not want (source: user request 2026-12-30)
