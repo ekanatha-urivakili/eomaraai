@@ -81,7 +81,7 @@ function Shell() {
   const hideTabBar = route.page === 'settings' || route.page === 'pilot';
   useEffect(() => { document.getElementById('main')?.focus({ preventScroll: true }); }, [route.tab, route.page, route.project, route.team, route.chat]);
   if (route.page === 'pilot' && (route.section === 'small' || route.section === 'live')) {
-    return <main id="main" className={route.section === 'small' ? 'pilot-small' : 'pilot-live-shell'} tabIndex={-1}><Pilot /></main>;
+    return <main id="main" className={route.section === 'small' ? 'pilot-small' : 'pilot-live-shell'} tabIndex={-1}><PilotBar /><Pilot /></main>; // the bar shows nothing here, and notices when Pilot is switched off elsewhere
   }
   return (
     <div className={'app' + (inChat && route.chat && route.chat !== 'new' && route.chat !== 'temporary' ? ' in-chat' : '')}>

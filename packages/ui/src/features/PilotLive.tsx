@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { PilotState } from '../api/types';
+import { goesOn } from '../lib/pilot';
 import { MODE_PALETTES } from '../lib/pilotMode';
 import { Icon } from '../shell/Icon';
-import { navigate } from '../state/app';
+import { navigate, providerOf } from '../state/app';
 import { pilotOff, switchPilot, useReal } from '../state/pilot';
 import { Failure, useElsewhere } from './parts';
 import { ParticleAgent } from './ParticleAgent';
@@ -103,7 +104,7 @@ function PilotLiveActive({
   save(b: Partial<PilotState>): Promise<boolean>;
 }) {
   const session = usePilotSession(pilot, error);
-  const { run, active, goal, setGoal, hands, keepOn, busy, mic, speaking, open, mode, face, start, add, stop, decide, pressMic } = session;
+  const { run, active, goal, setGoal, hands, keepOn, fresh, setFresh, chosen, busy, mic, speaking, open, mode, face, start, add, stop, decide, pressMic } = session;
   const elsewhere = useElsewhere();
   const [typing, setTyping] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -129,7 +130,7 @@ function PilotLiveActive({
   };
 
   return (
-    <section className={`pilot-live mode-${mode}${small ? ' compact' : ''}`} aria-label="Pilot Live" data-pilot-mode={mode}>
+    <section className={`pilot-live mode-${mode}${small ? ' compact' : ''}${p ? ' asks' : ''}`} aria-label="Pilot Live" data-pilot-mode={mode}>
       <header className="pilot-live-top">
         <div className="pilot-live-brand">
           <span className={`pilot-live-dot mode-${mode}`} aria-hidden="true" />
@@ -193,10 +194,10 @@ function PilotLiveActive({
               <span className={'pill ' + run.state}>{RUN_LABELS[run.state] ?? run.state}</span>
             </div>
             {run.state === 'done' && run.final_answer && (
-              <p className="pilot-live-answer">{run.final_answer}</p>
+              <p className="pilot-live-answer" role="status">{run.final_answer}</p>
             )}
             {run.state === 'halted' && run.halt_reason && (
-              <p className="pilot-live-answer danger">{run.halt_reason}</p>
+              <p className="pilot-live-answer danger" role="alert">{run.halt_reason}</p>
             )}
             {!active && here && pilot.practice && /practice computer/i.test(run.final_answer || run.halt_reason || '') && (
               <button
@@ -207,8 +208,17 @@ function PilotLiveActive({
                 Try it on my real apps
               </button>
             )}
+            {!active && here && goesOn(run) && (fresh ? (
+              <p className="small muted">The next request starts from nothing.</p>
+            ) : (
+              <p className="small muted">
+                The next request goes on from this one{run.tainted ? ', and stays careful because a window held text that reads like orders' : ''}.{' '}
+                <button className="text-btn" type="button" onClick={() => setFresh(true)}>Start fresh</button>
+              </p>
+            ))}
           </div>
         )}
+        {here && pilot.cloud && providerOf(chosen) && <p className="small muted">What is in the window goes to {providerOf(chosen)}</p>}
       </div>
 
       {p && (
@@ -216,20 +226,22 @@ function PilotLiveActive({
           <div className="callout warn">
             <Icon name="shield" />
             <div className="stack-sm">
-              <b>{p.says}?</b>
-              <p className="small">{p.reason}</p>
-              {p.picture && here && (
-                <img
-                  className="pilot-picture"
-                  src={'/api/pilot/picture?step=' + p.step_id}
-                  alt="The window, with a cross at the place that would be pressed"
-                />
-              )}
-              {p.picture && !here && (
-                <p className="small">The picture of the place is shown only at the computer itself. Look there before you say yes.</p>
-              )}
-              {p.risky && <p className="small muted">A spoken yes does not count for this step.</p>}
-              <div className="row wrap">
+              <div className="stack-sm pilot-live-ask">
+                <b>{p.says}?</b>
+                <p className="small">{p.reason}</p>
+                {p.picture && here && (
+                  <img
+                    className="pilot-picture"
+                    src={'/api/pilot/picture?step=' + p.step_id}
+                    alt="The window, with a cross at the place that would be pressed"
+                  />
+                )}
+                {p.picture && !here && (
+                  <p className="small">The picture of the place is shown only at the computer itself. Look there before you say yes.</p>
+                )}
+                {p.risky && <p className="small muted">A spoken yes does not count for this step.</p>}
+              </div>
+              <div className="row wrap pilot-live-choices">
                 <button className="btn sm primary" type="button" disabled={busy} onClick={() => void decide(true)}>Yes, do it</button>
                 {p.new_app && here && !p.risky && (
                   <button

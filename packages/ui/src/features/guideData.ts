@@ -289,6 +289,7 @@ export const GUIDE_ITEMS: GuideItem[] = [
       'Under Settings → Voice & Pilot, choose whether apps and websites that you name open without asking, or ask first.',
       'While it works, say or type more, such as “no, make it about coffee”. The change counts before the next step.',
       'Say stop, or press Stop. A bar on every page has the button too, and so has a phone that is signed in. On a Mac, Esc twice stops it, and it waits while you use the mouse or keyboard.',
+      'Open Live screen fills the window with one picture of what Pilot does, with the microphone, Type and Stop below it.',
       'In the desktop app, Ctrl+Alt+P opens a small Pilot window on top of your apps, and a frame shows what it is about to use.',
     ],
     examples: [

@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent, type MouseEvent } from 'react';
 import { api, messageOf } from '../api/client';
 import type { PilotState } from '../api/types';
-import { atThisComputer } from '../lib/pilot';
+import { atThisComputer, looksAgain } from '../lib/pilot';
 import { Icon } from '../shell/Icon';
 import { app, navigate, routeOf, toast } from '../state/app';
 import { glancePilot, loadPilot, pilotStore, savePilot, stopPilot, switchPilot, useReal } from '../state/pilot';
 import { useStore } from '../state/store';
+import { voice } from '../state/voice';
 import { Failure, OnlyHere, Pick, Switch, useElsewhere } from './parts';
 
 const useOwner = () => useStore(app, (s) => !!s.user?.is_admin);
@@ -36,7 +37,8 @@ export function PilotBar() {
     void glancePilot();
     let n = 0;
     const t = setInterval(() => { // seldom while it is off
-      if (!document.hidden && (pilotStore.get().pilot?.on || ++n % 5 === 0)) void glancePilot();
+      const { open, mic } = voice.get();
+      if (looksAgain({ hidden: document.hidden, on: !!pilotStore.get().pilot?.on, hears: open || mic !== 'idle', round: ++n })) void glancePilot();
     }, 3000);
     return () => clearInterval(t);
   }, [owner, path]);

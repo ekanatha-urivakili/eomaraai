@@ -8,6 +8,10 @@ export function answerOf(words: string): 'yes' | 'no' | 'stop' | '' {
 /** The owner can give requests only at the computer itself. The engine checks this again. */
 export const atThisComputer = (host = location.hostname) => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(host);
 
+/** Whether to ask the engine now if Pilot is still on: every time while it is on and the page is seen, and also behind other windows while the
+ *  microphone is open, so that switching it off elsewhere closes the microphone. Seldom while it is off. */
+export const looksAgain = (at: { hidden: boolean; on: boolean; hears: boolean; round: number }) => (at.hidden ? at.on && at.hears : at.on || at.round % 5 === 0);
+
 /** A request goes on from the one before it for a while, so that “now save it” has a meaning. */
 export const goesOn = (last: { created_at: string; state: string } | undefined, now = Date.now()) =>
   !!last && ['done', 'halted'].includes(last.state) && now - Date.parse(last.created_at) < 10 * 60 * 1000;

@@ -99,6 +99,43 @@ test('Pilot Particle Live screen shows states, slide-in approvals, reduced motio
   await expect(page.locator('.pilot-live-status')).toHaveText('Pilot is off');
 });
 
+test('the live screen keeps Yes, No and Stop in view, says results aloud, and notices a switch-off elsewhere', async ({ page }, info) => {
+  if (narrow(page)) return; // Pilot takes one request at a time, so only one browser goes on
+  await owner(page, info);
+  const call = (method: string, path: string, body?: object) => page.evaluate(([m, p, b]) => fetch(p as string, { method: m as string, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }).then((r) => r.ok), [method, path, body] as const);
+  expect(await call('PUT', '/api/pilot', { on: true, practice: true, mode: 'auto', apps: ['Mail'] })).toBe(true);
+  expect(await call('POST', '/api/pilot/tasks', { goal: 'Send a mail to Ann' })).toBe(true);
+
+  // The size with which the desktop app opens the small window, its smallest size, a phone, and a low window (RR-13, NF-12).
+  for (const [path, width, height] of [['small', 400, 520], ['small', 320, 420], ['live', 390, 844], ['live', 1280, 600]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto('/app/pilot/' + path);
+    const asks = page.getByRole('alert');
+    await expect(asks).toContainText('Presses “Send” in Mail?');
+    for (const button of [asks.getByRole('button', { name: 'Yes, do it' }), asks.getByRole('button', { name: 'No' }), page.getByRole('button', { name: 'Stop', exact: true }), page.getByRole('button', { name: 'Talk to Pilot' }), page.getByRole('button', { name: 'Switch off' })]) {
+      await expect(button, `${path} ${width}x${height}`).toBeInViewport({ ratio: 1 });
+      expect((await button.boundingBox())!.height, `${path} ${width}x${height}`).toBeGreaterThanOrEqual(40);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  }
+
+  // With the text field open too, the line that says what Pilot does is not cut off.
+  await page.setViewportSize({ width: 1180, height: 740 });
+  await page.getByRole('button', { name: 'Type a request' }).click();
+  await expect(page.getByPlaceholder(/^Say more/)).toBeVisible();
+  await expect(page.locator('.pilot-live-status')).toBeInViewport({ ratio: 1 });
+
+  await page.getByRole('alert').getByRole('button', { name: 'No' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'The mail is not sent, because you said no.' })).toBeVisible();
+  await page.getByRole('button', { name: 'Start fresh' }).click();
+  await expect(page.getByText('The next request starts from nothing.')).toBeVisible();
+
+  // Another device or the menu bar switches it off: this page has to let go of the microphone (SR-20).
+  expect(await call('PUT', '/api/pilot', { apps: [] })).toBe(true); // the next test is asked about Mail again
+  expect(await call('DELETE', '/api/pilot')).toBe(true);
+  await expect(page.locator('.pilot-live-status')).toHaveText('Pilot is off', { timeout: 8000 });
+});
+
 test('Pilot works on the practice computer, asks before it sends, and stops', async ({ page }, info) => {
   test.setTimeout(90_000); // one long talk, because Pilot takes one request at a time
   await owner(page, info);
@@ -114,8 +151,9 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   // Switch to classic Pilot controls page to exercise full settings and voice workflow.
   await page.getByRole('button', { name: 'Controls' }).click();
   await expect(page).toHaveURL(/\/app\/pilot$/);
+  // The tests before this one left a request about a mail, and the offer to go on from it comes a moment after the page.
   const startFresh = page.getByRole('button', { name: 'Start fresh' });
-  if (await startFresh.isVisible()) await startFresh.click();
+  await startFresh.waitFor({ timeout: 3000 }).then(() => startFresh.click(), () => {});
 
   const goal = page.getByLabel('What to do');
   // An app that was named opens at once. The question comes when there is something to do in it.
