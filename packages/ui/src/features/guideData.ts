@@ -527,6 +527,39 @@ export const GUIDE_ITEMS: GuideItem[] = [
     note: 'One picture takes from about 20 seconds to a few minutes. The chat model is unloaded meanwhile.',
   },
   {
+    id: 'create-carousel',
+    category: 'create',
+    title: 'Write a carousel and download it',
+    summary: 'A model writes the slides, you change them, and the files are ready for any network.',
+    where: 'All tools → Create → Carousel Studio',
+    steps: [
+      'Write: enter a topic or paste notes, choose the number of slides, the tone and the model, and press Generate slides. Use my text puts your own words on slides without a model.',
+      'Click a slide below the preview and change its title, text, layout or photo. The app asks before it replaces slides that you changed.',
+      'Design: choose a theme, take the look of a file, or save a theme as your own template. The bin deletes your template for good. A theme of the app is only removed from the list, and Restore removed themes brings it back.',
+      'Download: a ZIP with one picture per slide and the post text, a PDF for LinkedIn, one slide, or only the text.',
+      'Save draft keeps the carousel in your account, without its photos.',
+    ],
+    examples: [
+      { label: 'A topic for the studio', kind: 'config', text: 'Five habits for better tea at home, for beginners. End with a question to the reader.' },
+    ],
+    note: 'With the default model the text stays on this computer. A cloud model gets it only when you choose one by name.',
+  },
+  {
+    id: 'history',
+    category: 'chat',
+    title: 'Find an old chat in History',
+    summary: 'All your chats in one list, also the archived ones.',
+    where: 'More → History in the menu',
+    steps: [
+      'Type a word of the title, or choose Active, Pinned or Archived, a project, or a time.',
+      'The three dots beside a chat rename, pin, move, archive, restore or delete it.',
+      'To look for words inside messages, use the search of the menu.',
+    ],
+    examples: [
+      { label: 'Give a chat a name that is easy to find', kind: 'config', text: 'Chat options → Rename → Tea shop launch plan' },
+    ],
+  },
+  {
     id: 'tabs',
     category: 'tools',
     title: 'Projects, Code and Artifacts',

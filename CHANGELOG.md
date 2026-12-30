@@ -10,7 +10,15 @@ All notable changes to Eomara AI are documented in this file.
 - **Full Control mode for Pilot**, off at first and only switched on at the computer itself: Pilot can work in terminals, code editors and system settings. Each step that changes something there needs a press of the button. Password managers, password fields and Eomara AI itself stay closed.
 - The desktop app shows each step of Pilot in a banner, and the live screen lists the last steps.
 
+- **History** (`/app/history`): every chat, also the archived ones, by day, with a search in titles and filters for state, project and time. It takes the place of the page **Archived**.
+- **Carousel Studio, new design**: write slides with a model from a topic, change each one beside the preview, edit the post text, and download a ZIP with pictures and text, a PDF, one picture, or the text.
+- Templates can be deleted in the studio. Built-in themes can be removed and restored.
+
 ### Changed
+- The logo is in the sidebar and the menu, and its mark is in the panel of the VS Code extension.
+- **More** is at the top of the sidebar, above projects and chats, and can be closed. Chat titles have no date.
+- The list in Settings is wider, with one line for each label.
+- Slides that you changed by hand are replaced only after a question.
 - The light theme is pure white, and the dark theme is neutral. Whoever used Sepia now gets the default theme.
 
 ### Fixed

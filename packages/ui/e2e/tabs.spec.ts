@@ -77,8 +77,9 @@ test('artifacts: what replies and the studio made is found, and opens where it b
   const chat = page.url();
   for (const title of ['Tea rituals', 'Garden notes']) {
     await page.goto('/app/create');
+    await page.getByRole('radio', { name: 'Use my text' }).check();
     await page.getByLabel('Carousel content').fill(`# ${title}\n\nWater first.\n\n## Then\nWait a little.`);
-    await page.getByRole('button', { name: 'Save Draft' }).click();
+    await page.getByRole('button', { name: 'Save draft' }).click();
     await expect(page.getByText('Carousel saved to your account')).toBeVisible();
   }
 

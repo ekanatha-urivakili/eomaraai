@@ -197,12 +197,12 @@ function Share({ id }: { id: string }) {
 
 export interface MenuItem { label: string; icon: IconName; danger?: boolean; run(): void }
 
-/** A sheet from the bottom on a phone, a small box in the middle on a wide screen. */
-export function MenuButton({ label, items, icon = 'more' }: { label: string; items: MenuItem[]; icon?: IconName }) {
+/** A sheet from the bottom on a phone, a small box in the middle on a wide screen. face: the class of a button that shows its label too. */
+export function MenuButton({ label, items, icon = 'more', face, disabled }: { label: string; items: MenuItem[]; icon?: IconName; face?: string; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button className="icon-btn" type="button" aria-label={label} aria-haspopup="dialog" onClick={() => setOpen(true)}><Icon name={icon} /></button>
+      <button className={face ?? 'icon-btn'} type="button" aria-label={label} aria-haspopup="dialog" disabled={disabled} onClick={() => setOpen(true)}><Icon name={icon} size={face ? 'sm' : ''} />{face && label}</button>
       {open && (
         <Modal title={label} onClose={() => setOpen(false)} className="sheet">
           {items.map((item) => (
