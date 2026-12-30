@@ -2361,6 +2361,8 @@ async fn review_proves_deleted_file_old_side_and_tracks_binary_coverage() {
     let d = repo();
     std::fs::write(d.0.join("dropme.txt"), "important line\nsecond line\n").unwrap();
     std::fs::write(d.0.join("logo.bin"), [0u8, 159, 146, 150, 1, 2, 3]).unwrap();
+    git_in(&d.0, &["config", "user.name", "Pat"]);
+    git_in(&d.0, &["config", "user.email", "pat@example.com"]);
     git_in(&d.0, &["add", "dropme.txt", "logo.bin"]);
     git_in(&d.0, &["commit", "-q", "-m", "add files"]);
     std::fs::remove_file(d.0.join("dropme.txt")).unwrap();
