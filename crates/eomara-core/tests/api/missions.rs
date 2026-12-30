@@ -736,8 +736,11 @@ async fn phase3_restart_recovery_surfaces_interrupted_actions_and_again_restores
         json!({}),
     )
     .await;
+    // On Windows, Git may write CRLF, because line ends follow the person's own setting.
     assert_eq!(
-        std::fs::read_to_string(wt.join("a.txt")).unwrap(),
+        std::fs::read_to_string(wt.join("a.txt"))
+            .unwrap()
+            .replace("\r\n", "\n"),
         "one\ntwo\nthree\n"
     );
     assert!(!wt.join("stray.tmp").exists());

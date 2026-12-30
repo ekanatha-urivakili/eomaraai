@@ -2535,8 +2535,8 @@ async fn stale_rev_rejected_on_review_mutations_and_folder_digest_guards_take() 
     )
     .await;
     assert_eq!(
-        std::fs::read_to_string(d.0.join("a1.txt")).unwrap(),
-        "from team\n"
+        std::fs::read_to_string(d.0.join("a1.txt")).unwrap().trim(), // git on Windows can be set to write CRLF
+        "from team"
     );
     assert_eq!(
         std::fs::read_to_string(d.0.join("user_edit.txt")).unwrap(),
