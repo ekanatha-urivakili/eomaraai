@@ -60,12 +60,6 @@ Date: 2026-12-29.
 ## Findings
 - None blocking.
 
-## Revision of 2026-12-30
-The review of the pull request found that LR-22 and SR-20 did not match the built app. The owner asked for new wording.
-- LR-22: push-to-talk and speech come before `halted`, and the order names both kinds of listening.
-- SR-20 and its risk row: a hidden page may keep the microphone open for listening that the person started, with time limits, because Keep listening has to work while Pilot operates other apps.
-- No other requirement changes. A person has to confirm the files again.
-
 # Readiness review: Pilot Full Control & Live Action Visibility
 
 Date: 2026-12-30.
