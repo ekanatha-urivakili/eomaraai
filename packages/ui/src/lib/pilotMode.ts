@@ -23,21 +23,15 @@ export interface PilotModeInput {
 
 export const isRunActive = (run?: AgentRun) => !!run && run.state !== 'done' && run.state !== 'halted';
 
-/**
- * Maps Pilot + voice state into one deterministic visual mode.
- * Active push-to-talk capture (`busy` / `recording` / `waiting`) always surfaces
- * so the user knows the microphone is live (even while answering an approval);
- * otherwise approval and halted states take precedence over passive states.
- */
+/** Maps Pilot and voice state into the visual priority order in LR-22. */
 export function resolvePilotMode(input: PilotModeInput): PilotVisualMode {
   const { mic, open, speaking, run, error } = input;
   const active = isRunActive(run);
-  if (mic === 'busy') return 'transcribing';
-  if (mic === 'recording' || mic === 'waiting') return 'listening';
   if (active && run?.pending_approval) return 'awaiting_approval';
-  if (speaking.startsWith('say')) return 'speaking';
   if (error || run?.state === 'halted') return 'halted';
-  if (open) return 'listening';
+  if (mic === 'busy') return 'transcribing';
+  if (mic === 'recording' || mic === 'waiting' || open) return 'listening';
+  if (speaking.startsWith('say')) return 'speaking';
   if (active && run?.paused) return 'paused';
   if (run?.state === 'thinking' || run?.state === 'waiting') return 'thinking';
   if (run?.state === 'executing') return 'working';
@@ -47,12 +41,11 @@ export function resolvePilotMode(input: PilotModeInput): PilotVisualMode {
 /** Accessible live status caption matching the resolved mode. */
 export function pilotModeCaption(mode: PilotVisualMode, input: PilotModeInput): string {
   if (input.pilotOn === false) return 'Pilot is off';
-  if (input.mic === 'waiting') return 'Allow the microphone if you are asked';
   switch (mode) {
     case 'awaiting_approval': return 'Waiting for your answer';
-    case 'halted': return (input.error ? 'Could not reach Pilot' : 'Pilot stopped') + (input.open ? '. Still listening…' : '');
+    case 'halted': return (input.error ? 'Could not reach Pilot' : 'Pilot stopped') + (input.open || input.mic === 'recording' ? '. Still listening…' : '');
     case 'transcribing': return 'Turning speech into text…';
-    case 'listening': return 'Listening…';
+    case 'listening': return input.mic === 'waiting' ? 'Allow the microphone if you are asked' : 'Listening…';
     case 'speaking': return 'Speaking…';
     case 'paused': return 'Waiting while you use the mouse or the keyboard';
     case 'thinking': return 'Thinking…';

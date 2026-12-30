@@ -13,7 +13,7 @@ import { attend, cancelDictation, dictate, endAttending, isLoud, say, stopSpeaki
  * Shared Pilot session state, voice loop, and run polling used by both
  * the classic Pilot page (/app/pilot) and the Live/Small particle screens.
  */
-export function usePilotSession(pilot: PilotState, error = '') {
+export function usePilotSession(pilot: PilotState, error = '', releaseWhenHidden = false) {
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [goal, setGoal] = useState('');
   const [hands, setHands] = useState(false);
@@ -40,16 +40,31 @@ export function usePilotSession(pilot: PilotState, error = '') {
   now.current.model = model;
   now.current.models = models;
 
+  const clearWords = useCallback(() => {
+    clearTimeout(more.current);
+    waiting.current = '';
+  }, []);
+
+  const releaseVoice = useCallback(() => {
+    now.current.spoken = false;
+    clearWords();
+    endAttending();
+    cancelDictation();
+    stopSpeaking();
+  }, [clearWords]);
+
   useEffect(() => {
     now.current.gone = false;
+    const visibilityChanged = () => {
+      if (document.hidden) releaseVoice();
+    };
+    if (releaseWhenHidden) document.addEventListener('visibilitychange', visibilityChanged);
     return () => {
       now.current.gone = true;
-      clearTimeout(more.current);
-      endAttending();
-      cancelDictation();
-      stopSpeaking();
+      if (releaseWhenHidden) document.removeEventListener('visibilitychange', visibilityChanged);
+      releaseVoice();
     };
-  }, []);
+  }, [releaseVoice, releaseWhenHidden]);
 
   useEffect(() => {
     if (preset) {
@@ -151,12 +166,12 @@ export function usePilotSession(pilot: PilotState, error = '') {
   };
 
   const stop = async (stopAll = true) => {
-    if (stopAll) {
-      setHands(false);
-      endAttending();
+    if (stopAll) releaseVoice();
+    else {
+      clearWords();
+      cancelDictation();
+      stopSpeaking();
     }
-    cancelDictation();
-    stopSpeaking();
     const r = now.current.run;
     if (isRunActive(r)) {
       try {
@@ -167,10 +182,14 @@ export function usePilotSession(pilot: PilotState, error = '') {
     }
   };
 
-  const decide = async (approved: boolean, by?: 'voice') => {
-    const r = now.current.run;
+  const decide = async (approved: boolean, by?: 'voice', r = now.current.run) => {
     const p = r?.pending_approval;
-    if (!r || !p) return;
+    if (!r || !p || now.current.gone) return;
+    const current = now.current.run;
+    if (current?.id !== r.id || current.pending_approval?.step_id !== p.step_id || current.pending_approval.action_digest !== p.action_digest) {
+      toast('Pilot is asking about a different step. Review the current question.');
+      return;
+    }
     if (!by) {
       cancelDictation();
       stopSpeaking();
@@ -243,8 +262,9 @@ export function usePilotSession(pilot: PilotState, error = '') {
   heard.current = overhear;
 
   const keepOn = (on: boolean) => {
+    if (on && releaseWhenHidden && document.hidden) return;
     setHands(on);
-    if (!on) { endAttending(); return; }
+    if (!on) { clearWords(); endAttending(); return; }
     now.current.spoken = true;
     void attend((...got) => heard.current(...got), (why) => {
       setHands(false);
@@ -253,7 +273,7 @@ export function usePilotSession(pilot: PilotState, error = '') {
   };
 
   const listen = () => {
-    if (now.current.gone || now.current.hands) return;
+    if (now.current.gone || now.current.hands || (releaseWhenHidden && document.hidden)) return;
     void dictate(hear, {
       pause: true,
       none: () => {
@@ -320,6 +340,7 @@ export function usePilotSession(pilot: PilotState, error = '') {
     start,
     add,
     stop,
+    releaseVoice,
     decide,
     pressMic,
   };

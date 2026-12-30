@@ -43,19 +43,24 @@ describe('resolvePilotMode (LR-22)', () => {
     ).toBe('awaiting_approval');
   });
 
-  it('enforces priority order: active mic (transcribing > listening) > awaiting_approval > speaking > halted > open listening > paused > thinking > working > idle', () => {
+  it('enforces priority order: awaiting_approval > halted > transcribing > listening > speaking > paused > thinking > working > idle', () => {
     const approvalRun = baseRun({
       state: 'awaiting_approval',
       paused: true,
       pending_approval: { step_id: 's1', tool: 'click', args: {}, action_digest: 'abc', reason: 'Ask', says: 'Presses Send', taint_forced: false, expires_at: '2026-12-29T01:00:00Z' },
     });
-    expect(resolvePilotMode({ mic: 'busy', open: true, speaking: 'say-1', run: approvalRun, error: 'err' })).toBe('transcribing');
-    expect(resolvePilotMode({ mic: 'recording', open: false, speaking: 'say-1', run: approvalRun })).toBe('listening');
+    expect(resolvePilotMode({ mic: 'busy', open: true, speaking: 'say-1', run: approvalRun, error: 'err' })).toBe('awaiting_approval');
+    expect(resolvePilotMode({ mic: 'recording', open: false, speaking: 'say-1', run: approvalRun })).toBe('awaiting_approval');
     expect(resolvePilotMode({ mic: 'idle', open: true, speaking: 'say-1', run: approvalRun, error: 'err' })).toBe('awaiting_approval');
-    expect(resolvePilotMode({ mic: 'idle', open: true, speaking: 'say-1', run: baseRun({ state: 'halted' }) })).toBe('speaking');
+    expect(resolvePilotMode({ mic: 'idle', open: true, speaking: 'say-1', run: baseRun({ state: 'halted' }) })).toBe('halted');
     expect(resolvePilotMode({ mic: 'idle', open: true, speaking: '', run: baseRun({ state: 'halted' }) })).toBe('halted');
     expect(resolvePilotMode({ mic: 'idle', open: true, speaking: '', run: baseRun({ state: 'executing', paused: true }) })).toBe('listening');
     expect(resolvePilotMode({ mic: 'idle', open: false, speaking: '', run: baseRun({ state: 'executing', paused: true }) })).toBe('paused');
+  });
+
+  it('keeps a stopped run above voice activity when no approval is pending', () => {
+    const run = baseRun({ state: 'halted' });
+    expect(resolvePilotMode({ mic: 'busy', open: true, speaking: 'say-1', run })).toBe('halted');
   });
 
   it('provides accessible captions and palettes for every mode', () => {

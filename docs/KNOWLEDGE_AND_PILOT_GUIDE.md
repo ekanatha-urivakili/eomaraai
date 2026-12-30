@@ -119,7 +119,7 @@ With **Keep listening** you can go on talking, and answer its questions with “
 
 ### The live screen
 
-Press **Open Live screen** on the Pilot page, or open `http://localhost:5310/app/pilot/live`. A field of particles fills the window. Its shape and colour, and the words below it, say what Pilot does: idle, listening, thinking, working, speaking, or waiting for you. The microphone, **Keep listening**, **Type** and **Stop** are at the bottom, and a question keeps **Yes** and **No** in view. **Controls** leads back to the page with all settings. With reduced motion there is a still picture in place of the particles. On a phone you can answer questions and stop Pilot there, but not give it a request.
+Press **Open Live screen** on the Pilot page, or open `http://localhost:5310/app/pilot/live`. A field of particles fills the window. Its shape and colour, and the words below it, say what Pilot does: idle, listening, thinking, working, speaking, or waiting for you. The microphone, **Keep listening**, **Type** and **Stop** are at the bottom, and a question keeps **Yes** and **No** in view. **Controls** leads back to the page with all settings. If you hide the live screen or the small window, it releases the microphone. Start listening again when you return. With reduced motion there is a still picture in place of the particles. On a phone you can answer questions and stop Pilot there, but not give it a request.
 
 ### The small window
 

@@ -175,7 +175,7 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
           {p.picture && !here && <p className="small">The picture of the place is shown only at the computer itself. Look there before you say yes.</p>}
           {p.risky && <p className="small muted">A spoken yes does not count for this step.</p>}
           <div className="row wrap"><button className="btn sm primary" type="button" disabled={busy} onClick={() => void decide(true)}>Yes, do it</button>
-            {p.new_app && here && !p.risky && <button className="btn sm" type="button" disabled={busy} onClick={() => void save({ apps: [...pilot.apps, p.new_app!] }).then((ok) => { if (ok) void decide(true); })}>Yes, and always allow {p.new_app}</button>}
+            {run && p.new_app && here && !p.risky && <button className="btn sm" type="button" disabled={busy} onClick={() => void save({ apps: [...pilot.apps, p.new_app!] }).then((ok) => { if (ok) void decide(true, undefined, run); })}>Yes, and always allow {p.new_app}</button>}
             <button className="btn sm danger" type="button" disabled={busy} onClick={() => void decide(false)}>No</button></div></div></div>}
         {run.state === 'done' && <p className="answer" role="status">{run.final_answer}</p>}
         {run.state === 'halted' && <p className="callout danger small" role="alert">{run.halt_reason}</p>}

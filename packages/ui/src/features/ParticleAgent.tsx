@@ -33,11 +33,12 @@ function useReducedMotion(): boolean {
  * Zero-dependency Canvas 2D 3D-projected particle visualizer for Pilot states (IR-7, NF-11).
  * Automatically pauses when document.hidden is true and falls back to a calm orb under reduced motion.
  */
-export function ParticleAgent({ mode, compact = false }: { mode: PilotVisualMode; compact?: boolean }) {
+export function ParticleAgent({ mode, compact = false, still = false }: { mode: PilotVisualMode; compact?: boolean; still?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const modeRef = useRef<PilotVisualMode>(mode);
   modeRef.current = mode;
-  const reduced = useReducedMotion();
+  const reducedMotion = useReducedMotion();
+  const reduced = still || reducedMotion;
   const colorModePref = useStore(app, (s) => s.prefs.color_mode);
 
   useEffect(() => {

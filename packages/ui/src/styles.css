@@ -1242,8 +1242,7 @@ dialog.drawer-panel {
 .pilot-live-dot.mode-awaiting_approval { background: #f59e0b; color: #f59e0b; }
 .pilot-live-dot.mode-halted { background: var(--danger); color: var(--danger); }
 .pilot-live-top-actions { flex: none; gap: 8px; }
-.pilot-live .btn.sm { min-height: 40px; }
-.pilot-live-brand .text-btn { min-height: 40px; }
+.pilot-live .btn.sm, .pilot-live .text-btn, .pilot-live button.chip { min-height: 40px; min-width: 40px; }
 .pilot-live .text-btn, .pilot-live a:not(.btn) { color: color-mix(in srgb, var(--accent) 65%, var(--text)); } /* 4.5:1 on the dark theme too */
 .pilot-live.compact .pilot-live-top-actions .btn { padding: 0 10px; }
 .pilot-live-practice { max-width: 100%; }
@@ -1371,4 +1370,3 @@ dialog.drawer-panel {
   .pilot-live-sheet { animation: none; }
 }
 html[data-motion="reduced"] .pilot-live-sheet { animation: none; }
-

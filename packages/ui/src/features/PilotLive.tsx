@@ -64,7 +64,7 @@ export function PilotLive({
           )}
         </header>
         <div className="pilot-live-center">
-          <ParticleAgent mode="paused" compact={small} />
+          <ParticleAgent mode="paused" compact={small} still />
           <p className="pilot-live-status" role="status">Pilot is off</p>
           <div className="row wrap pilot-live-off-actions">
             {here ? (
@@ -103,18 +103,25 @@ function PilotLiveActive({
   reload(): void;
   save(b: Partial<PilotState>): Promise<boolean>;
 }) {
-  const session = usePilotSession(pilot, error);
-  const { run, active, goal, setGoal, hands, keepOn, fresh, setFresh, chosen, busy, mic, speaking, open, mode, face, start, add, stop, decide, pressMic } = session;
+  const session = usePilotSession(pilot, error, true);
+  const { run, active, goal, setGoal, hands, keepOn, fresh, setFresh, chosen, busy, mic, speaking, open, mode, face, start, add, stop, releaseVoice, decide, pressMic } = session;
   const elsewhere = useElsewhere();
   const [typing, setTyping] = useState(false);
+  const [switchingOff, setSwitchingOff] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const typeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (typing) inputRef.current?.focus();
   }, [typing]);
 
+  const closeTyping = () => {
+    setTyping(false);
+    typeRef.current?.focus();
+  };
+
   const p = run?.pending_approval;
-  const canStop = active || hands || mic === 'recording' || speaking.startsWith('say');
+  const canStop = active || hands || mic !== 'idle' || speaking.startsWith('say');
   const palette = MODE_PALETTES[mode];
 
   const handleSubmit = (e: FormEvent) => {
@@ -124,9 +131,11 @@ function PilotLiveActive({
   };
 
   const handleOff = async () => {
-    await stop(true);
-    await pilotOff();
-    if (!small) navigate('/app/pilot');
+    setSwitchingOff(true);
+    releaseVoice();
+    const switchedOff = await pilotOff();
+    setSwitchingOff(false);
+    if (switchedOff && !small) navigate('/app/pilot');
   };
 
   return (
@@ -158,7 +167,7 @@ function PilotLiveActive({
               <span>Controls</span>
             </button>
           )}
-          <button className="btn sm danger" type="button" onClick={() => void handleOff()}>
+          <button className="btn sm danger" type="button" disabled={switchingOff} onClick={() => void handleOff()}>
             Switch off
           </button>
         </div>
@@ -243,12 +252,12 @@ function PilotLiveActive({
               </div>
               <div className="row wrap pilot-live-choices">
                 <button className="btn sm primary" type="button" disabled={busy} onClick={() => void decide(true)}>Yes, do it</button>
-                {p.new_app && here && !p.risky && (
+                {run && p.new_app && here && !p.risky && (
                   <button
                     className="btn sm"
                     type="button"
                     disabled={busy}
-                    onClick={() => void save({ apps: [...pilot.apps, p.new_app!] }).then((ok) => { if (ok) void decide(true); })}
+                    onClick={() => void save({ apps: [...pilot.apps, p.new_app!] }).then((ok) => { if (ok) void decide(true, undefined, run); })}
                   >
                     Yes, and always allow {p.new_app}
                   </button>
@@ -261,7 +270,16 @@ function PilotLiveActive({
       )}
 
       {here && typing && (
-        <aside className="pilot-live-sheet input-drawer" aria-label="Type a request">
+        <aside
+          className="pilot-live-sheet input-drawer"
+          id="pilot-request-drawer"
+          aria-label="Type a request"
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape') return;
+            event.stopPropagation();
+            closeTyping();
+          }}
+        >
           <form className="row" onSubmit={handleSubmit}>
             <input
               ref={inputRef}
@@ -273,7 +291,7 @@ function PilotLiveActive({
               onChange={(e) => setGoal(e.target.value)}
             />
             <button className="btn primary" type="submit" disabled={busy || !goal.trim()}>{active ? 'Say it' : 'Do it'}</button>
-            <button className="icon-btn" type="button" aria-label="Close text input" onClick={() => setTyping(false)}>
+            <button className="icon-btn" type="button" aria-label="Close text input" onClick={closeTyping}>
               <Icon name="x" size="sm" />
             </button>
           </form>
@@ -295,7 +313,7 @@ function PilotLiveActive({
               type="button"
               aria-label={open ? 'Stop listening' : mic === 'recording' ? 'I am done' : 'Talk to Pilot'}
               aria-pressed={open || mic === 'recording'}
-              disabled={mic === 'waiting' || mic === 'busy'}
+              disabled={switchingOff || mic === 'waiting' || mic === 'busy'}
               onClick={pressMic}
             >
               {mic === 'busy' ? <span className="spinner" /> : <Icon name={mic === 'recording' && !open ? 'check' : 'mic'} />}
@@ -306,6 +324,7 @@ function PilotLiveActive({
               role="switch"
               aria-checked={hands}
               aria-label="Keep listening"
+              disabled={switchingOff}
               onClick={() => keepOn(!hands)}
             >
               <Icon name="waveform" size="sm" />
@@ -314,8 +333,10 @@ function PilotLiveActive({
             <button
               className={'pilot-pill-btn' + (typing ? ' active' : '')}
               type="button"
+              ref={typeRef}
               aria-label="Type a request"
               aria-expanded={typing}
+              aria-controls={typing ? 'pilot-request-drawer' : undefined}
               onClick={() => setTyping((v) => !v)}
             >
               <Icon name="pencil" size="sm" />

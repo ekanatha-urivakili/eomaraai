@@ -24,8 +24,16 @@ export async function loadPilot(): Promise<void> {
 export async function savePilot(b: Partial<PilotState>): Promise<boolean> {
   try { take(await api<{ pilot: PilotState }>('/api/pilot', 'PUT', b)); return true; } catch (err) { toast(messageOf(err)); return false; }
 }
-export async function pilotOff(): Promise<void> {
-  try { take(await api<{ pilot: PilotState }>('/api/pilot', 'DELETE')); pilotStore.set({ task: null }); toast('Pilot is off'); } catch (err) { toast(messageOf(err)); }
+export async function pilotOff(): Promise<boolean> {
+  try {
+    take(await api<{ pilot: PilotState }>('/api/pilot', 'DELETE'));
+    pilotStore.set({ task: null });
+    toast('Pilot is off');
+    return true;
+  } catch (err) {
+    toast(messageOf(err));
+    return false;
+  }
 }
 /** Real apps are switched on only with a clear yes, wherever the button stands. */
 export const useReal = (run: () => Promise<void>) => ask({ title: 'Let Pilot use this computer?', text: 'It can then see the text in the windows of your apps and use them when you ask it to. It asks before it uses a new app and before risky steps. You can switch it off at any time, from every device.', ok: 'Switch on', run });
