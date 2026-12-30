@@ -1,65 +1,183 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="packages/ui/public/icons/logo-dark.svg">
+    <img src="packages/ui/public/icons/logo-light.svg" alt="Eomara AI" width="420">
+  </picture>
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="packages/ui/public/icons/logo-dark.svg">
-  <img src="packages/ui/public/icons/logo-light.svg" alt="Eomara AI Agent" width="420">
-</picture>
+<h1 align="center">Eomara AI</h1>
 
-# Eomara AI
+<p align="center">
+  <b>Your own AI for chat, code, documents and the apps of your computer. On your computer.</b><br>
+  Local models by default, with <a href="https://ollama.com">Ollama</a>. Claude, OpenAI and Gemini when you choose them.<br>
+  One Rust program with SQLite inside. No Docker, no database server, no account with us.<br>
+  Free and open source.
+</p>
 
-**Local-first AI chat, autonomous coding agents, code review, and creative studio — powered by a single Rust daemon.**
+<p align="center">
+  <a href="#download"><img src="https://img.shields.io/badge/Download_for_Mac-Apple_silicon-111827?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac with Apple silicon"></a>
+  <a href="#download"><img src="https://img.shields.io/badge/Download_for_Windows-10_and_11-2563eb?style=for-the-badge" alt="Download for Windows 10 and 11"></a>
+  <a href="#pwa"><img src="https://img.shields.io/badge/iPhone_and_iPad-Install_from_Safari-7c3aed?style=for-the-badge&logo=safari&logoColor=white" alt="Install on iPhone and iPad from Safari"></a>
+</p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-Edition%202024-orange.svg)](Cargo.toml)
-[![React](https://img.shields.io/badge/React-19-61dafb.svg)](packages/ui/package.json)
-[![PWA Ready](https://img.shields.io/badge/PWA-iOS%20%26%20Desktop-2563eb.svg)](docs/PHONE.md)
-[![MCP](https://img.shields.io/badge/MCP-Client%20%26%20Server-7c3aed.svg)](docs/STATUS.md)
+<p align="center">
+  <img src="docs/assets/hero.jpg" alt="Eomara AI in three places: a chat with a diagram on the web, Pilot waiting for an answer before it sends a mail, and the app on a phone" width="100%">
+</p>
 
-</div>
+<p align="center">
+  <a href="#features"><b>What you can do</b></a> ·
+  <a href="#download"><b>Download</b></a> ·
+  <a href="#pilot"><b>Pilot and voice</b></a> ·
+  <a href="#agents"><b>Agents</b></a> ·
+  <a href="#knowledge"><b>Knowledge</b></a> ·
+  <a href="#pwa"><b>iPhone and iPad</b></a> ·
+  <a href="#apps"><b>Every app</b></a> ·
+  <a href="#quickstart"><b>Get started</b></a> ·
+  <a href="#architecture"><b>Architecture</b></a> ·
+  <a href="#security"><b>Security</b></a> ·
+  <a href="#documentation"><b>Documents</b></a> ·
+  <a href="CHANGELOG.md"><b>Changelog</b></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ekanatha-urivakili/eomaraai/releases/latest"><img alt="Version" src="https://img.shields.io/github/v/release/ekanatha-urivakili/eomaraai?label=version&color=2563eb"></a>
+  <img alt="macOS 13 or newer" src="https://img.shields.io/badge/macOS-13%2B-black">
+  <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4">
+  <a href="docs/PHONE.md"><img alt="PWA for iOS and desktop" src="https://img.shields.io/badge/PWA-iOS%20%26%20Desktop-2563eb"></a>
+  <a href="Cargo.toml"><img alt="Rust edition 2024" src="https://img.shields.io/badge/Rust-Edition%202024-orange"></a>
+  <a href="packages/ui/package.json"><img alt="React 19" src="https://img.shields.io/badge/React-19-61dafb"></a>
+  <a href="docs/STATUS.md"><img alt="MCP client and server" src="https://img.shields.io/badge/MCP-Client%20%26%20Server-7c3aed"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+</p>
+
+## What is Eomara AI?
+
+A chat in one browser tab, a coding agent in another, a search over your documents somewhere else, and each one sends your words to its own cloud.
+
+**Eomara AI puts them in one app that runs on your computer.**
+
+Ask a question and get an answer with diagrams. Give an agent a folder and look at each change before it is written. Put your PDFs into a collection and get answers that name their source. Say “Open Notes and write a shopping list”, and it is done. Then pick up your phone and go on there.
+
+One small engine, `eomarad`, does the work. The web app, the PWA, the desktop app, VS Code, the command line and the terminal app all talk to it, so your chats and tasks are the same in each.
+
+<table>
+<tr>
+<td width="25%" valign="top">
+
+**🏠 Local first**<br>
+Chats use Ollama on your computer. A saved key alone never moves a chat to a cloud: you choose the model.
+
+</td>
+<td width="25%" valign="top">
+
+**📦 One program**<br>
+A Rust binary with SQLite inside. Installers for [Mac and Windows](#download).
+
+</td>
+<td width="25%" valign="top">
+
+**✋ You decide**<br>
+Agents see only the folders you open. Edits can be undone, and Pilot asks before it sends, deletes or buys.
+
+</td>
+<td width="25%" valign="top">
+
+**🖥 Every app**<br>
+Web, PWA, desktop, VS Code, command line and terminal, on [one engine](#apps).
+
+</td>
+</tr>
+</table>
+
+> **Know what leaves your computer.** A cloud model gets your prompt. That means Claude, OpenAI, Gemini, and also Ollama models tagged `-cloud` or `:cloud`. [Security](#security) has the details.
 
 ---
 
-- **Local model by default.** Chats use [Ollama](https://ollama.com) by default. Explicitly choosing or configuring a cloud model sends the prompt off-device. This includes Claude, OpenAI, Gemini and Ollama models tagged `-cloud` or `:cloud`. Saving a key leaves the default model selection unchanged.
-- **One program to run.** The engine is a single Rust binary with SQLite inside. No Docker, no database server. [Installers for Mac and Windows](#-download) are ready.
-- **Workspace controls.** Folder grants and the chosen agent mode govern edits and approvals. Ordinary agent edits have undo checkpoints. macOS agent commands use the OS command sandbox. See [SECURITY.md](SECURITY.md).
+<a name="features"></a>
 
-<p align="center">
-  <img src="docs/assets/web-agents.gif" alt="A coding agent in Eomara AI works on a project folder" width="820" />
-</p>
+# What you can do
 
-Eomara AI runs as one fast, self-contained Rust binary (`eomarad`) backed by SQLite, serving the React web app and installable PWA. The Tauri desktop app, VS Code extension, CLI and terminal UI connect to the engine. The CLI also exposes a separate MCP server over stdio.
+Each picture leads to its part below, and each part has a video. All of them show the real app with made-up data and prepared answers.
 
-Eomara AI is built using [Projects First Agent Skills](https://github.com/ekanatha-urivakili/projects-first-agent-skills) for structured requirements, guardrails, and engineering workflows.
+<table>
+<tr>
+<td width="50%" valign="top">
+<a href="#chat"><img src="docs/assets/web-chat.jpg" alt="A chat with a diagram"></a><br>
+<b><a href="#chat">💬 Chat</a></b><br>
+Answers with their thinking, code, and live diagrams that you can edit.
+</td>
+<td width="50%" valign="top">
+<a href="#pilot"><img src="docs/assets/web-pilot.jpg" alt="Pilot asks before it presses Send"></a><br>
+<b><a href="#pilot">🎙️ Pilot and voice</a></b><br>
+Say or type what to do, and it operates your apps, one step at a time.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="#agents"><img src="docs/assets/web-agents.jpg" alt="An agent works on a project"></a><br>
+<b><a href="#agents">🤖 Coding agents</a></b><br>
+One agent on one folder, with changes that you see and can undo.
+</td>
+<td width="50%" valign="top">
+<a href="#teams"><img src="docs/assets/web-team.jpg" alt="The board of a team"></a><br>
+<b><a href="#teams">👥 Teams</a></b><br>
+Several agents on one goal, with a board, tests and a second look.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="#workflow"><img src="docs/assets/web-workflow.jpg" alt="A task in three stages"></a><br>
+<b><a href="#workflow">🧭 Plan, work, check</a></b><br>
+For large tasks: one plans, one works, one checks.
+</td>
+<td width="50%" valign="top">
+<a href="#review"><img src="docs/assets/web-code-review.jpg" alt="A finding with its fix"></a><br>
+<b><a href="#review">🔍 Code review</a></b><br>
+Findings at real changed lines, with fixes that can be undone.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="#knowledge"><img src="docs/assets/web-knowledge.jpg" alt="An answer with sources"></a><br>
+<b><a href="#knowledge">📚 Knowledge</a></b><br>
+Answers from your own documents, with numbered sources.
+</td>
+<td width="50%" valign="top">
+<a href="#effort"><img src="docs/assets/web-effort.jpg" alt="The menu for model and effort"></a><br>
+<b><a href="#effort">🎚 Effort</a></b><br>
+Choose how much work goes into an answer.
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<a href="#create"><img src="docs/assets/web-create.jpg" alt="Create Studio"></a><br>
+<b><a href="#create">🎨 Create Studio</a></b><br>
+Pictures, GIFs, short videos and carousels, made locally.
+</td>
+<td width="50%" valign="top">
+<a href="#tools"><img src="docs/assets/web-space-mcp.jpg" alt="Tool servers"></a><br>
+<b><a href="#tools">🔌 Space and tool servers</a></b><br>
+Folders, documents, and other apps over MCP.
+</td>
+</tr>
+</table>
 
-## Table of contents
+Also inside: **architecture documents** with HLD, LLD, data model and phases, saved as Markdown or PDF. **Memory** that you can read, change and delete. **Handing on** an answer, a task or a review to an agent. **Plans** with several steps, and tasks on a schedule.
 
-- [Download](#-download)
-- [Highlights](#-highlights)
-- [Feature showcase](#-feature-showcase)
-- [Mobile PWA](#-mobile-pwa--ios-floating-bottom-nav-bar)
-- [Quickstart](#-quickstart)
-- [Architecture](#-architecture)
-  - [High-level design](#high-level-design)
-  - [Low-level design](#low-level-design)
-  - [Repository layout](#repository-layout)
-- [Security](#-security-by-design)
-- [Development and testing](#-development--testing)
-- [Documentation](#-documentation)
-- [Contributing](#-contributing)
-- [Code of conduct](#-code-of-conduct)
-- [Open-source projects](#-open-source-projects--libraries)
-- [License](#-license)
+---
 
-## 📥 Download
+<a name="download"></a>
 
-The feature descriptions below follow the source on `main`. The installer links point to the latest published release. Check the release notes for the features in that build.
+# Download
+
+This page follows the source on `main`. The installer links point to the latest published release. Check the release notes for the features in that build.
 
 | Your computer | Installer |
 |---|---|
 | **Mac** with Apple silicon (M1 or newer), macOS 13 or newer | [**EomaraAI-macOS-arm64.dmg**](https://github.com/ekanatha-urivakili/eomaraai/releases/latest/download/EomaraAI-macOS-arm64.dmg) |
 | **Windows** 10 or 11, 64-bit Intel or AMD | [**EomaraAI-Windows-x64-setup.exe**](https://github.com/ekanatha-urivakili/eomaraai/releases/latest/download/EomaraAI-Windows-x64-setup.exe) |
 
-[All releases](https://github.com/ekanatha-urivakili/eomaraai/releases) · [Checksums (SHA-256)](https://github.com/ekanatha-urivakili/eomaraai/releases/latest/download/SHA256SUMS.txt). There is no installer for Macs with Intel, Windows on ARM or Linux. Build from source there, as in [Quickstart](#-quickstart).
+[All releases](https://github.com/ekanatha-urivakili/eomaraai/releases) · [Checksums (SHA-256)](https://github.com/ekanatha-urivakili/eomaraai/releases/latest/download/SHA256SUMS.txt). There is no installer for Macs with Intel, Windows on ARM or Linux. Build from source there, as in [Quickstart](#quickstart).
 
 The engine, the web app and the VS Code extension are inside. Models are not: install [Ollama](https://ollama.com), then download a model in the app under All tools, Models and keys.
 
@@ -89,58 +207,32 @@ shasum -a 256 ~/Downloads/EomaraAI-macOS-arm64.dmg
 Get-FileHash "$HOME\Downloads\EomaraAI-Windows-x64-setup.exe"
 ```
 
-## ✨ Highlights
-
-- **Local-First by Default** — Runs on Ollama + SQLite with zero external infrastructure. The local inference lane (`Llm::take_lane`) limits concurrent heavyweight work across chats, agents, reviews, and local image jobs.
-- **Autonomous Coding Agents** — Role-scoped agents with step limits, tree-sitter symbol awareness (Rust, TypeScript, JavaScript, Python, Go), exact diffs that wait for your approval (or are applied at once in the modes **Accept edits**, **Auto** and **Turbo**), macOS `sandbox-exec` command sandboxing, and one-click Undo checkpoints.
-- **Five Ways to Work** — **Ask first**, **Accept edits**, **Plan first**, **Auto** (autonomous edits + safe sandboxed commands), and **Turbo** (fastest direct autonomous execution). Tasks run side by side, in a separate git worktree if you like, on a schedule, in VS Code, or from the CLI.
-- **Effort You Choose** — Low, Medium, High, Extra or Max for each chat, task and kind of work, from one menu beside the model. Each model gets the nearest level that it has, and every answer says which one it used.
-- **Plan, Work, Check** — For a large task, one agent plans, one works, and a third checks the changes before you get the result.
-- **Hand On a Result** — Below an answer, a finished task or a review, press **Continue with an agent**. Nothing is copied by hand, the agent asks before every change, and text from a locked folder or collection stays away from cloud models.
-- **Teams of Agents** — Give a goal to several agents. A plan that you can change, a board that says what each one does, tests and a second look at every change, and one result that you take into your folder. In every app, with local or cloud models.
-- **Settings in One Place** — Usage, look, effort, notifications, privacy, wellbeing, code and the desktop app, with a search over all of them.
-- **Architecture Documents** — Ask for the architecture of a system and get HLD, LLD with numbered sequence diagrams, data model, APIs and detailed phases, in a live preview beside the chat. Save it as **Markdown** or **PDF**, and change any diagram with the drawing surface of **draw.io**.
-- **Memory You Control** — Facts you tell it (`/remember`) and matching parts of earlier chats help in new ones. Everything is listed, editable and local, and cloud models get none of it unless you say so.
-- **Knowledge: Answers from Your Documents** — Put PDFs, Word files, texts and folders into a collection, and get answers with numbered sources. The chat pipeline checks cited sentences against their passages. Strict collections report insufficient evidence when retrieval finds nothing useful and no applicable attachment is available. Only matching passages are sent, which saves most of the tokens. LangGraph and other agents can search a collection over MCP.
-- **Voice Control with Pilot: Say It, and It Is Done** — Say or type “Open Notes, write a shopping list and save it”, and Pilot operates the apps of your computer through the accessibility interface. Off by default, with a switch in the sidebar, a practice computer, permission before it works in an app, and a press of a button before anything that sends, deletes, buys or accepts.
-- **Models for Each Kind of Work** — Download Ollama models in the app, and choose one each for coding, code review, thinking and architecture.
-- **Line-Pinned AI Code Review** — Reviews git diffs against real changed lines, applies verified fixes with undo checkpoints, and exports SARIF.
-- **Create Studio** — Local image generation, style transfer, remixing, looping GIFs, short videos, readable text cards, and **Carousel Studio** for Instagram slides (with optional Buffer publishing).
-- **MCP Client & Server** — Connect external Model Context Protocol servers (a searchable catalog of common apps, OAuth 2.1 + PKCE sign-in, your own local or web servers, and allow, ask or block for each tool) or expose Eomara AI's own workspace tools to other editors via `eomara mcp-serve`.
-- **iOS-Style Mobile PWA** — Installable on iPhone/iPad and Mac Dock with an **iOS floating Liquid Glass bottom navigation bar** that shrinks smoothly on scroll, respects safe areas, hides cleanly for the virtual keyboard, and opens offline without caching private data.
-- **Hardened Security** — Passkeys (WebAuthn: Touch ID, Face ID, Windows Hello, security keys), an optional lock, TOTP 2FA + recovery codes, per-user row isolation, prompt-injection fencing (`guard::wrap_untrusted`), SSRF-pinned `web_fetch`, secret redaction in diffs/URLs/logs, and optional macOS Keychain secret storage.
-
 ---
 
-## 🎬 Feature Showcase
+<a name="chat"></a>
 
-### 📹 Shareable Demo Videos (By App)
+# 💬 Chat
 
-Ready-to-share H.264 MP4 walkthroughs with branded intro/outro cards for X, LinkedIn, Reddit, and Reels/Shorts:
-
-| App Surface | Themes Shown | Format | Video |
-|---|---|---|---|
-| **Web App** (Chat, Effort, Agents, Teams, Knowledge, Code Review, Create) | Light, Sepia, Dark, Midnight | Landscape (`1180×740`) | [▶ Watch Web App demo](docs/assets/social-web-app.mp4) |
-| **Desktop App** (macOS & Windows Tauri wrapper) | Light, Sepia, Dark, Midnight | Landscape (`1120×740`) | [▶ Watch Desktop App demo](docs/assets/social-desktop-app.mp4) |
-| **Mobile PWA** (iOS floating nav + Pilot remote approvals) | Light, Sepia, Dark, Midnight | Portrait (`590×1278`) | [▶ Watch Mobile PWA demo](docs/assets/social-mobile-pwa.mp4) |
-| **VS Code Extension** (Inline chat, Auto/Workflow, live fix) | Dark+, Light+ | Landscape (`1080×700`) | [▶ Watch VS Code demo](docs/assets/social-vscode-extension.mp4) |
-| **CLI & Terminal TUI** (`eomara ask`, `eomara chat`) | Dark, Light | Landscape (`980×660`) | [▶ Watch CLI & TUI demo](docs/assets/social-cli-tui.mp4) |
-| **Pilot Voice Control** (Spoken conversation with sound) | Light, Dark | Landscape (with audio) | [▶ Watch Voice Control demo](docs/assets/voice-control.mp4) |
-
-### 💬 AI Chat, Streaming, Thinking & Live Diagrams (Web — Light, Dark & Midnight)
-Stream answers with collapsible reasoning traces, syntax-highlighted code blocks, live Mermaid & draw.io architecture diagrams, branching/regeneration, document & image attachments, voice dictation, and semantic search. Delete any single message for good, yours or a reply, even while an answer is being written.
+Answers stream in with their thinking folded away, highlighted code, and live Mermaid and draw.io diagrams. Branch a chat, answer again, attach documents and pictures, dictate, and search by meaning. Delete any single message for good, yours or a reply, even while an answer is being written.
 
 <p align="center">
-  <img src="docs/assets/web-chat.gif" alt="Eomara AI Web Chat, Thinking and Mermaid Diagrams in Light, Dark and Midnight themes" width="820" />
+  <a href="docs/assets/web-chat.mp4"><img src="docs/assets/web-chat.jpg" alt="A chat about how a request travels, with a diagram" width="100%"></a><br>
+  <sub><a href="docs/assets/web-chat.mp4">▶ Watch the video</a></sub>
 </p>
 
-<p align="center"><b><a href="docs/assets/social-web-app.mp4">▶ Watch the full Web App video</a></b></p>
+- **Architecture documents.** Ask for the architecture of a system and get HLD, LLD with numbered sequence diagrams, data model, APIs and phases, in a live preview beside the chat. Save it as **Markdown** or **PDF**, and change any diagram with the drawing surface of **draw.io**.
+- **Memory you control.** Facts that you tell it (`/remember`) and matching parts of earlier chats help in new ones. Everything is listed, editable and local, and cloud models get none of it unless you say so.
+- **Hand on a result.** Below an answer, a finished task or a review, press **Continue with an agent**. The agent asks before every change, and text from a locked folder or collection stays away from cloud models.
 
-### 🎚 Effort: How Much Work Goes into an Answer (every app)
+<a name="effort"></a>
+
+## 🎚 Effort: how much work goes into an answer
+
 Open the menu beside the message box, choose a model, and choose its effort. A quick question needs little, a hard one deserves more time.
 
 <p align="center">
-  <img src="docs/assets/web-effort.gif" alt="Choosing a model and its effort in Eomara AI, and the answer with its thinking" width="820" />
+  <a href="docs/assets/web-effort.mp4"><img src="docs/assets/web-effort.jpg" alt="Choosing a model and its effort, and the answer with its thinking" width="100%"></a><br>
+  <sub><a href="docs/assets/web-effort.mp4">▶ Watch the video</a></sub>
 </p>
 
 | Kind of model | What the levels do |
@@ -159,51 +251,37 @@ Agents also get fewer or more steps. When nobody chooses, the setting for the ki
 | Command line | `--effort high` with `ask`, `review`, `chat` and `design`, and `eomara effort high` for the default |
 | Terminal app | `/effort high`, `/effort auto`, and `/think` for High on and off |
 
-### 🤝 Agents That Work With You (web app, desktop app, command line)
-An agent can ask you when a goal can mean different things, and shows its plan while it works. Write to it at any time, or say why when you refuse an action, and it takes that into account. It can suggest a note about the project, which later tasks use only after you keep it. Set a limit for tokens with **Stop after** or `eomara ask --max-tokens`. When it ends, the engine lists what was really changed and run, whatever the model says.
+---
 
-### 🧭 Plan, Work, Check: Large Tasks in Three Stages (every app)
-One agent reads the folder and makes a plan. The agent that you chose does the work. When it changed files, a third agent reads them and lists what is wrong, and the second one corrects it. You see each stage, the plan and the check. The helpers can only read, and your approvals stay as you set them. It takes about three times as long, so keep it for large tasks.
+<a name="pilot"></a>
 
-<p align="center">
-  <img src="docs/assets/web-workflow.gif" alt="A task in Eomara AI that is planned, done and checked by three agents" width="820" />
-</p>
+# 🎙️ Pilot: operate your computer by voice or text
 
-Tick **Plan, work, check** in Agents, choose it from the effort menu of a chat, switch it on in the **`+`** menu of VS Code, or use `eomara ask --workflow "…"` and `/workflow …` in the terminal.
-
-### 👥 Teams: Several Agents on One Goal (every app)
-Write what you want. A model splits it into tasks, and you change the plan or write the tasks yourself. Each agent works in its own copy of the project. The engine runs your tests, a second agent reads each change, and only good work is put together. Your folder stays as it is until you take the result, or make a branch with one commit for each task.
+Say “Open Notes”, and it opens. Speech is turned into text on your computer, and simple requests need no model. Pilot reads what apps tell a screen reader, and works one step at a time under rules that the Rust engine enforces. It is off until you switch it on, and it takes no pictures of your windows unless you allow that.
 
 <p align="center">
-  <img src="docs/assets/web-team.gif" alt="A team of agents in Eomara AI: a goal, the plan, the board, the result point by point, and a branch with one commit for each task" width="820" />
+  <a href="docs/assets/voice-control.mp4"><img src="docs/assets/voice-control.jpg" alt="A spoken conversation with Pilot on its live screen" width="100%"></a><br>
+  <sub><a href="docs/assets/voice-control.mp4">▶ Watch the video</a> with sound: open Notes, write a note, and a mail that is not sent because the answer is no</sub>
 </p>
 
-| App | Where |
-|---|---|
-| Web app, desktop app, PWA | **Agents → Team**. Questions of agents come first, and a notification opens them |
-| VS Code | **Eomara AI: Give a Team a Goal**, the list in the sidebar, and the status bar |
-| Command line | `eomara team "…"`, `eomara team watch`, `eomara team take`, `eomara team branch` |
-| Terminal app | `/team Add vouchers to the shop`, and `/team` for the board |
+## The live screen
 
-It needs a git repository. Tasks with a local model run one after the other, because one model fills the memory of a normal Mac. With a cloud model three run at once. A team uses clearly more tokens than one agent, so keep it for work with several parts. With a small local model, one agent with **Plan, work, check** was faster and more reliable in our first tests, so use a large model for teams, or write the tasks yourself. A team never commits, pushes or opens a pull request by itself.
+**Open Live screen** on the Pilot page fills the window with one field of particles. Its shape and colour, and the words below it, say what Pilot does: idle, listening, thinking, working, speaking, or waiting for you. The microphone, **Keep listening**, **Type** and **Stop** stay at the bottom, and a question always keeps **Yes** and **No** in view. With reduced motion, a calm picture takes the place of the particles.
 
-### 📚 Knowledge: Grounded Answers from Your Documents (Web, Desktop, PWA, CLI, VS Code & MCP)
-Group PDFs, Office files, folders, and notes into a collection under **All tools → Knowledge**, then pick it with the book button beside any chat. Hybrid keyword + semantic search finds the relevant passages, cites each statement with clickable `[1]` badges that open the exact passage, marks unsupported claims, and abstains without calling a model when nothing fits. Expose any collection to external agents (including LangGraph) via `eomara mcp-serve --knowledge NAME`.
+<table>
+<tr>
+<td width="62%" valign="top">
+<a href="docs/assets/web-pilot.mp4"><img src="docs/assets/web-pilot.jpg" alt="The live screen of Pilot, which waits for an answer before it presses Send"></a><br>
+<sub><b>The live screen.</b> <a href="docs/assets/web-pilot.mp4">▶ Watch the video</a></sub>
+</td>
+<td width="38%" valign="top">
+<a href="docs/assets/pilot-small.mp4"><img src="docs/assets/pilot-small.jpg" alt="The small Pilot window with a question"></a><br>
+<sub><b>The small window</b> of the desktop app, <b>Ctrl+Alt+P</b>. <a href="docs/assets/pilot-small.mp4">▶ Watch the video</a></sub>
+</td>
+</tr>
+</table>
 
-<p align="center">
-  <img src="docs/assets/web-knowledge.gif" alt="Eomara AI Knowledge: grounded answers with numbered sources and abstention in Light, Sepia and Dark themes" width="820" />
-</p>
-
-### 🎙️ Voice Control: Operate Your Computer by Voice or Text with Pilot
-Say “Open Notes”, and it opens. Speech is turned into text on your computer, and simple requests need no model. Pilot reads what apps tell a screen reader, and works one step at a time under rules that the Rust engine enforces. It takes no pictures of your windows unless you allow that.
-
-<p align="center">
-  <img src="docs/assets/web-voice.gif" alt="A spoken conversation with Eomara AI Pilot: open Notes, write a note and save it, and a mail that is not sent without a press of the button" width="820" />
-</p>
-
-<p align="center"><b><a href="docs/assets/voice-control.mp4">▶ Watch the demo with sound</a></b></p>
-
-**Start in four steps**
+## Start in four steps
 
 1. Get voice input once, about 0.2 GB, then start the app:
 
@@ -216,8 +294,10 @@ Say “Open Notes”, and it opens. Speech is turned into text on your computer,
    ```
 
 2. On the same computer, open **[localhost:5310/app/pilot](http://localhost:5310/app/pilot)** (**Pilot** in the sidebar, or **All tools → Pilot**) and press **Practise first**. Its apps are pretend, so nothing real happens, and it cannot open VS Code, Chrome or a real website.
-3. Press the round **microphone** button and say “Open Notes”. It opens at once. Then say “Press Save”. Now it asks whether it may use Notes: answer with “yes”. Switch on **Keep listening** to go on talking without pressing again.
+3. Press the round **microphone** button and say “Open Notes”. It opens at once. Then say “Press Save”. Now it asks whether it may use Notes: answer with “yes”. The browser asks once whether the page may use the microphone. Switch on **Keep listening** to go on talking without pressing again.
 4. For your real apps, switch **Practice computer** off. Opening apps and websites works at once. For pressing and writing in them, a Mac has to allow the app that runs Eomara AI under **System Settings → Privacy & Security → Accessibility**, and from macOS 26 on also under **Screen & System Audio Recording**. Pilot takes no pictures unless you switch that on. Then start Eomara AI again.
+
+## What you can say
 
 | You say | What happens |
 |---|---|
@@ -233,7 +313,7 @@ Say “Open Notes”, and it opens. Speech is turned into text on your computer,
 | “Remember that I like short notes” | Keeps it for later requests |
 | “Yes”, “No”, “Stop” | Answers its question, or ends the task. With **Keep listening** it hears “stop” while it works |
 
-**Switch it on or off, and choose what it asks:**
+## Switch it on or off, and choose what it asks
 
 | | |
 |---|---|
@@ -246,17 +326,127 @@ Say “Open Notes”, and it opens. Speech is turned into text on your computer,
 
 Sending, deleting, buying and accepting always need a press of the button, because anybody in the room can say “yes”. Pilot can open terminals, code editors, password managers and settings when you say so, but never looks into them or works in them. A phone that is signed in can answer the questions and stop Pilot.
 
-The demo is a recording of the practice computer in Chrome. The voices are made by the system, the real Whisper heard the requests, and the steps of the model were prepared. On a Mac, opening real apps and websites was tried. Working **inside** real apps was tried on Linux, and **not yet on macOS or Windows**. The [guide](docs/KNOWLEDGE_AND_PILOT_GUIDE.md#control-your-computer-by-voice) has all steps, and what to do when something does not work.
+The videos are recordings of the practice computer in Chrome. The voices are made by the system, the real Whisper heard the requests, and the steps of the model were prepared. On a Mac, opening real apps and websites was tried, and working **inside** TextEdit, Firefox and Safari, where some steps failed first and were repaired. It was also tried on Linux, and **not on Windows**. [Status](docs/STATUS.md) has the details. The [guide](docs/KNOWLEDGE_AND_PILOT_GUIDE.md#control-your-computer-by-voice) has all steps, and what to do when something does not work.
+
+---
+
+<a name="agents"></a>
+
+# 🤖 Coding agents
+
+Open a project folder for reading, or for reading and writing. An agent reads the code, makes a plan, shows each change as a diff, and runs your tests. On a Mac its commands run in the sandbox of the system. Its edits can be undone.
 
 <p align="center">
-  <img src="docs/assets/web-pilot.gif" alt="Eomara AI Pilot operating apps step by step with approvals and safety rules in Light, Dark and Midnight themes" width="820" />
+  <a href="docs/assets/web-agents.mp4"><img src="docs/assets/web-agents.jpg" alt="A coding agent works on a project folder" width="100%"></a><br>
+  <sub><a href="docs/assets/web-agents.mp4">▶ Watch the video</a></sub>
 </p>
 
-### ⚙️ Settings, Usage and Wellbeing (Web, Desktop & PWA)
+| Way of working | What it means |
+|---|---|
+| **Ask first** | Every change waits for you |
+| **Accept edits** | Changes to files are applied, commands wait |
+| **Plan first** | It reads and plans, and changes nothing |
+| **Auto** | Edits and safe commands in the sandbox go on without a question |
+| **Turbo** | The fewest stops |
+
+An agent can ask you when a goal can mean different things, and shows its plan while it works. Write to it at any time, or say why when you refuse an action, and it takes that into account. It can suggest a note about the project, which later tasks use only after you keep it. Set a limit for tokens with **Stop after** or `eomara ask --max-tokens`. When it ends, the engine lists what was really changed and run, whatever the model says. Tasks run side by side, in a git worktree of their own if you like, or on a schedule.
+
+<a name="workflow"></a>
+
+## 🧭 Plan, work, check
+
+One agent reads the folder and makes a plan. The agent that you chose does the work. When it changed files, a third agent reads them and lists what is wrong, and the second one corrects it. You see each stage, the plan and the check. The helpers can only read, and your approvals stay as you set them. It takes about three times as long, so keep it for large tasks.
+
+<p align="center">
+  <a href="docs/assets/web-workflow.mp4"><img src="docs/assets/web-workflow.jpg" alt="A task that is planned, done and checked by three agents" width="100%"></a><br>
+  <sub><a href="docs/assets/web-workflow.mp4">▶ Watch the video</a></sub>
+</p>
+
+Tick **Plan, work, check** in Agents, choose it from the effort menu of a chat, switch it on in the **`+`** menu of VS Code, or use `eomara ask --workflow "…"` and `/workflow …` in the terminal.
+
+<a name="teams"></a>
+
+## 👥 Teams: several agents on one goal
+
+Write what you want. A model splits it into tasks, and you change the plan or write the tasks yourself. Each agent works in its own copy of the project. The engine runs your tests, a second agent reads each change, and only good work is put together. Your folder stays as it is until you take the result, or make a branch with one commit for each task.
+
+<p align="center">
+  <a href="docs/assets/web-team.mp4"><img src="docs/assets/web-team.jpg" alt="A team: a goal, the plan, the board, the result, and a branch with one commit for each task" width="100%"></a><br>
+  <sub><a href="docs/assets/web-team.mp4">▶ Watch the video</a></sub>
+</p>
+
+| App | Where |
+|---|---|
+| Web app, desktop app, PWA | **Agents → Team**. Questions of agents come first, and a notification opens them |
+| VS Code | **Eomara AI: Give a Team a Goal**, the list in the sidebar, and the status bar |
+| Command line | `eomara team "…"`, `eomara team watch`, `eomara team take`, `eomara team branch` |
+| Terminal app | `/team Add vouchers to the shop`, and `/team` for the board |
+
+It needs a git repository. Tasks with a local model run one after the other, because one model fills the memory of a normal Mac. With a cloud model three run at once. A team uses clearly more tokens than one agent, so keep it for work with several parts. With a small local model, one agent with **Plan, work, check** was faster and more reliable in our first tests, so use a large model for teams, or write the tasks yourself. A team never commits, pushes or opens a pull request by itself.
+
+<a name="review"></a>
+
+## 🔍 Code review
+
+Review uncommitted changes or a branch. A finding is shown only when its lines really exist in the diff. Apply a fix with one click, go back at any time, and export SARIF.
+
+<p align="center">
+  <a href="docs/assets/web-code-review.mp4"><img src="docs/assets/web-code-review.jpg" alt="A finding of the code review with its fix" width="100%"></a><br>
+  <sub><a href="docs/assets/web-code-review.mp4">▶ Watch the video</a></sub>
+</p>
+
+## 🐙 GitHub for a time you choose
+
+Connect GitHub and open a repository for 1 hour to 30 days; the key is erased when the time is over. Agents learn the working style, write unit, integration and Playwright tests, and commit, push and open pull requests, each after your approval. Review pull requests with the model you pick, and send the findings you agree with. The licence of a repository is explained when you open it.
+
+---
+
+<a name="knowledge"></a>
+
+# 📚 Knowledge: answers from your documents
+
+Group PDFs, Office files, folders, and notes into a collection under **All tools → Knowledge**, then pick it with the book button beside any chat. Hybrid keyword + semantic search finds the relevant passages, cites each statement with clickable `[1]` badges that open the exact passage, marks unsupported claims, and abstains without calling a model when nothing fits. Expose any collection to external agents (including LangGraph) via `eomara mcp-serve --knowledge NAME`.
+
+<p align="center">
+  <a href="docs/assets/web-knowledge.mp4"><img src="docs/assets/web-knowledge.jpg" alt="An answer from documents, with numbered sources" width="100%"></a><br>
+  <sub><a href="docs/assets/web-knowledge.mp4">▶ Watch the video</a></sub>
+</p>
+
+---
+
+<a name="create"></a>
+
+# 🎨 Create Studio
+
+Make pictures, style transfers, remixes, looping GIFs and short videos on your computer, and 1080×1350 slides in **Carousel Studio**, which can publish with Buffer if you connect it.
+
+<p align="center">
+  <a href="docs/assets/web-create.mp4"><img src="docs/assets/web-create.jpg" alt="Create Studio and Carousel Studio" width="100%"></a><br>
+  <sub><a href="docs/assets/web-create.mp4">▶ Watch the video</a></sub>
+</p>
+
+---
+
+<a name="tools"></a>
+
+# 🔌 Space, tool servers and models
+
+Keep folders and documents in **Space**. Connect **MCP tool servers** from a catalog, with a sign-in or your own, and choose allow, ask or block for each tool. Other editors can use Eomara AI as a server with `eomara mcp-serve`. Download Ollama models in the app, and choose one each for chats, coding, reviews, thinking and design.
+
+<p align="center">
+  <a href="docs/assets/web-space-mcp.mp4"><img src="docs/assets/web-space-mcp.jpg" alt="Space and the tool servers" width="100%"></a><br>
+  <sub><a href="docs/assets/web-space-mcp.mp4">▶ Watch the video</a></sub>
+</p>
+
+<a name="settings"></a>
+
+## ⚙️ Settings, usage and wellbeing
+
 Press the gear at the foot of the sidebar, or <kbd>⌘</kbd> <kbd>,</kbd>. On a phone: **☰**, then the gear.
 
 <p align="center">
-  <img src="docs/assets/web-settings.gif" alt="The account menu and the settings of Eomara AI in Light, Sepia, Dark and Midnight themes" width="820" />
+  <a href="docs/assets/web-settings.mp4"><img src="docs/assets/web-settings.jpg" alt="The settings, with a search over all of them" width="100%"></a><br>
+  <sub><a href="docs/assets/web-settings.mp4">▶ Watch the video</a></sub>
 </p>
 
 - **Account** — where you are signed in, and a button that signs out one device
@@ -270,47 +460,53 @@ Press the gear at the foot of the sidebar, or <kbd>⌘</kbd> <kbd>,</kbd>. On a 
 - **Code** — how much of the thinking and the steps you see, and what a new task begins with
 - **App** — start at login, the icon in the menu bar, the shortcut, where downloads go, and staying awake while an agent works
 
-### 🤖 Autonomous Coding Agents with Auto, Turbo & Diff Approvals (Web — Light, Midnight & Dark)
-Grant explicit read or read/write access to specific project folders in Space. Run in **Ask**, **Accept edits**, **Plan**, **Auto**, or **Turbo** mode — with macOS `sandbox-exec` command sandboxing and one-click Undo checkpoints.
+---
+
+<a name="pwa"></a>
+
+# 📱 iPhone, iPad and the installed web app
 
 <p align="center">
-  <img src="docs/assets/web-agents.gif" alt="Autonomous coding agents in Eomara AI with Auto and Turbo modes in Light, Midnight and Dark themes" width="820" />
+  <a href="docs/assets/pwa-phone.mp4"><img src="docs/assets/phones.jpg" alt="Four screens on a phone: a chat, Code, Artifacts, and a question of Pilot" width="100%"></a><br>
+  <sub><a href="docs/assets/pwa-phone.mp4">▶ Watch the video</a></sub>
 </p>
 
-### 🔍 AI Code Review & One-Click Fix (Web — Light, Sepia & Dark)
-Review uncommitted changes or branch diffs with findings pinned strictly to real diff lines. Apply suggested fixes in one click and roll back anytime from the checkpoint list.
+Install the web app from Safari or Chrome, with no app store. On a small screen there is a floating bar at the bottom with **Chat**, **Projects**, **Code** and **Artifacts**. Everything else is behind **☰**. The app starts offline, and never keeps your private data in its cache.
+
+- **Your phone as the safety switch**: when Pilot works at the Mac, its questions show up on the phone too. Answer them there, or switch Pilot off.
+- **What stays at the computer**: connecting GitHub, the VS Code extension and command line, the terminal, and requests to Pilot work only at `http://localhost:5310/app/` on the computer itself. At any other address, those pages show a link that leads there.
+- **Install on Mac**: Open `http://localhost:5310/app/` in Safari (`File → Add to Dock`) or Chrome (address-bar install icon).
+- **Install on iPhone (Home Wi-Fi)**: Run `bash scripts/https.sh` to create a local, host-constrained CA certificate, AirDrop `ca.crt` to your iPhone, and add to Home Screen.
+- **Access Anywhere**: Use `bash scripts/tunnel.sh https://chat.example.com` (Cloudflare Tunnel + Cloudflare Access) or `tailscale serve --bg 5310`. See [docs/PHONE.md](docs/PHONE.md) for step-by-step instructions.
+
+The pictures are from Chrome with the size and edges of an iPhone. The present design was not tried on a real iPhone yet.
+
+---
+
+<a name="apps"></a>
+
+# 🖥 Every app
+
+<a name="desktop"></a>
+
+## Desktop app
+
+The whole app in a window of its own, for macOS and Windows, with the engine inside. **Settings → App** has what a browser cannot do: start at login, an icon in the menu bar, a shortcut that opens the app from anywhere, a question where to save each download, and a computer that stays awake while an agent works. **Ctrl+Alt+P** opens the small Pilot window on top of your other apps.
 
 <p align="center">
-  <img src="docs/assets/web-code-review.gif" alt="Code review in Eomara AI in Light, Sepia and Dark themes" width="820" />
+  <a href="docs/assets/desktop-app.mp4"><img src="docs/assets/desktop-app.jpg" alt="The desktop app with a chat, agents and settings" width="100%"></a><br>
+  <sub><a href="docs/assets/desktop-app.mp4">▶ Watch the video</a></sub>
 </p>
 
-### 🐙 GitHub for a Time You Choose (Web)
-Connect GitHub and open a repository for 1 hour to 30 days; the key is erased when the time is over. Agents learn the working style, write unit, integration and Playwright tests, and commit, push and open pull requests, each after your approval. Review pull requests with the model you pick, and send the findings you agree with. The licence of a repository is explained when you open it.
+<a name="vscode"></a>
 
-### 🎨 Create Studio & Carousel Studio (Web — Light, Sepia, Dark & Midnight)
-Generate pictures, style transfers, remixes, looping GIFs, and portrait videos locally — or draft, theme, edit, and export 1080×1350 slide decks in Carousel Studio.
+## VS Code
 
 <p align="center">
-  <img src="docs/assets/web-create.gif" alt="Eomara AI Create Studio and Carousel Studio in Light, Sepia, Dark and Midnight themes" width="820" />
+  <a href="docs/assets/vscode-extension.mp4"><img src="docs/assets/vscode-extension.jpg" alt="The extension in the sidebar of VS Code" width="100%"></a><br>
+  <sub><a href="docs/assets/vscode-extension.mp4">▶ Watch the video</a></sub>
 </p>
 
-### 🔌 Space, MCP Tool Servers, Models & Themes (Web — Light, Sepia, Dark & Midnight)
-Manage project folders and documents in **Space**, connect **MCP Tool Servers**, configure local & cloud models, and customize appearance across Light, Dark, Midnight, Sepia, and High-Contrast themes.
-
-<p align="center">
-  <img src="docs/assets/web-space-mcp.gif" alt="Eomara AI Space, MCP Tool Servers and Themes in Light, Sepia, Dark and Midnight" width="820" />
-</p>
-
-### 🖥 Desktop App (macOS & Windows — Light, Sepia, Dark & Midnight)
-Native Tauri desktop wrapper around `eomarad` with the full local-first chat, autonomous agents (**Auto** & **Turbo**), code review, and creative studio experience. **Settings → App** has what a browser cannot do: start at login, an icon in the menu bar, a shortcut that opens the app from anywhere, a question where to save each download, and a computer that stays awake while an agent works.
-
-<p align="center">
-  <img src="docs/assets/desktop-app.gif" alt="Eomara AI Desktop App in Light, Sepia, Dark and Midnight themes" width="820" />
-</p>
-
-<p align="center"><b><a href="docs/assets/social-desktop-app.mp4">▶ Watch the Desktop App video</a></b></p>
-
-### 🧩 VS Code Extension (Light+ & Dark+)
 A quiet sidebar inside VS Code, with one message box and three dropdowns, for the mode, the model and the effort:
 - **Mode dropdown** — **Chat** (changes nothing), **Ask first**, **Accept edits**, **Plan**, **Auto** (autonomous edits + safe sandboxed commands), and **Turbo** (fewest stops), each with one line that says what it may do
 - **Model dropdown** — models on this computer, and cloud models (`anthropic/`, `openai/`, `gemini/`) under a heading that says your code is sent there
@@ -322,51 +518,45 @@ A quiet sidebar inside VS Code, with one message box and three dropdowns, for th
 
 VS Code gives no sidebar access to the microphone, so voice dictation works in the web app and the PWA, not here.
 
-<p align="center">
-  <img src="docs/assets/vscode-extension.gif" alt="Eomara AI VS Code Extension in Dark+ and Light+ themes" width="820" />
-</p>
+<a name="cli"></a>
 
-<p align="center"><b><a href="docs/assets/social-vscode-extension.mp4">▶ Watch the VS Code Extension video</a></b></p>
+## Command line and terminal app
 
-### ⌨️ CLI & Interactive Terminal TUI (Dark & Light)
-Everything the VS Code extension does — autonomous coding (`--mode auto` / `--mode turbo`), interactive TUI (`eomara chat` with `/auto`, `/turbo`, `/workflow`, `/team`, `/effort`, `/knowledge`, `/pilot`, `/attach`, `/review`, `/model`), AI code review (`eomara review`), undo checkpoints (`eomara undo`), and MCP serving (`eomara mcp-serve`) — right from your terminal.
+Chat, agents, teams, reviews, Knowledge and Pilot from your terminal. `eomara chat` is a full-screen app with `/auto`, `/turbo`, `/workflow`, `/team`, `/effort`, `/knowledge`, `/pilot`, `/attach`, `/review` and `/model`. The other commands fit into scripts. [Get started](#quickstart) has examples.
 
 <p align="center">
-  <img src="docs/assets/cli-tui.gif" alt="Eomara AI CLI Setup and Interactive TUI in Dark and Light themes" width="820" />
+  <a href="docs/assets/cli-tui.mp4"><img src="docs/assets/cli-tui.jpg" alt="The command line and the terminal app" width="100%"></a><br>
+  <sub><a href="docs/assets/cli-tui.mp4">▶ Watch the video</a></sub>
 </p>
 
-<p align="center"><b><a href="docs/assets/social-cli-tui.mp4">▶ Watch the CLI &amp; TUI video</a></b></p>
+## Videos to share
+
+Short films with a title at the start and the end:
+
+| App | Format |
+|---|---|
+| [▶ Web app](docs/assets/social-web-app.mp4) | Landscape |
+| [▶ Desktop app](docs/assets/social-desktop-app.mp4) | Landscape |
+| [▶ Phone](docs/assets/social-mobile-pwa.mp4) | Portrait |
+| [▶ VS Code](docs/assets/social-vscode-extension.mp4) | Landscape |
+| [▶ Command line and terminal](docs/assets/social-cli-tui.mp4) | Landscape |
+| [▶ Pilot by voice](docs/assets/voice-control.mp4) | Landscape, with sound |
 
 ---
 
-## 📱 Mobile PWA & iOS Floating Bottom Nav Bar
+<a name="quickstart"></a>
 
-Eomara AI ships as a full Progressive Web App designed for iPhone and iPad. On mobile viewports (`<= 860px`), navigation switches to an **iOS floating Liquid Glass bottom navigation bar** (`Chat`, `Projects`, `Code`, `Artifacts`). Everything else is in the menu behind **☰**, with **All tools** at its end. The bar has translucent `backdrop-filter` blur, safe-area insets down to the real edge of the screen, scroll-aware compact scaling (while maintaining >= 44pt tap targets), and automatic hiding when the iOS keyboard opens.
+# Get started
 
-<p align="center">
-  <img src="docs/assets/pwa-ios-nav.gif" alt="Eomara AI Mobile PWA with iOS Floating Bottom Navigation Bar in Light, Sepia, Dark and Midnight themes" width="340" />
-</p>
+This builds Eomara AI from its source. For the finished app, see [Download](#download).
 
-<p align="center"><b><a href="docs/assets/social-mobile-pwa.mp4">▶ Watch the Mobile PWA video (vertical format)</a></b></p>
-
-- **Your phone as the safety switch**: when Pilot works at the Mac, its questions show up on the phone too. Answer them there, or switch Pilot off.
-- **What stays at the computer**: connecting GitHub, the VS Code extension and command line, the terminal, and requests to Pilot work only at `http://localhost:5310/app/` on the computer itself. At any other address, those pages show a link that leads there.
-
-- **Install on Mac**: Open `http://localhost:5310/app/` in Safari (`File → Add to Dock`) or Chrome (address-bar install icon).
-- **Install on iPhone (Home Wi-Fi)**: Run `bash scripts/https.sh` to create a local, host-constrained CA certificate, AirDrop `ca.crt` to your iPhone, and add to Home Screen.
-- **Access Anywhere**: Use `bash scripts/tunnel.sh https://chat.example.com` (Cloudflare Tunnel + Cloudflare Access) or `tailscale serve --bg 5310`. See [docs/PHONE.md](docs/PHONE.md) for step-by-step instructions.
-
----
-
-## 🚀 Quickstart
-
-### Prerequisites
+## What you need
 - **macOS** (Apple Silicon recommended), or Windows 10/11 for the desktop app. Commands of agents have a sandbox only on macOS
 - **[Rust](https://rustup.rs/)** (Edition 2024)
 - **Node.js >= 22.12** (for building the React web app)
 - **[Ollama](https://ollama.com)** running locally with at least one model (e.g., `ollama pull qwen3.5:4b`)
 
-### Start Everything in One Command
+## Start everything with one command
 
 ```bash
 git clone https://github.com/ekanatha-urivakili/eomaraai.git
@@ -376,7 +566,7 @@ cd eomaraai
 
 Open **[http://localhost:5310/app/](http://localhost:5310/app/)** — it opens without a sign-in on this computer. Under **All tools → Security** you can add your email address, a lock with Touch ID, Windows Hello or a password, and pair a phone. Remote browsers need a session. The default data directory is `~/.local/share/eomara` on macOS and Linux or `%LOCALAPPDATA%\EomaraAI\data` on Windows. `EOMARA_DATA` overrides it.
 
-### CLI Setup & Usage
+## Command line
 
 Install the `eomara` command on your `PATH` and optionally authorize the current project folder in one command:
 
@@ -452,7 +642,7 @@ eomara mcp list
 eomara doctor
 ```
 
-### Additional Interfaces
+## More ways in
 
 | Interface | Command |
 |---|---|
@@ -464,7 +654,7 @@ eomara doctor
 | **Your documents for LangGraph and other AI apps** | `eomara mcp-serve --knowledge Handbook` |
 | **Desktop App (Tauri)** | `sh apps/desktop/build.sh && open "apps/desktop/src-tauri/target/release/bundle/macos/Eomara AI.app"` |
 | **VS Code Extension** | `code --install-extension apps/vscode/eomara.vsix`, or `EomaraAI-VSCode.vsix` of a [release](https://github.com/ekanatha-urivakili/eomaraai/releases/latest) |
-| **Installers (`.dmg` on a Mac, setup `.exe` on Windows)** | [Download](#-download), or build them with `sh apps/desktop/build.sh` |
+| **Installers (`.dmg` on a Mac, setup `.exe` on Windows)** | [Download](#download), or build them with `sh apps/desktop/build.sh` |
 | **Architecture document** | `eomara design "a booking system" --save design.pdf` |
 | **Folder for two hours** | `eomara folder add --hours 2 .` |
 | **Agent in the Terminal (Auto / Turbo / Plan)** | `eomara ask --agent engineer --mode auto "Add a dark theme"` |
@@ -473,9 +663,11 @@ eomara doctor
 
 ---
 
-## 🏗 Architecture
+<a name="architecture"></a>
 
-### High-level design
+# Architecture
+
+## High-level design
 
 ```mermaid
 flowchart LR
@@ -525,7 +717,7 @@ flowchart LR
 
 The [system and deployment views](ARCHITECTURE.md#2-high-level-design) cover process ownership, LAN and tunnel access, and the numbered end-to-end request sequence. The [draw.io views](docs/architecture/README.md) cover individual use cases across clients.
 
-### Low-level design
+## Low-level design
 
 ```mermaid
 sequenceDiagram
@@ -549,7 +741,7 @@ sequenceDiagram
 
 The [numbered sequence index](ARCHITECTURE.md#numbered-sequence-diagrams) covers chat reconnect and cancellation, engine lifecycle, passkey enrollment, Knowledge, agent approval, plan-work-check, teams, review, MCP, Pilot, and updates.
 
-### Repository Layout
+## Repository layout
 
 ```text
 ├── crates/
@@ -562,12 +754,14 @@ The [numbered sequence index](ARCHITECTURE.md#numbered-sequence-diagrams) covers
 │   └── vscode/            # VS Code extension (agent, inline review comments, fixes, embedded app)
 ├── examples/              # A LangGraph agent that searches a Knowledge collection over MCP
 ├── scripts/               # Local HTTPS (`https.sh`), Cloudflare Tunnel (`tunnel.sh`), engines (`engines.sh`)
-└── docs/                  # Status (`STATUS.md`), iPhone setup (`PHONE.md`), feature GIFs (`assets/`)
+└── docs/                  # Status (`STATUS.md`), iPhone setup (`PHONE.md`), pictures and videos (`assets/`)
 ```
 
 ---
 
-## 🔒 Security by Design
+<a name="security"></a>
+
+# Security
 
 - **Explicit cloud routing.** A selected or configured cloud model may send prompts off-device, including through Ollama cloud tags. Automatic fallback is restricted to enabled local Ollama models and returns `503` if none are available.
 - **Untrusted input.** Prompt assembly uses `guard::wrap_untrusted` to delimit content such as attachments, web text and tool results. Rust enforces tool permissions and approvals.
@@ -580,7 +774,9 @@ See [SECURITY.md](SECURITY.md) for the full threat model and known limitations.
 
 ---
 
-## 🛠 Development & Testing
+<a name="development"></a>
+
+# Development and testing
 
 > **Important:** Never run tests against `~/.local/share/eomara`. Always isolate with `EOMARA_DATA` and a separate `EOMARA_PORT`.
 
@@ -601,9 +797,13 @@ npm run build
 npm run e2e
 ```
 
+The pictures and videos of this page are made with `node scripts/record-media.mjs`. Its first lines say what it needs.
+
 ---
 
-## 📚 Documentation
+<a name="documentation"></a>
+
+# Documents
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — Implemented Rust architecture, HLD, and indexed low-level sequences
 - [CHANGELOG.md](CHANGELOG.md) — Notable changes and release history
@@ -618,7 +818,9 @@ npm run e2e
 
 ---
 
-## 🤝 Contributing
+<a name="contributing"></a>
+
+# Contributing
 
 Contributions are welcome — bug fixes, tests, documentation, cross-platform fixes (Windows/Linux), and new features.
 
@@ -637,13 +839,13 @@ Contributions are welcome — bug fixes, tests, documentation, cross-platform fi
 
 ---
 
-## 📜 Code of Conduct
+# Code of conduct
 
 This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md) (v2.1). By participating in issues, pull requests, or discussions, you agree to uphold a welcoming, respectful, and harassment-free environment.
 
 ---
 
-## 🙏 Open-Source Projects & Libraries
+# Built with
 
 Eomara AI builds on outstanding open-source software:
 
@@ -664,6 +866,6 @@ Eomara AI builds on outstanding open-source software:
 
 ---
 
-## 📄 License
+# License
 
 Licensed under the [MIT License](LICENSE).

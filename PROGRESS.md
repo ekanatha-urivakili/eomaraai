@@ -25,6 +25,8 @@ Read this first when work resumes. Update it after each step.
 - [x] Plans acceptance follow-up: web proposal editing, shared token reservations, inherited review locks, and additional restart and trigger coverage.
 - [x] Teams Section 15 hardening: direct completed-run review (Web + CLI + API), pinned snapshot diff endpoint, deleted-file/old-side evidence (`schema_24.sql`) and binary coverage, revision-bound review mutations, and destination folder fingerprint guard on Take.
 - [x] Pilot Particle Live screen (`/app/pilot/live`), upgraded compact desktop Pilot window (`/app/pilot/small`), and pure white Light / neutral Dark themes (removed Sepia).
+- [x] Review and repairs of the live screen (29 Dec 2026): questions fit into the small window, a switch-off elsewhere is noticed, and results are said aloud. New README, with films and pictures by `scripts/record-media.mjs`.
+- [ ] For the owner: LR-22 in `requirements/` puts `halted` before `listening` and `speaking`, and the code shows an open microphone first. SR-20 says that a hidden page closes the microphone, and **Keep listening** needs it open while Pilot works in other apps. Either the words or the code have to change.
 
 ## Logo and icons
 
@@ -376,7 +378,7 @@ Branch `review/dec-26-second-pass`. The owner asked for a review of all pull req
 ## Editorial redesign, pull request 59
 
 - 28 Dec 2026, review and repairs on `feat/pwa-redesign`: the browser tests still looked for the old tabs, so every one that signs in stopped there. They use the new navigation now, and `tabs.spec.ts` covers the menu, the tabs and Artifacts. Engine: a refused change of a project changes nothing, the code overview leaves out Pilot and closed folders, and Artifacts has diagrams and media and searches everything. Web: the options of chats and projects, the switch of Pilot and the notice about a cloud model are back, the shortcuts work, reviews open again, and Midnight and Sepia have their own colours.
-- [ ] The recordings in `docs/assets` (`web-settings.gif`, `pwa-ios-nav.gif` and others of the web app) still show the design before this.
+- [x] The recordings in `docs/assets` show the present design (29 Dec 2026, films in place of GIFs).
 - [ ] Not tried on a real iPhone.
 
 ## One goal across all engines: the design, and phase 1 (hand-off)

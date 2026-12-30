@@ -320,7 +320,7 @@ Interrupted agent runs are halted. Running teams pause and return working cards 
 
 The web app is split by task: `api/` talks to the engine, `state/` holds the stores, `features/` has the pages (`ChatView`, `Projects`, `CodeHub`, `ArtifactsHub`, `Settings`, and secondary tools), `shell/` the 4-tab bottom bar (`Chat`, `Projects`, `Code`, `Artifacts`), slide-over navigation drawer, and desktop sidebar, `markdown/` the text of answers and diagrams, `lib/` the rules without a page.
 
-![Phone, the same app in one column](docs/assets/pwa-ios-nav.gif)
+[![Phone, the same app in one column](docs/assets/phones.jpg)](docs/assets/pwa-phone.mp4)
 
 ## 6. HTTP API
 
@@ -486,7 +486,7 @@ The prompt boundary for untrusted inputs such as files, tool results and web tex
 
 A person picks one of five levels: Low, Medium, High, Extra (`xhigh` in the API) and Max. `effort.rs` decides which one a model gets.
 
-![Choosing a model and its effort](docs/assets/web-effort.gif)
+[![Choosing a model and its effort](docs/assets/web-effort.jpg)](docs/assets/web-effort.mp4)
 
 ```mermaid
 flowchart LR
@@ -748,7 +748,7 @@ An approval belongs to one step and to a digest of its arguments. The words that
 
 ### 9.4 Large tasks: plan, work, check
 
-![A task that is planned, done and checked](docs/assets/web-workflow.gif)
+[![A task that is planned, done and checked](docs/assets/web-workflow.jpg)](docs/assets/web-workflow.mp4)
 
 #### LLD-06 Plan, work and check
 
@@ -905,6 +905,8 @@ sequenceDiagram
 ### 9.8 Pilot
 
 Pilot operates the apps of this computer from typed or spoken words. The model wishes for one action at a time. `pilot/mod.rs` finds out what the action really is, `rules.rs` says no, ask or go on, and the engine looks again right before it acts.
+
+Three pages show the same Pilot: the page with all settings (`/app/pilot`), the live screen (`/app/pilot/live`) and the small window of the desktop app (`/app/pilot/small`, 400×520, at least 320×420). They share `usePilotSession.ts`, which has the task, the microphone and the voice. `lib/pilotMode.ts` turns their state into one mode with a word and a colour, and `ParticleAgent.tsx` draws it with a canvas, or as a still picture when motion is reduced. The live and the small page have no frame of the app around them, but `PilotBar` runs there too, because it alone asks the engine whether Pilot was switched off elsewhere. It goes on asking in a hidden page while the microphone is open.
 
 #### LLD-10 Authorize and execute a Pilot action
 
@@ -1147,7 +1149,7 @@ The engine reads these from the environment or from `keys.env`. The environment 
 
 ### 12.2 Settings of a person
 
-![The settings](docs/assets/web-settings.gif)
+[![The settings](docs/assets/web-settings.jpg)](docs/assets/web-settings.mp4)
 
 | Part | Where it is kept | What obeys it |
 |---|---|---|

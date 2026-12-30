@@ -80,7 +80,7 @@ Pilot is **off** until you switch it on, and only the owner of the app can do th
 | It cannot stop by voice while it works | Switch on **Keep listening**. Or press **Stop**, on the page or on your phone, or Esc twice on a Mac |
 | It hears its own voice | Use headphones, or a lower volume. It leaves out what sounds like its own words, and never takes a “yes” while it speaks |
 
-There is no word that wakes it up: it listens after you press the button or switch on **Keep listening**, and only as long as its page or small window is open.
+There is no word that wakes it up: it listens after you press the button or switch on **Keep listening**, and only as long as its page, live screen or small window is open.
 
 ### First steps
 
@@ -117,9 +117,13 @@ With **Keep listening** you can go on talking, and answer its questions with “
 - **Press Esc twice** to stop it, in any app. (On a Mac.)
 - **Watch it:** the desktop app draws a red frame around what it is about to use, with a few words beside it. Under **Pace**, **Slow** leaves you time to follow.
 
+### The live screen
+
+Press **Open Live screen** on the Pilot page, or open `http://localhost:5310/app/pilot/live`. A field of particles fills the window. Its shape and colour, and the words below it, say what Pilot does: idle, listening, thinking, working, speaking, or waiting for you. The microphone, **Keep listening**, **Type** and **Stop** are at the bottom, and a question keeps **Yes** and **No** in view. **Controls** leads back to the page with all settings. With reduced motion there is a still picture in place of the particles. On a phone you can answer questions and stop Pilot there, but not give it a request.
+
 ### The small window
 
-The desktop app opens a small Pilot window on top of your other apps with **Ctrl+Alt+P**, or from its menu bar with **Small Pilot window**. Change the shortcut under **Settings → App**. In a browser, the same page is `http://localhost:5310/app/pilot/small`. A browser cannot take keys outside its window, or draw over other apps, so the shortcut and the frame need the desktop app.
+The desktop app opens a small Pilot window on top of your other apps with **Ctrl+Alt+P**, or from its menu bar with **Small Pilot window**. Change the shortcut under **Settings → App**. It looks like the live screen, in small. In a browser, the same page is `http://localhost:5310/app/pilot/small`. A browser cannot take keys outside its window, or draw over other apps, so the shortcut and the frame need the desktop app.
 
 ### How you like it
 
