@@ -21,10 +21,21 @@ pub struct Mark {
     pub place: Place,
     pub text: String,
 }
+/// Structured live action state for the desktop always-on-top HUD, including steps without element bounds (LR-29).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LiveAction {
+    pub kind: String,
+    pub text: String,
+    pub app: String,
+    pub seq: usize,
+    pub status: String,
+    pub place: Option<Place>,
+}
 #[derive(Default)]
 pub struct Now {
     live: Mutex<Option<Live>>,
     mark: Mutex<Option<(Mark, Instant)>>,
+    action: Mutex<Option<(LiveAction, Instant)>>,
     /// When something that can draw marks asked for them last.
     watched: Mutex<Option<Instant>>,
     /// The picture that belongs to the open question, as PNG. It is never written to the disk.
@@ -89,6 +100,15 @@ impl Now {
         if l.as_ref().is_some_and(|l| l.id == id) {
             *l = None;
             *self.picture.lock().unwrap() = None;
+            *self.action.lock().unwrap() = None;
+            // “Show me where” stays for its few seconds. The frame of a question that nobody can answer any more goes.
+            let mut mark = self.mark.lock().unwrap();
+            if mark
+                .as_ref()
+                .is_some_and(|(_, until)| *until > Instant::now() + Duration::from_secs(10))
+            {
+                *mark = None;
+            }
         }
     }
 
@@ -97,6 +117,32 @@ impl Now {
     }
     pub fn unmark(&self) {
         *self.mark.lock().unwrap() = None;
+    }
+    pub fn set_action(&self, a: LiveAction, stays: Duration) {
+        *self.action.lock().unwrap() = Some((a, Instant::now() + stays));
+    }
+    /// Says whether there was one that can still be on the screen.
+    pub fn clear_action(&self) -> bool {
+        self.action.lock().unwrap().take().is_some() && self.is_watched()
+    }
+    pub fn current_action(&self) -> Value {
+        *self.watched.lock().unwrap() = Some(Instant::now());
+        match &*self.action.lock().unwrap() {
+            Some((a, until)) if *until > Instant::now() => {
+                let place = a
+                    .place
+                    .map(|p| json!({ "x": p.x, "y": p.y, "w": p.w, "h": p.h }));
+                json!({
+                    "kind": a.kind,
+                    "text": a.text,
+                    "app": a.app,
+                    "seq": a.seq,
+                    "status": a.status,
+                    "place": place,
+                })
+            }
+            _ => Value::Null,
+        }
     }
     /// The mark for something that draws it, and a note that somebody does.
     pub fn marked(&self) -> Value {
@@ -222,5 +268,54 @@ mod tests {
         assert_eq!(at(500, 400), "in the middle");
         assert!(at(5, 5).starts_with("outside"));
         assert_eq!(whereabouts(None, None), "");
+    }
+    #[test]
+    fn live_action_tracks_and_clears_with_task_end() {
+        let n = Now::default();
+        assert!(n.begin("task-1"));
+        assert_eq!(n.current_action(), Value::Null);
+        n.set_action(
+            LiveAction {
+                kind: "key".into(),
+                text: "Press cmd+t in Google Chrome".into(),
+                app: "Google Chrome".into(),
+                seq: 2,
+                status: "running".into(),
+                place: None,
+            },
+            Duration::from_secs(5),
+        );
+        let a = n.current_action();
+        assert_eq!(a["kind"], "key");
+        assert_eq!(a["app"], "Google Chrome");
+        assert_eq!(a["seq"], 2);
+        assert_eq!(a["status"], "running");
+        assert!(a["place"].is_null());
+        n.end("task-1");
+        assert_eq!(n.current_action(), Value::Null);
+    }
+    #[test]
+    fn show_me_where_outlives_the_task_and_the_frame_of_a_question_does_not() {
+        let m = Mark {
+            place: Place {
+                x: 1,
+                y: 1,
+                w: 9,
+                h: 9,
+            },
+            text: "Save".into(),
+        };
+        let n = Now::default();
+        assert!(n.begin("a"));
+        n.mark(m.clone(), Duration::from_secs(6));
+        n.end("a");
+        assert!(!n.marked().is_null(), "the person still looks at it");
+        assert!(n.begin("b"));
+        n.mark(m, Duration::from_secs(1800));
+        n.end("b");
+        assert!(
+            n.marked().is_null(),
+            "nobody waits for this answer any more"
+        );
     }
 }

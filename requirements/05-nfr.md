@@ -21,3 +21,7 @@ Reference baseline: ISO/IEC 25010 quality characteristics (`policies/standards.m
 ## Pilot Particle Live Screen
 - [NF-11] Must: Maintain smooth 60 fps particle animation with a bounded particle count, pause the animation loop when `document.hidden` is true, and render a calm reduced-motion visual when `prefers-reduced-motion` or Eomara's reduced-motion preference is active (source: NF-5, CR-10, trace: BR-14, CR-10)
 - [NF-12] Must: Render cleanly with zero horizontal overflow across the desktop floating Pilot window (320x420+), mobile PWA (390x844), and full desktop (1280x800+) viewports in both Light and Dark themes, with all interactive controls keyboard-reachable and at least 40x40 CSS pixels on touch devices (source: NF-2, CR-10, trace: BR-13, CR-10)
+
+## Pilot Full Control & Live Action Visibility
+- [NF-13] Must: Keep the Tauri desktop live action banner and highlight frame click-through (`ignore_cursor_events`), non-focusable, and updated within 250 ms while a Pilot task is active, without blocking user input or window focus (source: Q-25, apps/desktop/src-tauri/src/main.rs, trace: BR-17)
+- [NF-14] Must: Render the Full Control toggle, Full Control badge, and live step feed cleanly with zero horizontal overflow at 320x420+, 390x844, and 1280x800+ in both Light and Dark themes while honoring `prefers-reduced-motion` (source: Q-25, CR-11, NF-12, trace: BR-17, BR-18)

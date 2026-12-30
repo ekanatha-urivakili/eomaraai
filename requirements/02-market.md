@@ -44,3 +44,13 @@ This part is short because the feature upgrades Eomara AI's existing local Pilot
 | Classic Pilot form page (`/app/pilot`) | Dense card layout with settings, FAQ table, and step lists; hard to glance at across the desk while speaking hands-free |
 | Plain compact Pilot box (`/app/pilot/small`) | Text-only status line with no ambient visual distinction between listening, thinking, working, speaking, and waiting for approval |
 | Cloud voice-orb assistants (e.g. ChatGPT Voice, Gemini Live) | Cloud-only, cannot operate local desktop apps with deterministic Rust approval rules, and require sending audio off-device |
+
+# Pilot Full Control & Live Action Visibility: alternatives
+
+This part is short because it extends Eomara AI's existing local Pilot rules and desktop/web overlays rather than introducing a new product category.
+
+| Alternative today | Why it is not enough |
+|---|---|
+| Default Pilot safety mode | Hard-blocks VS Code, Terminal, System Settings, and common shortcuts (`space`, `cmd+l`, `cmd+t`, function keys), preventing owners from automating dev and OS workflows |
+| Current Tauri highlight frame only | Only renders when an element has accessibility bounds, skips `open_app`, `press_key`, `menu`, and `type_here`, and disappears after 350 ms |
+| Unrestricted desktop automation agents | Lack hard-coded self-approval protection, password-manager/field blocks, and deterministic Rust click-to-approve rails for destructive actions |

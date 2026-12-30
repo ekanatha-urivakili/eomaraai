@@ -101,3 +101,27 @@ The same local-first self-hosted adult users operating Pilot on their own comput
 - Turning Pilot on opens `/app/pilot/live` immediately and renders the particle visualizer smoothly in both Light and Dark themes.
 - Every Pilot and voice state produces a visually distinct, deterministic particle animation and accessible status label.
 - Approval prompts (including risky-step button-only approvals) slide in cleanly without obstructing or weakening any existing Pilot safety check, and all unit, build, and Playwright browser tests pass.
+
+# Pilot Full Control & Live Action Visibility
+
+## Problem
+Today Pilot hard-blocks terminals, code editors/IDEs, System Settings, and most keyboard shortcuts even when the owner explicitly wants Pilot to operate them on their own computer. In addition, while Pilot is executing a task, users on `/app/pilot/live` cannot see the live step stream, and the Tauri desktop overlay only flashes a highlight box when an element has accessibility bounds—leaving app opens, key presses, menus, and typing invisible on screen.
+
+## Users
+The same local-first self-hosted adult owners operating Pilot on their own computer via the web app/PWA and Tauri desktop app.
+
+## Scope
+1. **Opt-in Full Control Mode**: A localhost-only owner setting (`full_control`, off by default) that unlocks terminals, code editors/IDEs, System Settings, admin utilities, and expanded keyboard shortcuts while keeping Eomara AI itself, password managers, password fields, secret redaction, and click-to-approve on risky/destructive actions strictly enforced in Rust.
+2. **Desktop Always-On-Top Live Action HUD & Highlight Overlay**: Upgrade the Tauri desktop overlay so every active Pilot step displays a click-through, non-focusable floating action banner (action type, engine-generated description, target app, step number) plus an animated target highlight box whenever element coordinates exist.
+3. **Web Live Action Feed**: Add a live step feed to `/app/pilot/live` and `/app/pilot/small` showing each step as Pilot runs, alongside a clear badge whenever Full Control mode is active.
+4. **3D Humanoid Bust Particle Avatar**: Upgrade `ParticleAgent` and `particleMath.ts` from a 420-point sphere to a procedural Canvas 2D 3D humanoid bust point cloud (~1,500–2,500 particles: head, jaw, neck, shoulders, softly fading upper chest) with Fresnel rim-lit depth shading and distinct state animations.
+
+## Non-goals
+- Allowing Pilot to operate Eomara AI's own windows or self-approve prompts.
+- Allowing Pilot to inspect or type into password managers or password fields.
+- Enabling Full Control from remote (non-localhost) devices or automatically by a model.
+
+## Success measures
+- With Full Control enabled, Pilot can inspect and act inside apps such as VS Code, Terminal, and System Settings and press expanded shortcuts while still blocking Eomara AI, password managers, and password fields and requiring click-to-approve on risky actions.
+- Every Pilot step is visibly shown in the live feed on `/app/pilot/live` and in the Tauri desktop always-on-top overlay (both banner and highlight frame when bounds exist).
+- All Rust, Tauri, React, and Playwright tests pass with zero regressions.

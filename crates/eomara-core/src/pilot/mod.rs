@@ -30,7 +30,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use desk::{Click, Combo, Desk, Did, Node, Picture, Place, Seen, plain};
-use live::Mark;
+use live::{LiveAction, Mark};
 use regex::Regex;
 use rules::Verdict;
 use serde_json::{Value, json};
@@ -103,6 +103,8 @@ struct Choice {
     pause: bool,
     /// Whether the desktop app draws a frame around what is used.
     show: bool,
+    /// Opt-in localhost-only mode unlocking terminals, code editors, System Settings, and expanded shortcuts (LR-26, SR-21).
+    full_control: bool,
     pace: Pace,
     pictures: Pictures,
     /// How the person wants things done. These words go to the model and to nothing that decides.
@@ -133,6 +135,7 @@ fn choice(app: &S, user: &str) -> Choice {
         cloud: p["cloud"] == true,
         pause: p["pause"] != false,
         show: p["show"] != false,
+        full_control: p["full_control"] == true,
         pace: match p["pace"].as_str() {
             Some("slow") => Pace::Slow,
             Some("fast") => Pace::Fast,
@@ -183,7 +186,7 @@ async fn view(app: &S, user: &str) -> R<Value> {
     Ok(json!({
         "on": c.on, "practice": c.practice, "mode": if c.auto { "auto" } else { "ask" },
         "opening": if c.ask_open { "ask" } else { "free" }, "cloud": c.cloud, "apps": c.apps,
-        "pause": c.pause, "show": c.show, "instructions": c.instructions, "memory": c.memory,
+        "pause": c.pause, "show": c.show, "full_control": c.full_control, "instructions": c.instructions, "memory": c.memory,
         "pace": match c.pace { Pace::Slow => "slow", Pace::Normal => "normal", Pace::Fast => "fast" },
         "pictures": match c.pictures { Pictures::Off => "off", Pictures::Local => "local", Pictures::Cloud => "cloud" },
         "ready": ready.is_ok(), "needs": ready.as_ref().err().map(|e| desk::missing(e)), "why": ready.err(), "running": app.pilot.now.id(), "steps": STEPS,
@@ -212,6 +215,7 @@ pub async fn state(
         let mut out = json!({ "on": choice(&app, &u.id).on, "task": task });
         if q.contains_key("marks") {
             out["mark"] = app.pilot.now.marked();
+            out["action"] = app.pilot.now.current_action();
         }
         return Ok(Json(out));
     }
@@ -255,6 +259,7 @@ pub async fn settings(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Va
     };
     let mut apps = b.0["apps"].is_array().then(|| b.list("apps"));
     let was = choice(&app, &u.id);
+    let want_full = b.0["full_control"].as_bool().unwrap_or(was.full_control);
     if let Some(l) = apps.take() {
         // “Chrome” would never be the name of the app in front, so the list keeps the full name.
         let (real, pretend) = (app.pilot.real(), app.pilot.practice() as Arc<dyn Desk>);
@@ -276,14 +281,19 @@ pub async fn settings(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Va
         {
             return Err(bad("At most 100 apps, each with a name."));
         }
-        if let Some(why) = l.iter().find_map(|a| rules::closed(a, "")) {
+        if let Some(why) = l.iter().find_map(|a| rules::closed_for(a, "", want_full)) {
             return Err(bad(why));
         }
         l.sort_by_key(|a| plain(a));
         l.dedup_by_key(|a| plain(a));
     }
+    // Without Full Control these apps are closed, and with it they ask again, so none stays on the list.
+    if !want_full && apps.is_none() && was.apps.iter().any(|a| rules::sensitive(a)) {
+        let open = was.apps.iter().filter(|a| !rules::sensitive(a));
+        apps = Some(open.cloned().collect());
+    }
     keep(&app, &u.id, |p| {
-        for k in ["on", "practice", "cloud", "pause", "show"] {
+        for k in ["on", "practice", "cloud", "pause", "show", "full_control"] {
             if let Some(x) = b.0[k].as_bool() {
                 p[k] = json!(x);
             }
@@ -313,6 +323,7 @@ pub async fn settings(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Va
     if was.on != is.on
         || was.practice != is.practice
         || (was.cloud && !is.cloud)
+        || (was.full_control && !is.full_control)
         || (was.pictures != is.pictures && is.pictures != Pictures::Cloud)
     {
         stop(&app);
@@ -321,6 +332,7 @@ pub async fn settings(State(app): State<S>, Here(u): Here, b: Body) -> R<Json<Va
         ("pilot.on", was.on, is.on),
         ("pilot.practice", was.practice, is.practice),
         ("pilot.cloud", was.cloud, is.cloud),
+        ("pilot.full_control", was.full_control, is.full_control),
         ("pilot.auto", was.auto, is.auto),
         ("pilot.ask_open", was.ask_open, is.ask_open),
         (
@@ -1008,6 +1020,7 @@ struct Session<'a> {
     task: &'a Task,
     desk: Arc<dyn Desk>,
     practice: bool,
+    full_control: bool,
     seq: i64,
     /// The app that is worked in.
     pid: Option<u32>,
@@ -1126,7 +1139,7 @@ impl Session<'_> {
     async fn look(&mut self) -> Result<Seen, No> {
         let pid = self.pid;
         let seen = self.on(move |d| d.look(pid)).await?;
-        if rules::closed(&seen.app, &seen.window).is_none() {
+        if rules::closed_for(&seen.app, &seen.window, self.full_control).is_none() {
             let orders = seen.nodes.iter().any(|n| {
                 guard::orders(&n.name) || guard::orders(&n.value) || guard::orders(&n.hint)
             }) || guard::orders(&seen.window);
@@ -1175,6 +1188,10 @@ impl Session<'_> {
         // The window has to come to the front for it, and not while the person types somewhere else.
         if !self.on(move |d| Ok(d.in_front(pid))).await.unwrap_or(false) {
             self.hands_off().await?;
+        }
+        // The banner lies on the screen, so it would be in the picture.
+        if self.app.pilot.now.clear_action() {
+            self.moment(400).await;
         }
         let pause = self.pause();
         let got = self
@@ -1305,7 +1322,7 @@ impl Session<'_> {
                     )
                 })
             })?;
-            if let Some(why) = rules::closed(&real, "") {
+            if let Some(why) = rules::closed_for(&real, "", self.full_control) {
                 return Err(No::Told(why));
             }
             let args = json!({ "name": name, "target": { "app": real } });
@@ -1350,7 +1367,7 @@ impl Session<'_> {
             (Some(v), t) if t != "look" => v.seen.clone(),
             _ => self.look().await?,
         };
-        if let Some(why) = rules::closed(&seen.app, &seen.window) {
+        if let Some(why) = rules::closed_for(&seen.app, &seen.window, self.full_control) {
             return Err(No::Told(why));
         }
         // A key or a menu needs no number from a view, so the person is not asked about something that is then refused.
@@ -1374,7 +1391,12 @@ impl Session<'_> {
                 if how != Click::One {
                     args["how"] = a["how"].clone();
                 }
-                (Act::Press(i, how), rules::click(&n, how, &seen.app), args)
+                let v = rules::with_care(
+                    &seen.app,
+                    rules::moves_only(&n, how),
+                    rules::click(&n, how, &seen.app),
+                );
+                (Act::Press(i, how), v, args)
             }
             "drag" => {
                 let (i, n) = self.element(a)?;
@@ -1383,7 +1405,7 @@ impl Session<'_> {
                 target["to"] = json!(to.name);
                 (
                     Act::Drag(i, j),
-                    rules::drag(&n, &to, &seen.app),
+                    rules::with_care(&seen.app, false, rules::drag(&n, &to, &seen.app)),
                     json!({ "element": i + 1, "to": j + 1 }),
                 )
             }
@@ -1409,7 +1431,11 @@ impl Session<'_> {
                     })?;
                     let enabled = all.iter().any(|e| e.path == path && e.enabled);
                     target["name"] = json!(path);
-                    let v = rules::menu(&path, enabled);
+                    let v = rules::with_care(
+                        &seen.app,
+                        false,
+                        rules::menu_for(&path, enabled, self.full_control),
+                    );
                     (Act::Menu(path.clone()), v, json!({ "entry": path }))
                 }
             }
@@ -1463,6 +1489,9 @@ impl Session<'_> {
             }
             "type_here" => {
                 let text = s(&a["text"]);
+                if let Some(why) = rules::one_line(&seen.app, &Node::default(), &text) {
+                    return Err(No::Told(why));
+                }
                 (
                     Act::Here(text.clone()),
                     rules::here(&text),
@@ -1492,22 +1521,27 @@ impl Session<'_> {
                         )
                     }));
                 }
+                if let Some(why) = rules::one_line(&seen.app, &n, &text) {
+                    return Err(No::Told(why));
+                }
                 (
                     Act::Write(i, text.clone(), replace),
-                    rules::write(&n, &text, replace),
+                    rules::with_care(&seen.app, false, rules::write(&n, &text, replace)),
                     // What was meant for a password field is a password, so it is not even kept.
                     json!({ "element": i + 1, "text": if n.password { "(not kept)" } else { &text }, "replace": replace }),
                 )
             }
             "press_key" => {
-                let k = rules::combo(&s(&a["keys"]))?;
+                let k = rules::combo_for(&s(&a["keys"]), self.full_control)?;
                 let name = format!(
-                    "{}{}{}",
+                    "{}{}{}{}{}",
                     if k.cmd { "cmd+" } else { "" },
+                    if k.ctrl { "ctrl+" } else { "" },
+                    if k.alt { "alt+" } else { "" },
                     if k.shift { "shift+" } else { "" },
                     k.key
                 );
-                let v = rules::key(&k);
+                let v = rules::key_in(&k, &seen.app, seen.nodes.iter().find(|n| n.focused));
                 (Act::Key(k), v, json!({ "keys": name }))
             }
             "scroll" => {
@@ -1560,6 +1594,9 @@ impl Session<'_> {
         if self.cloud && !c.cloud {
             return Err(Halt::new("Cloud models were switched off for Pilot."));
         }
+        if self.full_control && !c.full_control {
+            return Err(Halt::new("Full Control was switched off for Pilot."));
+        }
         let planned = match given.is_object() && given.get("_unreadable").is_none() {
             true => self.plan(tool, given).await,
             false => Err(No::Told("The arguments are not a JSON object.".into())),
@@ -1600,7 +1637,10 @@ impl Session<'_> {
                 true,
             )),
             Verdict::Say(why) => Some((why, false)),
-            Verdict::Go if new_app => Some((format!("Pilot has not used {name} before."), false)),
+            Verdict::Go if new_app => Some((
+                format!("Pilot has not used {name} before."),
+                rules::sensitive(&name),
+            )),
             Verdict::Go if opens && c.ask_open => {
                 Some(("You chose to be asked before anything opens.".into(), false))
             }
@@ -1615,10 +1655,37 @@ impl Session<'_> {
         let mark = self
             .mark_of(&act, &words)
             .filter(|_| c.show && !self.practice);
+        let action_kind = match &act {
+            Act::Look => "look",
+            Act::Open(_) | Act::Launch(..) => "open",
+            Act::Site(..) => "site",
+            Act::Press(..) => "click",
+            Act::Drag(..) => "drag",
+            Act::Menus(_) | Act::Menu(_) => "menu",
+            Act::Point(..) => "point",
+            Act::At(..) => "click",
+            Act::Write(..) | Act::Here(_) => "type",
+            Act::Key(_) => "key",
+            Act::Scroll(..) => "scroll",
+        };
+        let make_live = |status: &str, place: Option<Place>| LiveAction {
+            kind: action_kind.into(),
+            text: guard::redact(&words).0, // other people can see this screen
+            app: name.clone(),
+            seq: seq.max(0) as usize,
+            status: status.into(),
+            place,
+        };
         if let Some((why, risky)) = question {
             save(&args, &digest, "pending", None)?;
             if let Some(m) = &mark {
                 app.pilot.now.mark(m.clone(), Duration::from_secs(1800));
+            }
+            if c.show && !self.practice {
+                app.pilot.now.set_action(
+                    make_live("awaiting_approval", mark.as_ref().map(|m| m.place)),
+                    Duration::from_secs(1800),
+                );
             }
             if let Act::At(x, y, p) = &act {
                 app.pilot.now.put_picture(p.marked(*x, *y).png().ok());
@@ -1642,6 +1709,7 @@ impl Session<'_> {
             };
             let answer = agents::ask_person(app, q).await;
             app.pilot.now.unmark();
+            app.pilot.now.clear_action();
             app.pilot.now.put_picture(None);
             self.ours = Instant::now();
             match answer?.map(|a| a.yes) {
@@ -1671,6 +1739,9 @@ impl Session<'_> {
             }
             if self.cloud && !c.cloud {
                 return Err(Halt::new("Cloud models were switched off for Pilot."));
+            }
+            if self.full_control && !c.full_control {
+                return Err(Halt::new("Full Control was switched off for Pilot."));
             }
         }
         let decision = if asked { "approved" } else { "auto" };
@@ -1758,15 +1829,24 @@ impl Session<'_> {
             save(&args, &digest, decision, Some(&safe))?;
             return Ok(if self.cloud { safe } else { did });
         }
+        // Before a click at a place in a picture, the window is compared with that picture.
+        if c.show && !self.practice && !matches!(act, Act::At(..)) {
+            app.pilot.now.set_action(
+                make_live("running", mark.as_ref().map(|m| m.place)),
+                Duration::from_secs(8),
+            );
+        }
         if let Some(m) = &mark {
-            app.pilot.now.mark(m.clone(), Duration::from_secs(2));
+            app.pilot.now.mark(m.clone(), Duration::from_secs(3));
             if app.pilot.now.is_watched() && c.pace == Pace::Normal {
-                tokio::time::sleep(Duration::from_millis(350)).await; // long enough to see what it is about
+                tokio::time::sleep(Duration::from_millis(450)).await; // long enough to see what it is about
             }
         }
         if let Act::Launch(name, url) = act {
             // What comes next can be meant for this app, so it is remembered. An app that is closed to Pilot never is.
-            let usable = self.can_look && url.is_none() && rules::closed(&name, "").is_none();
+            let usable = self.can_look
+                && url.is_none()
+                && rules::closed_for(&name, "", self.full_control).is_none();
             let r = if usable {
                 self.on(move |d| d.open(&name)).await.map(Some)
             } else {
@@ -1827,7 +1907,9 @@ impl Session<'_> {
                     None => self.look().await.ok(),
                 };
                 Ok(match now {
-                    Some(v) if rules::closed(&v.app, &v.window).is_none() => {
+                    Some(v)
+                        if rules::closed_for(&v.app, &v.window, self.full_control).is_none() =>
+                    {
                         format!("Error: {t} Now: {}", self.shown(v))
                     }
                     _ => format!("Error: {t}"),
@@ -1910,7 +1992,7 @@ impl Session<'_> {
                 self.view = None;
                 self.pid = Some(pid);
                 let now = self.look().await?;
-                if let Some(why) = rules::closed(&now.app, &now.window) {
+                if let Some(why) = rules::closed_for(&now.app, &now.window, self.full_control) {
                     return Err(No::Told(why));
                 }
                 // It was decided without a question, when these orders were not there yet.
@@ -2025,6 +2107,13 @@ impl Session<'_> {
                                     .into(),
                             ));
                         }
+                        // The cursor can be somewhere else by now, and Space would press that.
+                        let v = rules::key_in(&k, &now.app, now.nodes.iter().find(|n| n.focused));
+                        if !asked && v != Verdict::Go {
+                            return Err(No::Told(
+                                "The cursor is not where it was. Look again.".into(),
+                            ));
+                        }
                         self.on(move |d| {
                             if !d.in_front(pid) {
                                 return Err(front_err.into());
@@ -2071,7 +2160,7 @@ impl Session<'_> {
             }
         }
         *self.app.pilot.last.lock().unwrap() = Some((seen.pid, Instant::now()));
-        if let Some(why) = rules::closed(&seen.app, &seen.window) {
+        if let Some(why) = rules::closed_for(&seen.app, &seen.window, self.full_control) {
             self.view = None;
             return Err(No::Told(format!("{BEHIND} {why}")));
         }
@@ -2194,6 +2283,7 @@ async fn work(app: &S, task: Task, c: Choice, desk: Arc<dyn Desk>) -> Result<Str
         task: &task,
         desk,
         practice: c.practice,
+        full_control: c.full_control,
         seq: 0,
         pid: None,
         view: None,
@@ -2229,7 +2319,7 @@ async fn work(app: &S, task: Task, c: Choice, desk: Arc<dyn Desk>) -> Result<Str
     let front = x.look().await.ok();
     if front
         .as_ref()
-        .is_none_or(|f| rules::closed(&f.app, &f.window).is_some())
+        .is_none_or(|f| rules::closed_for(&f.app, &f.window, x.full_control).is_some())
     {
         x.pid = app
             .pilot
@@ -2311,7 +2401,7 @@ async fn only_open(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
                 }
                 return Ok(None);
             };
-            let usable = rules::closed(&app, "").is_none();
+            let usable = rules::closed_for(&app, "", x.full_control).is_none();
             x.can_look = usable && x.on(|d| d.ready()).await.is_ok();
             if x.can_look && x.is_allowed(&choice(x.app, &x.task.user), &app) {
                 return Ok(None); // it is opened and looked at, for what comes next
@@ -2338,7 +2428,7 @@ async fn only_open(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
     };
     Ok(Some(match url {
         Some(u) => format!("{} is open in {name}.{pretend}", said::short(&u)),
-        None if rules::closed(&name, "").is_some() => {
+        None if rules::closed_for(&name, "", x.full_control).is_some() => {
             format!("{name} is open. Pilot only opens it, and never works in it.{pretend}")
         }
         None if x.can_look => format!("{name} is open.{pretend}"),
@@ -2369,7 +2459,7 @@ async fn without_model(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
             let Ok(seen) = x.look().await else {
                 return Ok(None);
             };
-            if rules::closed(&seen.app, &seen.window).is_some() {
+            if rules::closed_for(&seen.app, &seen.window, x.full_control).is_some() {
                 return Ok(None);
             }
             let hits: Vec<usize> = seen
@@ -2402,7 +2492,7 @@ async fn without_model(x: &mut Session<'_>) -> Result<Option<String>, Halt> {
             let Ok(seen) = x.look().await else {
                 return Ok(None);
             };
-            if rules::closed(&seen.app, &seen.window).is_some() {
+            if rules::closed_for(&seen.app, &seen.window, x.full_control).is_some() {
                 return Ok(None);
             }
             if matches!(w, Wish::Type(_)) {

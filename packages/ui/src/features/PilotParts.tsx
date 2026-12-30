@@ -70,7 +70,8 @@ export function PilotChoices({ pilot }: { pilot: PilotState }) {
         <Pick label="Steps inside apps" hint="Pressing and writing. Sending, deleting and buying ask always" value={pilot.mode} options={[['ask', 'Ask each step'], ['auto', 'Ask for risky steps']]} change={(mode) => void savePilot({ mode: mode as PilotState['mode'] })} />
         <Switch label="Wait while I use the computer" hint="Before a step, it waits until you have let go of the mouse and the keyboard. On a Mac, Esc twice stops it" on={pilot.pause} change={(pause) => void savePilot({ pause })} />
         <Pick label="Pace" hint="Slow leaves time to follow, and to stop it" value={pilot.pace} options={[['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']]} change={(pace) => void savePilot({ pace: pace as PilotState['pace'] })} />
-        <Switch label="Show on the screen what it uses" hint="The desktop app draws a frame around it" on={pilot.show} change={(show) => void savePilot({ show })} />
+        <Switch label="Show on the screen what it uses" hint="The desktop app draws a live action banner and highlight frame on screen" on={pilot.show} change={(show) => void savePilot({ show })} />
+        <Switch label="Full Control mode" hint="Unlock terminals, code editors (VS Code, Cursor, Xcode), System Settings, and expanded shortcuts. Eomara AI, password managers, password fields, and click-to-approve on risky steps stay protected" on={pilot.full_control} change={(full_control) => void savePilot({ full_control })} />
         <Switch label="Practice computer" hint="Pretend apps to try it on. Off: the apps of this computer" on={pilot.practice} change={practise} />
         <Switch label="Cloud models may see the window" hint="Off: only models on this Mac. On: the text of the window goes to the provider of the model that you choose" on={pilot.cloud} change={(cloud) => void savePilot({ cloud })} />
         <Pick label="Pictures of windows" hint="Only for apps that say nothing about their buttons. The model must be able to read pictures, and each press that it guesses asks you" value={pilot.pictures} options={[['off', 'Never'], ['local', 'For models on this computer'], ['cloud', 'Also for cloud models']]} change={(pictures) => void savePilot({ pictures: pictures as PilotState['pictures'] })} />
@@ -81,7 +82,7 @@ export function PilotChoices({ pilot }: { pilot: PilotState }) {
       <div className="card stack-sm">
         {pilot.apps.length ? <div className="chips">{pilot.apps.map((a) => <span key={a} className="chip app-chip">{a}<button type="button" aria-label={'Ask again for ' + a} onClick={() => void savePilot({ apps: pilot.apps.filter((x) => x !== a) })}><Icon name="x" size="xs" /></button></span>)}</div> : <p className="small muted">None yet. It asks when it has something to do in one.</p>}
         <form className="row" onSubmit={add}><input className="input grow" aria-label="Name of an app" placeholder="Name of an app" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} /><button className="btn" type="submit" disabled={!name.trim()}>Add</button></form>
-        <p className="small muted">Risky steps in these apps still ask. Terminals, editors, password managers and settings cannot be added.</p>
+        <p className="small muted">{pilot.full_control ? 'Risky steps in these apps still ask. In terminals, editors and settings, every step that changes something asks. Eomara AI and password managers can never be added.' : 'Risky steps in these apps still ask. Enable Full Control above to add terminals, editors, or settings. Password managers can never be added.'}</p>
       </div>
     </section>
   );

@@ -1311,6 +1311,12 @@ dialog.drawer-panel {
 .pilot-live-goal-row { justify-content: center; gap: 8px; }
 .pilot-live-answer { margin: 0; font-size: .92rem; color: var(--muted); word-break: break-word; }
 .pilot-live-answer.danger { color: var(--danger); }
+.pilot-live-steps { list-style: none; margin: 6px 0 0; padding: 6px 0 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 5px; max-height: 150px; overflow-y: auto; text-align: left; }
+.pilot-live.compact .pilot-live-steps { max-height: 84px; gap: 3px; }
+.pilot-live-step { display: flex; align-items: center; gap: 6px; font-size: .82rem; line-height: 1.3; min-width: 0; }
+.pilot-live-step-seq { font-weight: 700; color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+.pilot-live-step-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pilot-live-step .chip { flex: none; font-size: .72rem; padding: 1px 6px; }
 .pilot-live-off-actions { justify-content: center; margin-top: 6px; }
 
 .pilot-live-sheet {

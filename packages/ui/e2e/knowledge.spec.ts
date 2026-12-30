@@ -159,6 +159,40 @@ test('the live screen keeps Yes, No and Stop in view, says results aloud, and no
   await expect(page.locator('.pilot-live-status')).toHaveText('Pilot is off', { timeout: 8000 });
 });
 
+test('Full Control is off until it is switched on, asks in a terminal, and takes its apps along when it goes', { tag: ['@US-24', '@SR-22'] }, async ({ page }, info) => {
+  if (narrow(page)) return;
+  await owner(page, info);
+  const put = (body: object) => page.evaluate((b) => fetch('/api/pilot', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.status), body);
+  const state = () => page.evaluate(() => fetch('/api/pilot').then((r) => r.json()).then((r) => r.pilot));
+  expect(await put({ on: true, practice: true, mode: 'auto', apps: ['Notes'] })).toBe(200);
+  expect(await put({ apps: ['Terminal'] })).toBe(400);
+
+  await page.goto('/app/pilot');
+  const full = page.getByRole('switch', { name: 'Full Control mode' });
+  await expect(full).not.toBeChecked();
+  await full.click();
+  await expect(full).toBeChecked();
+  await expect(page.locator('.chip', { hasText: 'Full control' })).toBeVisible();
+  expect(await put({ apps: ['1Password'] })).toBe(400);
+  expect(await put({ apps: ['Notes', 'Terminal'] })).toBe(200);
+
+  // The badge fits into the smallest window.
+  await page.setViewportSize({ width: 320, height: 420 });
+  await page.goto('/app/pilot/small');
+  await expect(page.locator('.pilot-live-full')).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+
+  await page.setViewportSize({ width: 1180, height: 740 });
+  await page.goto('/app/pilot');
+  await full.click();
+  await expect(full).not.toBeChecked();
+  await expect(page.locator('.chip', { hasText: 'Full control' })).toHaveCount(0);
+  await expect.poll(async () => (await state()).apps).toEqual(['Notes']);
+
+  expect(await put({ apps: [], mode: 'ask' })).toBe(200);
+  await page.evaluate(() => fetch('/api/pilot', { method: 'DELETE' }));
+});
+
 test('Pilot releases capture when hidden or leaving Live and uses a still orb when off', { tag: '@SR-20' }, async ({ page }, info) => {
   if (narrow(page)) return;
   await owner(page, info);
@@ -298,6 +332,19 @@ test('Always allow applies only to the question shown when pressed', { tag: '@RR
 
 test('Pilot works on the practice computer, asks before it sends, and stops', async ({ page }, info) => {
   test.setTimeout(90_000); // one long talk, because Pilot takes one request at a time
+  if (narrow(page)) {
+    // Both browsers share one Pilot. The phone only looks at a pretend one, or it would switch off the other in the middle of a test.
+    let on = false;
+    await page.route(/\/api\/pilot(\?|$)/, async (route) => {
+      const method = route.request().method();
+      if (method === 'PUT' && route.request().postDataJSON().on) on = true;
+      if (method === 'DELETE') on = false;
+      const real = await (await route.fetch({ method: 'GET', postData: '' })).json();
+      if (real.pilot) Object.assign(real.pilot, { on, practice: true });
+      else Object.assign(real, { on, task: null });
+      await route.fulfill({ json: real });
+    });
+  }
   await owner(page, info);
   await page.goto('/app/pilot');
   await expect(page.getByText('It takes no pictures of your screen, unless you switch that on.')).toBeVisible();

@@ -13,6 +13,15 @@ import { usePilotSession } from './usePilotSession';
 const QUICK_PRACTICE = ['Open Notes', 'Write “Buy milk” into my note and save it', 'What does this window say?'];
 const QUICK_REAL = ['Open VS Code', 'Open example.org in Chrome', 'Open Notes'];
 
+const STEP_DECISIONS: Record<string, string> = {
+  auto: 'allowed',
+  approved: 'approved',
+  denied: 'refused',
+  rejected: 'no',
+  expired: 'expired',
+  pending: 'waiting',
+};
+
 const RUN_LABELS: Record<string, string> = {
   waiting: 'Waiting',
   thinking: 'Thinking',
@@ -145,6 +154,9 @@ function PilotLiveActive({
           <span className={`pilot-live-dot mode-${mode}`} aria-hidden="true" />
           <span className="pilot-live-title">Pilot</span>
           <span className="pilot-live-badge">{palette.badge}</span>
+          {pilot.full_control && (
+            <span className="chip warn pilot-live-full">Full control</span>
+          )}
           {pilot.practice && (
             <span className="chip warn pilot-live-practice">
               {small ? 'Practice' : 'Practice computer: nothing real happens'}
@@ -207,6 +219,19 @@ function PilotLiveActive({
             )}
             {run.state === 'halted' && run.halt_reason && (
               <p className="pilot-live-answer danger" role="alert">{run.halt_reason}</p>
+            )}
+            {run.steps.length > 0 && (
+              <ol className="pilot-live-steps" aria-label="Live actions">
+                {run.steps.slice(small ? -3 : -8).map((s) => (
+                  <li key={s.id} className="pilot-live-step">
+                    <span className="pilot-live-step-seq">#{s.seq}</span>
+                    <span className="pilot-live-step-text">{s.says || s.tool}</span>
+                    <span className={'chip' + (['denied', 'rejected', 'expired'].includes(s.decision) ? ' danger' : '')}>
+                      {STEP_DECISIONS[s.decision] ?? s.decision}
+                    </span>
+                  </li>
+                ))}
+              </ol>
             )}
             {!active && here && pilot.practice && /practice computer/i.test(run.final_answer || run.halt_reason || '') && (
               <button

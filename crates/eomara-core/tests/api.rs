@@ -6329,6 +6329,7 @@ async fn pilot_is_off_until_the_owner_switches_it_on_here() {
     for (m, p, b) in [
         ("POST", "/api/pilot/tasks", go.clone()),
         ("PUT", "/api/pilot", json!({ "mode": "auto" })),
+        ("PUT", "/api/pilot", json!({ "full_control": true })),
     ] {
         let r = far(m, p, b).await.unwrap();
         assert!(
@@ -6841,6 +6842,58 @@ async fn orders_on_the_screen_make_every_step_ask() {
     t.reaches(&p, "halted").await;
     assert_eq!(t.done(), ["open News"]);
     t.pilot(json!({})).await;
+}
+#[tokio::test]
+async fn full_control_is_a_choice_of_the_owner_and_leaves_nothing_behind() {
+    let t = T::new().await;
+    t.pilot(json!({})).await;
+    let v = t.ok("GET", "/api/pilot", Value::Null).await;
+    assert_eq!(
+        v["pilot"]["full_control"], false,
+        "off until somebody asks for it"
+    );
+    let (s, _) = t
+        .call("PUT", "/api/pilot", json!({ "apps": ["Terminal"] }))
+        .await;
+    assert_eq!(s, 400);
+    t.pilot_put(json!({ "full_control": true, "apps": ["Notes", "Terminal"] }))
+        .await;
+    t.pilot_put(json!({ "full_control": false })).await;
+    let v = t.ok("GET", "/api/pilot", Value::Null).await;
+    assert_eq!(
+        v["pilot"]["apps"],
+        json!(["Notes"]),
+        "it does not wait for the next time"
+    );
+    // The page sends the whole list for one more app.
+    t.pilot_put(json!({ "apps": ["Notes", "Mail"] })).await;
+}
+#[tokio::test]
+async fn full_control_asks_for_each_step_that_changes_something_in_a_terminal() {
+    let t = T::new().await;
+    // The terminal is on the list, and the person chose to be asked only for risky steps.
+    t.pilot(json!({ "full_control": true, "mode": "auto", "apps": ["Terminal"] }))
+        .await;
+    t.app.pilot.practice().show("Terminal");
+    t.replies([
+        call("press_key", json!({ "keys": "up" })),
+        call("press_key", json!({ "keys": "ctrl+j" })),
+        json!({ "content": "It did not run." }),
+    ]);
+    let p = t
+        .told_pilot(json!({ "goal": "Run the last command again" }))
+        .await;
+    let r = t.reaches(&p, "awaiting_approval").await;
+    let q = &r["pending_approval"];
+    assert_eq!(q["says"], "Presses the keys ctrl+j in Terminal", "{r}");
+    assert_eq!((&q["risky"], &q["by_voice"]), (&json!(true), &json!(false)));
+    let (s, b) = t
+        .says_to(&p, &r, json!({ "approved": true, "by": "voice" }))
+        .await;
+    assert_eq!((s, &b["code"]), (403, &json!("needs_press")));
+    t.says_to(&p, &r, json!({ "approved": false })).await;
+    t.reaches(&p, "done").await;
+    assert_eq!(t.done(), ["key up"]);
 }
 #[tokio::test]
 async fn pilot_refuses_secrets_and_looks_again_before_it_acts() {

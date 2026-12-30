@@ -60,4 +60,19 @@ Date: 2026-12-29.
 ## Findings
 - None blocking.
 
+# Readiness review: Pilot Full Control & Live Action Visibility
+
+Date: 2026-12-30.
+
+## Checks performed
+1. **Structure & traceability (`python3 scripts/check_requirements.py`)**: All new IDs (`BR-16`–`BR-18`, `CR-11`, `IR-8`, `LR-26`–`LR-30`, `NF-13`–`NF-14`, `RR-15`–`RR-17`, `SR-21`–`SR-23`, `US-24`–`US-27`) have valid priority, source, trace, and testable `AC:` criteria.
+2. **Open questions**: `Q-24`, `Q-25`, and `Q-27` were answered by the owner on 2026-12-30 (opt-in Full Control with core safety rails; both upgraded Tauri desktop live HUD/overlay and web live action feed; procedural Canvas 2D 3D humanoid bust point cloud). `Q-26` is a non-blocking proposal (off by default, localhost-only, visibly badged) accepted upon confirmation. Zero blocking questions remain.
+3. **Consistency & conflicts**: No conflicts with earlier requirements. Existing default behavior (`full_control=false`) stays unchanged; Full Control is strictly opt-in at localhost and preserves all core rails (Eomara AI self-approval block, password manager/field block, secret redaction, physical click-to-approve on risky actions and tainted windows). `SECURITY.md` and `ARCHITECTURE.md` will be updated in the same change.
+4. **Security & risk bounds**: Self-approval, credential theft, destructive Terminal/IDE/Settings actions, and overlay XSS/focus stealing are bounded in `RR-15`–`RR-17` and `SR-21`–`SR-23` and covered by `US-24`–`US-26`.
+5. **External facts**: Zero `UNVERIFIED` facts in any `Must` requirement or `AC:` line. No new external service or crate/npm dependency required.
+6. **Human confirmation**: Ready for human confirmation via `python3 scripts/confirm_requirements.py`.
+
+## Findings
+- None blocking.
+
 GATE: PASS
