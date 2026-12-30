@@ -14,6 +14,7 @@ All notable changes to Eomara AI are documented in this file.
 ### Fixed
 - Pilot, live screen and small window: Yes, No, Stop and the microphone stay in view during a question, also at 320×420. The buttons are at least 40 pixels high.
 - They notice within seconds that Pilot was switched off elsewhere, and close the microphone, also in a hidden page.
+- When a task stops while **Keep listening** is on, the words say that the microphone is still open.
 - Screen readers hear results and errors there, and **Start fresh** and the note about a cloud model are back.
 
 ### Removed

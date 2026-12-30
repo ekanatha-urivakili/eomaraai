@@ -67,6 +67,11 @@ describe('resolvePilotMode (LR-22)', () => {
       expect(pilotModeCaption(m, { mic: 'idle', open: false, speaking: '', pilotOn: true }).length).toBeGreaterThan(0);
     }
     expect(pilotModeCaption('idle', { mic: 'idle', open: false, speaking: '', pilotOn: false })).toBe('Pilot is off');
+    // Keep listening goes on after a task has stopped, so the words say that the microphone is still open.
+    const halted = { mic: 'idle', speaking: '', pilotOn: true } as const;
+    expect(pilotModeCaption('halted', { ...halted, open: false })).toBe('Pilot stopped');
+    expect(pilotModeCaption('halted', { ...halted, open: true })).toBe('Pilot stopped. Still listening…');
+    expect(pilotModeCaption('halted', { ...halted, open: true, error: 'offline' })).toBe('Could not reach Pilot. Still listening…');
     expect(pilotModeCaption('listening', { mic: 'waiting', open: false, speaking: '', pilotOn: true })).toContain('microphone');
   });
 });

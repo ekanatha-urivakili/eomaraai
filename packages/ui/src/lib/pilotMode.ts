@@ -50,7 +50,7 @@ export function pilotModeCaption(mode: PilotVisualMode, input: PilotModeInput): 
   if (input.mic === 'waiting') return 'Allow the microphone if you are asked';
   switch (mode) {
     case 'awaiting_approval': return 'Waiting for your answer';
-    case 'halted': return input.error ? 'Could not reach Pilot' : 'Pilot stopped';
+    case 'halted': return (input.error ? 'Could not reach Pilot' : 'Pilot stopped') + (input.open ? '. Still listening…' : '');
     case 'transcribing': return 'Turning speech into text…';
     case 'listening': return 'Listening…';
     case 'speaking': return 'Speaking…';

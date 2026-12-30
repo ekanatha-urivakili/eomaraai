@@ -258,6 +258,18 @@ test('Pilot works on the practice computer, asks before it sends, and stops', as
   await expect(page.getByRole('button', { name: 'Talk to Pilot' })).toBeVisible();
   expect(heardAll).toEqual(['Think about it', 'in blue', 'Stop listening']);
 
+  // A task that is stopped elsewhere, while it keeps listening: the words still say that the microphone is open (LR-22).
+  await page.getByRole('button', { name: 'Start fresh' }).click();
+  await goal.fill('Send a mail to Ann');
+  await page.getByRole('button', { name: 'Do it' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await keep.click();
+  await expect(page.getByRole('button', { name: 'Stop listening' })).toBeVisible();
+  await page.evaluate(async () => { const { task } = await (await fetch('/api/pilot?brief=1')).json(); await fetch(`/api/agent/runs/${task.id}/cancel`, { method: 'POST' }); });
+  await expect(page.getByRole('status').filter({ hasText: 'Pilot stopped. Still listening…' })).toBeVisible();
+  await keep.click();
+  await expect(page.getByRole('status').filter({ hasText: /^Pilot stopped$/ })).toBeVisible();
+
   // It keeps a note, and forgets it again.
   await goal.fill('Remember that I like short notes');
   await page.getByRole('button', { name: 'Do it' }).click();
