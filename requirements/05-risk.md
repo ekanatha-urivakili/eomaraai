@@ -93,3 +93,8 @@ Reference baselines: `policies/owasp.md` (OWASP Web Top 10, API Top 10, LLM Top 
 - [SR-21] Must: Enforce `full_control` defaulting to `false`, localhost-only owner authorization to toggle it, and permanent Rust-level blocks on Eomara AI, password managers, password fields, and secret patterns per OWASP Agentic ASI02/ASI03/ASI05 (source: policies/owasp.md, SECURITY.md, trace: RR-15, RR-16)
 - [SR-22] Must: Enforce physical click-to-approve (`risky=true`, spoken yes refused) in Rust for sensitive-app first use, destructive/interrupting Full Control shortcuts, and all actions after window prompt-injection taint per OWASP Agentic ASI01/ASI02/ASI09 (source: policies/owasp.md, SECURITY.md, trace: RR-16)
 - [SR-23] Must: Inject all live action banner and highlight frame labels in `apps/desktop` using plain text (`textContent`) only, keep both overlay windows non-focusable and click-through, and escape all step text in React per OWASP XSS controls (source: policies/owasp.md, SECURITY.md, trace: RR-17, CR-11)
+
+## Sidebar, History and Carousel Studio
+
+- [RR-18] Must: Ask before a template or a draft is deleted for good, and lose no slide edit without a question when new slides are written (source: user request 2026-12-30, trace: BR-21)
+- [SR-24] Must: Show on History only the chats of the signed-in person, and send a topic to a cloud only when a cloud model was chosen by name, per OWASP Broken Access Control (source: SECURITY.md, policies/owasp.md, trace: RR-18, BR-20)

@@ -42,7 +42,7 @@ test('Agents, Space, More, Settings, and Pilot share the wider page width across
   expect(css).toMatch(/\.page-wide\s*>\s*\*\s*\{\s*max-width:\s*var\(--page-wide\);?\s*\}/);
   expect(css).toMatch(/\.page-wide\s*>\s*\.back-link\s*\{\s*margin-left:\s*max\(-10px,\s*calc\(50%\s*-\s*var\(--page-wide\)\s*\/\s*2\s*-\s*10px\)\);?\s*\}/);
   expect(css).toMatch(/\.page-wide\s*>\s*\.segments\.who\s*\{\s*max-width:\s*100%;\s*margin-left:\s*max\(0px,\s*calc\(50%\s*-\s*var\(--page-wide\)\s*\/\s*2\)\);?\s*\}/);
-  expect(css).toMatch(/#main\s*>\s*\.page\.settings\s*\{[^}]*grid-template-columns:\s*220px\s+minmax\(0,\s*var\(--page-wide\)\);[^}]*justify-content:\s*center;/);
+  expect(css).toMatch(/#main\s*>\s*\.page\.settings\s*\{[^}]*grid-template-columns:\s*292px\s+minmax\(0,\s*var\(--page-wide\)\);[^}]*justify-content:\s*center;/);
   expect(css).toMatch(/\.page\.settings\s+\.settings-body\s*\{\s*max-width:\s*var\(--page-wide\);/);
 
   for (const file of ['src/features/More.tsx', 'src/features/Agents.tsx', 'src/features/Space.tsx', 'src/features/parts.tsx']) {

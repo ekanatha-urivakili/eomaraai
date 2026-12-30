@@ -27,7 +27,7 @@ export function Create() {
       <div className="studio-top">
         <div>
           <h1>Create Studio</h1>
-          <p className="muted">Turn pasted notes into multi-slide carousels, or create local pictures, GIFs and videos.</p>
+          <p className="muted">Write a carousel with AI and download it for any network, or make pictures, GIFs and videos.</p>
         </div>
         <div className="studio-tabs" role="tablist" aria-label="Create Studio tools">
           <button

@@ -32,6 +32,7 @@ describe('PWA redesign routing and greeting', () => {
     expect(routeOf('/app/settings/appearance')).toEqual({ tab: 'chats', page: 'settings', section: 'appearance' });
     expect(routeOf('/app/planned')).toEqual({ tab: 'chats', page: 'planned' });
     expect(routeOf('/app/plugins')).toEqual({ tab: 'chats', page: 'plugins' });
+    for (const path of ['/app/history', '/app/archive']) expect(routeOf(path)).toEqual({ tab: 'chats', page: 'history' });
   });
 
   test('timeGreeting returns Morning, Afternoon, or Evening by local hour', async () => {

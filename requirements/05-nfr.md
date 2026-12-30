@@ -25,3 +25,7 @@ Reference baseline: ISO/IEC 25010 quality characteristics (`policies/standards.m
 ## Pilot Full Control & Live Action Visibility
 - [NF-13] Must: Keep the Tauri desktop live action banner and highlight frame click-through (`ignore_cursor_events`), non-focusable, and updated within 250 ms while a Pilot task is active, without blocking user input or window focus (source: Q-25, apps/desktop/src-tauri/src/main.rs, trace: BR-17)
 - [NF-14] Must: Render the Full Control toggle, Full Control badge, and live step feed cleanly with zero horizontal overflow at 320x420+, 390x844, and 1280x800+ in both Light and Dark themes while honoring `prefers-reduced-motion` (source: Q-25, CR-11, NF-12, trace: BR-17, BR-18)
+
+## Sidebar, History and Carousel Studio
+- [NF-15] Must: Show the new sidebar, History, Settings list and studio without sideways scrolling at 390x844 and 1280x800, in light and dark, with every control reachable by keyboard and named for screen readers (source: NF-2, trace: BR-20, BR-21)
+- [NF-16] Must: Keep each label of the Settings list on one line at 1280x800 (source: user request 2026-12-30, trace: BR-20)

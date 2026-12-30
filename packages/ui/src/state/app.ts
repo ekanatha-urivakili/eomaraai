@@ -96,7 +96,7 @@ export type Tab = (typeof TABS)[number];
 export const tabRoot = (tab: Tab) => (tab === 'chats' ? '/app/' : `/app/${tab}`);
 
 const MORE = ['guide', 'dot', 'plugins', 'logs', 'settings', 'security', 'data', 'inbox', 'jobs', 'code-review', 'models', 'work', 'planned', 'plans', 'computer', 'github', 'memory', 'knowledge', 'pilot', 'space', 'more', 'create', 'agents'] as const; // pages that are no tab of their own
-export type Route = { tab: Tab; chat?: string; project?: string; page?: 'archive' | (typeof MORE)[number]; section?: string; team?: string; card?: number; plan?: string }; // section: of the settings. chat: an id, 'new' or 'temporary'. team: empty for the page that starts one
+export type Route = { tab: Tab; chat?: string; project?: string; page?: 'history' | (typeof MORE)[number]; section?: string; team?: string; card?: number; plan?: string }; // section: of the settings. chat: an id, 'new' or 'temporary'. team: empty for the page that starts one
 const ID = /^[0-9A-Za-z-]{1,64}$/;
 export function routeOf(path: string): Route {
   const [first = '', second = '', third = '', fourth = ''] = path.replace(/^\/app\/?/, '').split('/');
@@ -110,7 +110,7 @@ export function routeOf(path: string): Route {
   if (first === 'plans') return { tab: 'code', page: 'plans', plan: ID.test(second) ? second : '' };
   if (first === 'artifacts') return { tab: 'artifacts' };
   if (first === 'create') return { tab: 'artifacts', page: 'create' };
-  if (first === 'archive') return { tab: 'chats', page: first };
+  if (first === 'history' || first === 'archive') return { tab: 'chats', page: 'history' };
   if (first === 'connect') return { tab: 'chats', page: 'plugins' }; // Buffer sends the browser back here
   const page = MORE.find((name) => name === first);
   if (page === 'pilot' && (second === 'small' || second === 'live')) return { tab: 'chats', page, section: second }; // the compact desktop window or full-screen live particle screen

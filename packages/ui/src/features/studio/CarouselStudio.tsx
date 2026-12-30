@@ -1,121 +1,89 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { api, asMe, checkFetchError, currentUserHeader, messageOf } from '../../api/client';
+import { readAsDataURL } from '../../lib/util';
+import { MenuButton } from '../../shell/Dialogs';
 import { Icon } from '../../shell/Icon';
-import { app, toast } from '../../state/app';
+import { app, ask, setPrefs, toast } from '../../state/app';
 import { useStore } from '../../state/store';
 import { studio } from '../../state/studio';
-import { TemplateBox, type Template } from './TemplateBox';
+import { BrandPanel } from './BrandPanel';
+import { DesignPanel } from './DesignPanel';
+import { SlideEditor } from './SlideEditor';
+import { type Template } from './TemplateBox';
+import { loadImage, selectWithKeys, Thumb, usePhoto } from './Thumb';
+import { MOST_TEXT, WritePanel, type Order } from './WritePanel';
 import { buildSlidesPdf, buildZip, dataUrlToBytes, triggerDownload } from './engine/exporter';
 import { renderSlide } from './engine/layouts';
+import { fileName, firstTheme, postText, removedThemes, shownThemes, titlesOf } from './engine/library';
 import { autoPaginateText, createCanvasMeasurer } from './engine/paginator';
 import { contentOf, formatFor, themeFromReference, themeOf, toReference } from './engine/reference';
-import { FORMAT_LIST, FORMATS, LAYOUT_LABELS, RECIPES, THEME_LIST } from './engine/themes';
-import type {
-  BrandKit,
-  BrandKitConfig,
-  CounterStyle,
-  Density,
-  FormatId,
-  LayoutId,
-  Reference,
-  SavedCarousel,
-  SavedTemplate,
-  Slide,
-  ThemeId,
-} from './engine/types';
+import { FORMAT_LIST, FORMATS, LAYOUT_LABELS, RECIPES } from './engine/themes';
+import type { BrandKit, BrandKitConfig, Density, FormatId, Reference, SavedCarousel, SavedTemplate, Slide, ThemeId, ThemeSpec } from './engine/types';
 
 const DEFAULT_BRAND: BrandKitConfig = {
-  author: '',
-  handle: '',
-  tagline: '',
-  accent: '',
-  background: '',
-  counterStyle: 'fraction',
-  showSwipe: true,
-  seamlessBridge: false,
+  author: '', handle: '', tagline: '', accent: '', background: '', counterStyle: 'fraction', showSwipe: true, seamlessBridge: false,
 };
-
 /** As many slides as a post on the networks can have, and as the engine keeps. */
 const MOST_SLIDES = 20;
-const MOST_TEXT = 32768;
-function selectWithKeys(event: KeyboardEvent<HTMLButtonElement>) {
-  const buttons = Array.from(event.currentTarget.parentElement?.querySelectorAll('button') ?? []);
-  const at = buttons.indexOf(event.currentTarget);
-  let next: number;
-  switch (event.key) {
-    case 'ArrowLeft': next = (at + buttons.length - 1) % buttons.length; break;
-    case 'ArrowRight': next = (at + 1) % buttons.length; break;
-    case 'ArrowUp': case 'ArrowDown':
-      if (event.currentTarget.getAttribute('role') !== 'radio') return;
-      next = (at + buttons.length + (event.key === 'ArrowUp' ? -1 : 1)) % buttons.length;
-      break;
-    case 'Home': next = 0; break;
-    case 'End': next = buttons.length - 1; break;
-    default: return;
-  }
-  event.preventDefault();
-  buttons[next]?.focus();
-  buttons[next]?.click();
-}
-const TONES = ['executive', 'educational', 'storytelling', 'technical', 'punchy'] as const;
+/** Three bytes for each character still fit into what the engine keeps. */
+const MOST_CAPTION = 2700;
+const TABS = [['write', 'Write'], ['design', 'Design'], ['brand', 'Brand'], ['drafts', 'Drafts']] as const;
+type PanelTab = (typeof TABS)[number][0];
+const many = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
 
 export function CarouselStudio() {
-  const slidePreview = useId();
-  const models = useStore(app, (s) => s.models);
+  const ids = useId();
   const user = useStore(app, (s) => s.user);
+  const hidden = useStore(app, (s) => s.prefs.hidden_themes);
+  const removed = useMemo(() => removedThemes(hidden), [hidden]);
 
-  const [rawText, setRawText] = useState(RECIPES[0]!.sample);
-  const [title, setTitle] = useState('5 Habits That Make Local AI 10× Faster');
-  const [format, setFormat] = useState<FormatId>('portrait');
-  const [themeId, setThemeId] = useState<ThemeId>('editorial');
-  const [density, setDensity] = useState<Density>('balanced');
-  const [brand, setBrand] = useState<BrandKitConfig>(() => ({
-    ...DEFAULT_BRAND,
-    author: user?.email?.split('@')[0] || '',
-  }));
-
-  const [slides, setSlides] = useState<Slide[]>(() =>
-    autoPaginateText(RECIPES[0]!.sample, 'portrait', 'balanced'),
-  );
+  // What is on the slides
+  const [slides, setSlides] = useState<Slide[]>(() => autoPaginateText(RECIPES[0]!.sample, 'portrait', 'balanced'));
   const [active, setActive] = useState(0);
-  const [manualOverride, setManualOverride] = useState(false);
+  const [title, setTitle] = useState('');
+  const [named, setNamed] = useState(false); // a title that the person typed stays
+  const [caption, setCaption] = useState<string | null>(null); // null: the words of the slides
   const [label, setLabel] = useState('');
-  const [status, setStatus] = useState('Paste any text to auto-fit across slides.');
-  const [fits, setFits] = useState(true);
+  // How they look
+  const [format, setFormat] = useState<FormatId>('portrait');
+  const [themeId, setThemeId] = useState<ThemeId>(() => firstTheme(removed));
+  const [density, setDensity] = useState<Density>('balanced');
+  const [brand, setBrand] = useState<BrandKitConfig>(() => ({ ...DEFAULT_BRAND, author: user?.email?.split('@')[0] || '' }));
+  // Where they come from
+  const [way, setWay] = useState<'model' | 'text'>('model');
+  const [text, setText] = useState(RECIPES[0]!.sample);
+  const [follows, setFollows] = useState(true); // the slides are made from the text, again at each change of it
+  const [order, setOrder] = useState<Order>({ source: 'brief', brief: '', count: 5, tone: 'educational', model: '' });
+  const written = useRef<string | null>(null); // the notes that a model wrote these slides from
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  // What would be lost: edited is work by hand, unsaved is everything that no draft holds
+  const [edited, setEdited] = useState(false);
+  const [unsaved, setUnsaved] = useState(false);
+  const changes = useRef(0);
+  const handEdits = useRef(0);
+  const deck = useRef(0); // another carousel is open since then
 
-  // AI Draft controls
-  const [showAi, setShowAi] = useState(false);
-  const [aiSource, setAiSource] = useState<'brief' | 'news' | 'x'>('brief');
-  const [aiCount, setAiCount] = useState(5);
-  const [aiTone, setAiTone] = useState<(typeof TONES)[number]>('educational');
-  const [aiModel, setAiModel] = useState('');
-  const [aiBusy, setAiBusy] = useState(false);
-
-  // Saved projects, brand kits, and editable templates
   const [savedId, setSavedId] = useState<string | null>(null);
-  const [savedList, setSavedList] = useState<SavedCarousel[]>([]);
+  const [drafts, setDrafts] = useState<SavedCarousel[]>([]);
   const [kits, setKits] = useState<BrandKit[]>([]);
-  const [activeKitId, setActiveKitId] = useState<string>('');
+  const [activeKitId, setActiveKitId] = useState('');
   const [savedTemplates, setSavedTemplates] = useState<SavedTemplate[]>([]);
-  const [activeTemplateId, setActiveTemplateId] = useState<string>('');
-  const [showCustomize, setShowCustomize] = useState(false);
+  const [activeTemplateId, setActiveTemplateId] = useState('');
   const [templateSaveStates, setTemplateSaveStates] = useState<Record<string, 'saving' | 'saved' | 'error'>>({});
-  const [tplPrompt, setTplPrompt] = useState('');
-  const [tplRefining, setTplRefining] = useState(false);
+  const [refining, setRefining] = useState(false);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [showBrand, setShowBrand] = useState(false);
-  const [showSaved, setShowSaved] = useState(false);
-  const fromChat = useStore(studio, (s) => s.file);
-  const [showTemplate, setShowTemplate] = useState(!!fromChat);
-  useEffect(() => { if (fromChat) setShowTemplate(true); }, [fromChat]);
+  const [status, setStatus] = useState('');
+  const [fits, setFits] = useState(true);
 
-  // Loaded HTMLImageElement cache for per-slide uploaded backgrounds
-  const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null);
+  const fromChat = useStore(studio, (s) => s.file);
+  const [panel, setPanel] = useState<PanelTab>(fromChat ? 'design' : 'write');
+  useEffect(() => { if (fromChat) setPanel('design'); }, [fromChat]);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const stage = useRef<HTMLElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const photoInputRef = useRef<HTMLInputElement>(null);
   const kitInitializedRef = useRef(false);
   const pendingTemplates = useRef(new Map<string, { template: SavedTemplate; timer: number }>());
   const savingTemplates = useRef(new Map<string, Promise<boolean>>());
@@ -159,17 +127,41 @@ export function CarouselStudio() {
     abortRef.current?.abort();
     for (const id of pendingTemplates.current.keys()) void flushTemplate(id);
   }, [flushTemplate]);
+
   const currentSlide = slides[active] ?? slides[0] ?? null;
   const spec = FORMATS[format];
-  const activeSavedTemplate = savedTemplates.find((t) => t.id === activeTemplateId) ?? null;
-  const theme = activeSavedTemplate
-    ? themeFromReference(activeSavedTemplate.config)
-    : themeOf(themeId, brand);
-  const themes = brand.reference && !activeSavedTemplate ? [themeOf('reference', brand), ...THEME_LIST] : THEME_LIST;
-
+  const template = savedTemplates.find((t) => t.id === activeTemplateId) ?? null;
+  const theme = template ? themeFromReference(template.config) : themeOf(themeId, brand);
+  const kitReference = kits.find((k) => k.id === activeKitId)?.config.reference;
+  const own = !template && themeId === 'reference' ? brand.reference : kitReference;
+  const bgImage = usePhoto(currentSlide?.imageDataUrl);
   const measurer = useMemo(() => createCanvasMeasurer(theme.bodyFont), [theme.bodyFont]);
+  const post = caption ?? postText(slides);
 
-  // Load saved carousels, brand kits, and saved templates for current user
+  const changed = () => { changes.current++; setUnsaved(true); };
+  const editedByHand = () => { changed(); handEdits.current++; setEdited(true); };
+  /** Runs at once, or after a question when work of the person would be lost. */
+  const guarded = (lost: boolean, text: string, run: () => void) => {
+    if (lost) ask({ title: 'Replace these slides?', text, ok: 'Replace', danger: true, run });
+    else run();
+  };
+  const EDITS = 'You changed them by hand, and those changes are lost.';
+  /** Another carousel begins: what still runs for the one before does not reach it. */
+  const begin = (next: Slide[], keepsText: boolean) => {
+    abortRef.current?.abort();
+    deck.current++;
+    setSlides(next);
+    setActive(0);
+    setLabel('');
+    setCaption(null);
+    setNamed(false);
+    setEdited(false);
+    setError('');
+    setStatus('');
+    setFollows(keepsText);
+    if (keepsText) written.current = null;
+  };
+
   const refreshLibrary = useCallback(async () => {
     try {
       const [cRes, kRes, tRes] = await Promise.all([
@@ -177,7 +169,7 @@ export function CarouselStudio() {
         api<{ brand_kits: BrandKit[] }>('/api/studio/brand-kits'),
         api<{ templates: SavedTemplate[] }>('/api/studio/templates'),
       ]);
-      setSavedList(cRes.carousels ?? []);
+      setDrafts(cRes.carousels ?? []);
       const list = kRes.brand_kits ?? [];
       setKits(list);
       const tList = tRes.templates ?? [];
@@ -185,155 +177,113 @@ export function CarouselStudio() {
         pendingTemplates.current.has(item.id) || savingTemplates.current.has(item.id)
           ? previous.find((local) => local.id === item.id) ?? item
           : item));
-      if (!kitInitializedRef.current) {
-        kitInitializedRef.current = true;
-        const def = list.find((k) => k.is_default);
-        if (def) {
-          setActiveKitId(def.id);
-          setBrand((b) => ({ ...DEFAULT_BRAND, ...b, ...def.config }));
-        }
-        const wantTpl = new URLSearchParams(window.location.search).get('template');
-        if (wantTpl) {
-          const found = tList.find((t) => t.id === wantTpl);
-          if (found) {
-            setActiveTemplateId(found.id);
-            setThemeId('reference');
-            setFormat(found.format);
-            setBrand((b) => ({ ...b, accent: '', background: '', reference: found.config }));
-            setShowCustomize(true);
-          }
-        }
+      if (kitInitializedRef.current) return;
+      kitInitializedRef.current = true;
+      const def = list.find((k) => k.is_default);
+      if (def) {
+        setActiveKitId(def.id);
+        setBrand((b) => ({ ...DEFAULT_BRAND, ...b, ...def.config }));
       }
-    } catch {
-      /* optional offline tolerance */
+      const wanted = new URLSearchParams(window.location.search).get('template');
+      const found = wanted && tList.find((t) => t.id === wanted);
+      if (found) { chooseTemplate(found); setPanel('design'); }
+    } catch (err) {
+      setStatus('Your drafts and templates could not be loaded: ' + messageOf(err));
     }
   }, []);
+  useEffect(() => { void refreshLibrary(); }, [refreshLibrary]);
 
+  // The slides follow the text until a model writes them or a hand changes them.
   useEffect(() => {
-    void refreshLibrary();
-  }, [refreshLibrary]);
-
-  // Auto-paginate whenever rawText, format, or density changes (unless user explicitly switched to manual slide editing)
-  useEffect(() => {
-    if (manualOverride) return;
-    const all = autoPaginateText(rawText, format, density, measurer, 400);
+    if (!follows) return;
+    const all = autoPaginateText(text, format, density, measurer, 400);
     const next = all.slice(0, MOST_SLIDES);
     setSlides(next);
     setActive((prev) => Math.min(prev, Math.max(0, next.length - 1)));
-    if (next[0]?.title) setTitle(next[0].title.slice(0, 100));
-    setStatus(
-      next.length > 0
-        ? `Auto-fitted into ${next.length} ${next.length === 1 ? 'slide' : 'slides'} (${spec.width} × ${spec.height}).${all.length > next.length ? ` The text is long enough for ${all.length}, so the rest was left out.` : ''}`
-        : 'Paste text above to generate slides.',
-    );
-  }, [rawText, format, density, measurer, manualOverride, spec.width, spec.height]);
+    if (!named) setTitle((next[0]?.title ?? '').slice(0, 100));
+    setStatus(!next.length ? ''
+      : all.length > next.length ? `The text is long enough for ${all.length} slides. A post holds ${MOST_SLIDES}, so the rest was left out.`
+        : `${many(next.length, 'slide')} from ${RECIPES.some((r) => r.sample === text) ? 'an example' : 'your text'}.`);
+  }, [text, format, density, measurer, follows, named]);
 
-  // Load slide background image if present
-  useEffect(() => {
-    const src = currentSlide?.imageDataUrl;
-    if (!src) {
-      setBgImage(null);
-      return;
-    }
-    const img = new Image();
-    img.onload = () => setBgImage(img);
-    img.onerror = () => setBgImage(null);
-    img.src = src;
-  }, [currentSlide?.imageDataUrl]);
-
-  // Render active slide on canvas
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || !currentSlide) return;
-    const res = renderSlide(canvas, {
-      slide: currentSlide,
-      index: active,
-      total: slides.length,
-      format,
-      themeId,
-      density,
-      brand,
-      label,
-      bgImage,
-    });
-    setFits(res.fits);
+    setFits(renderSlide(canvas, { slide: currentSlide, index: active, total: slides.length, format, themeId, density, brand, label, bgImage }).fits);
   }, [currentSlide, active, slides.length, format, themeId, density, brand, label, bgImage]);
 
-  const applyRecipe = (recipeId: string) => {
-    const r = RECIPES.find((x) => x.id === recipeId);
-    if (!r) return;
-    setManualOverride(false);
-    if (themeId !== 'reference') setThemeId(r.theme);
-    setFormat(r.format);
-    setRawText(r.sample);
-    setSavedId(null);
-    setActive(0);
-    setLabel('');
-  };
+  // ---- Slides by hand ----
 
-  const updateSlide = (patch: Partial<Slide>) => {
-    setManualOverride(true);
-    setSlides((prev) => prev.map((s, i) => (i === active ? { ...s, ...patch } : s)));
-  };
-
+  const byHand = (next: Slide[], at: number) => { editedByHand(); setFollows(false); setSlides(next); setActive(at); };
+  const updateSlide = (patch: Partial<Slide>) => byHand(slides.map((s, i) => (i === active ? { ...s, ...patch } : s)), active);
   const addSlide = () => {
-    setManualOverride(true);
-    const created: Slide = {
-      id: `slide-${Date.now()}`,
-      layout: 'standard_body',
-      title: `Slide ${slides.length + 1}`,
-      lines: ['Add your key point here.'],
-    };
     const next = [...slides];
-    next.splice(active + 1, 0, created);
-    setSlides(next);
-    setActive(active + 1);
+    next.splice(active + 1, 0, { id: `slide-${Date.now()}`, layout: 'standard_body', title: `Slide ${slides.length + 1}`, lines: ['Add your key point here.'] });
+    byHand(next, active + 1);
   };
-
-  const removeSlide = () => {
-    if (slides.length <= 1) return;
-    setManualOverride(true);
-    const next = slides.filter((_, i) => i !== active);
-    setSlides(next);
-    setActive(Math.max(0, active - 1));
-  };
-
-  const moveSlide = (delta: -1 | 1) => {
-    const target = active + delta;
-    if (target < 0 || target >= slides.length) return;
-    setManualOverride(true);
+  const removeSlide = () => { if (slides.length > 1) byHand(slides.filter((_, i) => i !== active), Math.max(0, active - 1)); };
+  const moveSlide = (by: -1 | 1) => {
+    const to = active + by;
+    if (to < 0 || to >= slides.length) return;
     const next = [...slides];
-    const [item] = next.splice(active, 1);
-    next.splice(target, 0, item!);
-    setSlides(next);
-    setActive(target);
+    next.splice(to, 0, ...next.splice(active, 1));
+    byHand(next, to);
+  };
+  const addPhoto = async (file: File) => {
+    const id = currentSlide?.id;
+    const open = deck.current;
+    const imageDataUrl = await readAsDataURL(file).catch(() => '');
+    if (deck.current !== open) return;
+    if (!imageDataUrl || !await loadImage(imageDataUrl)) { toast(`${file.name} could not be read as a picture.`); return; }
+    if (deck.current !== open) return;
+    editedByHand();
+    setFollows(false);
+    setSlides((prev) => prev.map((s) => (s.id === id ? { ...s, imageDataUrl } : s)));
+    if (!activeTemplate.current) setThemeId('photo-backdrop');
   };
 
-  const onPhotoUpload = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        updateSlide({ imageDataUrl: reader.result });
-        if (themeId !== 'photo-backdrop') setThemeId('photo-backdrop');
-      }
+  // ---- Words ----
+
+  const changeText = (next: string) => { setText(next); if (follows) changed(); };
+  const refit = () => guarded(edited, EDITS, () => { begin(slides, true); changed(); });
+  const applyRecipe = (id: string) => {
+    const r = RECIPES.find((x) => x.id === id);
+    if (!r) return;
+    guarded(edited || (unsaved && text.trim() !== ''), 'The example takes the place of your text and slides.', () => {
+      begin(slides, true);
+      setSavedId(null);
+      setUnsaved(false);
+      setText(r.sample);
+      setFormat(r.format);
+      if (!activeTemplate.current && themeId !== 'reference') setThemeId(removed.includes(r.theme) ? firstTheme(removed) : r.theme);
+    });
+  };
+  const startNew = () => {
+    const run = () => {
+      begin([], true);
+      setSavedId(null);
+      setUnsaved(false);
+      setText('');
+      setOrder((o) => ({ ...o, brief: '' }));
+      setPanel('write');
     };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+    if (unsaved) ask({ title: 'Start a new carousel?', text: 'This one has changes that are not saved in a draft.', ok: 'Start new', danger: true, run });
+    else run();
   };
 
-  const runAiDraft = async (e: FormEvent) => {
+  const generate = (e: FormEvent) => {
     e.preventDefault();
-    if (aiBusy) return;
-    if (aiSource === 'brief' && !rawText.trim()) {
-      setStatus('Paste a brief or notes in the big textbox first.');
-      return;
-    }
+    if (!busy) guarded(edited, EDITS, () => void write());
+  };
+  const write = async () => {
     const controller = new AbortController();
     abortRef.current = controller;
-    setAiBusy(true);
-    setStatus(aiSource === 'brief' ? 'Drafting structured slides with the model…' : 'Fetching current trends…');
+    const { source, brief, model, count, tone } = order;
+    const before = handEdits.current;
+    const open = deck.current;
+    setBusy(true);
+    setError('');
+    setStatus(source === 'brief' ? 'The model writes your slides…' : 'Getting the trends…');
     try {
       const who = currentUserHeader();
       const resp = await fetch('/api/carousel', {
@@ -341,158 +291,119 @@ export function CarouselStudio() {
         headers: { ...asMe(), 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         signal: controller.signal,
-        body: JSON.stringify({
-          source: aiSource,
-          brief: aiSource === 'brief' ? rawText : '',
-          model: aiModel,
-          count: aiCount,
-          tone: aiTone,
-        }),
+        body: JSON.stringify({ source, brief: source === 'brief' ? brief : '', model, count, tone }),
       });
       await checkFetchError(resp, who);
-      const data = (await resp.json().catch(() => ({}))) as {
-        slides?: { title: string; lines: string[]; url?: string }[];
-        label?: string;
-        error?: string;
-      };
-      if (!data.slides?.length) {
-        throw new Error(data.error || 'No slides were returned.');
-      }
-      const next: Slide[] = data.slides.map((s, i, arr) => ({
+      const data = (await resp.json().catch(() => ({}))) as { slides?: { title: string; lines: string[]; url?: string }[]; label?: string; error?: string };
+      if (controller.signal.aborted) return;
+      if (!data.slides?.length) throw new Error(data.error || 'No slides came back. Try again.');
+      const made = data.slides.map((s, i, all): Slide => ({
         id: `ai-${i + 1}`,
-        layout: i === 0 ? 'cover_hook' : i === arr.length - 1 ? 'cta_closing' : 'standard_body',
-        title: s.title,
-        lines: s.lines,
-        url: s.url,
+        layout: i === 0 ? 'cover_hook' : i === all.length - 1 ? 'cta_closing' : 'standard_body',
+        title: s.title, lines: s.lines, url: s.url,
       }));
-      setManualOverride(true);
-      setSlides(next);
-      setLabel(data.label || '');
-      setActive(0);
-      if (next[0]?.title) setTitle(next[0].title);
-      setStatus(`${next.length} AI slides ready to edit.`);
+      const show = () => {
+        abortRef.current = null;
+        begin(made, false);
+        written.current = source === 'brief' ? brief : '';
+        setSavedId(null);
+        setLabel(data.label || '');
+        setTitle((made[0]?.title ?? '').slice(0, 100));
+        changed();
+        setStatus(`${many(made.length, 'slide')} ready to edit.`);
+        // On a narrow screen the slides are below the form.
+        requestAnimationFrame(() => { if ((stage.current?.getBoundingClientRect().top ?? 0) > innerHeight / 2) stage.current?.scrollIntoView({ block: 'start' }); });
+      };
+      setStatus('');
+      guarded(handEdits.current !== before, 'You changed them while the new ones were written.', show);
     } catch (err) {
-      if ((err as Error).name === 'AbortError') setStatus('Stopped.');
-      else setStatus(messageOf(err));
-    } finally {
-      abortRef.current = null;
-      setAiBusy(false);
-    }
-  };
-
-  const renderAllSlides = async (mime: 'image/png' | 'image/jpeg'): Promise<Uint8Array[]> => {
-    const off = document.createElement('canvas');
-    off.width = spec.width;
-    off.height = spec.height;
-    const out: Uint8Array[] = [];
-
-    for (let i = 0; i < slides.length; i++) {
-      const s = slides[i]!;
-      let img: HTMLImageElement | null = null;
-      if (s.imageDataUrl) {
-        img = await new Promise<HTMLImageElement | null>((resolve) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = () => resolve(null);
-          el.src = s.imageDataUrl!;
-        });
+      if (deck.current === open) {
+        setStatus(controller.signal.aborted ? 'Stopped. Your slides are as they were.' : '');
+        if (!controller.signal.aborted) setError(messageOf(err));
       }
-      renderSlide(off, {
-        slide: s,
-        index: i,
-        total: slides.length,
-        format,
-        themeId,
-        density,
-        brand,
-        label,
-        bgImage: img,
-      });
-      const dataUrl = off.toDataURL(mime, mime === 'image/jpeg' ? 0.92 : undefined);
-      out.push(dataUrlToBytes(dataUrl));
+    } finally {
+      if (abortRef.current === controller || !abortRef.current) { abortRef.current = null; setBusy(false); }
     }
-    return out;
   };
 
-  const downloadZip = async () => {
+  // ---- Files ----
+
+  const drawAll = async (mime: 'image/png' | 'image/jpeg') => {
+    const sheet = document.createElement('canvas');
+    const files: Uint8Array[] = [];
+    const over: number[] = [];
+    for (const [index, slide] of slides.entries()) {
+      const photo = slide.imageDataUrl ? await loadImage(slide.imageDataUrl) : null;
+      if (!renderSlide(sheet, { slide, index, total: slides.length, format, themeId, density, brand, label, bgImage: photo }).fits) over.push(index + 1);
+      files.push(dataUrlToBytes(sheet.toDataURL(mime, mime === 'image/jpeg' ? 0.92 : undefined)));
+    }
+    return { files, note: over.length ? ` Text does not fit on ${over.length === 1 ? 'slide' : 'slides'} ${over.join(', ')}.` : '' };
+  };
+  const name = fileName(title || slides[0]?.title || '');
+  const words = () => new TextEncoder().encode(post + '\n');
+  const download = async (kind: 'zip' | 'pdf') => {
     if (!slides.length || exporting) return;
     setExporting(true);
-    setStatus('Rendering PNG bundle…');
+    setStatus('Making the file…');
     try {
-      const pngs = await renderAllSlides('image/png');
-      const slug = (title || 'carousel').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'carousel';
-      const zipBytes = buildZip(
-        pngs.map((bytes, i) => ({
-          name: `${slug}-slide-${String(i + 1).padStart(2, '0')}.png`,
-          bytes,
-        })),
-      );
-      triggerDownload(zipBytes, `${slug}-slides.zip`, 'application/zip');
-      setStatus(`Downloaded ${slides.length} PNGs (${spec.width} × ${spec.height}) as ZIP.`);
+      const { files, note } = await drawAll(kind === 'zip' ? 'image/png' : 'image/jpeg');
+      if (kind === 'zip') {
+        const pictures = files.map((bytes, i) => ({ name: `${name}-${String(i + 1).padStart(2, '0')}.png`, bytes }));
+        triggerDownload(buildZip([...pictures, { name: 'post.txt', bytes: words() }]), `${name}.zip`, 'application/zip');
+        setStatus(`Downloaded ${many(files.length, 'picture')} and the post text.${note}`);
+      } else {
+        triggerDownload(buildSlidesPdf(files.map((jpegBytes) => ({ jpegBytes, width: spec.width, height: spec.height }))), `${name}.pdf`, 'application/pdf');
+        setStatus(`Downloaded a PDF with ${many(files.length, 'page')}.${note}`);
+      }
     } catch (err) {
-      setStatus('Could not export ZIP: ' + messageOf(err));
+      setStatus('The file could not be made: ' + messageOf(err));
     } finally {
       setExporting(false);
     }
   };
-
-  const downloadPdf = async () => {
-    if (!slides.length || exporting) return;
-    setExporting(true);
-    setStatus('Building LinkedIn PDF…');
-    try {
-      const jpegs = await renderAllSlides('image/jpeg');
-      const pdfBytes = buildSlidesPdf(jpegs.map((jpegBytes) => ({ jpegBytes, width: spec.width, height: spec.height })));
-      const slug = (title || 'carousel').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'carousel';
-      triggerDownload(pdfBytes, `${slug}-carousel.pdf`, 'application/pdf');
-      setStatus(`Exported ${slides.length}-page LinkedIn PDF.`);
-    } catch (err) {
-      setStatus('Could not export PDF: ' + messageOf(err));
-    } finally {
-      setExporting(false);
-    }
+  const downloadSlide = () => {
+    if (!canvasRef.current || !currentSlide) return;
+    triggerDownload(dataUrlToBytes(canvasRef.current.toDataURL('image/png')), `${name}-${String(active + 1).padStart(2, '0')}.png`, 'image/png');
+    setStatus(`Downloaded slide ${active + 1}.${fits ? '' : ' Its text does not fit.'}`);
   };
-
-  const downloadCurrentPng = () => {
-    const canvas = canvasRef.current;
-    if (!canvas || !currentSlide) return;
-    const bytes = dataUrlToBytes(canvas.toDataURL('image/png'));
-    triggerDownload(bytes, `slide-${String(active + 1).padStart(2, '0')}.png`, 'image/png');
-    setStatus(`Downloaded slide ${active + 1} (${spec.width} × ${spec.height} PNG).`);
-  };
-
-  const copyCaption = async () => {
-    const text = slides
-      .map((s) => [s.title, ...s.lines, s.quoteAuthor ? `— ${s.quoteAuthor}` : '', s.url].filter(Boolean).join('\n'))
-      .join('\n\n');
+  const downloadText = () => { triggerDownload(words(), `${name}.txt`, 'text/plain'); setStatus('Downloaded the post text.'); };
+  const copyText = async () => {
     try {
-      await navigator.clipboard.writeText(text);
-      toast('Carousel text & caption copied');
+      await navigator.clipboard.writeText(post);
+      toast('Post text copied');
     } catch {
-      setStatus('Clipboard access is unavailable in this browser.');
+      toast('This browser does not let the app copy. Select the post text instead.');
     }
   };
+
+  // ---- Drafts ----
 
   const saveDraft = async () => {
     if (saving || !slides.length) return;
+    const at = changes.current;
+    const open = deck.current;
     setSaving(true);
     try {
       const payload = {
-        title: (title || slides[0]?.title || 'Untitled carousel').slice(0, 140),
+        title: (title.trim() || slides[0]?.title || 'Untitled carousel').slice(0, 140),
         format,
         theme_id: activeTemplateId ? `tpl_${activeTemplateId}` : themeId,
         density,
-        raw_text: rawText,
+        raw_text: written.current ?? text,
         brand_kit_id: activeKitId || null,
-        slides: slides.map(({ imageDataUrl: _img, ...rest }) => rest),
-        caption: slides.map((s) => s.title).filter(Boolean).join(' · '),
+        slides: slides.map(({ imageDataUrl: _photo, ...rest }) => rest),
+        caption: caption ?? titlesOf(slides).slice(0, MOST_CAPTION),
       };
       const res = savedId
         ? await api<{ carousel: SavedCarousel }>(`/api/studio/carousels/${savedId}`, 'PATCH', payload)
         : await api<{ carousel: SavedCarousel }>('/api/studio/carousels', 'POST', payload);
-      setSavedId(res.carousel.id);
+      if (deck.current === open) {
+        setSavedId(res.carousel.id);
+        const photos = slides.some((s) => s.imageDataUrl);
+        if (changes.current === at && !photos) setUnsaved(false);
+        toast(photos ? 'Carousel saved to your account, without its photos' : 'Carousel saved to your account');
+      }
       await refreshLibrary();
-      toast('Carousel saved to your account');
     } catch (err) {
       toast('Could not save: ' + messageOf(err));
     } finally {
@@ -501,81 +412,104 @@ export function CarouselStudio() {
   };
 
   const loadDraft = (c: SavedCarousel) => {
-    setSavedId(c.id);
-    setTitle(c.title);
-    setFormat(c.format);
     const kit = kits.find((k) => k.id === c.brand_kit_id);
-    const baseBrand = kit ? { ...DEFAULT_BRAND, ...kit.config } : { ...DEFAULT_BRAND };
-    setActiveKitId(kit?.id ?? '');
+    const base = { ...DEFAULT_BRAND, ...kit?.config };
     const tplId = (c.theme_id as string).startsWith('tpl_') ? (c.theme_id as string).slice(4) : '';
     const tpl = tplId ? savedTemplates.find((t) => t.id === tplId) : undefined;
-    let lost = false;
-    if (tpl) {
-      setActiveTemplateId(tpl.id);
-      setThemeId('reference');
-      setBrand({ ...baseBrand, accent: '', background: '', reference: tpl.config });
-    } else {
-      setActiveTemplateId('');
-      setBrand(baseBrand);
-      lost = (c.theme_id === 'reference' && !kit?.config.reference) || (!!tplId && !tpl);
-      setThemeId(lost ? 'editorial' : themeOf(c.theme_id, kit?.config).id);
-    }
+    const lost = !tpl && (!!tplId || (c.theme_id === 'reference' && !kit?.config.reference));
+    begin(c.slides, !c.slides.length);
+    setSavedId(c.id);
+    setUnsaved(false);
+    setTitle(c.title);
+    setNamed(true);
+    setFormat(c.format);
     setDensity(c.density);
-    setRawText(c.raw_text);
-    setManualOverride(c.slides.length > 0);
-    setSlides(c.slides.length > 0 ? c.slides : autoPaginateText(c.raw_text, c.format, c.density, measurer));
-    setActive(0);
-    setStatus(lost ? `Loaded “${c.title}”. Its template was deleted, so it has another theme now.` : `Loaded “${c.title}”.`);
+    setText(c.raw_text);
+    setOrder((o) => ({ ...o, source: 'brief', brief: c.raw_text }));
+    if (c.slides.length) written.current = c.raw_text;
+    setCaption(!c.caption || c.caption === titlesOf(c.slides).slice(0, MOST_CAPTION) ? null : c.caption);
+    setActiveKitId(kit?.id ?? '');
+    setActiveTemplateId(tpl?.id ?? '');
+    setBrand(tpl ? { ...base, accent: '', background: '', reference: tpl.config } : base);
+    setThemeId(tpl ? 'reference' : lost ? firstTheme(removed) : themeOf(c.theme_id, kit?.config).id);
+    setStatus(lost ? `Opened “${c.title}”. Its template was deleted, so it has another theme now.` : `Opened “${c.title}”.`);
   };
+  const openDraft = (c: SavedCarousel) => {
+    if (unsaved) ask({ title: 'Open this draft?', text: 'The carousel on the screen has changes that are not saved.', ok: 'Open', danger: true, run: () => loadDraft(c) });
+    else loadDraft(c);
+  };
+  const deleteDraft = (c: SavedCarousel) => ask({
+    title: 'Delete this draft?', text: `“${c.title}” is deleted for good.`, ok: 'Delete', danger: true,
+    run: async () => {
+      try {
+        await api(`/api/studio/carousels/${c.id}`, 'DELETE');
+        setSavedId((id) => (id === c.id ? null : id));
+        if (savedId === c.id) setUnsaved(true);
+        await refreshLibrary();
+        toast('Draft deleted');
+      } catch (err) {
+        toast('Could not delete: ' + messageOf(err));
+      }
+    },
+  });
 
   // A deck that was chosen under Artifacts, as soon as the library is here with its kits and templates.
   const askedDeck = useStore(studio, (s) => s.deck);
   useEffect(() => {
-    const deck = askedDeck && savedList.find((c) => c.id === askedDeck);
-    if (!deck) return;
+    const wanted = askedDeck && drafts.find((c) => c.id === askedDeck);
+    if (!wanted) return;
     studio.set({ deck: '' });
-    loadDraft(deck);
-  }, [askedDeck, savedList]);
+    openDraft(wanted);
+  }, [askedDeck, drafts]);
+
+  // ---- Templates and themes ----
+
+  const chooseTemplate = (t: SavedTemplate) => {
+    setActiveTemplateId(t.id);
+    setThemeId('reference');
+    setFormat(t.format);
+    setBrand((b) => ({ ...b, accent: '', background: '', reference: t.config }));
+  };
+  const chooseTheme = (id: ThemeId) => {
+    setActiveTemplateId('');
+    setThemeId(id);
+    setBrand((b) => ({ ...b, accent: '', background: '', reference: id === 'reference' ? own : kitReference }));
+  };
 
   /** Takes the style of a file as a theme, and saves it as an editable template. */
-  const applyTemplate = async (t: Template) => {
+  const applyTemplate = (t: Template) => {
+    const content = contentOf(t.text);
+    guarded(!!content && edited, `The text of ${t.name} takes the place of the slides that you changed.`, () => void useStyle(t, content));
+  };
+  const useStyle = async (t: Template, content: string) => {
     const reference = toReference(t.name, t.look);
     const nextFormat = formatFor(t.look) ?? format;
-    const config: BrandKitConfig = { ...brand, accent: '', background: '', reference };
-    setBrand(config);
+    setActiveTemplateId('');
+    setBrand((b) => ({ ...b, accent: '', background: '', reference }));
     setThemeId('reference');
-    setSavedId(null);
     setFormat(nextFormat);
-    const content = contentOf(t.text);
     if (content) {
-      setManualOverride(false);
-      setRawText(content.slice(0, MOST_TEXT));
-      setActive(0);
+      begin(slides, true);
+      setSavedId(null);
+      setText(content.slice(0, MOST_TEXT));
+      setWay('text');
+      changed();
     }
     const missing = t.unread.length ? ` ${t.unread.length} pages could not be read.` : '';
     toast(content.length > MOST_TEXT ? `The text of ${t.name} is too long, so its end was left out.${missing}` : `Your slides have the style of ${t.name} now.${missing}`);
-    const name = `Style of ${t.name}`.slice(0, 80);
+    await keepTemplate(`Style of ${t.name}`, t.name, nextFormat, reference);
+  };
+  const keepTemplate = async (wanted: string, source: string, nextFormat: FormatId, config: Reference) => {
     try {
-      const res = await api<{ template: SavedTemplate }>('/api/studio/templates', 'POST', {
-        name,
-        source: t.name,
-        format: nextFormat,
-        config: reference,
-      });
-      setActiveTemplateId(res.template.id);
-      setShowCustomize(true);
+      const { template: made } = await api<{ template: SavedTemplate }>('/api/studio/templates', 'POST', { name: wanted.slice(0, 80), source, format: nextFormat, config });
+      setSavedTemplates((list) => [made, ...list.filter((x) => x.id !== made.id)]);
+      chooseTemplate(made);
       await refreshLibrary();
+      return made;
     } catch (err) {
       toast('The template could not be saved: ' + messageOf(err));
+      return null;
     }
-  };
-
-  /** Selects a saved template and applies its colors, typography, and format. */
-  const selectSavedTemplate = (tpl: SavedTemplate) => {
-    setActiveTemplateId(tpl.id);
-    setThemeId('reference');
-    setFormat(tpl.format);
-    setBrand((b) => ({ ...b, accent: '', background: '', reference: tpl.config }));
   };
 
   /** Updates the active saved template in place and automatically saves it after a brief debounce. */
@@ -595,99 +529,70 @@ export function CarouselStudio() {
     pendingTemplates.current.set(cur.id, { template, timer });
   };
 
-  /** Saves the currently selected built-in theme as a new editable, auto-saving user template. */
+  /** Makes a template of the person from the theme that is shown. */
   const saveCurrentAsTemplate = async () => {
-    const name = `${theme.name} Custom`.slice(0, 80);
-    const ref: Reference = {
-      name: name.slice(0, 60),
-      bg: brand.background || theme.bg,
-      ink: theme.ink,
-      accent: brand.accent || theme.accent,
-      surface: theme.surface,
-      headingFont: theme.headingFont,
-      bodyFont: theme.bodyFont,
-      paper: theme.motif === 'notebook' ? 'lined' : theme.motif === 'dot-grid' ? 'dots' : 'plain',
-      frame: theme.motif === 'broadsheet' ? 'double' : 'none',
-      spiral: false,
-    };
-    try {
-      const res = await api<{ template: SavedTemplate }>('/api/studio/templates', 'POST', {
-        name,
-        source: theme.id,
-        format,
-        config: ref,
+    const wanted = `${theme.name} Custom`;
+    const made = await keepTemplate(wanted, theme.id, format, themeId === 'reference' && brand.reference
+      ? { ...brand.reference, name: wanted.slice(0, 60), bg: brand.background || brand.reference.bg, accent: brand.accent || brand.reference.accent }
+      : {
+        name: wanted.slice(0, 60), bg: brand.background || theme.bg, ink: theme.ink, accent: brand.accent || theme.accent, surface: theme.surface,
+        headingFont: theme.headingFont, bodyFont: theme.bodyFont,
+        paper: theme.motif === 'notebook' ? 'lined' : theme.motif === 'dot-grid' ? 'dots' : 'plain',
+        frame: theme.motif === 'broadsheet' ? 'double' : 'none', spiral: false,
       });
-      await refreshLibrary();
-      selectSavedTemplate(res.template);
-      setShowCustomize(true);
-      toast(`Saved “${res.template.name}” as an editable template`);
-    } catch (err) {
-      toast('Could not save template: ' + messageOf(err));
-    }
+    if (made) toast(`Saved “${made.name}” as your template`);
   };
 
-  /** Asks the chat model to apply further style updates to the active saved template and auto-save it. */
-  const refineActiveTemplate = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!activeSavedTemplate || !tplPrompt.trim() || tplRefining) return;
-    const id = activeSavedTemplate.id;
-    setTplRefining(true);
+  /** Asks the model for another look of the template that is open. */
+  const refineTemplate = async (instruction: string): Promise<boolean> => {
+    if (!template || refining) return false;
+    const { id } = template;
+    setRefining(true);
     try {
-      if (!await flushTemplate(id)) return;
-      const res = await api<{ template: SavedTemplate }>(`/api/studio/templates/${id}/refine`, 'POST', {
-        instruction: tplPrompt.trim(),
-        model: aiModel || undefined,
-      });
-      setSavedTemplates((prev) => prev.map((t) => (t.id === id ? res.template : t)));
-      if (activeTemplate.current === id) selectSavedTemplate(res.template);
-      setTplPrompt('');
+      if (!await flushTemplate(id)) return false;
+      const { template: next } = await api<{ template: SavedTemplate }>(`/api/studio/templates/${id}/refine`, 'POST', { instruction, model: order.model || undefined });
+      setSavedTemplates((list) => list.map((t) => (t.id === id ? next : t)));
+      if (activeTemplate.current === id) chooseTemplate(next);
       setTemplateSaveStates((states) => ({ ...states, [id]: 'saved' }));
-      toast(`Updated and saved “${res.template.name}”`);
+      return true;
     } catch (err) {
-      toast('Could not update template: ' + messageOf(err));
+      toast('Could not change the template: ' + messageOf(err));
+      return false;
     } finally {
-      setTplRefining(false);
+      setRefining(false);
     }
   };
 
-  const deleteSavedTemplate = async (id: string) => {
-    try {
-      await flushTemplate(id);
-      await api(`/api/studio/templates/${id}`, 'DELETE');
-      setSavedTemplates((prev) => prev.filter((t) => t.id !== id));
-      if (activeTemplateId === id) {
-        setActiveTemplateId('');
-        setThemeId('editorial');
+  const deleteTemplate = (t: SavedTemplate) => ask({
+    title: 'Delete this template?', text: `“${t.name}” is deleted for good. Drafts that use it get another theme.`, ok: 'Delete', danger: true,
+    run: async () => {
+      try {
+        await flushTemplate(t.id);
+        await api(`/api/studio/templates/${t.id}`, 'DELETE');
+        setSavedTemplates((list) => list.filter((x) => x.id !== t.id));
+        if (activeTemplate.current === t.id) chooseTheme(firstTheme(removed));
+        toast('Template deleted');
+      } catch (err) {
+        toast('Could not delete the template: ' + messageOf(err));
       }
-      toast('Template deleted');
-    } catch (err) {
-      toast('Could not delete template: ' + messageOf(err));
-    }
+    },
+  });
+  const removeTheme = (t: ThemeSpec) => {
+    const next = [...removed, t.id];
+    setPrefs({ hidden_themes: next });
+    if (!template && themeId === t.id) chooseTheme(firstTheme(next));
+    toast(`${t.name} is removed. You can restore it below the themes.`);
   };
-
-  const deleteDraft = async (id: string) => {
-    try {
-      await api(`/api/studio/carousels/${id}`, 'DELETE');
-      if (savedId === id) setSavedId(null);
-      await refreshLibrary();
-      toast('Draft deleted');
-    } catch (err) {
-      toast('Could not delete: ' + messageOf(err));
-    }
-  };
+  const canRemove = (id: ThemeId) => !removed.includes(id) && shownThemes(removed).length > 1;
 
   const saveBrandKit = async () => {
-    const active = kits.find((k) => k.id === activeKitId);
-    const name = (active?.config.reference && active.name) || brand.author?.trim() || brand.handle?.trim() || 'My Brand Kit';
+    const kit = kits.find((k) => k.id === activeKitId);
+    const kitName = (kit?.config.reference && kit.name) || brand.author?.trim() || brand.handle?.trim() || 'My Brand Kit';
     try {
       if (activeKitId) {
-        await api(`/api/studio/brand-kits/${activeKitId}`, 'PATCH', { name, is_default: true, config: brand });
+        await api(`/api/studio/brand-kits/${activeKitId}`, 'PATCH', { name: kitName, is_default: true, config: brand });
       } else {
-        const res = await api<{ brand_kit: BrandKit }>('/api/studio/brand-kits', 'POST', {
-          name,
-          is_default: true,
-          config: brand,
-        });
+        const res = await api<{ brand_kit: BrandKit }>('/api/studio/brand-kits', 'POST', { name: kitName, is_default: true, config: brand });
         setActiveKitId(res.brand_kit.id);
       }
       await refreshLibrary();
@@ -696,679 +601,105 @@ export function CarouselStudio() {
       toast('Could not save brand kit: ' + messageOf(err));
     }
   };
+  const chooseKit = (id: string) => {
+    setActiveKitId(id);
+    const kit = kits.find((k) => k.id === id);
+    if (!kit) return;
+    setBrand((b) => ({ ...DEFAULT_BRAND, ...kit.config, ...(template ? { accent: '', background: '', reference: template.config } : { reference: kit.config.reference ?? (themeId === 'reference' ? b.reference : undefined) }) }));
+  };
 
   return (
-    <div className="studio-layout">
-      {/* TOP SINGLE ROW: Format, Visual Themes, Brand Kit & Saved Drafts */}
-      <section className="studio-bar" aria-label="Themes and styling">
-        <div className="studio-bar-row">
-          <div className="studio-bar-group studio-bar-formats">
-            <span className="studio-bar-label">Format</span>
-            <div className="studio-formats" role="group" aria-label="Aspect ratio">
-              {FORMAT_LIST.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  aria-pressed={format === f.id}
-                  className={'studio-format-btn' + (format === f.id ? ' active' : '')}
-                  title={f.platforms}
-                  onClick={() => setFormat(f.id)}
-                >
-                  <b>{f.ratio}</b>
-                  <small>{f.label}</small>
+    <div className="studio">
+      <div className="studio-head">
+        <input className="input studio-title" aria-label="Carousel title" placeholder="Untitled carousel" maxLength={100} value={title} onChange={(e) => { setTitle(e.target.value); setNamed(true); changed(); }} />
+        <select className="input" aria-label="Format" value={format} onChange={(e) => { setFormat(e.target.value as FormatId); if (!follows) changed(); }}>
+          {FORMAT_LIST.map((f) => <option key={f.id} value={f.id}>{f.label} {f.ratio}</option>)}
+        </select>
+        <div className="studio-head-end">
+          <button type="button" className="btn" onClick={startNew}><Icon name="plus" size="sm" />New</button>
+          <button type="button" className="btn" disabled={saving || !slides.length} onClick={() => void saveDraft()}>{saving ? 'Saving…' : 'Save draft'}</button>
+          <MenuButton label="Download" face="btn primary" disabled={exporting || !slides.length} icon="download" items={[
+            { label: 'All slides and text (ZIP)', icon: 'download', run: () => void download('zip') },
+            { label: 'PDF for LinkedIn', icon: 'file', run: () => void download('pdf') },
+            { label: 'This slide (PNG)', icon: 'image', run: downloadSlide },
+            { label: 'Post text (TXT)', icon: 'logs', run: downloadText },
+            { label: 'Copy post text', icon: 'copy', run: () => void copyText() },
+          ]} />
+        </div>
+      </div>
+
+      <div className="studio-box">
+        <div className="studio-cols">
+          <section className="studio-pane studio-panel" aria-label="Studio tools">
+            <div className="studio-panel-tabs" role="tablist" aria-label="Studio tools">
+              {TABS.map(([id, text]) => (
+                <button key={id} type="button" role="tab" id={`${ids}-${id}`} aria-selected={panel === id} aria-controls={`${ids}-panel`} tabIndex={panel === id ? 0 : -1} onKeyDown={selectWithKeys} onClick={() => setPanel(id)}>
+                  {text}{id === 'drafts' && drafts.length > 0 ? ` (${drafts.length})` : ''}
                 </button>
               ))}
             </div>
-          </div>
-
-          <div className="studio-bar-divider" aria-hidden="true" />
-
-          <div className="studio-bar-group studio-bar-themes">
-            <span className="studio-bar-label">Themes ({savedTemplates.length + themes.length})</span>
-            <div className="studio-themes" role="radiogroup" aria-label="Carousel themes">
-              {savedTemplates.map((tpl) => {
-                const specT = themeFromReference(tpl.config);
-                const selected = activeTemplateId === tpl.id;
-                return (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    tabIndex={selected ? 0 : -1}
-                    onKeyDown={selectWithKeys}
-                    title={`${tpl.name} — Saved template`}
-                    className={'studio-theme-card' + (selected ? ' active' : '')}
-                    onClick={() => selectSavedTemplate(tpl)}
-                  >
-                    <span
-                      className="studio-swatch"
-                      style={{ background: specT.bg, borderColor: specT.border }}
-                    >
-                      <span className="studio-swatch-bar" style={{ background: specT.accent }} />
-                      <span className="studio-swatch-ink" style={{ color: specT.ink }}>Aa</span>
-                    </span>
-                    <span className="studio-theme-meta">
-                      <b>{tpl.name}</b>
-                      <small>Saved template</small>
-                    </span>
-                  </button>
-                );
-              })}
-              {themes.map((t) => {
-                const selected = !activeTemplateId && themeId === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    tabIndex={selected ? 0 : -1}
-                    onKeyDown={selectWithKeys}
-                    title={`${t.name} — ${t.tagline}`}
-                    className={'studio-theme-card' + (selected ? ' active' : '')}
-                    onClick={() => {
-                      setActiveTemplateId('');
-                      setThemeId(t.id);
-                      setBrand((b) => ({ ...b, accent: '', background: '' }));
-                    }}
-                  >
-                    <span
-                      className="studio-swatch"
-                      style={{
-                        background: t.mesh ? `linear-gradient(135deg, ${t.mesh[0]}, ${t.mesh[1]}, ${t.mesh[2]})` : t.bg,
-                        borderColor: t.border,
-                      }}
-                    >
-                      <span className="studio-swatch-bar" style={{ background: t.accent }} />
-                      <span className="studio-swatch-ink" style={{ color: t.ink }}>Aa</span>
-                    </span>
-                    <span className="studio-theme-meta">
-                      <b>{t.name}</b>
-                      <small>{t.tagline}</small>
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="studio-panel-body" role="tabpanel" id={`${ids}-panel`} aria-labelledby={`${ids}-${panel}`}>
+              {panel === 'write' && (
+                <WritePanel way={way} setWay={setWay} order={order} change={(patch) => setOrder((o) => ({ ...o, ...patch }))} busy={busy} error={error} generate={generate} stop={() => abortRef.current?.abort()}
+                  text={text} setText={changeText} density={density} setDensity={(d) => { setDensity(d); if (!follows) changed(); }} follows={follows} refit={refit} recipe={applyRecipe} />
+              )}
+              {panel === 'design' && (
+                <DesignPanel key={fromChat?.id ?? ''} shown={{ slide: slides[0] ?? BLANK, total: Math.max(1, slides.length), format, density, brand, label }}
+                  templates={savedTemplates} themes={shownThemes(removed, template ? undefined : themeId)} own={own} themeId={themeId} activeTemplate={template}
+                  chooseTemplate={(t) => { chooseTemplate(t); if (!follows) changed(); }} chooseTheme={(id) => { chooseTheme(id); if (!follows) changed(); }} deleteTemplate={deleteTemplate}
+                  removeTheme={removeTheme} removable={canRemove} removed={removed.length} restore={() => setPrefs({ hidden_themes: [] })}
+                  keepAsTemplate={() => void saveCurrentAsTemplate()} themeName={theme.name} fromFile={!!fromChat} model={order.model} useFile={applyTemplate}
+                  editor={{ update: updateActiveTemplate, state: templateSaveStates[activeTemplateId] ?? 'idle', refining, refine: refineTemplate }} />
+              )}
+              {panel === 'brand' && <BrandPanel brand={brand} change={(patch) => setBrand((b) => ({ ...b, ...patch }))} kits={kits} kit={activeKitId} chooseKit={chooseKit} save={() => void saveBrandKit()} theme={theme} />}
+              {panel === 'drafts' && (drafts.length ? (
+                <ul className="studio-drafts" aria-label="Saved drafts">
+                  {drafts.map((c) => (
+                    <li key={c.id} className={savedId === c.id ? 'active' : ''}>
+                      <button type="button" className="studio-draft" aria-current={savedId === c.id || undefined} onClick={() => openDraft(c)}><b>{c.title}</b><small className="muted">{many(c.slides.length, 'slide')} · {FORMATS[c.format]?.label ?? c.format}</small></button>
+                      <button type="button" className="icon-btn sm" aria-label={`Delete draft ${c.title}`} title="Delete" onClick={() => deleteDraft(c)}><Icon name="trash" size="sm" /></button>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="muted">No drafts yet. Save draft keeps a carousel in your account.</p>)}
             </div>
-          </div>
+          </section>
 
-          <div className="studio-bar-divider" aria-hidden="true" />
-
-          <div className="studio-bar-actions">
-            <button
-              type="button"
-              className={'btn sm' + (showCustomize ? ' primary' : '')}
-              aria-expanded={showCustomize}
-              onClick={() => {
-                setShowCustomize((v) => !v);
-                setShowTemplate(false);
-                setShowBrand(false);
-                setShowSaved(false);
-              }}
-            >
-              {activeSavedTemplate ? 'Edit template' : 'Customize'}
-              <Icon name="chevron" size="xs" />
-            </button>
-            <button
-              type="button"
-              className={'btn sm' + (showTemplate ? ' primary' : '')}
-              aria-expanded={showTemplate}
-              onClick={() => {
-                setShowTemplate((v) => !v);
-                setShowCustomize(false);
-              }}
-            >
-              Template from file
-              <Icon name="chevron" size="xs" />
-            </button>
-            <button
-              type="button"
-              className={'btn sm' + (showBrand ? ' primary' : '')}
-              aria-expanded={showBrand}
-              onClick={() => {
-                setShowBrand((v) => !v);
-                setShowSaved(false);
-              }}
-            >
-              Brand Kit
-              <Icon name="chevron" size="xs" />
-            </button>
-            {savedList.length > 0 && (
-              <button
-                type="button"
-                className={'btn sm' + (showSaved ? ' primary' : '')}
-                aria-expanded={showSaved}
-                onClick={() => {
-                  setShowSaved((v) => !v);
-                  setShowBrand(false);
-                }}
-              >
-                Saved Drafts ({savedList.length})
-                <Icon name="chevron" size="xs" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {showCustomize && (
-          <div className="studio-brand-box">
-            {activeSavedTemplate ? (
+          <section className="studio-pane studio-stage" aria-label="Preview" ref={stage}>
+            {currentSlide ? (
               <>
-                <fieldset className="studio-brand-row" disabled={tplRefining} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
-                  <input
-                    className="input sm-select"
-                    aria-label="Template name"
-                    value={activeSavedTemplate.name}
-                    onChange={(e) => updateActiveTemplate({}, e.target.value)}
-                  />
-                  <label className="small muted row" style={{ alignItems: 'center' }}>
-                    Bg
-                    <input
-                      type="color"
-                      aria-label="Template background color"
-                      value={activeSavedTemplate.config.bg}
-                      onChange={(e) => updateActiveTemplate({ bg: e.target.value })}
-                    />
-                  </label>
-                  <label className="small muted row" style={{ alignItems: 'center' }}>
-                    Text
-                    <input
-                      type="color"
-                      aria-label="Template text color"
-                      value={activeSavedTemplate.config.ink}
-                      onChange={(e) => updateActiveTemplate({ ink: e.target.value })}
-                    />
-                  </label>
-                  <label className="small muted row" style={{ alignItems: 'center' }}>
-                    Accent
-                    <input
-                      type="color"
-                      aria-label="Template accent color"
-                      value={activeSavedTemplate.config.accent}
-                      onChange={(e) => updateActiveTemplate({ accent: e.target.value })}
-                    />
-                  </label>
-                  <select
-                    className="input sm-select"
-                    aria-label="Template paper"
-                    value={activeSavedTemplate.config.paper}
-                    onChange={(e) => updateActiveTemplate({ paper: e.target.value as Reference['paper'] })}
-                  >
-                    <option value="plain">Plain paper</option>
-                    <option value="lined">Lined paper</option>
-                    <option value="grid">Grid paper</option>
-                    <option value="dots">Dotted paper</option>
-                  </select>
-                  <select
-                    className="input sm-select"
-                    aria-label="Template frame"
-                    value={activeSavedTemplate.config.frame}
-                    onChange={(e) => updateActiveTemplate({ frame: e.target.value as Reference['frame'] })}
-                  >
-                    <option value="none">No frame</option>
-                    <option value="single">Single frame</option>
-                    <option value="double">Double frame</option>
-                  </select>
-                  <label className="row small" style={{ alignItems: 'center', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                    <input
-                      type="checkbox"
-                      checked={!!activeSavedTemplate.config.spiral}
-                      onChange={(e) => updateActiveTemplate({ spiral: e.target.checked })}
-                    />
-                    Spiral
-                  </label>
-                  <span className="small muted" role="status">
-                    {({ saving: 'Saving…', saved: 'Saved automatically', error: 'Changes could not be saved', idle: 'Auto-saves on change' })[templateSaveStates[activeSavedTemplate.id] ?? 'idle']}
-                  </span>
-                  <button type="button" className="btn sm" onClick={() => void deleteSavedTemplate(activeSavedTemplate.id)}>Delete</button>
-                </fieldset>
-                <form className="studio-brand-row" style={{ marginTop: 8 }} onSubmit={(e) => void refineActiveTemplate(e)}>
-                  <input
-                    className="input grow"
-                    aria-label="Ask for further template updates"
-                    placeholder="Ask for further updates (e.g. warmer background, serif headings, double frame)…"
-                    value={tplPrompt}
-                    disabled={tplRefining}
-                    onChange={(e) => setTplPrompt(e.target.value)}
-                  />
-                  <button type="submit" className="btn sm primary" disabled={tplRefining || !tplPrompt.trim()}>
-                    {tplRefining ? 'Updating…' : 'Update & Save'}
-                  </button>
-                </form>
+                <div className="studio-canvas-wrap" role="tabpanel" id={`${ids}-slide`} aria-labelledby={`${ids}-slide-${active}`} tabIndex={0}>
+                  <canvas ref={canvasRef} className="studio-canvas" role="img" aria-label={`${currentSlide.title || 'Slide'}. ${currentSlide.lines.join(' ')}`} />
+                </div>
+                <div className="studio-strip" role="tablist" aria-label="Slides">
+                  {slides.map((s, i) => (
+                    <button key={s.id + i} type="button" role="tab" id={`${ids}-slide-${i}`} aria-label={`Slide ${i + 1}`} aria-selected={i === active} aria-controls={`${ids}-slide`} tabIndex={i === active ? 0 : -1}
+                      title={`${s.title || 'Slide'} — ${LAYOUT_LABELS[s.layout] ?? s.layout}`} onKeyDown={selectWithKeys} onClick={() => setActive(i)}>
+                      <Thumb slide={s} index={i} total={slides.length} format={format} themeId={themeId} density={density} brand={brand} label={label} width={72} />
+                      <span>{i + 1}</span>
+                    </button>
+                  ))}
+                </div>
               </>
-            ) : (
-              <div className="studio-brand-row">
-                <span className="small muted">Save “{theme.name}” as your own template to customize colors, paper, frames, or ask AI for further updates with automatic saving.</span>
-                <button type="button" className="btn sm primary" onClick={() => void saveCurrentAsTemplate()}>
-                  Save as editable template
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+            ) : <div className="studio-canvas-wrap"><p className="muted">Your slides show here.</p></div>}
+            {!fits && currentSlide && <p className="error small">The text does not fit on this slide. Shorten it, or choose a smaller text size.</p>}
+            <p className="small muted" role="status">{status}</p>
+          </section>
 
-        {showTemplate && <TemplateBox model={aiModel} done={(t) => { setShowTemplate(false); void applyTemplate(t); }} />}
-
-        {showBrand && (
-          <div className="studio-brand-box">
-            <div className="studio-brand-row">
-              {kits.length > 0 && (
-                <select
-                  className="input sm-select"
-                  aria-label="Saved brand kit"
-                  value={activeKitId}
-                  onChange={(e) => {
-                    const k = kits.find((x) => x.id === e.target.value);
-                    setActiveKitId(e.target.value);
-                    if (k) setBrand({ ...DEFAULT_BRAND, ...k.config });
-                    if (k?.config.reference) setThemeId('reference');
-                    else if (k && themeId === 'reference') setThemeId('editorial');
-                  }}
-                >
-                  <option value="">Custom</option>
-                  {kits.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
-                </select>
-              )}
-              <input
-                className="input sm-select"
-                placeholder="Author name"
-                aria-label="Author name"
-                value={brand.author ?? ''}
-                onChange={(e) => setBrand((b) => ({ ...b, author: e.target.value }))}
-              />
-              <input
-                className="input sm-select"
-                placeholder="@handle"
-                aria-label="Social handle"
-                value={brand.handle ?? ''}
-                onChange={(e) => setBrand((b) => ({ ...b, handle: e.target.value }))}
-              />
-              <label className="small muted row" style={{ alignItems: 'center' }}>
-                Accent
-                <input
-                  type="color"
-                  value={brand.accent || theme.accent}
-                  onChange={(e) => setBrand((b) => ({ ...b, accent: e.target.value }))}
-                />
+          {currentSlide && (
+            <section className="studio-pane studio-edit" aria-label="Edit">
+              <SlideEditor slide={currentSlide} at={active} count={slides.length} most={MOST_SLIDES} update={updateSlide} add={addSlide} remove={removeSlide} move={moveSlide} photo={(f) => void addPhoto(f)} />
+              <hr />
+              <label className="field">
+                <span className="studio-line"><span>Post text</span><small className="muted">{post.length.toLocaleString()} characters</small></span>
+                <textarea className="input area" aria-label="Post text" rows={6} maxLength={MOST_CAPTION} value={post} onChange={(e) => { setCaption(e.target.value); editedByHand(); }} />
               </label>
-              <label className="small muted row" style={{ alignItems: 'center' }}>
-                Bg
-                <input
-                  type="color"
-                  value={brand.background || theme.bg}
-                  onChange={(e) => setBrand((b) => ({ ...b, background: e.target.value }))}
-                />
-              </label>
-              <select
-                className="input sm-select"
-                aria-label="Slide counter style"
-                value={brand.counterStyle ?? 'fraction'}
-                onChange={(e) => setBrand((b) => ({ ...b, counterStyle: e.target.value as CounterStyle }))}
-              >
-                <option value="fraction">01 / 05</option>
-                <option value="dots">Dots</option>
-                <option value="bar">Progress bar</option>
-                <option value="none">No counter</option>
-              </select>
-              <label className="row small" style={{ alignItems: 'center', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                <input
-                  type="checkbox"
-                  checked={brand.showSwipe !== false}
-                  onChange={(e) => setBrand((b) => ({ ...b, showSwipe: e.target.checked }))}
-                />
-                “Swipe →”
-              </label>
-              <label className="row small" style={{ alignItems: 'center', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                <input
-                  type="checkbox"
-                  checked={!!brand.seamlessBridge}
-                  onChange={(e) => setBrand((b) => ({ ...b, seamlessBridge: e.target.checked }))}
-                />
-                Wave
-              </label>
-              <button type="button" className="btn sm primary" onClick={() => void saveBrandKit()}>Save Kit</button>
-            </div>
-          </div>
-        )}
-
-        {showSaved && savedList.length > 0 && (
-          <div className="studio-saved-box">
-            <ul className="studio-saved-list">
-              {savedList.map((c) => (
-                <li key={c.id} className={'studio-saved-item' + (savedId === c.id ? ' active' : '')}>
-                  <button type="button" className="grow" onClick={() => loadDraft(c)}>
-                    <b>{c.title}</b>
-                    <small className="muted">{c.slides.length} slides · {c.format}</small>
-                  </button>
-                  <button type="button" className="icon-btn" aria-label={`Delete ${c.title}`} onClick={() => void deleteDraft(c.id)}>
-                    ✕
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </section>
-
-      <div className="studio-grid">
-        {/* LEFT PANE: Big Textbox, Recipes, AI Assist, Active Slide Editor */}
-        <section className="studio-pane" aria-label="Content and slides">
-        <div className="studio-pane-head">
-          <h2>Paste Content</h2>
-          <span className="muted small">{rawText.length.toLocaleString()} / 32,768</span>
-        </div>
-
-        <div className="studio-recipes" aria-label="Quick recipes">
-          {RECIPES.map((r) => (
-            <button key={r.id} type="button" className="chip" onClick={() => applyRecipe(r.id)}>
-              {r.name}
-            </button>
-          ))}
-        </div>
-
-        <label className="field">
-          <span className="small muted">Paste notes, an article, bullets, quotes, or code — fits automatically into multiple images</span>
-          <textarea
-            className="input studio-bigbox"
-            aria-label="Carousel content"
-            rows={10}
-            maxLength={32768}
-            value={rawText}
-            onChange={(e) => {
-              setManualOverride(false);
-              setRawText(e.target.value);
-            }}
-            placeholder="Paste your article, LinkedIn post, checklist, or notes here. Use # headings or --- for explicit breaks, or just paste plain paragraphs!"
-          />
-        </label>
-
-        <div className="row studio-controls">
-          <label className="field grow">
-            <span className="small muted">Text density</span>
-            <select
-              className="input sm-select"
-              aria-label="Text density"
-              value={density}
-              onChange={(e) => {
-                setManualOverride(false);
-                setDensity(e.target.value as Density);
-              }}
-            >
-              <option value="airy">Airy (larger text, more slides)</option>
-              <option value="balanced">Balanced</option>
-              <option value="compact">Compact (fewer slides)</option>
-            </select>
-          </label>
-          {manualOverride && (
-            <button
-              type="button"
-              className="btn sm"
-              style={{ alignSelf: 'end' }}
-              onClick={() => setManualOverride(false)}
-              title="Re-flow slides automatically from the big textbox"
-            >
-              Re-fit from text
-            </button>
+              <p className="muted small">The words to post with the slides. The ZIP holds them too.{caption !== null && <> <button type="button" className="link-btn" onClick={() => { setCaption(null); changed(); }}>Use the words of the slides</button></>}</p>
+            </section>
           )}
         </div>
-
-        <div className="studio-ai-box">
-          <button
-            type="button"
-            className="studio-accordion"
-            aria-expanded={showAi}
-            onClick={() => setShowAi((v) => !v)}
-          >
-            <Icon name="spark" size="sm" />
-            <span className="grow">AI Restructure &amp; Trends (optional)</span>
-            <Icon name="chevron" size="xs" />
-          </button>
-          {showAi && (
-            <form className="studio-ai-form" onSubmit={runAiDraft}>
-              <div className="row">
-                <label className="field grow">
-                  <span className="small">Source</span>
-                  <select className="input sm-select" value={aiSource} onChange={(e) => setAiSource(e.target.value as 'brief' | 'news' | 'x')}>
-                    <option value="brief">Polish pasted text</option>
-                    <option value="news">Google Trends</option>
-                    <option value="x">X Trends</option>
-                  </select>
-                </label>
-                <label className="field">
-                  <span className="small">Slides</span>
-                  <select className="input sm-select" aria-label="AI slide count" value={aiCount} onChange={(e) => setAiCount(Number(e.target.value))}>
-                    {[3, 4, 5, 6, 7, 8, 10, 12, 15].map((n) => (
-                      <option key={n} value={n}>{n}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {aiSource === 'brief' && (
-                <div className="row">
-                  <label className="field grow">
-                    <span className="small">Tone</span>
-                    <select className="input sm-select" value={aiTone} onChange={(e) => setAiTone(e.target.value as (typeof TONES)[number])}>
-                      {TONES.map((t) => <option key={t} value={t}>{t[0]!.toUpperCase() + t.slice(1)}</option>)}
-                    </select>
-                  </label>
-                  <label className="field grow">
-                    <span className="small">Model</span>
-                    <select className="input sm-select" value={aiModel} onChange={(e) => setAiModel(e.target.value)}>
-                      <option value="">Default model</option>
-                      {(models?.models ?? []).map((m) => <option key={m} value={m}>{m}</option>)}
-                    </select>
-                  </label>
-                </div>
-              )}
-              <div className="row">
-                <button type="submit" className="btn sm primary grow" disabled={aiBusy}>
-                  {aiBusy ? 'Drafting…' : aiSource === 'brief' ? 'Restructure with AI' : 'Fetch Trends'}
-                </button>
-                {aiBusy && (
-                  <button type="button" className="btn sm" onClick={() => abortRef.current?.abort()}>
-                    Stop
-                  </button>
-                )}
-              </div>
-            </form>
-          )}
-        </div>
-
-        {/* Active slide fine-tune editor */}
-        {currentSlide && (
-          <div className="studio-slide-edit">
-            <div className="studio-pane-head">
-              <h3>Edit Slide {active + 1} of {slides.length}</h3>
-              <div className="row">
-                <button type="button" className="btn sm" onClick={() => moveSlide(-1)} disabled={active === 0} title="Move left" aria-label="Move slide left">←</button>
-                <button type="button" className="btn sm" onClick={() => moveSlide(1)} disabled={active >= slides.length - 1} title="Move right" aria-label="Move slide right">→</button>
-                <button type="button" className="btn sm" onClick={addSlide} disabled={slides.length >= MOST_SLIDES} title="Add slide" aria-label="Add slide">+</button>
-                <button type="button" className="btn sm danger" onClick={removeSlide} disabled={slides.length <= 1} title="Remove slide" aria-label="Remove slide">✕</button>
-              </div>
-            </div>
-
-            <label className="field">
-              <span className="small">Slide layout</span>
-              <select
-                className="input sm-select"
-                aria-label="Slide layout"
-                value={currentSlide.layout}
-                onChange={(e) => updateSlide({ layout: e.target.value as LayoutId })}
-              >
-                {(Object.keys(LAYOUT_LABELS) as LayoutId[]).map((id) => (
-                  <option key={id} value={id}>{LAYOUT_LABELS[id]}</option>
-                ))}
-              </select>
-            </label>
-
-            {currentSlide.layout === 'big_stat' && (
-              <label className="field">
-                <span className="small">Hero metric</span>
-                <input className="input sm-select" value={currentSlide.stat ?? ''} onChange={(e) => updateSlide({ stat: e.target.value })} placeholder="e.g. 87% or 10×" />
-              </label>
-            )}
-
-            <label className="field">
-              <span className="small">Slide title</span>
-              <input
-                className="input sm-select"
-                aria-label="Slide title"
-                value={currentSlide.title}
-                onChange={(e) => updateSlide({ title: e.target.value })}
-              />
-            </label>
-
-            {currentSlide.layout !== 'comparison_split' && currentSlide.layout !== 'quote_callout' && (
-              <label className="field">
-                <span className="small">Slide body</span>
-                <textarea
-                  className="input studio-slide-body"
-                  aria-label="Slide body"
-                  rows={4}
-                  value={currentSlide.lines.join('\n')}
-                  onChange={(e) => updateSlide({ lines: e.target.value.split('\n') })}
-                />
-              </label>
-            )}
-
-            {currentSlide.layout === 'comparison_split' && (
-              <div className="pair">
-                <div className="stack-sm">
-                  <label className="field">
-                    <span className="small">Left heading</span>
-                    <input
-                      className="input sm-select"
-                      aria-label="Left column heading"
-                      value={currentSlide.leftTitle ?? ''}
-                      onChange={(e) => updateSlide({ leftTitle: e.target.value })}
-                      placeholder="Before"
-                    />
-                  </label>
-                  <label className="field">
-                    <span className="small">Left points</span>
-                    <textarea
-                      className="input studio-slide-body"
-                      aria-label="Left column points"
-                      rows={4}
-                      value={(currentSlide.leftLines ?? []).join('\n')}
-                      onChange={(e) => updateSlide({ leftLines: e.target.value.split('\n') })}
-                    />
-                  </label>
-                </div>
-                <div className="stack-sm">
-                  <label className="field">
-                    <span className="small">Right heading</span>
-                    <input
-                      className="input sm-select"
-                      aria-label="Right column heading"
-                      value={currentSlide.rightTitle ?? ''}
-                      onChange={(e) => updateSlide({ rightTitle: e.target.value })}
-                      placeholder="After"
-                    />
-                  </label>
-                  <label className="field">
-                    <span className="small">Right points</span>
-                    <textarea
-                      className="input studio-slide-body"
-                      aria-label="Right column points"
-                      rows={4}
-                      value={(currentSlide.rightLines ?? []).join('\n')}
-                      onChange={(e) => updateSlide({ rightLines: e.target.value.split('\n') })}
-                    />
-                  </label>
-                </div>
-              </div>
-            )}
-
-            {currentSlide.layout === 'quote_callout' && (
-              <label className="field">
-                <span className="small">Attribution</span>
-                <input className="input sm-select" value={currentSlide.quoteAuthor ?? ''} onChange={(e) => updateSlide({ quoteAuthor: e.target.value })} placeholder="Author or source" />
-              </label>
-            )}
-
-            <div className="row" style={{ alignItems: 'center' }}>
-              <button type="button" className="btn sm" onClick={() => photoInputRef.current?.click()}>
-                <Icon name="image" size="sm" />
-                <span>Slide photo</span>
-              </button>
-              <input ref={photoInputRef} type="file" accept="image/*" hidden aria-label="Slide photo" onChange={onPhotoUpload} />
-              {currentSlide.imageDataUrl && (
-                <button type="button" className="btn sm danger" onClick={() => updateSlide({ imageDataUrl: undefined })}>
-                  Remove photo
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* CENTER STAGE: Live Canvas Preview & Multi-Slide Filmstrip */}
-      <section className="studio-stage" aria-label="Slide preview">
-        <div className="studio-stage-bar">
-          <div>
-            <strong>{slides.length} {slides.length === 1 ? 'Slide' : 'Slides'}</strong>
-            <span className="muted small"> · {spec.label} ({spec.ratio} · {spec.width}×{spec.height}) · for {spec.platforms}</span>
-          </div>
-          <span className={`small ${fits ? 'muted' : 'error'}`} role="status">
-            {fits ? status : 'This slide has extra text — switch density to Compact or split it.'}
-          </span>
-        </div>
-
-        {/* Multi-slide Filmstrip */}
-        <div className="studio-strip" role="tablist" aria-label="Slides">
-          {slides.map((s, i) => (
-            <button
-              key={s.id}
-              type="button"
-              role="tab"
-              id={`${slidePreview}-${i}`}
-              aria-controls={slidePreview}
-              aria-selected={i === active}
-              aria-label={`Slide ${i + 1}`}
-              tabIndex={i === active ? 0 : -1}
-              onKeyDown={selectWithKeys}
-              className={'studio-thumb' + (i === active ? ' active' : '')}
-              onClick={() => setActive(i)}
-            >
-              <span className="studio-thumb-num">{String(i + 1).padStart(2, '0')}</span>
-              <span className="studio-thumb-title">{s.title || s.lines[0] || 'Untitled'}</span>
-              <span className="studio-thumb-layout">{LAYOUT_LABELS[s.layout]}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="studio-canvas-wrap" role="tabpanel" id={slidePreview} aria-labelledby={`${slidePreview}-${active}`} tabIndex={0}>
-          <canvas
-            ref={canvasRef}
-            className="studio-canvas"
-            width={spec.width}
-            height={spec.height}
-            aria-label="Carousel slide preview"
-          />
-        </div>
-
-        {/* Export & Save Toolbar */}
-        <div className="studio-export-bar">
-          <button type="button" className="btn primary" disabled={!slides.length || exporting} onClick={() => void downloadZip()}>
-            <Icon name="download" size="sm" /> Download All (.zip)
-          </button>
-          <button type="button" className="btn" disabled={!slides.length || exporting} onClick={() => void downloadPdf()}>
-            LinkedIn PDF
-          </button>
-          <button type="button" className="btn" disabled={!slides.length} onClick={downloadCurrentPng}>
-            Slide {active + 1} PNG
-          </button>
-          <button type="button" className="btn" disabled={!slides.length} onClick={() => void copyCaption()}>
-            Copy Caption
-          </button>
-          <button type="button" className="btn" disabled={saving || !slides.length} onClick={() => void saveDraft()}>
-            {saving ? 'Saving…' : savedId ? 'Update Draft' : 'Save Draft'}
-          </button>
-        </div>
-      </section>
       </div>
     </div>
   );
 }
+const BLANK: Slide = { id: 'blank', layout: 'cover_hook', title: 'Your title', lines: ['A short line'] };

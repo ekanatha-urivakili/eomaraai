@@ -11,7 +11,7 @@
   AC: Given the user taps the `+` button in the pill composer, when the popover opens, then it displays Camera, Photos, Files, Project, Plugins, and More actions, and selecting Files opens the file picker while selecting Project or Plugins navigates to or attaches the corresponding context.
 
 - [US-3] Must: As a user, I want a slide-over navigation drawer with collapsible Pinned items, Projects, Recents with filtering and Show more, More (Scheduled, Plugins, and secondary tools), and a sticky bottom bar (Settings gear, Search pill, New chat button) so I can jump anywhere quickly (source: user request 2026-12-28, trace: BR-2, BR-3, LR-2, RR-3)
-  AC: Given the user taps the top-left menu button on mobile (or uses the persistent sidebar on desktop), when the drawer opens, then it shows the Eomara wordmark, collapsible Pinned section, Projects with chevrons, Recents list with filter control and Show more toggle, More section (Scheduled, Plugins, Pilot, Knowledge, Archive), and sticky footer with Settings gear, Search input, and New chat button.
+  AC: Given the user taps the top-left menu button on mobile (or uses the persistent sidebar on desktop), when the drawer opens, then it shows the Eomara AI logo, More section (History, Scheduled, Plugins, Knowledge, Pilot, All tools), collapsible Pinned section, Projects, Recents list with filter control and Show more toggle, and sticky footer with Settings gear, Search input, and New chat button.
   AC: Given the user types a query in the drawer Search pill, when the list filters, then matching chats and projects appear immediately and tapping one opens it and closes the drawer on mobile.
 
 - [US-4] Must: As a user on the Projects tab and Project detail view, I want to browse projects, pin/unpin a project, view its linked workspace or repo info, access Instructions, Files, and Memory cards, view Recents in that project, and start a new project chat with a floating `+` button (source: user request 2026-12-28, trace: BR-2, BR-3, LR-2, RR-1, SR-1, SR-2)
@@ -129,3 +129,24 @@
 - [US-27] Must: As a Pilot user, I want the particle visualizer to render a Fresnel-rim-lit 3D humanoid bust point cloud in Canvas 2D that animates naturally across every Pilot state so the assistant feels lifelike without adding heavy WebGL dependencies (source: Q-27, trace: BR-14, CR-10, IR-7, LR-30, NF-11)
   AC: Given `/app/pilot/live` or `/app/pilot/small` renders without reduced motion, when particles are initialized, then `createParticles` produces a deterministic 3D humanoid bust (head, neck, shoulders, fading chest) with Fresnel rim intensity and zero external dependencies.
   AC: Given each Pilot state (`idle`, `listening`, `transcribing`, `thinking`, `working`, `speaking`, `awaiting_approval`, `paused`, `halted`), when `stepParticles` advances, then the humanoid bust exhibits distinct, deterministic state motion and audio reactivity while respecting `prefers-reduced-motion` and `document.hidden`.
+
+## Sidebar, History and Carousel Studio
+- [US-28] Must: As a user, I want the Eomara AI logo in every app so that I know where I am (source: user request 2026-12-30, trace: BR-19)
+  AC: Given the web app, the PWA or the desktop app is open, when the sidebar or the menu shows, then its head has the logo that fits the theme, and it leads to the home page.
+  AC: Given the panel of the VS Code extension is open, when it shows, then its head has the mark of Eomara AI.
+- [US-29] Must: As a user, I want a calm sidebar so that titles and tools are easy to find (source: user request 2026-12-30, trace: BR-20, NF-15)
+  AC: Given I have chats, when I look at the sidebar, then no chat title has a time, a day or a date beside it.
+  AC: Given I have chats, when I look at the sidebar, then More stands above the projects and the chats, and it can be closed and opened.
+- [US-30] Must: As a user, I want one page with the history of all chats so that I find an old one (source: user request 2026-12-30, trace: BR-20, LR-31, SR-24)
+  AC: Given active and archived chats, when I open History from the sidebar, then all of them are listed, and an archived one says so.
+  AC: Given the History page, when I type a word or choose a filter for state, project or time, then only matching chats stay, and a button clears the filters.
+  AC: Given another person has chats on this engine, when I open History, then none of them is shown.
+- [US-31] Must: As a user, I want the list in Settings to be aligned and roomy so that I can read it (source: user request 2026-12-30, trace: BR-20, NF-16)
+  AC: Given a window of 1280x800, when I open Settings, then each label stands on one line, and icons and labels start at the same distance in every group.
+- [US-32] Must: As a creator, I want to write slides with a model in the studio and download them so that I can post them anywhere (source: user request 2026-12-30, trace: BR-21, LR-32, LR-33, RR-18, SR-24)
+  AC: Given the studio is open, when I enter a topic, choose the number of slides, tone and model and press Generate, then the slides appear in the preview and I can change each of them.
+  AC: Given slides that I changed, when I generate again, then I am asked before they are replaced, and a failed or stopped run leaves them as they are.
+  AC: Given slides in the preview, when I press Download, then I get a ZIP with one PNG per slide and the post text, or a PDF, one PNG, or the text.
+- [US-33] Must: As a creator, I want to delete templates so that my list holds only what I use (source: user request 2026-12-30, trace: BR-21, LR-34, RR-18)
+  AC: Given a saved template, when I press its delete button and agree, then it is gone after a reload too.
+  AC: Given a built-in theme, when I remove it, then it leaves the list after a reload too, and Restore removed themes brings it back.

@@ -125,3 +125,25 @@ The same local-first self-hosted adult owners operating Pilot on their own compu
 - With Full Control enabled, Pilot can inspect and act inside apps such as VS Code, Terminal, and System Settings and press expanded shortcuts while still blocking Eomara AI, password managers, and password fields and requiring click-to-approve on risky actions.
 - Every Pilot step is visibly shown in the live feed on `/app/pilot/live` and in the Tauri desktop always-on-top overlay (both banner and highlight frame when bounds exist).
 - All Rust, Tauri, React, and Playwright tests pass with zero regressions.
+
+# Discovery: Sidebar, History and Carousel Studio
+
+Date: 2026-12-30. Source: user request 2026-12-30.
+
+## Problem
+The sidebar shows the name as plain text and not the logo. Dates beside each chat take the room of its title. The tools under More are below a long list of chats. Older chats can only be reached through "Show more". The list in Settings is so narrow that "Models & keys" breaks into two lines. In Carousel Studio, writing with a model is hidden in a closed panel, and a theme cannot be removed.
+
+## Scope
+1. The Eomara AI logo in the web app, PWA, desktop app and the VS Code panel.
+2. A wider, evenly aligned list in Settings.
+3. A sidebar without dates, with More above the chats.
+4. A History page for all chats, with search and filters.
+5. A new Carousel Studio: write with a model, choose a look, edit, download.
+
+## Non-goals
+- Posting to a social network from the studio.
+- Changing the prompt or the limits of the slide writer.
+
+## Success measures
+- A person gets from a topic to downloaded slides on one page, without opening a hidden panel.
+- Any chat, also an archived one, is found from one page.

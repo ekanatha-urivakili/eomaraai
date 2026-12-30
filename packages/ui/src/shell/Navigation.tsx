@@ -3,12 +3,13 @@ import type { Conversation, Project, SearchHit } from '../api/types';
 import { convMenu } from '../features/ChatList';
 import { PilotRow } from '../features/PilotParts';
 import { projectMenu } from '../features/Projects';
-import { shortDate, withoutPictures } from '../lib/util';
+import { readStored, store as keep, withoutPictures } from '../lib/util';
 import { app, closeDrawer, navigate, openTab, searchMessages, tabOf, tabRoot, TABS, type Tab } from '../state/app';
 import { useStore } from '../state/store';
 import { needs } from '../state/team';
 import { MenuButton, Modal } from './Dialogs';
 import { Icon, type IconName } from './Icon';
+import { Logo } from './Logo';
 
 const LOOK: Record<Tab, { label: string; icon: IconName }> = {
   chats: { label: 'Chat', icon: 'chat-bubble' },
@@ -17,6 +18,12 @@ const LOOK: Record<Tab, { label: string; icon: IconName }> = {
   artifacts: { label: 'Artifacts', icon: 'artifacts' },
 };
 
+const TOOLS: { to: string; icon: IconName; label: string }[] = [
+  { to: '/app/history', icon: 'clock', label: 'History' },
+  { to: '/app/planned', icon: 'refresh', label: 'Scheduled' },
+  { to: '/app/plugins', icon: 'plug', label: 'Plugins' },
+  { to: '/app/knowledge', icon: 'book', label: 'Knowledge' },
+];
 const FEW = 10; // recent chats before Show more
 const PIN_COLORS = ['#a78bfa', '#94a3b8', '#f472b6', '#818cf8', '#60a5fa', '#fb923c', '#4ade80'];
 
@@ -70,6 +77,7 @@ function DrawerContent({ inDrawer = false }: { inDrawer?: boolean }) {
   const [pinnedOpen, setPinnedOpen] = useState(true);
   const [onlyProject, setOnlyProject] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(() => !readStored<boolean>('eai.moreClosed', false));
 
   const q = query.trim().toLowerCase();
   useEffect(() => {
@@ -100,7 +108,7 @@ function DrawerContent({ inDrawer = false }: { inDrawer?: boolean }) {
   return (
     <div className="drawer-inner">
       <div className="drawer-head">
-        <a href="/app/" className="brand-wordmark" onClick={go('/app/')}>Eomara</a>
+        <a href="/app/" className="brand" onClick={go('/app/')}><Logo /></a>
         {inDrawer && <button className="circle-btn sm" type="button" aria-label="Close menu" onClick={closeDrawer}><Icon name="x" size="sm" /></button>}
       </div>
 
@@ -128,6 +136,24 @@ function DrawerContent({ inDrawer = false }: { inDrawer?: boolean }) {
             </ul>
           </section>
         )}
+
+        <section className="drawer-sec" aria-label="More">
+          <button className="drawer-sec-head toggle-head" type="button" aria-expanded={moreOpen} onClick={() => { setMoreOpen(!moreOpen); keep('eai.moreClosed', moreOpen); }}>
+            <h2>More</h2>
+            <Icon name="chevron" size="xs" />
+          </button>
+          {moreOpen && (
+            <ul className="drawer-list">
+              {TOOLS.map(({ to, icon, label }) => (
+                <li key={to}>
+                  <a href={to} className="drawer-row" aria-current={path === to ? 'page' : undefined} onClick={go(to)}><Icon name={icon} size="sm" /><span className="conv-title">{label}</span></a>
+                </li>
+              ))}
+              <li><PilotRow /></li>
+              <li><a href="/app/more" className="drawer-row" aria-current={path === '/app/more' ? 'page' : undefined} onClick={go('/app/more')}><Icon name="grid" size="sm" /><span className="conv-title">All tools</span>{unread > 0 && <b className="badge" aria-label={`${unread} unread`}>{unread > 99 ? '99+' : unread}</b>}</a></li>
+            </ul>
+          )}
+        </section>
 
         {hasPinned && (
           <section className="drawer-sec">
@@ -195,33 +221,24 @@ function DrawerContent({ inDrawer = false }: { inDrawer?: boolean }) {
                   <li key={c.id}>
                     <a href={'/app/c/' + c.id} className="drawer-row" aria-current={path === '/app/c/' + c.id ? 'page' : undefined} onClick={go('/app/c/' + c.id)}>
                       <span className="conv-title">{c.title || 'New chat'}</span>
-                      {c.generating ? <span className="live-dot" role="img" aria-label="Replying" /> : c.project_id ? <Icon name="project-box" size="xs" /> : <time dateTime={c.updated_at}>{shortDate(c.updated_at)}</time>}
+                      {c.generating ? <span className="live-dot" role="img" aria-label="Replying" /> : c.project_id && <Icon name="project-box" size="xs" />}
                     </a>
                     <MenuButton label={'Options for ' + (c.title || 'chat')} items={convMenu(c)} />
                   </li>
                 ))}
               </ul>
-              {recents.length > FEW && (
-                <button className="show-more-btn" type="button" onClick={() => setShowAll((v) => !v)}>
-                  {showAll ? 'Show less' : 'Show more'}
-                </button>
-              )}
+              <div className="row">
+                {recents.length > FEW && (
+                  <button className="show-more-btn" type="button" onClick={() => setShowAll((v) => !v)}>
+                    {showAll ? 'Show less' : 'Show more'}
+                  </button>
+                )}
+                <button className="show-more-btn" type="button" onClick={() => navigate('/app/history')}>All chats</button>
+              </div>
             </>
           ) : (
             <p className="muted small pad-x">{q || onlyProject ? 'No matching chats.' : 'No chats yet.'}</p>
           )}
-        </section>
-
-        <section className="drawer-sec">
-          <div className="drawer-sec-head"><h2>More</h2></div>
-          <ul className="drawer-list">
-            <li><a href="/app/planned" className="drawer-row" onClick={go('/app/planned')}><Icon name="clock" size="sm" /><span className="conv-title">Scheduled</span></a></li>
-            <li><a href="/app/plugins" className="drawer-row" onClick={go('/app/plugins')}><Icon name="plug" size="sm" /><span className="conv-title">Plugins</span></a></li>
-            <li><a href="/app/knowledge" className="drawer-row" onClick={go('/app/knowledge')}><Icon name="book" size="sm" /><span className="conv-title">Knowledge</span></a></li>
-            <li><PilotRow /></li>
-            <li><a href="/app/archive" className="drawer-row" onClick={go('/app/archive')}><Icon name="archive" size="sm" /><span className="conv-title">Archived</span></a></li>
-            <li><a href="/app/more" className="drawer-row" onClick={go('/app/more')}><Icon name="grid" size="sm" /><span className="conv-title">All tools</span>{unread > 0 && <b className="badge" aria-label={`${unread} unread`}>{unread > 99 ? '99+' : unread}</b>}</a></li>
-          </ul>
         </section>
       </div>
 
