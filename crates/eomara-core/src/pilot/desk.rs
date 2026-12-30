@@ -166,11 +166,13 @@ pub struct Seen {
     /// There was more than could be read.
     pub cut: bool,
 }
-/// A key with the keys that are held, such as `cmd+shift+z`. `cmd` is the control key outside macOS.
-#[derive(Clone, Debug, PartialEq)]
+/// A key with the keys that are held, such as `cmd+shift+z` or `ctrl+c`. `cmd` is the control key outside macOS.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Combo {
     pub key: String,
     pub cmd: bool,
+    pub ctrl: bool,
+    pub alt: bool,
     pub shift: bool,
 }
 pub type Did<T> = Result<T, String>;
@@ -749,7 +751,7 @@ impl Desk for Real {
             self.key(&Combo {
                 key: "a".into(),
                 cmd: true,
-                shift: false,
+                ..Default::default()
             })?;
         }
         match e.type_text(text) {
@@ -768,6 +770,7 @@ impl Desk for Real {
             "tab" => Key::Tab,
             "backspace" => Key::Backspace,
             "delete" => Key::Delete,
+            "space" => Key::Space,
             "up" => Key::ArrowUp,
             "down" => Key::ArrowDown,
             "left" => Key::ArrowLeft,
@@ -776,6 +779,10 @@ impl Desk for Real {
             "end" => Key::End,
             "page up" => Key::PageUp,
             "page down" => Key::PageDown,
+            f if f.starts_with('f') && f.len() >= 2 => match f[1..].parse::<u8>() {
+                Ok(n @ 1..=12) => Key::F(n),
+                _ => return Err("There is no such key.".into()),
+            },
             one => match one.chars().next() {
                 Some(c) if one.len() == 1 => Key::Char(c),
                 _ => return Err("There is no such key.".into()),
@@ -788,6 +795,12 @@ impl Desk for Real {
             } else {
                 Key::Ctrl
             });
+        }
+        if k.ctrl && (cfg!(target_os = "macos") || !k.cmd) {
+            held.push(Key::Ctrl);
+        }
+        if k.alt {
+            held.push(Key::Alt);
         }
         if k.shift {
             held.push(Key::Shift);

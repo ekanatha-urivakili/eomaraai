@@ -35,3 +35,8 @@ No new personal data is collected or transmitted. Microphone audio remains local
 
 - [CR-9] Must: Keep all microphone audio analysis, particle rendering, and Pilot state handling strictly local in the browser and local daemon with zero third-party scripts, fonts, or telemetry (source: CR-1, SECURITY.md, trace: BR-13, BR-15)
 - [CR-10] Must: Meet WCAG 2.1 AA contrast, keyboard navigation, screen-reader live-region announcements, and `prefers-reduced-motion` support across both Light and Dark themes on the live particle screen (source: CR-3, policies/standards.md WCAG pointer, trace: BR-13, BR-14)
+
+## Pilot Full Control & Live Action Visibility
+No new personal data is collected or transmitted off-device. All overlay labels and step feeds stay local and render untrusted app strings as plain text only.
+
+- [CR-11] Must: Render all live action labels in the desktop HUD and web live feed as escaped plain text with WCAG 2.1 AA contrast and `prefers-reduced-motion` support, without transmitting screen or action metadata to any third party unless the owner explicitly opted into a cloud model for Pilot (source: CR-1, CR-3, SECURITY.md, trace: BR-16, BR-17)

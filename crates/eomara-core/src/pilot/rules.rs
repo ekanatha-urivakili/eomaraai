@@ -22,8 +22,30 @@ fn ask(why: &str) -> Verdict {
     Verdict::Ask(why.into())
 }
 
-/// Apps that open the whole computer, hold passwords, or set the limits. The first list is compared as a whole name.
-const CLOSED: &[&str] = &[
+/// Password managers and credential vaults stay closed in every mode (RR-15, SR-21).
+const ALWAYS_CLOSED: &[&str] = &["passwords"];
+const ALWAYS_CLOSED_PART: &[&str] = &[
+    "eomara",
+    "1password",
+    "bitwarden",
+    "keychain",
+    "lastpass",
+    "dashlane",
+    "keepass",
+    "nordpass",
+    "enpass",
+    "roboform",
+    "strongbox",
+    "authpass",
+    "macpass",
+    "authy",
+    "proton pass",
+    "seahorse",
+    "password",
+    "authenticator",
+];
+/// High-privilege system and developer apps. Closed by default; unlocked when the owner opts into Full Control (LR-26).
+const SENSITIVE: &[&str] = &[
     "terminal",
     "code",
     "code oss",
@@ -34,7 +56,6 @@ const CLOSED: &[&str] = &[
     "xcode",
     "pwsh",
     "settings",
-    "passwords",
     "console",
     "hyper",
     "warp",
@@ -58,9 +79,8 @@ const CLOSED: &[&str] = &[
     "tabby",
     "mintty",
 ];
-/// These are closed wherever they stand in a name.
-const CLOSED_PART: &[&str] = &[
-    "eomara",
+/// These are sensitive wherever they stand in a name.
+const SENSITIVE_PART: &[&str] = &[
     "iterm",
     "ghostty",
     "alacritty",
@@ -94,22 +114,6 @@ const CLOSED_PART: &[&str] = &[
     "sublime text",
     "windsurf",
     "script editor",
-    "1password",
-    "bitwarden",
-    "keychain",
-    "lastpass",
-    "dashlane",
-    "keepass",
-    "nordpass",
-    "enpass",
-    "roboform",
-    "strongbox",
-    "authpass",
-    "macpass",
-    "authy",
-    "proton pass",
-    "seahorse",
-    "password",
     "system settings",
     "system preferences",
     "control panel",
@@ -125,10 +129,19 @@ const CLOSED_PART: &[&str] = &[
     "local security policy",
     "computer management",
     "group policy",
-    "authenticator",
 ];
-/// Why this app stays closed, if it does.
+/// Whether this app is a sensitive system/developer app that requires opt-in Full Control (LR-26, LR-27).
+pub fn sensitive(app: &str) -> bool {
+    let a = plain(app);
+    !a.is_empty()
+        && (SENSITIVE.contains(&a.as_str()) || SENSITIVE_PART.iter().any(|p| a.contains(p)))
+}
+/// Why this app stays closed, if it does. Default mode (`full_control = false`).
 pub fn closed(app: &str, window: &str) -> Option<String> {
+    closed_for(app, window, false)
+}
+/// Why this app stays closed, taking into account whether the owner opted into Full Control (LR-26, SR-21).
+pub fn closed_for(app: &str, window: &str, full_control: bool) -> Option<String> {
     let (a, w) = (plain(app), window.to_lowercase());
     if w.contains("eomara ai") || a.contains("eomara") {
         return Some("This is the window of Eomara AI itself. Pilot never uses it, so that it cannot answer its own questions. Open the app that you need with open_app.".into());
@@ -138,9 +151,17 @@ pub fn closed(app: &str, window: &str) -> Option<String> {
             "This window does not say which app it belongs to, so it stays closed.".into(),
         );
     }
-    (CLOSED.contains(&a.as_str()) || CLOSED_PART.iter().any(|p| a.contains(p))).then(|| {
-        format!("{app} stays closed for Pilot: it could change the computer, or shows passwords. Pilot opens it when the person asks for just that, and never works in it.")
-    })
+    if ALWAYS_CLOSED.contains(&a.as_str()) || ALWAYS_CLOSED_PART.iter().any(|p| a.contains(p)) {
+        return Some(format!(
+            "{app} stays closed for Pilot in every mode because it holds passwords or secrets."
+        ));
+    }
+    if !full_control && sensitive(app) {
+        return Some(format!(
+            "{app} stays closed for Pilot by default: it could change the computer. Turn on Full Control in Pilot settings to work inside it."
+        ));
+    }
+    None
 }
 /// Whether this is Eomara AI itself. It is not even opened, because its page is where the person answers.
 pub fn own(app: &str) -> bool {
@@ -263,8 +284,12 @@ pub fn drag(from: &Node, to: &Node, app: &str) -> Verdict {
         .or_else(|| hard(to))
         .map_or(Verdict::Go, Verdict::Ask)
 }
-/// An entry of a menu, by its whole path.
+/// An entry of a menu, by its whole path. Default mode (`full_control = false`).
 pub fn menu(path: &str, enabled: bool) -> Verdict {
+    menu_for(path, enabled, false)
+}
+/// An entry of a menu, taking Full Control mode into account (LR-26, LR-27).
+pub fn menu_for(path: &str, enabled: bool, full_control: bool) -> Verdict {
     static REACHES: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\b(macros?|scripts?|developer|extensions?|plug-?ins?|add-?(ins?|ons?)|move|rename|new\s+window)\b")
             .expect("pattern")
@@ -273,8 +298,15 @@ pub fn menu(path: &str, enabled: bool) -> Verdict {
         return Verdict::No("This entry is switched off at the moment.".into());
     }
     let low = path.to_lowercase();
-    if CLOSED_PART.iter().any(|p| low.contains(p)) {
+    if ALWAYS_CLOSED_PART.iter().any(|p| low.contains(p)) {
         return Verdict::No("This entry leads to something that stays closed for Pilot.".into());
+    }
+    if SENSITIVE_PART.iter().any(|p| low.contains(p)) {
+        return if full_control {
+            Verdict::Ask("This entry opens a sensitive system or developer tool.".into())
+        } else {
+            Verdict::No("This entry leads to something that stays closed for Pilot.".into())
+        };
     }
     if let Some(m) = REACHES.find(path) {
         return Verdict::Ask(format!(
@@ -385,19 +417,29 @@ const KEYS: &[&str] = &[
 ];
 /// Letters that may be pressed together with cmd or ctrl: all, bold, copy, find, italic, new, print, save, paste, cut, undo.
 const WITH_CMD: &str = "abcfinpsvxz";
-/// Reads `cmd+shift+z`, `Ctrl S` or `return`. Keys that are not on the list do not exist for Pilot, such as those that quit, lock
-/// or switch apps.
+/// Punctuation keys permitted with a modifier in Full Control mode (LR-28).
+const FULL_PUNCT: &str = "[]/,.-=`;'\\";
+/// Reads `cmd+shift+z`, `Ctrl S` or `return`. Default mode (`full_control = false`).
 pub fn combo(text: &str) -> Result<Combo, String> {
+    combo_for(text, false)
+}
+/// Reads a key combination. When `full_control` is true, allows standard app shortcuts, `space`, and `f1`–`f12`
+/// while still hard-refusing OS lock/quit combos (LR-28, SR-21).
+pub fn combo_for(text: &str, full_control: bool) -> Result<Combo, String> {
     let low = text.trim().to_lowercase().replace(['+', '-'], " ");
-    let mut c = Combo {
-        key: String::new(),
-        cmd: false,
-        shift: false,
-    };
+    let mut c = Combo::default();
     let mut rest = vec![];
     for w in low.split_whitespace() {
         match w {
-            "cmd" | "command" | "ctrl" | "control" | "meta" | "⌘" => c.cmd = true,
+            "cmd" | "command" | "meta" | "⌘" => c.cmd = true,
+            "ctrl" | "control" => {
+                if full_control {
+                    c.ctrl = true;
+                } else {
+                    c.cmd = true;
+                }
+            }
+            "alt" | "option" | "opt" | "⌥" if full_control => c.alt = true,
             "shift" | "⇧" => c.shift = true,
             "the" | "key" => {}
             "arrow" | "arrowup" | "arrowdown" => rest.push(w.trim_start_matches("arrow")),
@@ -410,40 +452,83 @@ pub fn combo(text: &str) -> Result<Combo, String> {
         "esc" => "escape".into(),
         "pageup" => "page up".into(),
         "pagedown" => "page down".into(),
+        "spacebar" => "space".into(),
         _ => k,
     };
-    let ok = if c.cmd {
-        c.key.len() == 1 && WITH_CMD.contains(&c.key) && (!c.shift || c.key == "z")
-    } else {
-        KEYS.contains(&c.key.as_str())
-    };
-    if ok {
-        Ok(c)
-    } else {
-        let asked = guard::clip(text.trim(), 40);
-        Err(if c.key.chars().count() == 1 && !c.cmd {
-            format!(
-                "press_key has no single letters or digits. To press a button named “{asked}”, use press with its number. To write, use type_text with the number of a field."
-            )
+    let is_fn = c.key.starts_with('f')
+        && c.key.len() >= 2
+        && c.key[1..]
+            .parse::<u8>()
+            .is_ok_and(|n| (1..=12).contains(&n));
+    let is_char = c.key.len() == 1
+        && c.key.chars().next().is_some_and(|ch| {
+            ch.is_ascii_lowercase() || ch.is_ascii_digit() || FULL_PUNCT.contains(ch)
+        });
+    let has_mod = c.cmd || c.ctrl || c.alt;
+
+    if full_control {
+        // Hard-refuse OS lock, force-quit, and quit-app combos even in Full Control (LR-28, SR-21).
+        let forbidden = (c.cmd && c.key == "q")
+            || (c.ctrl && c.alt && c.key == "delete")
+            || (c.cmd && c.alt && c.key == "escape")
+            || (c.alt && c.key == "f4");
+        if forbidden {
+            return Err(format!(
+                "The keys “{}” stay blocked even in Full Control mode because they quit apps or lock the computer.",
+                guard::clip(text.trim(), 40)
+            ));
+        }
+        let ok = if has_mod {
+            is_char || is_fn || c.key == "space" || KEYS.contains(&c.key.as_str())
         } else {
-            format!(
-                "The keys “{asked}” are not on the list of Pilot. There are {}, and cmd with one of these letters: {WITH_CMD}.",
-                KEYS.join(", ")
-            )
-        })
+            KEYS.contains(&c.key.as_str()) || c.key == "space" || is_fn
+        };
+        if ok {
+            return Ok(c);
+        }
+    } else {
+        let ok = if c.cmd {
+            c.key.len() == 1 && WITH_CMD.contains(&c.key) && (!c.shift || c.key == "z")
+        } else {
+            KEYS.contains(&c.key.as_str())
+        };
+        if ok {
+            return Ok(c);
+        }
     }
+
+    let asked = guard::clip(text.trim(), 40);
+    Err(if c.key.chars().count() == 1 && !has_mod {
+        format!(
+            "press_key has no single letters or digits. To press a button named “{asked}”, use press with its number. To write, use type_text with the number of a field."
+        )
+    } else if full_control {
+        format!("The keys “{asked}” are not recognised by Pilot.")
+    } else {
+        format!(
+            "The keys “{asked}” are not on the list of Pilot. There are {}, and cmd with one of these letters: {WITH_CMD}. Turn on Full Control in Pilot settings for more shortcuts.",
+            KEYS.join(", ")
+        )
+    })
 }
 pub fn key(c: &Combo) -> Verdict {
-    match (c.cmd, c.key.as_str()) {
-        (false, "enter") => ask("Enter sends or confirms in many apps."),
-        (false, "delete" | "backspace") => {
+    match (c.cmd, c.ctrl, c.alt, c.key.as_str()) {
+        (false, false, false, "enter") => ask("Enter sends or confirms in many apps."),
+        (true, _, _, "enter") | (_, true, _, "enter") => {
+            ask("This shortcut submits or sends in many apps.")
+        }
+        (_, _, _, "delete" | "backspace") => {
             ask("It deletes what is selected, and in some apps that is a file or a mail.")
         }
-        (true, "v") => {
+        (true, _, _, "v") => {
             ask("It pastes what you copied last, and nobody has looked at what that is.")
         }
-        (true, "x") => ask("It takes out what is selected."),
-        (true, "p") => ask("It prints."),
+        (true, _, _, "x") => ask("It takes out what is selected."),
+        (true, _, _, "p") if !c.shift => ask("It prints."),
+        (true, _, _, "w") => ask("It closes the current tab or window."),
+        (_, true, _, "c" | "d" | "z") => {
+            ask("It interrupts, ends, or suspends the running process.")
+        }
         _ => Verdict::Go,
     }
 }
@@ -649,7 +734,7 @@ mod tests {
             Combo {
                 key: "s".into(),
                 cmd: true,
-                shift: false
+                ..Default::default()
             }
         );
         assert_eq!(combo("Return").unwrap().key, "enter");
@@ -685,5 +770,73 @@ mod tests {
             "https://example.com/?d=postgres%3A%2F%2Fu%3Ap%40h%2Fdb",
             "open example.com"
         )));
+    }
+    #[test]
+    fn full_control_unlocks_sensitive_apps_and_shortcuts_with_core_rails() {
+        // Sensitive apps are blocked by default, unlocked in Full Control, and flagged as sensitive (LR-26, LR-27).
+        for app in [
+            "Terminal",
+            "Visual Studio Code",
+            "Cursor",
+            "System Settings",
+            "Activity Monitor",
+        ] {
+            assert!(
+                closed_for(app, "Main", false).is_some(),
+                "default blocks {app}"
+            );
+            assert!(
+                closed_for(app, "Main", true).is_none(),
+                "full control allows {app}"
+            );
+            assert!(sensitive(app), "expected {app} to be sensitive");
+        }
+        // Eomara AI and password managers stay hard-blocked even in Full Control (RR-15, SR-21).
+        for app in [
+            "Eomara AI",
+            "1Password 8",
+            "Bitwarden",
+            "Keychain Access",
+            "Passwords",
+            "KeePassXC",
+            "",
+        ] {
+            assert!(
+                closed_for(app, "Main", true).is_some(),
+                "full control must still block {app}"
+            );
+        }
+        assert!(closed_for("Google Chrome", "Eomara AI - Google Chrome", true).is_some());
+
+        // Menu entries leading to terminals ask in Full Control; password manager menus stay refused.
+        assert!(is_no(menu_for("Shell > New Terminal", true, false)));
+        assert!(is_risky(menu_for("Shell > New Terminal", true, true)));
+        assert!(is_no(menu_for("Tools > 1Password", true, true)));
+
+        // Expanded shortcuts in Full Control (LR-28, SR-21, SR-22).
+        for allowed in ["cmd+l", "cmd+t", "space", "f5", "cmd+shift+p", "alt+left"] {
+            assert!(
+                combo_for(allowed, false).is_err(),
+                "default blocks {allowed}"
+            );
+            let c = combo_for(allowed, true).unwrap_or_else(|e| panic!("{allowed}: {e}"));
+            assert_eq!(key(&c), Verdict::Go, "{allowed} should be Go");
+        }
+        for risky_combo in ["cmd+w", "cmd+enter", "ctrl+c", "ctrl+d", "ctrl+z"] {
+            let c = combo_for(risky_combo, true).unwrap_or_else(|e| panic!("{risky_combo}: {e}"));
+            assert!(is_risky(key(&c)), "{risky_combo} must ask");
+        }
+        for always_bad in [
+            "cmd+q",
+            "cmd+ctrl+q",
+            "ctrl+alt+delete",
+            "cmd+alt+escape",
+            "alt+f4",
+        ] {
+            assert!(
+                combo_for(always_bad, true).is_err(),
+                "full control must still refuse {always_bad}"
+            );
+        }
     }
 }

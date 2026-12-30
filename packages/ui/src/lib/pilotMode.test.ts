@@ -81,11 +81,14 @@ describe('resolvePilotMode (LR-22)', () => {
   });
 });
 
-describe('particleMath (IR-7, LR-24, NF-11)', () => {
-  it('bounds particle counts and produces finite coordinates for all modes', () => {
+describe('particleMath (IR-7, LR-24, LR-30, NF-11)', () => {
+  it('bounds particle counts and produces finite humanoid bust coordinates and normals for all modes', () => {
     expect(createParticles(10).length).toBe(24);
-    expect(createParticles(1000).length).toBe(600);
-    const particles = createParticles(64);
+    expect(createParticles(5000).length).toBe(2500);
+    const particles = createParticles(120);
+    expect(particles.some((p) => p.region === 'head')).toBe(true);
+    expect(particles.some((p) => p.region === 'neck')).toBe(true);
+    expect(particles.some((p) => p.region === 'torso')).toBe(true);
     const modes: PilotVisualMode[] = [
       'idle', 'listening', 'transcribing', 'thinking', 'working', 'speaking', 'awaiting_approval', 'paused', 'halted',
     ];
@@ -95,6 +98,7 @@ describe('particleMath (IR-7, LR-24, NF-11)', () => {
         expect(Number.isFinite(p.x)).toBe(true);
         expect(Number.isFinite(p.y)).toBe(true);
         expect(Number.isFinite(p.z)).toBe(true);
+        expect(Math.hypot(p.nx, p.ny, p.nz)).toBeCloseTo(1, 3);
       }
     }
   });

@@ -33,3 +33,10 @@ Runs 100% locally in the browser and Tauri desktop window with $0 hosted infrast
 - [BR-13] Must: Open a dedicated full-screen particle-agent live screen (`/app/pilot/live`) when Pilot is switched on and upgrade the desktop floating Pilot window (`/app/pilot/small`) with the same ambient visualizer (source: Q-20, 2026-12-29)
 - [BR-14] Must: Visualize Pilot's real-time operational and voice states (`idle`, `listening`, `transcribing`, `thinking`, `working`, `speaking`, `awaiting_approval`, `paused`, `halted`) through distinct particle-field animations with a minimal ambient HUD (source: Q-21, Q-22, 2026-12-29)
 - [BR-15] Must: Preserve all existing Pilot safety boundaries, local-only control restrictions, and explicit human approval requirements on the live particle screen (source: Q-22 and SECURITY.md, 2026-12-29)
+
+## Pilot Full Control & Live Action Visibility
+Runs 100% locally in the Rust daemon, Tauri desktop app, and web UI with $0 hosted infrastructure cost and zero new external dependencies.
+
+- [BR-16] Must: Provide an opt-in, localhost-only Full Control mode for Pilot that unlocks terminals, code editors/IDEs, system settings, and expanded keyboard shortcuts while keeping Eomara AI, password managers, password fields, and click-to-approve on risky actions enforced in Rust (source: Q-24, Q-26, 2026-12-30)
+- [BR-17] Must: Display every Pilot action live on screen via an upgraded always-on-top Tauri desktop HUD/highlight overlay and a live step feed on `/app/pilot/live` and `/app/pilot/small` (source: Q-25, 2026-12-30)
+- [BR-18] Must: Keep Full Control mode off by default and visibly badged whenever enabled so the owner always knows elevated app access is active (source: Q-24, Q-26, SECURITY.md, 2026-12-30)

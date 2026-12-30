@@ -29,3 +29,9 @@
 - [Q-21] answered: Which Pilot states should the particle screen visualize? -> All live Pilot and voice states: `idle`, `listening`, `transcribing`, `thinking`, `working`, `speaking` (voice), `awaiting_approval`, `paused`, and `halted` (user, 2026-12-29)
 - [Q-22] answered: How much control UI should sit on the particle screen? -> Minimal ambient HUD: particle canvas, state label, mic/stop pill, and slide-in card only for approvals and text input (user, 2026-12-29)
 - [Q-23] non-blocking: Should the particle renderer use zero-dependency HTML5 Canvas 2D so bundle size stays minimal and works offline without WebGL driver issues? -> Proposed: yes, a pure Canvas 2D 3D-projected particle engine with `AudioContext` `AnalyserNode` reactivity and full `prefers-reduced-motion` fallback
+
+## Pilot Full Control & Live Action Visibility
+- [Q-24] answered: How far should Pilot's app and action access go? -> Opt-in Full Control mode with core safety rails: keep Eomara AI itself and password fields/managers blocked; allow terminals, IDEs, System Settings, and expanded shortcuts when opted in; keep click-to-approve on destructive/risky actions (user, 2026-12-30)
+- [Q-25] answered: How do you want to see Pilot's actions on screen while it works? -> Both: upgrade the Tauri desktop always-on-top live HUD/overlay (highlight box + action banner for every step) and add a live action feed to `/app/pilot/live` and `/app/pilot/small` (user, 2026-12-30)
+- [Q-26] non-blocking: Should Full Control mode default to off and be toggleable only by the owner at this computer (localhost)? -> Proposed: yes, off by default, localhost-only, with a visible badge whenever Full Control is active
+- [Q-27] answered: What visual form should the Pilot particle agent render? -> Procedural 3D Humanoid Bust Point-Cloud in Canvas 2D (~1,500–2,500 particles with Fresnel rim lighting: head, jaw, neck, shoulders, fading chest) animated across all Pilot states (user, 2026-12-30)

@@ -151,7 +151,13 @@ function Talk({ pilot, here, save }: { pilot: PilotState; here: boolean; save(b:
 
   return (
     <section className="card stack pilot" aria-label="Pilot">
-      {pilot.practice && <div className="row wrap"><span className="chip warn">Practice computer: nothing real happens</span>{here && <button className="text-btn" type="button" onClick={() => useReal(async () => { await save({ practice: false }); })}>Use my real apps</button>}</div>}
+      {(pilot.practice || pilot.full_control) && (
+        <div className="row wrap">
+          {pilot.practice && <span className="chip warn">Practice computer: nothing real happens</span>}
+          {pilot.practice && here && <button className="text-btn" type="button" onClick={() => useReal(async () => { await save({ practice: false }); })}>Use my real apps</button>}
+          {pilot.full_control && <span className="chip warn">Full control</span>}
+        </div>
+      )}
       {here ? <>
         <div className="talk">
           <button className={'talk-btn ' + (open ? 'recording' : mic)} type="button" aria-label={open ? 'Stop listening' : mic === 'recording' ? 'I am done' : 'Talk to Pilot'} aria-pressed={open || mic === 'recording'} disabled={mic === 'waiting' || mic === 'busy'} onClick={pressMic}>

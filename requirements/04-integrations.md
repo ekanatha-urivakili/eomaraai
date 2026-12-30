@@ -31,3 +31,8 @@ No new third-party service or Rust crate dependency is required. Plans reuse loc
 No new supplier, backend endpoint, or runtime package dependency is required.
 
 - [IR-7] Must: Drive the live particle screen and desktop floating Pilot window exclusively from existing local daemon endpoints (`/api/pilot`, `/api/pilot/tasks`, `/api/agent/runs`, `/api/voice/transcriptions`) and standard browser Canvas 2D and Web Audio APIs without adding external services or new runtime dependencies (source: AGENTS.md and IR-1, trace: BR-13, BR-14)
+
+## Pilot Full Control & Live Action Visibility
+No new third-party service or Rust/npm dependency is required.
+
+- [IR-8] Must: Extend the existing local `/api/pilot` settings and `?brief=1&marks=1` polling contract between `eomarad`, the Tauri desktop app, and the web UI without adding external services or new crate/package dependencies (source: AGENTS.md, IR-1, trace: BR-16, BR-17)

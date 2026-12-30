@@ -26,7 +26,7 @@ Read this first when work resumes. Update it after each step.
 - [x] Teams Section 15 hardening: direct completed-run review (Web + CLI + API), pinned snapshot diff endpoint, deleted-file/old-side evidence (`schema_24.sql`) and binary coverage, revision-bound review mutations, and destination folder fingerprint guard on Take.
 - [x] Pilot Particle Live screen (`/app/pilot/live`), upgraded compact desktop Pilot window (`/app/pilot/small`), and pure white Light / neutral Dark themes (removed Sepia).
 - [x] Review and repairs of the live screen (29 Dec 2026): questions fit into the small window, a switch-off elsewhere is noticed, and results are said aloud. New README, with films and pictures by `scripts/record-media.mjs`.
-- [ ] For the owner: LR-22 in `requirements/` puts `halted` before `listening` and `speaking`, and the code shows an open microphone first. SR-20 says that a hidden page closes the microphone, and **Keep listening** needs it open while Pilot works in other apps. Either the words or the code have to change.
+- [x] Pilot Full Control mode (`full_control`, localhost-only, core safety rails preserved), live on-screen action visibility (Tauri desktop always-on-top HUD pill + pulsing highlight frame, web live action feed on `/app/pilot/live` & `/app/pilot/small`), and procedural Fresnel-rim-lit 3D humanoid bust particle agent (30 Dec 2026).
 
 ## Logo and icons
 

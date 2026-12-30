@@ -181,6 +181,8 @@ fn around(x: f64, y: f64, w: f64, h: f64) -> (f64, f64, f64, f64, bool) {
 }
 static LATEST_MARK: std::sync::LazyLock<Mutex<serde_json::Value>> =
     std::sync::LazyLock::new(|| Mutex::new(serde_json::Value::Null));
+static LATEST_ACTION: std::sync::LazyLock<Mutex<serde_json::Value>> =
+    std::sync::LazyLock::new(|| Mutex::new(serde_json::Value::Null));
 
 /// Draws the frame, or takes it away. It lets every click through and never gets the keyboard.
 fn draw(app: &AppHandle, mark: &serde_json::Value) {
@@ -249,6 +251,87 @@ fn frame(app: &AppHandle) {
         eprintln!("The frame for Pilot is not there: {e}");
     }
 }
+/// Draws the always-on-top live action HUD pill, or hides it when idle. Click-through and non-focusable (NF-13, SR-23).
+fn draw_hud(app: &AppHandle, action: &serde_json::Value) {
+    if let Ok(mut g) = LATEST_ACTION.lock() {
+        *g = action.clone();
+    }
+    let old = app.get_webview_window("hud");
+    let Some(text) = action["text"].as_str().filter(|t| !t.is_empty()) else {
+        if let Some(h) = old {
+            let _ = h.hide();
+        }
+        return;
+    };
+    let Some(h) = old else { return };
+    let hud_w = 540.0;
+    let hud_h = 50.0;
+    let mut left = 200.0;
+    let top = 42.0;
+    if let Ok(Some(mon)) = h.primary_monitor() {
+        let scale = mon.scale_factor().max(0.5);
+        let mon_w = mon.size().width as f64 / scale;
+        left = ((mon_w - hud_w) / 2.0).max(16.0);
+    }
+    let _ = h.set_size(tauri::LogicalSize::new(hud_w, hud_h));
+    let _ = h.set_position(tauri::LogicalPosition::new(left, top));
+    let kind = action["kind"].as_str().unwrap_or("step");
+    let seq = action["seq"].as_u64().unwrap_or(0);
+    let badge = if seq > 0 {
+        format!("#{seq} {kind}")
+    } else {
+        kind.to_string()
+    };
+    let app_name = action["app"].as_str().unwrap_or("");
+    let cls = if action["status"] == "awaiting_approval" {
+        "ask"
+    } else {
+        ""
+    };
+    // All untrusted strings go in strictly via textContent, never innerHTML (SR-23).
+    let _ = h.eval(format!(
+        "if(document.getElementById('text')){{document.body.className={};document.getElementById('kind').textContent={};document.getElementById('text').textContent={};document.getElementById('app').textContent={}}}",
+        serde_json::json!(cls),
+        serde_json::json!(badge),
+        serde_json::json!(text),
+        serde_json::json!(app_name),
+    ));
+    let _ = h.show();
+}
+fn hud(app: &AppHandle) {
+    if app.get_webview_window("hud").is_some() {
+        return;
+    }
+    let handle = app.clone();
+    let made = WebviewWindowBuilder::new(app, "hud", WebviewUrl::App("hud.html".into()))
+        .title("Eomara AI, Pilot HUD")
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .visible_on_all_workspaces(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .focusable(false)
+        .visible(false)
+        .on_page_load(move |_, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                let act = LATEST_ACTION
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or(serde_json::Value::Null);
+                if act.is_object() {
+                    draw_hud(&handle, &act);
+                }
+            }
+        })
+        .build()
+        .and_then(|w| w.set_ignore_cursor_events(true));
+    if let Err(e) = made {
+        eprintln!("The HUD for Pilot is not there: {e}");
+    }
+}
 /// Asks the engine again and again what Pilot uses now: often while it is on, and seldom while it is off.
 fn watch(app: AppHandle) {
     let Ok(token) = data(&app).map(|d| d.join("cli.token")) else {
@@ -256,19 +339,32 @@ fn watch(app: AppHandle) {
     };
     std::thread::spawn(move || {
         let mut last = serde_json::Value::Null;
+        let mut last_action = serde_json::Value::Null;
         loop {
             let v = ask_engine(&token, "GET", "/api/pilot?brief=1&marks=1", "").unwrap_or_default();
             let on = v["on"] == true;
             let mark = v["mark"].clone();
-            if on || mark != last {
-                let (h, m, new) = (app.clone(), mark.clone(), mark != last);
+            let action = v["action"].clone();
+            if on || mark != last || action != last_action {
+                let (h, m, new_m, a, new_a) = (
+                    app.clone(),
+                    mark.clone(),
+                    mark != last,
+                    action.clone(),
+                    action != last_action,
+                );
                 let _ = app.run_on_main_thread(move || {
                     frame(&h);
-                    if new {
+                    hud(&h);
+                    if new_m {
                         draw(&h, &m);
+                    }
+                    if new_a {
+                        draw_hud(&h, &a);
                     }
                 });
                 last = mark;
+                last_action = action;
             }
             std::thread::sleep(Duration::from_millis(match (on, v["task"].is_object()) {
                 (true, true) => 120,
