@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | **Phases 1–4 are built** on the branch `feat/plans` (Phase 1 hand-off in `handoff.rs`; Phases 2–4 Plans, crash-safe restart recovery, and event triggers in `missions/`, `packages/ui/src/features/Plans.tsx`, and `eomara plan`). [ARCHITECTURE.md](../ARCHITECTURE.md) describes what is built |
+| **Status** | **Phases 1–4 are built and merged on `main`** (PRs #61, #66, #68, #69: Phase 1 hand-off in `handoff.rs`; Phases 2–4 Plans, crash-safe restart recovery, and event triggers in `missions/`, `packages/ui/src/features/Plans.tsx`, and `eomara plan`; real-daemon LLD-04 crash-kill tests in `crates/eomara-daemon/tests/plans_crash_recovery.rs`). [ARCHITECTURE.md](../ARCHITECTURE.md) describes what is built |
 | **Reviewed** | 28 December 2026, against version 1.2.0 and the branch `feat/pwa-redesign` (`209e0b8`). The findings are in [section 11](#11-architecture-review) |
 | **Scope** | Work that needs more than one engine: Knowledge, agents, code review, teams and Pilot |
 | **What is built** | [ARCHITECTURE.md](../ARCHITECTURE.md) describes it. When this document and the code differ, the code is right |
@@ -668,7 +668,7 @@ A link that opens Pilot carries only words that the person wrote.
 | 3 | The engine ends at each point of LLD-04 and starts on the same database. No action happens twice |
 | 4 | The same event twice, a change made by the engine itself, a clock that jumps, no tokens left for the day |
 
-The local suite covers GitHub pull request polling against a fake GitHub server, backwards clock jumps for schedules, and recovery from persisted states before and after child launch. Killing a real daemon at every interruption point in LLD-04 remains a separate verification task.
+The local suite covers GitHub pull request polling against a fake GitHub server, backwards clock jumps for schedules, recovery from persisted states before and after child launch (`crates/eomara-core/tests/api/missions.rs`), and hard-killing and restarting a real `eomarad` daemon at the LLD-04 interruption points—planning, waiting for approval, and mid-write with a dirty copy (`crates/eomara-daemon/tests/plans_crash_recovery.rs`).
 
 API tests use fake model servers, and a prompt is also tried with a real Ollama model. Requirement ids are added here when G0 is met.
 
